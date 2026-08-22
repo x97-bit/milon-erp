@@ -1,0 +1,1 @@
+ALTER TABLE `wheel_prizes` ADD `inventory_id` varchar(64);

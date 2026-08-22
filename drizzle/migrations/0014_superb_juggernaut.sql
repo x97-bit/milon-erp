@@ -1,0 +1,1 @@
+ALTER TABLE `warranty_claims` ADD `maintenance_id` varchar(64);

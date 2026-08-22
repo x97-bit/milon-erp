@@ -1,0 +1,26 @@
+{
+  "invoice": {
+    "number": "SN0001",
+    "date": "2026-01-06",
+    "seller": "حيدر احمد",
+    "customer": "مركز ماكس",
+    "customerPhone": "07844400045",
+    "warrantyPeriod": "20days",
+    "warrantyEndDate": "2026-01-26",
+    "totalDinar": 7680000
+  },
+  "items": [
+    {"model": "iPhone 13 Pro Max 256GB", "color": "green", "imei": "358408877007990", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "blue", "imei": "356514411753965", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "green", "imei": "353869226363506", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "green", "imei": "354106778398054", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "green", "imei": "355365664442892", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "green", "imei": "352396471872693", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "blue", "imei": "353869226703479", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "blue", "imei": "350750727343226", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "blue", "imei": "352114959078828", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "blue", "imei": "350750721734537", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "gray", "imei": "358800352528575", "priceDinar": 640000},
+    {"model": "iPhone 13 Pro Max 256GB", "color": "gray", "imei": "358677235435230", "priceDinar": 640000}
+  ]
+}

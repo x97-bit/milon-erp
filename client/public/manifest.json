@@ -1,0 +1,27 @@
+{
+  "name": "Milon - نظام إدارة شركات الموبايل",
+  "short_name": "Milon",
+  "description": "المنصة المتكاملة لإدارة المبيعات، المخزون، الموردين، الصيانة، والأقساط لمتاجر الموبايل في العراق",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e67e22",
+  "orientation": "portrait-primary",
+  "lang": "ar",
+  "dir": "rtl",
+  "categories": ["business", "productivity", "finance"],
+  "icons": [
+    {
+      "src": "/manus-storage/milon-favicon-192_1a1b6e1a.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/manus-storage/milon-favicon-512_ec051f25.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

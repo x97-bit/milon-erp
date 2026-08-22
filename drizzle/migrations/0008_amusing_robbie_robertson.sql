@@ -1,0 +1,1 @@
+ALTER TABLE `raffles` ADD `inventory_id` varchar(64);

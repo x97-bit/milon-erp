@@ -1,0 +1,9 @@
+export { HREmployees } from "./HREmployees";
+export { HRDepartments } from "./HRDepartments";
+export { HRAttendance } from "./HRAttendance";
+export { HRLeaves } from "./HRLeaves";
+export { HRAdvances } from "./HRAdvances";
+export { HRPayroll } from "./HRPayroll";
+export { HRShifts } from "./HRShifts";
+export { HRRewardsPenalties } from "./HRRewardsPenalties";
+export { HRHolidays } from "./HRHolidays";

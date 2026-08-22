@@ -1,0 +1,17 @@
+# Milon ERP - x-milon.com
+# Allow all search engines to crawl the public landing page
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /settings
+Disallow: /inventory
+Disallow: /suppliers
+Disallow: /maintenance
+
+# Sitemap
+Sitemap: https://x-milon.com/sitemap.xml
+
+# Crawl-delay for polite crawling
+Crawl-delay: 1

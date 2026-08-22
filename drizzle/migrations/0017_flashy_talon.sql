@@ -1,0 +1,23 @@
+CREATE INDEX `debts_store_status_idx` ON `debts` (`store_id`,`status`);--> statement-breakpoint
+CREATE INDEX `debts_store_customer_idx` ON `debts` (`store_id`,`customer_phone`);--> statement-breakpoint
+CREATE INDEX `expenses_store_date_idx` ON `expenses` (`store_id`,`expense_date`);--> statement-breakpoint
+CREATE INDEX `expenses_store_category_idx` ON `expenses` (`store_id`,`category`);--> statement-breakpoint
+CREATE INDEX `ext_maint_store_status_idx` ON `external_maintenance` (`store_id`,`status`);--> statement-breakpoint
+CREATE INDEX `ext_maint_store_completed_idx` ON `external_maintenance` (`store_id`,`completed_date`);--> statement-breakpoint
+CREATE INDEX `ext_maint_store_phone_idx` ON `external_maintenance` (`store_id`,`customer_phone`);--> statement-breakpoint
+CREATE INDEX `inventory_store_status_idx` ON `inventory` (`store_id`,`status`);--> statement-breakpoint
+CREATE INDEX `inventory_store_type_idx` ON `inventory` (`store_id`,`product_type`);--> statement-breakpoint
+CREATE INDEX `inventory_store_item_status_idx` ON `inventory` (`store_id`,`item_status`);--> statement-breakpoint
+CREATE INDEX `loyalty_store_phone_idx` ON `loyalty_customers` (`store_id`,`phone`);--> statement-breakpoint
+CREATE INDEX `returns_store_date_idx` ON `returns` (`store_id`,`returnDate`);--> statement-breakpoint
+CREATE INDEX `returns_sale_id_idx` ON `returns` (`saleId`);--> statement-breakpoint
+CREATE INDEX `sale_items_sale_id_idx` ON `sale_items` (`sale_id`);--> statement-breakpoint
+CREATE INDEX `sale_items_store_type_idx` ON `sale_items` (`store_id`,`product_type`);--> statement-breakpoint
+CREATE INDEX `sales_store_date_idx` ON `sales` (`store_id`,`saleDate`);--> statement-breakpoint
+CREATE INDEX `sales_store_invoice_idx` ON `sales` (`store_id`,`invoiceNumber`);--> statement-breakpoint
+CREATE INDEX `supplier_payments_store_supplier_idx` ON `supplier_payments` (`store_id`,`supplier_id`);--> statement-breakpoint
+CREATE INDEX `supplier_purchases_store_supplier_idx` ON `supplier_purchases` (`store_id`,`supplier_id`);--> statement-breakpoint
+CREATE INDEX `supplier_purchases_store_date_idx` ON `supplier_purchases` (`store_id`,`purchase_date`);--> statement-breakpoint
+CREATE INDEX `suppliers_store_idx` ON `suppliers` (`store_id`);--> statement-breakpoint
+CREATE INDEX `warranties_store_status_idx` ON `warranties` (`store_id`,`status`);--> statement-breakpoint
+CREATE INDEX `warranties_store_phone_idx` ON `warranties` (`store_id`,`customer_phone`);

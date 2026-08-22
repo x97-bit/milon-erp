@@ -1,0 +1,202 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1780518450567,
+      "tag": "0000_late_rawhide_kid",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1780706697519,
+      "tag": "0001_productive_miracleman",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1780942060456,
+      "tag": "0002_dazzling_namorita",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1780949300374,
+      "tag": "0003_public_leo",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1781570964101,
+      "tag": "0004_good_oracle",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1781758970125,
+      "tag": "0005_kind_skin",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1781765423704,
+      "tag": "0006_confused_morgan_stark",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1781772870442,
+      "tag": "0007_complex_blizzard",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1781773420788,
+      "tag": "0008_amusing_robbie_robertson",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1781801950563,
+      "tag": "0009_woozy_wilson_fisk",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1781805266222,
+      "tag": "0010_fantastic_blindfold",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "5",
+      "when": 1781805423162,
+      "tag": "0011_careful_mantis",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "5",
+      "when": 1782897323870,
+      "tag": "0012_lumpy_nicolaos",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "5",
+      "when": 1782983889982,
+      "tag": "0013_special_menace",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "5",
+      "when": 1782984927104,
+      "tag": "0014_superb_juggernaut",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "5",
+      "when": 1783125925769,
+      "tag": "0015_adorable_carmella_unuscione",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "5",
+      "when": 1783352858340,
+      "tag": "0016_free_zodiak",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1783361174736,
+      "tag": "0017_flashy_talon",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1783682632891,
+      "tag": "0018_nice_epoch",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1783685833587,
+      "tag": "0019_mushy_whistler",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "5",
+      "when": 1783735897592,
+      "tag": "0020_chemical_unicorn",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "5",
+      "when": 1783740598693,
+      "tag": "0021_organic_red_ghost",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "5",
+      "when": 1783741569471,
+      "tag": "0022_known_praxagora",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "5",
+      "when": 1783813588900,
+      "tag": "0023_loud_pestilence",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1783816980855,
+      "tag": "0024_tense_viper",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1783817570008,
+      "tag": "0025_right_crusher_hogan",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "5",
+      "when": 1786764605504,
+      "tag": "0026_supreme_titanium_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "5",
+      "when": 1787263296101,
+      "tag": "0027_first_triton",
+      "breakpoints": true
+    }
+  ]
+}

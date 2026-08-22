@@ -1,0 +1,733 @@
+/*
+ * DESIGN: Xstate - Premium Enterprise Theme
+ * Clean dashboard with charts, analytics, and profit report
+ */
+
+import { useMemo } from "react";
+import { motion } from "framer-motion";
+import {
+  TrendingUp,
+  Users,
+  Package,
+  DollarSign,
+  Banknote,
+  ShoppingBag,
+  Percent,
+  Calendar,
+  ArrowUpRight,
+  ArrowDownRight,
+  CreditCard,
+  AlertTriangle,
+  Truck,
+} from "lucide-react";
+import { StatsCard } from "@/components/StatsCard";
+import { useSalesStore } from "@/hooks/useSalesStore";
+import { trpc } from "@/lib/trpc";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  LineChart,
+  Line,
+  AreaChart,
+  Area,
+} from "recharts";
+
+export default function Dashboard() {
+  const { entries, totalRevenueDinar, totalRevenueUSD } = useSalesStore();
+  const { data: inventoryItems = [] } = trpc.inventory.listAvailable.useQuery();
+  const { data: paymentSummary } = trpc.sales.paymentSummary.useQuery();
+  const { data: pendingBalances } = trpc.sales.pendingBalances.useQuery();
+
+  // Calculate profit data
+  const profitData = useMemo(() => {
+    // Map inventory items by saleId for quick lookup
+    const soldItemsMap = new Map<string, typeof inventoryItems[0]>();
+    inventoryItems
+      .filter((item) => item.status === "sold" && item.saleId)
+      .forEach((item) => {
+        if (item.saleId) {
+          soldItemsMap.set(item.saleId, item);
+        }
+      });
+
+    // Calculate profit for each sale
+    const salesWithProfit = entries.map((sale) => {
+      const inventoryItem = soldItemsMap.get(sale.id);
+      if (inventoryItem) {
+        const costDinar = Number(inventoryItem.purchasePriceDinar) || 0;
+        const costUSD = Number(inventoryItem.purchasePriceUSD) || 0;
+        const profitDinar = sale.priceDinar - costDinar;
+        const profitUSD = sale.priceUSD - costUSD;
+        const profitMarginDinar =
+          costDinar > 0
+            ? (profitDinar / costDinar) * 100
+            : 0;
+        const profitMarginUSD =
+          costUSD > 0
+            ? (profitUSD / costUSD) * 100
+            : 0;
+        return {
+          ...sale,
+          purchasePriceDinar: costDinar,
+          purchasePriceUSD: costUSD,
+          profitDinar,
+          profitUSD,
+          profitMarginDinar,
+          profitMarginUSD,
+          hasInventoryData: true,
+        };
+      }
+      return {
+        ...sale,
+        purchasePriceDinar: 0,
+        purchasePriceUSD: 0,
+        profitDinar: sale.priceDinar,
+        profitUSD: sale.priceUSD,
+        profitMarginDinar: 100,
+        profitMarginUSD: 100,
+        hasInventoryData: false,
+      };
+    });
+
+    // Calculate totals
+    const totalProfitDinar = salesWithProfit.reduce((sum, s) => sum + s.profitDinar, 0);
+    const totalProfitUSD = salesWithProfit.reduce((sum, s) => sum + s.profitUSD, 0);
+    const totalCostDinar = salesWithProfit.reduce((sum, s) => sum + s.purchasePriceDinar, 0);
+    const totalCostUSD = salesWithProfit.reduce((sum, s) => sum + Number(s.purchasePriceUSD), 0);
+    const avgProfitMarginDinar =
+      totalCostDinar > 0 ? (totalProfitDinar / totalCostDinar) * 100 : 0;
+    const avgProfitMarginUSD = totalCostUSD > 0 ? (totalProfitUSD / totalCostUSD) * 100 : 0;
+
+    // Top profitable items
+    const topProfitableItems = [...salesWithProfit]
+      .filter((s) => s.hasInventoryData)
+      .sort((a, b) => b.profitUSD - a.profitUSD)
+      .slice(0, 5);
+
+    // Profit by item model
+    const profitByModel = new Map<string, { profitDinar: number; profitUSD: number; count: number }>();
+    salesWithProfit.forEach((s) => {
+      const current = profitByModel.get(s.item) || { profitDinar: 0, profitUSD: 0, count: 0 };
+      current.profitDinar += s.profitDinar;
+      current.profitUSD += s.profitUSD;
+      current.count++;
+      profitByModel.set(s.item, current);
+    });
+    const profitByModelArray = Array.from(profitByModel.entries())
+      .map(([model, data]) => ({
+        model,
+        profitDinar: data.profitDinar,
+        profitUSD: data.profitUSD,
+        count: data.count,
+      }))
+      .sort((a, b) => b.profitUSD - a.profitUSD)
+      .slice(0, 5);
+
+    return {
+      salesWithProfit,
+      totalProfitDinar,
+      totalProfitUSD,
+      totalCostDinar,
+      totalCostUSD,
+      avgProfitMarginDinar,
+      avgProfitMarginUSD,
+      topProfitableItems,
+      profitByModelArray,
+    };
+  }, [entries, inventoryItems]);
+
+  // Calculate analytics data
+  const analytics = useMemo(() => {
+    // Sales by seller
+    const sellerMap = new Map<string, number>();
+    entries.forEach((e) => {
+      sellerMap.set(e.sellerName, (sellerMap.get(e.sellerName) || 0) + 1);
+    });
+    const salesBySeller = Array.from(sellerMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+
+    // Sales by item
+    const itemMap = new Map<string, number>();
+    entries.forEach((e) => {
+      itemMap.set(e.item, (itemMap.get(e.item) || 0) + 1);
+    });
+    const salesByItem = Array.from(itemMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+
+    // Sales by color
+    const colorMap = new Map<string, number>();
+    entries.forEach((e) => {
+      if (e.color) {
+        colorMap.set(e.color, (colorMap.get(e.color) || 0) + 1);
+      }
+    });
+    const salesByColor = Array.from(colorMap.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 6);
+
+    // Daily sales trend (last 14 days)
+    const dailyMap = new Map<string, { count: number; dinar: number; usd: number; profitUSD: number }>();
+    const today = new Date();
+    for (let i = 13; i >= 0; i--) {
+      const date = new Date(today);
+      date.setDate(date.getDate() - i);
+      const dateStr = date.toISOString().split("T")[0];
+      dailyMap.set(dateStr, { count: 0, dinar: 0, usd: 0, profitUSD: 0 });
+    }
+    profitData.salesWithProfit.forEach((e) => {
+      if (dailyMap.has(e.saleDate)) {
+        const current = dailyMap.get(e.saleDate)!;
+        current.count++;
+        current.dinar += e.priceDinar || 0;
+        current.usd += e.priceUSD || 0;
+        current.profitUSD += e.profitUSD || 0;
+      }
+    });
+    const dailyTrend = Array.from(dailyMap.entries()).map(([date, data]) => ({
+      date: new Date(date).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+      sales: data.count,
+      dinar: data.dinar,
+      usd: data.usd,
+      profit: data.profitUSD,
+    }));
+
+    // Unique counts
+    const uniqueSellers = new Set(entries.map((e) => e.sellerName)).size;
+    const uniqueCustomers = new Set(entries.map((e) => e.customerName)).size;
+    const uniqueItems = new Set(entries.map((e) => e.item)).size;
+
+    // Average sale value
+    const avgDinar = entries.length > 0 ? totalRevenueDinar / entries.length : 0;
+    const avgUSD = entries.length > 0 ? totalRevenueUSD / entries.length : 0;
+
+    return {
+      salesBySeller,
+      salesByItem,
+      salesByColor,
+      dailyTrend,
+      uniqueSellers,
+      uniqueCustomers,
+      uniqueItems,
+      avgDinar,
+      avgUSD,
+    };
+  }, [entries, totalRevenueDinar, totalRevenueUSD, profitData.salesWithProfit]);
+
+  const COLORS = ["#ffffff", "#e5e5e5", "#d4d4d4", "#c0c0c0", "#a3a3a3", "#8a8a8a"];
+
+  const CustomTooltip = ({ active, payload, label }: any) => {
+    if (active && payload && payload.length) {
+      return (
+        <div className="bg-popover rounded-xl shadow-lg p-3 border border-border">
+          <p className="text-[13px] font-semibold text-foreground">{label}</p>
+          {payload.map((entry: any, index: number) => (
+            <p key={index} className="text-[12px] text-muted-foreground">
+              {entry.name}: {typeof entry.value === "number" ? entry.value.toLocaleString() : entry.value}
+            </p>
+          ))}
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <>
+      {/* Page Header */}
+      <div className="page-header">
+        <h1 className="page-title">لوحة التحكم</h1>
+        <p className="page-subtitle">التحليلات وتقارير الأرباح</p>
+      </div>
+
+      {/* Main Content */}
+      <div>
+        {/* Profit Stats - NEW SECTION */}
+        <div className="mb-8">
+          <h2 className="text-[20px] font-semibold text-foreground mb-4 flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-primary" />
+            تقرير الأرباح
+          </h2>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <StatsCard
+              title="إجمالي الربح (دينار)"
+              value={`${profitData.totalProfitDinar.toLocaleString()} IQD`}
+              icon={Banknote}
+              glow={profitData.totalProfitDinar >= 0 ? "emerald" : "red"}
+              isText
+              delay={0.1}
+            />
+            <StatsCard
+              title="إجمالي الربح (USD)"
+              value={`$${profitData.totalProfitUSD.toFixed(2)}`}
+              icon={DollarSign}
+              glow={profitData.totalProfitUSD >= 0 ? "emerald" : "red"}
+              isText
+              delay={0.15}
+            />
+            <StatsCard
+              title="إجمالي التكلفة (دينار)"
+              value={`${profitData.totalCostDinar.toLocaleString()} IQD`}
+              icon={ShoppingBag}
+              glow="gold"
+              isText
+              delay={0.2}
+            />
+            <StatsCard
+              title="هامش الربح"
+              value={`${profitData.avgProfitMarginUSD.toFixed(1)}%`}
+              icon={Percent}
+              glow={profitData.avgProfitMarginUSD >= 20 ? "teal" : "gold"}
+              isText
+              delay={0.25}
+            />
+          </div>
+        </div>
+
+        {/* Sales Stats */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <StatsCard
+            title="إجمالي المبيعات"
+            value={entries.length}
+            icon={ShoppingBag}
+            glow="blue"
+            delay={0.3}
+          />
+          <StatsCard
+            title="الإيرادات (دينار)"
+            value={`${totalRevenueDinar.toLocaleString()} IQD`}
+            icon={Banknote}
+            glow="gold"
+            isText
+            delay={0.35}
+          />
+          <StatsCard
+            title="الإيرادات (USD)"
+            value={`$${totalRevenueUSD.toFixed(2)}`}
+            icon={DollarSign}
+            glow="emerald"
+            isText
+            delay={0.4}
+          />
+          <StatsCard
+            title="متوسط البيع (USD)"
+            value={`$${analytics.avgUSD.toFixed(2)}`}
+            icon={TrendingUp}
+            glow="teal"
+            isText
+            delay={0.45}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+          <StatsCard
+            title="البائعين"
+            value={analytics.uniqueSellers}
+            icon={Users}
+            glow="teal"
+            delay={0.5}
+          />
+          <StatsCard
+            title="الزبائن"
+            value={analytics.uniqueCustomers}
+            icon={Users}
+            glow="red"
+            delay={0.55}
+          />
+          <StatsCard
+            title="الأصناف"
+            value={analytics.uniqueItems}
+            icon={Package}
+            glow="gold"
+            delay={0.6}
+          />
+          <StatsCard
+            title="متوسط البيع (دينار)"
+            value={`${Math.round(analytics.avgDinar).toLocaleString()} IQD`}
+            icon={Calendar}
+            glow="blue"
+            isText
+            delay={0.65}
+          />
+        </div>
+
+        {/* Payment Summary & Pending Balances */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+          {/* Payment Method Summary */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4 flex items-center gap-2">
+              <CreditCard className="w-4 h-4" />
+              ملخص طرق الدفع
+            </h3>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <span className="text-xs text-muted-foreground">نقد</span>
+                <div className="text-left">
+                  <span className="text-xs font-bold">{(paymentSummary?.cash.total || 0).toLocaleString()} IQD</span>
+                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.cash.count || 0})</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <span className="text-xs text-muted-foreground">إلكتروني</span>
+                <div className="text-left">
+                  <span className="text-xs font-bold">{(paymentSummary?.electronic.total || 0).toLocaleString()} IQD</span>
+                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.electronic.count || 0})</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <span className="text-xs text-muted-foreground">بالأجل</span>
+                <div className="text-left">
+                  <span className="text-xs font-bold">{(paymentSummary?.credit.total || 0).toLocaleString()} IQD</span>
+                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.credit.count || 0})</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <span className="text-xs text-muted-foreground">أقساط</span>
+                <div className="text-left">
+                  <span className="text-xs font-bold">{(paymentSummary?.installment.total || 0).toLocaleString()} IQD</span>
+                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.installment.count || 0})</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <span className="text-xs text-muted-foreground">توصيل</span>
+                <div className="text-left">
+                  <span className="text-xs font-bold">{(paymentSummary?.delivery.total || 0).toLocaleString()} IQD</span>
+                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.delivery.count || 0})</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Pending Balances Report */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-orange-500" />
+              المبالغ المعلّقة
+            </h3>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <div className="flex items-center gap-2">
+                  <Truck className="w-3.5 h-3.5 text-blue-500" />
+                  <span className="text-xs text-muted-foreground">شركات التوصيل</span>
+                </div>
+                <span className="text-xs font-bold text-orange-600">{(pendingBalances?.delivery.total || 0).toLocaleString()} IQD</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-3.5 h-3.5 text-red-500" />
+                  <span className="text-xs text-muted-foreground">الديون ({pendingBalances?.debts.count || 0})</span>
+                  {(pendingBalances?.debts.overdue || 0) > 0 && (
+                    <span className="text-[9px] bg-red-100 text-red-700 px-1 py-0.5 rounded">{pendingBalances?.debts.overdue} متأخر</span>
+                  )}
+                </div>
+                <span className="text-xs font-bold text-red-600">{(pendingBalances?.debts.total || 0).toLocaleString()} IQD</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-3.5 h-3.5 text-purple-500" />
+                  <span className="text-xs text-muted-foreground">الأقساط ({pendingBalances?.installments.count || 0})</span>
+                  {(pendingBalances?.installments.overdue || 0) > 0 && (
+                    <span className="text-[9px] bg-red-100 text-red-700 px-1 py-0.5 rounded">{pendingBalances?.installments.overdue} متأخر</span>
+                  )}
+                </div>
+                <span className="text-xs font-bold text-purple-600">{(pendingBalances?.installments.total || 0).toLocaleString()} IQD</span>
+              </div>
+              <div className="border-t border-border pt-2 mt-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">الإجمالي المعلّق</span>
+                <span className="text-sm font-bold text-orange-600">{(pendingBalances?.grandTotal || 0).toLocaleString()} IQD</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Profit Table - NEW SECTION */}
+        <div className="unified-card p-5 mb-8">
+          <h3 className="text-[15px] font-semibold text-foreground mb-4">الربح لكل جهاز</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className="text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">العنصر</th>
+                  <th className="hidden sm:table-cell text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">الزبون</th>
+                  <th className="hidden md:table-cell text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">سعر الشراء (USD)</th>
+                  <th className="text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">سعر البيع (USD)</th>
+                  <th className="text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">الربح (USD)</th>
+                  <th className="hidden sm:table-cell text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">الهامش</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profitData.salesWithProfit.length > 0 ? (
+                  profitData.salesWithProfit.slice(0, 10).map((sale, index) => (
+                    <tr key={sale.id} className="border-b border-border hover:bg-background/50 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="text-[14px] font-medium text-foreground">{sale.item}</div>
+                        <div className="text-[12px] text-muted-foreground">{sale.color}</div>
+                      </td>
+                      <td className="hidden sm:table-cell py-3 px-4 text-[14px] text-foreground">{sale.customerName}</td>
+                      <td className="hidden md:table-cell py-3 px-4 text-right text-[14px] text-muted-foreground">
+                        ${Number(sale.purchasePriceUSD).toFixed(2)}
+                      </td>
+                      <td className="py-3 px-4 text-right text-[14px] text-foreground">
+                        ${sale.priceUSD.toFixed(2)}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[14px] font-medium ${
+                            sale.profitUSD >= 0 ? "text-primary" : "text-destructive"
+                          }`}
+                        >
+                          {sale.profitUSD >= 0 ? (
+                            <ArrowUpRight className="w-3 h-3" />
+                          ) : (
+                            <ArrowDownRight className="w-3 h-3" />
+                          )}
+                          ${Math.abs(sale.profitUSD).toFixed(2)}
+                        </span>
+                      </td>
+                      <td className="hidden sm:table-cell py-3 px-4 text-right">
+                        <span
+                          className={`inline-block px-2 py-1 rounded-full text-[12px] font-medium ${
+                            sale.profitMarginUSD >= 20
+                              ? "bg-primary/10 text-primary"
+                              : sale.profitMarginUSD >= 0
+                              ? "bg-amber-500/10 text-amber-600"
+                              : "bg-destructive/10 text-destructive"
+                          }`}
+                        >
+                          {sale.profitMarginUSD.toFixed(1)}%
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-[14px] text-muted-foreground">
+                      لا توجد بيانات مبيعات
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Charts */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+          {/* Daily Profit Trend - NEW CHART */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">الربح اليومي (آخر 14 يوم)</h3>
+            <div className="h-48 sm:h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={analytics.dailyTrend}>
+                  <defs>
+                    <linearGradient id="colorProfit" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ffffff" stopOpacity={0.2} />
+                      <stop offset="95%" stopColor="#ffffff" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="date" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Area
+                    type="monotone"
+                    dataKey="profit"
+                    name="الربح (USD)"
+                    stroke="#ffffff"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#colorProfit)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Profit by Model - NEW CHART */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">الربح حسب الموديل (USD)</h3>
+            <div className="h-48 sm:h-64">
+              {profitData.profitByModelArray.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={profitData.profitByModelArray} layout="vertical">
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis type="number" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      dataKey="model"
+                      type="category"
+                      tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }}
+                      width={100}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="profitUSD" name="الربح (USD)" fill="#ffffff" radius={[0, 6, 6, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
+                  لا توجد بيانات
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Daily Sales Trend */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">المبيعات اليومية (آخر 14 يوم)</h3>
+            <div className="h-48 sm:h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={analytics.dailyTrend}>
+                  <defs>
+                    <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#e5e5e5" stopOpacity={0.2} />
+                      <stop offset="95%" stopColor="#e5e5e5" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="date" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Area
+                    type="monotone"
+                    dataKey="sales"
+                    stroke="#e5e5e5"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#colorSales)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Revenue Trend */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">اتجاه الإيرادات (USD)</h3>
+            <div className="h-48 sm:h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={analytics.dailyTrend}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="date" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Line
+                    type="monotone"
+                    dataKey="usd"
+                    name="الإيرادات (USD)"
+                    stroke="#e5e5e5"
+                    strokeWidth={2}
+                    dot={{ fill: "#e5e5e5", r: 3, strokeWidth: 0 }}
+                    activeDot={{ r: 5, strokeWidth: 0 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Top Sellers */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">أفضل البائعين</h3>
+            <div className="h-48 sm:h-64">
+              {analytics.salesBySeller.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={analytics.salesBySeller} layout="vertical">
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis type="number" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      dataKey="name"
+                      type="category"
+                      tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }}
+                      width={100}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="count" name="المبيعات" fill="#e5e5e5" radius={[0, 6, 6, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
+                  لا توجد بيانات
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Top Items */}
+          <div className="unified-card p-5">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">أفضل الأصناف</h3>
+            <div className="h-48 sm:h-64">
+              {analytics.salesByItem.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={analytics.salesByItem} layout="vertical">
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis type="number" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      dataKey="name"
+                      type="category"
+                      tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }}
+                      width={100}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip content={<CustomTooltip />} />
+                    <Bar dataKey="count" name="المبيعات" fill="#d4d4d4" radius={[0, 6, 6, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
+                  لا توجد بيانات
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Color Distribution */}
+          <div className="unified-card p-5 lg:col-span-2">
+            <h3 className="text-[15px] font-semibold text-foreground mb-4">توزيع الألوان</h3>
+            <div className="h-48 sm:h-64">
+              {analytics.salesByColor.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={analytics.salesByColor}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={60}
+                      outerRadius={100}
+                      paddingAngle={2}
+                      dataKey="value"
+                      label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
+                    >
+                      {analytics.salesByColor.map((_, index) => (
+                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<CustomTooltip />} />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
+                  لا توجد بيانات
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

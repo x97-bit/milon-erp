@@ -1,0 +1,1 @@
+ALTER TABLE `loyalty_settings` ADD `spin_limit_per_day` int DEFAULT 1 NOT NULL;

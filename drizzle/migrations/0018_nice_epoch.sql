@@ -1,0 +1,42 @@
+CREATE TABLE `agent_commissions` (
+	`id` varchar(64) NOT NULL,
+	`agent_id` varchar(64) NOT NULL,
+	`store_id` varchar(64) NOT NULL,
+	`subscription_id` varchar(64),
+	`sale_amount` decimal(12,2) NOT NULL,
+	`commission_amount` decimal(12,2) NOT NULL,
+	`owner_amount` decimal(12,2) NOT NULL,
+	`currency` varchar(10) NOT NULL DEFAULT 'IQD',
+	`status` varchar(30) NOT NULL DEFAULT 'pending',
+	`settled_at` timestamp,
+	`settled_by` varchar(64),
+	`settlement_notes` text,
+	`store_name` varchar(255),
+	`plan_name` varchar(50),
+	`type` varchar(30) NOT NULL DEFAULT 'new_subscription',
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `agent_commissions_id` PRIMARY KEY(`id`)
+);
+--> statement-breakpoint
+CREATE TABLE `agents` (
+	`id` varchar(64) NOT NULL,
+	`name` varchar(255) NOT NULL,
+	`phone` varchar(50) NOT NULL,
+	`city` varchar(100),
+	`username` varchar(100) NOT NULL,
+	`password` varchar(255) NOT NULL,
+	`commission_rate` decimal(5,2) NOT NULL DEFAULT '20',
+	`fixed_commission` decimal(12,2),
+	`commission_type` varchar(20) NOT NULL DEFAULT 'fixed',
+	`max_stores` int,
+	`is_active` boolean NOT NULL DEFAULT true,
+	`notes` text,
+	`referral_code` varchar(50),
+	`total_earnings` decimal(12,2) NOT NULL DEFAULT '0',
+	`pending_balance` decimal(12,2) NOT NULL DEFAULT '0',
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	`updated_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `agents_id` PRIMARY KEY(`id`),
+	CONSTRAINT `agents_username_unique` UNIQUE(`username`),
+	CONSTRAINT `agents_referral_code_unique` UNIQUE(`referral_code`)
+);

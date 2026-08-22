@@ -1,0 +1,1 @@
+ALTER TABLE `external_maintenance` ADD `payment_method` varchar(20);

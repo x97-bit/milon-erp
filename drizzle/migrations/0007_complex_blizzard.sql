@@ -1,0 +1,2 @@
+ALTER TABLE `loyalty_settings` ADD `game_enabled` boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE `loyalty_settings` ADD `game_disabled_message` varchar(500) DEFAULT 'اللعبة غير متاحة حالياً - ترقب!';
