@@ -48,6 +48,14 @@ pnpm install
 pnpm dev
 ```
 
+## Interactive demo
+
+The [`demo/`](demo/README.md) directory contains a standalone interactive version of Milon for GitHub Pages. It uses in-memory sample data only and makes no API, database, authentication, or production-service calls. Once GitHub Pages is enabled with the `gh-pages` branch, the demo will be available at:
+
+```text
+https://x97-bit.github.io/milon-erp/
+```
+
 ### Quality checks
 
 ```bash

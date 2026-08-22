@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#e67e22" />
+    <meta
+      name="description"
+      content="تجربة تفاعلية آمنة لنظام Milon ERP ببيانات افتراضية فقط."
+    />
+    <title>Milon Demo | تجربة النظام</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="demo-banner" role="status">
+      <span class="demo-dot" aria-hidden="true"></span>
+      <strong>وضع ديمو تفاعلي</strong>
+      <span>جميع الأرقام والعمليات أدناه افتراضية ولن تُحفظ أو تُرسل إلى أي نظام إنتاج.</span>
+      <button id="reset-demo" type="button">إعادة ضبط التجربة</button>
+    </div>
+
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="التنقل في الديمو">
+        <a class="brand" href="#dashboard" aria-label="Milon Demo">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>
+            <strong>Milon</strong>
+            <small>تجربة تفاعلية</small>
+          </span>
+        </a>
+
+        <div class="store-card">
+          <span class="store-avatar">م</span>
+          <div>
+            <strong>متجر النخبة</strong>
+            <small>بيانات تجريبية</small>
+          </div>
+        </div>
+
+        <p class="nav-label">العمليات</p>
+        <nav class="nav-list">
+          <button class="nav-item active" data-view="dashboard" type="button"><span>١</span> لوحة التحكم</button>
+          <button class="nav-item new-sale-link" data-view="new-sale" type="button"><span>+</span> بيع جديد</button>
+          <button class="nav-item" data-view="sales" type="button"><span>٢</span> المبيعات</button>
+          <button class="nav-item" data-view="inventory" type="button"><span>٣</span> المخزون</button>
+        </nav>
+
+        <p class="nav-label">الإدارة المالية</p>
+        <nav class="nav-list">
+          <button class="nav-item" data-view="reports" type="button"><span>٤</span> التقارير</button>
+          <button class="nav-item" data-view="debts" type="button"><span>٥</span> الديون</button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <a href="https://x-milon.com" target="_blank" rel="noreferrer">زيارة موقع Milon</a>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <button class="mobile-menu" id="mobile-menu" type="button" aria-label="فتح القائمة">القائمة</button>
+          <div class="breadcrumb"><span>تجربة Milon</span><b>/</b><strong id="view-label">لوحة التحكم</strong></div>
+          <div class="top-actions">
+            <button class="ghost-button" id="show-tour" type="button">كيف يعمل الديمو؟</button>
+            <button class="primary-button" data-open-sale type="button">+ تسجيل بيع تجريبي</button>
+          </div>
+        </header>
+
+        <section class="page-head">
+          <div>
+            <p class="eyebrow" id="page-eyebrow">ملخص اليوم</p>
+            <h1 id="page-title">أهلاً بك في Milon</h1>
+            <p id="page-description">راقب الأداء التشغيلي والمالي لمتجرك من مكان واحد.</p>
+          </div>
+          <div class="date-chip">السبت، 22 أغسطس 2026</div>
+        </section>
+
+        <section id="demo-content" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <dialog id="sale-dialog" aria-labelledby="sale-dialog-title">
+      <form id="sale-form" method="dialog">
+        <div class="dialog-head">
+          <div>
+            <p class="eyebrow">عملية تجريبية</p>
+            <h2 id="sale-dialog-title">تسجيل بيع جديد</h2>
+          </div>
+          <button class="icon-close" value="cancel" aria-label="إغلاق" type="submit">×</button>
+        </div>
+        <p class="dialog-note">لن تُحفظ العملية ولن تؤثر على بيانات متجر حقيقي.</p>
+        <div class="form-grid">
+          <label>اسم العميل<input id="customer-name" name="customerName" required value="عميل تجريبي" /></label>
+          <label>الصنف<select id="product-name" name="productName"><option value="iPhone 16 Pro">iPhone 16 Pro</option><option value="Samsung S25 Ultra">Samsung S25 Ultra</option><option value="AirPods Pro">AirPods Pro</option></select></label>
+          <label>المبلغ (د.ع)<input id="sale-amount" name="amount" type="number" min="1000" step="1000" value="1250000" required /></label>
+          <label>نوع البيع<select id="sale-type" name="saleType"><option value="نقدي">نقدي</option><option value="إلكتروني">إلكتروني</option><option value="أجل">أجل</option><option value="توصيل">توصيل</option></select></label>
+        </div>
+        <div class="dialog-actions">
+          <button class="ghost-button" value="cancel" type="submit">إلغاء</button>
+          <button class="primary-button" value="default" type="submit">تسجيل العملية التجريبية</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="tour-dialog" aria-labelledby="tour-dialog-title">
+      <div class="tour-content">
+        <p class="eyebrow">تجربة آمنة</p>
+        <h2 id="tour-dialog-title">كيف تستخدم الديمو؟</h2>
+        <p>تنقل بين المبيعات والمخزون والتقارير، أو سجّل عملية بيع تجريبية لترى كيف تتغير البطاقات والجدول فوراً.</p>
+        <p>هذه الصفحة ثابتة وتعمل داخل متصفحك فقط. لا يوجد تسجيل دخول ولا قاعدة بيانات ولا نقل لأي معلومات شخصية.</p>
+        <button class="primary-button" id="close-tour" type="button">فهمت</button>
+      </div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js"></script>
+  </body>
+</html>
