@@ -19,6 +19,8 @@ import {
   Phone,
   MapPin,
 } from "lucide-react";
+import { BRAND_LOGO_ABSOLUTE_URL } from "@shared/brand";
+import { BrandLogo } from "@/components/BrandLogo";
 
 // SEO meta injection
 function useAboutMeta() {
@@ -53,7 +55,7 @@ function useOrganizationSchema() {
       "name": "Milon",
       "alternateName": "ميلون",
       "url": "https://x-milon.com",
-      "logo": "https://x-milon.com/manus-storage/logo_option_2_7b12dd74.png",
+      "logo": BRAND_LOGO_ABSOLUTE_URL,
       "description": "نظام إدارة متكامل لشركات ومحلات الموبايل في العراق",
       "foundingDate": "2026",
       "areaServed": {
@@ -123,10 +125,10 @@ export default function About() {
         <div className="max-w-7xl mx-auto px-6 sm:px-10 h-16 flex items-center justify-between">
           <Link href="/">
             <div className="flex items-center gap-3 cursor-pointer">
-              <img
-                src="/manus-storage/logo_option_2_7b12dd74.png"
+              <BrandLogo
+                variant="mark"
                 alt="Milon - نظام إدارة شركات الموبايل"
-                className="w-11 h-11 object-contain"
+                className="w-11 h-11"
               />
               <span className="text-lg font-bold tracking-tight text-white">Milon</span>
             </div>
@@ -406,11 +408,7 @@ export default function About() {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
             <Link href="/">
               <div className="flex items-center gap-3 cursor-pointer">
-                <img
-                  src="/manus-storage/logo_option_2_7b12dd74.png"
-                  alt="Milon"
-                  className="w-8 h-8 object-contain"
-                />
+                <BrandLogo variant="mark" className="w-9 h-9" />
                 <span className="text-sm font-semibold text-white/70">Milon</span>
               </div>
             </Link>

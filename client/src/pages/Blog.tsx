@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, useParams, useLocation } from "wouter";
 import { motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Calendar, Clock, Tag, ChevronLeft, Share2, MessageCircle, Send } from "lucide-react";
+import { BRAND_LOGO_ABSOLUTE_URL } from "@shared/brand";
 
 /* ═══════════ BLOG DATA ═══════════ */
 interface BlogArticle {
@@ -255,7 +256,7 @@ function useArticleStructuredData(article: BlogArticle | null) {
         "url": "https://x-milon.com",
         "logo": {
           "@type": "ImageObject",
-          "url": "https://x-milon.com/images/logo.png"
+          "url": BRAND_LOGO_ABSOLUTE_URL
         }
       },
       "mainEntityOfPage": {

@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { motion } from "framer-motion";
 import { useTheme } from "@/contexts/ThemeContext";
+import { BrandLogo } from "@/components/BrandLogo";
 
 export default function AgentLogin() {
   const [, setLocation] = useLocation();
@@ -91,10 +92,9 @@ export default function AgentLogin() {
       <div className="w-full max-w-[400px] relative z-10 px-2 sm:px-4">
         {/* Logo Section */}
         <div className="text-center mb-6 sm:mb-8">
-          <img
-            src="/manus-storage/logo_option_2_7b12dd74.png"
+          <BrandLogo
             alt="Milon - نظام إدارة شركات الموبايل"
-            className="mx-auto object-contain animate-logo-pulse w-[140px] sm:w-[180px] drop-shadow-[0_0_30px_hsl(var(--primary)/0.4)]"
+            className="mx-auto animate-logo-pulse w-[150px] sm:w-[180px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
           />
         </div>
 

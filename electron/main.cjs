@@ -37,6 +37,19 @@ function ensureDirectories() {
 /**
  * Get professional loading screen HTML
  */
+/**
+ * Official Milon logo (dark-surface variant) embedded for the local splash screen.
+ * Source: client/public/brand (see shared/brand.ts).
+ */
+function getBrandLogoDataUri() {
+  try {
+    const file = path.join(__dirname, '../client/public/brand/milon-store-logo-dark.png');
+    return `data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
+  } catch {
+    return '';
+  }
+}
+
 function getLoadingHTML() {
   return `
 <!DOCTYPE html>
@@ -69,41 +82,14 @@ function getLoadingHTML() {
       animation: float 3s ease-in-out infinite;
     }
     
-    .logo {
-      width: 120px;
-      height: 120px;
-      background: linear-gradient(135deg, #00d4ff 0%, #0099cc 100%);
-      border-radius: 30px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto 20px;
-      box-shadow: 0 20px 60px rgba(0, 212, 255, 0.3);
+    .brand-logo {
+      display: block;
+      width: 260px;
+      height: 260px;
+      object-fit: contain;
+      margin: 0 auto;
+      filter: drop-shadow(0 0 30px rgba(124, 92, 255, 0.35));
     }
-    
-    .logo svg {
-      width: 70px;
-      height: 70px;
-      fill: white;
-    }
-    
-    .brand-name {
-      font-size: 42px;
-      font-weight: 700;
-      background: linear-gradient(135deg, #00d4ff, #00ff88);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      letter-spacing: 2px;
-    }
-    
-    .brand-subtitle {
-      font-size: 16px;
-      color: #6b7280;
-      margin-top: 8px;
-      letter-spacing: 4px;
-    }
-    
     /* Loading indicator */
     .loading-section {
       margin-top: 50px;
@@ -246,13 +232,7 @@ function getLoadingHTML() {
   
   <div class="container">
     <div class="logo-container">
-      <div class="logo">
-        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-        </svg>
-      </div>
-      <div class="brand-name">MILON</div>
-      <div class="brand-subtitle">SALES TRACKER</div>
+      <img class="brand-logo" src="${getBrandLogoDataUri()}" alt="Milon Store" />
     </div>
     
     <div class="loading-section">
@@ -468,7 +448,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'Milon Sales Tracker',
-    icon: path.join(__dirname, '../build/icon.ico'),
+    icon: path.join(__dirname, '../client/public/brand/favicon.ico'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -679,7 +659,7 @@ function showNotification(title, body, onClick) {
     const notification = new Notification({
       title: title,
       body: body,
-      icon: path.join(__dirname, '../build/icon.ico'),
+      icon: path.join(__dirname, '../client/public/brand/favicon.ico'),
       silent: false,
     });
     

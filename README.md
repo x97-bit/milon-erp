@@ -96,7 +96,7 @@ The exact test-selection command, excluded files and coverage limitations are in
 - The sale's core records use a transaction; loyalty, warranty, notification and cash/journal side effects can occur **after commit** and fail independently.
 - Several tests simulate logic or inspect source text rather than exercise the deployed API. Full multi-store isolation and accounting reconciliation still need integration evidence.
 - Migration history, operational scripts and older audit notes need context-specific review. The current Drizzle schema does not declare foreign-key relationships; this repository review did not inspect a live database.
-- The Electron shell retains a deployment-specific production URL and references untracked build icons. It is not a verified offline ERP or ready-to-distribute Windows package.
+- The Electron shell retains a deployment-specific production URL; its window and installer icon now use the tracked brand icon `client/public/brand/favicon.ico`. It is not a verified offline ERP or ready-to-distribute Windows package.
 
 ## Documentation, support and license
 

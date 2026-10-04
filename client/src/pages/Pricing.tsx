@@ -6,6 +6,7 @@
 import { useEffect } from "react";
 import { Link } from "wouter";
 import { Check, ArrowRight } from "lucide-react";
+import { BrandLogo } from "@/components/BrandLogo";
 
 function usePricingMeta() {
   useEffect(() => {
@@ -49,7 +50,7 @@ export default function Pricing() {
       {/* Header */}
       <header className="border-b border-black/[0.04]">
         <div className="max-w-[1200px] mx-auto px-6 h-14 flex items-center justify-between">
-          <Link href="/"><span className="flex items-center gap-2 cursor-pointer"><img src="/manus-storage/milon-logo-nobg_82146518.png" alt="Milon" className="w-8 h-8 object-contain" /><span className="text-[18px] font-semibold text-black">Milon</span></span></Link>
+          <Link href="/"><span className="flex items-center gap-2 cursor-pointer"><BrandLogo variant="mark" className="w-9 h-9" /><span className="text-[18px] font-semibold text-black">Milon</span></span></Link>
           <Link href="/login"><span className="text-[14px] text-black/50 hover:text-black cursor-pointer">تسجيل الدخول</span></Link>
         </div>
       </header>

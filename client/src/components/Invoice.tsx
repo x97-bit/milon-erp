@@ -10,6 +10,7 @@ import { getWarrantyDisplayText, calculateWarrantyEndDate } from "@/types/sales"
 import type { BusinessSettings } from "@/hooks/useBusinessSettings";
 import { InvoiceQRCode } from "./InvoiceQRCode";
 import type { InvoiceQRData } from "./InvoiceQRCode";
+import { resolveStoreLogoUrl } from "@shared/brand";
 
 interface InvoiceProps {
   entry: SalesEntry;
@@ -142,7 +143,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               padding: "6px",
             }}>
               <img
-                src={businessSettings.logoUrl || "/manus-storage/milon-logo-full_c1466812.webp"}
+                src={resolveStoreLogoUrl(businessSettings.logoUrl)}
                 alt="Logo"
                 crossOrigin="anonymous"
                 style={{

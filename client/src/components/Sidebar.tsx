@@ -44,6 +44,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { BrandTile } from "@/components/BrandLogo";
 
 export const SIDEBAR_WIDTH = 270;
 export const SIDEBAR_COLLAPSED_WIDTH = 76;
@@ -166,9 +167,7 @@ export function Sidebar() {
       {/* User Card */}
       <div className={`${collapsed ? "px-2 py-4" : "px-4 py-5"} flex-shrink-0`}>
         <div className={`flex items-center ${collapsed ? "justify-center" : "gap-3"} ${!collapsed ? "bg-white rounded-2xl p-3 shadow-[0_1px_3px_rgba(0,0,0,0.04),0_4px_12px_rgba(0,0,0,0.03)]" : ""}`}>
-          <div className="w-10 h-10 rounded-xl overflow-hidden flex-shrink-0 shadow-sm">
-            <img src="/manus-storage/milon-logo-nobg_82146518.png" alt="Milon" className="w-10 h-10 object-contain" />
-          </div>
+          <BrandTile className="w-10 h-10 flex-shrink-0 shadow-sm" />
           {!collapsed && (
             <div className="flex-1 min-w-0">
               <p className="text-[14px] font-semibold text-gray-900 truncate">{storeName || "Milon"}</p>

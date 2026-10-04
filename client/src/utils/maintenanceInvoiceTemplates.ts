@@ -10,6 +10,7 @@
  */
 
 import type { BusinessSettings } from "@/hooks/useBusinessSettings";
+import { resolveStoreLogoUrl } from "@shared/brand";
 
 // Shared color palette (matches sales invoice)
 const COLORS = {
@@ -82,7 +83,7 @@ function baseStyles(): string {
 function headerHTML(settings: BusinessSettings, badgeText: string, badgeSubtext: string, badgeColor?: string): string {
   const storeName = settings.storeNameArabic || 'متجر ميلون';
   const storeNameEn = (settings.storeNameEnglish || 'Milon Store').toUpperCase();
-  const logoUrl = settings.logoUrl || '/manus-storage/logo_option_2_7b12dd74.png';
+  const logoUrl = resolveStoreLogoUrl(settings.logoUrl);
   const bgColor = badgeColor || COLORS.accent;
 
   return `

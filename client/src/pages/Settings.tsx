@@ -29,6 +29,7 @@ import { useBusinessSettings, BusinessSettings } from "@/hooks/useBusinessSettin
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { NotificationPreferences } from "@/components/NotificationPreferences";
+import { BRAND_LOGO_URL } from "@shared/brand";
 
 export default function Settings() {
   const { settings, saveSettings, resetSettings, isLoaded, isSaving } = useBusinessSettings();
@@ -188,8 +189,8 @@ export default function Settings() {
   };
 
   const handleRemoveLogo = () => {
-    setLogoPreview("/manus-storage/logo_option_2_7b12dd74.png");
-    setFormData((prev) => ({ ...prev, logoUrl: "/manus-storage/logo_option_2_7b12dd74.png" }));
+    setLogoPreview(BRAND_LOGO_URL);
+    setFormData((prev) => ({ ...prev, logoUrl: BRAND_LOGO_URL }));
     setHasChanges(true);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -217,10 +218,10 @@ export default function Settings() {
       phone: "",
       email: "",
       website: "",
-      logoUrl: "/manus-storage/logo_option_2_7b12dd74.png",
+      logoUrl: BRAND_LOGO_URL,
       storeNumber: "",
     });
-    setLogoPreview("/manus-storage/logo_option_2_7b12dd74.png");
+    setLogoPreview(BRAND_LOGO_URL);
     setHasChanges(false);
     toast.success("تم إعادة تعيين الإعدادات");
   };
@@ -312,7 +313,7 @@ export default function Settings() {
             </div>
 
             <div className="flex items-center gap-6">
-              <div className="w-28 h-28 bg-background rounded-2xl border-2 border-dashed border-border flex items-center justify-center overflow-hidden">
+              <div className="w-28 h-28 bg-white rounded-2xl border-2 border-dashed border-border flex items-center justify-center overflow-hidden">
                 {logoPreview ? (
                   <img
                     src={logoPreview}
@@ -351,7 +352,7 @@ export default function Settings() {
                       "رفع شعار"
                     )}
                   </Button>
-                  {logoPreview && logoPreview !== "/manus-storage/logo_option_2_7b12dd74.png" && (
+                  {logoPreview && logoPreview !== BRAND_LOGO_URL && (
                     <Button
                       variant="ghost"
                       onClick={handleRemoveLogo}
@@ -470,7 +471,7 @@ export default function Settings() {
                 <img
                   src={logoPreview}
                   alt="شعار المتجر"
-                  className="w-20 h-20 rounded-xl bg-accent p-2 object-contain"
+                  className="w-20 h-20 rounded-xl bg-white p-2 object-contain"
                 />
               )}
               
