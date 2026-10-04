@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  BRAND_ASSET_URLS,
   BRAND_ICONS,
   BRAND_LOGO_ABSOLUTE_URL,
+  BRAND_LOGO_MASTER_URL,
   BRAND_LOGO_URL,
   LEGACY_LOGO_KEYS,
   resolveStoreLogoUrl,
 } from "../shared/brand";
+
+/** SHA-256 of the official artwork as supplied; the master file must never be edited. */
+const MASTER_LOGO_SHA256 = "7d0a2ef86c64a78ca1bd090ac13dcb1ac25e6733018de26cb0f1c037a5958109";
 
 const root = resolve(import.meta.dirname, "..");
 const publicDir = resolve(root, "client/public");
@@ -27,10 +33,15 @@ describe("Milon unified brand logo", () => {
   const html = readFileSync(resolve(root, "client/index.html"), "utf8");
   const manifest = JSON.parse(readFileSync(resolve(publicDir, "manifest.json"), "utf8"));
 
-  it("ships the official logo and every derived icon in client/public/brand", () => {
-    for (const assetPath of [BRAND_LOGO_URL, ...Object.values(BRAND_ICONS)]) {
+  it("ships the official logo, its variants and every derived icon in client/public/brand", () => {
+    for (const assetPath of BRAND_ASSET_URLS) {
       expect(existsSync(resolve(publicDir, `.${assetPath}`)), assetPath).toBe(true);
     }
+  });
+
+  it("keeps the master artwork byte-identical to the supplied logo", () => {
+    const master = readFileSync(resolve(publicDir, `.${BRAND_LOGO_MASTER_URL}`));
+    expect(createHash("sha256").update(master).digest("hex")).toBe(MASTER_LOGO_SHA256);
   });
 
   it("links the unified favicons and logo in the HTML head", () => {

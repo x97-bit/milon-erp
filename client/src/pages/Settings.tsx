@@ -313,7 +313,7 @@ export default function Settings() {
             </div>
 
             <div className="flex items-center gap-6">
-              <div className="w-28 h-28 bg-background rounded-2xl border-2 border-dashed border-border flex items-center justify-center overflow-hidden">
+              <div className="w-28 h-28 bg-white rounded-2xl border-2 border-dashed border-border flex items-center justify-center overflow-hidden">
                 {logoPreview ? (
                   <img
                     src={logoPreview}
@@ -471,7 +471,7 @@ export default function Settings() {
                 <img
                   src={logoPreview}
                   alt="شعار المتجر"
-                  className="w-20 h-20 rounded-xl bg-accent p-2 object-contain"
+                  className="w-20 h-20 rounded-xl bg-white p-2 object-contain"
                 />
               )}
               

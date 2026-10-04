@@ -1,17 +1,31 @@
 # Milon brand assets
 
-`milon-store-logo.png` is the official Milon logo, stored exactly as supplied (unmodified).
-It is the only system logo used by the web app, invoices, print templates, SEO data and Electron.
+`milon-store-logo.png` is the official **MILON STORE – Octopus Edition** artwork, stored exactly as
+supplied. It is never edited (a test checks its SHA-256). Every other file here is generated from it by
+`scripts/brand/build_brand_assets.py`, which keeps the same drawing, typeface and colours.
 
-| File | Purpose |
+| File | Use |
 | --- | --- |
-| `milon-store-logo.png` | Official logo (original file) |
-| `favicon.ico` | Browser favicon and Windows/Electron icon (16–256 px) |
-| `favicon-16.png`, `favicon-32.png`, `favicon-48.png` | PNG favicons |
-| `apple-touch-icon.png` | iOS home-screen icon (180 px) |
-| `icon-192.png`, `icon-512.png` | PWA manifest icons |
+| `milon-store-logo.png` | Master artwork (white background). SEO / structured data |
+| `milon-store-logo-light.png` | Full logo, transparent, black wordmark. Light surfaces and printed invoices |
+| `milon-store-logo-dark.png` | Full logo, transparent, white wordmark. Dark surfaces and the Electron splash |
+| `milon-octopus-mark.png` | Octopus symbol only, transparent. Sidebars, headers, footers, small badges |
+| `favicon.ico`, `favicon-16/32/48.png` | Browser tab and Electron window/installer icon (symbol) |
+| `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` | iOS and PWA icons (symbol on the dark brand tile) |
 
-The icon files are resized copies of the original logo only; the design is not altered.
-Code must reference these paths through `shared/brand.ts`, never by hard-coded strings.
-Each store can still upload its own logo from **Settings**; when none is set, or a retired
-system logo is stored, `resolveStoreLogoUrl()` falls back to the official logo.
+## Usage rules
+
+- Reference paths only through `shared/brand.ts`; never hard-code them.
+- In React use `<BrandLogo />` from `client/src/components/BrandLogo.tsx`:
+  - `<BrandLogo />` uses the full logo and picks light/dark from the active theme.
+  - `<BrandLogo tone="dark" />` / `tone="light"` is for surfaces whose colour never changes.
+  - `<BrandLogo variant="mark" />` shows the octopus symbol for anything under ~120 px.
+  - `<BrandTile />` shows the symbol on the dark brand tile (sidebar avatar).
+- Each store can still upload its own logo from **Settings** for invoices. When none is set, or a retired
+  system logo is stored, `resolveStoreLogoUrl()` falls back to `milon-store-logo-light.png`.
+
+## Regenerating
+
+```bash
+python3 scripts/brand/build_brand_assets.py   # needs pillow, numpy, scipy
+```

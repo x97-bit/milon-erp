@@ -1,5 +1,5 @@
 import { Link } from "wouter";
-import { BRAND_LOGO_URL } from "@shared/brand";
+import { BrandLogo } from "@/components/BrandLogo";
 
 export default function LandingFooter() {
   return (
@@ -8,7 +8,7 @@ export default function LandingFooter() {
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="text-center md:text-right">
             <div className="flex items-center gap-2 justify-center md:justify-start">
-              <img src={BRAND_LOGO_URL} alt="Milon" className="w-8 h-8 object-contain" />
+              <BrandLogo variant="mark" className="w-9 h-9" />
               <span className="text-[16px] font-semibold text-black">Milon</span>
             </div>
             <p className="text-[13px] text-black/40 mt-1">نظام إدارة متاجر الموبايل في العراق</p>

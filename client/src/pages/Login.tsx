@@ -13,7 +13,7 @@ import { trpc } from "@/lib/trpc";
 import { motion } from "framer-motion";
 import { playLoginSuccessSound } from "@/lib/scanSounds";
 import { useTheme } from "@/contexts/ThemeContext";
-import { BRAND_LOGO_URL } from "@shared/brand";
+import { BrandLogo } from "@/components/BrandLogo";
 
 // Motivational quotes displayed after login
 const WELCOME_QUOTES = [
@@ -36,8 +36,6 @@ const pageOrder = [
   { path: "/trash", permission: "trashAccess" },
 ];
 
-// Official Milon logo (shared brand asset)
-const LOGO_URL_DARK = BRAND_LOGO_URL;
 
 
 export default function Login() {
@@ -199,10 +197,9 @@ export default function Login() {
         <div className="w-full max-w-[400px] relative z-10 px-2 sm:px-4">
           {/* Logo Section */}
           <div className="text-center mb-6 sm:mb-8">
-            <img
-              src={LOGO_URL_DARK}
+            <BrandLogo
               alt="Milon - نظام إدارة شركات الموبايل"
-              className="mx-auto object-contain animate-logo-pulse w-[220px] sm:w-[280px] md:w-[320px] drop-shadow-[0_0_30px_hsl(var(--primary)/0.4)]"
+              className="mx-auto animate-logo-pulse w-[220px] sm:w-[280px] md:w-[320px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
             />
           </div>
 
@@ -355,10 +352,10 @@ export default function Login() {
 
           {/* Logo */}
           <div className="relative z-10 mb-6 animate-fade-in-up">
-            <img
-              src={LOGO_URL_DARK}
+            <BrandLogo
+              variant="mark"
               alt="Milon ERP"
-              className="w-28 h-28 object-contain drop-shadow-[0_0_30px_hsl(var(--primary)/0.3)]"
+              className="w-28 h-28 drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
             />
           </div>
 
