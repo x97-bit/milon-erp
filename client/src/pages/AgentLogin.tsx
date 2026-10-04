@@ -94,7 +94,7 @@ export default function AgentLogin() {
         <div className="text-center mb-6 sm:mb-8">
           <BrandLogo
             alt="Milon - نظام إدارة شركات الموبايل"
-            className="mx-auto animate-logo-pulse w-[160px] sm:w-[200px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
+            className="mx-auto animate-logo-pulse w-[150px] sm:w-[180px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
           />
         </div>
 

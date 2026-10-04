@@ -111,6 +111,13 @@ def brand_tile(mark: Image.Image, size: int, mark_ratio: float) -> Image.Image:
     return tile.convert("RGB")
 
 
+def padded_bbox(img: Image.Image, pad_ratio: float) -> tuple[int, int, int, int]:
+    """Bounding box of the visible artwork, padded and clamped to the canvas."""
+    x0, y0, x1, y1 = img.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    pad = int(max(x1 - x0, y1 - y0) * pad_ratio)
+    return (max(0, x0 - pad), max(0, y0 - pad), min(img.width, x1 + pad), min(img.height, y1 + pad))
+
+
 def fit(img: Image.Image, size: int) -> Image.Image:
     out = img.copy()
     out.thumbnail((size, size), Image.Resampling.LANCZOS)
@@ -122,8 +129,11 @@ def main() -> None:
     light = Image.fromarray(remove_background(original), "RGBA")
     dark = Image.fromarray(white_wordmark(np.array(light)), "RGBA")
 
-    fit(light, 800).save(BRAND / "milon-store-logo-light.png", optimize=True)
-    fit(dark, 800).save(BRAND / "milon-store-logo-dark.png", optimize=True)
+    # Trim the empty margins of the artwork so the logo keeps its visual size in compact
+    # layouts (the login card must fit on one screen); a 2% transparent pad remains.
+    full_box = padded_bbox(light, pad_ratio=0.02)
+    fit(light.crop(full_box), 800).save(BRAND / "milon-store-logo-light.png", optimize=True)
+    fit(dark.crop(full_box), 800).save(BRAND / "milon-store-logo-dark.png", optimize=True)
 
     mark = square(light.crop(SYMBOL_BOX), pad_ratio=0.02)
     fit(mark, 320).save(BRAND / "milon-octopus-mark.png", optimize=True)

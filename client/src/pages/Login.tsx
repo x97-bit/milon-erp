@@ -199,7 +199,7 @@ export default function Login() {
           <div className="text-center mb-6 sm:mb-8">
             <BrandLogo
               alt="Milon - نظام إدارة شركات الموبايل"
-              className="mx-auto animate-logo-pulse w-[220px] sm:w-[280px] md:w-[320px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
+              className="mx-auto animate-logo-pulse w-[190px] sm:w-[240px] md:w-[270px] [@media(max-height:780px)]:w-[210px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
             />
           </div>
 
