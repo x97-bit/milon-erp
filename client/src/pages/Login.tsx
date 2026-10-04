@@ -13,6 +13,7 @@ import { trpc } from "@/lib/trpc";
 import { motion } from "framer-motion";
 import { playLoginSuccessSound } from "@/lib/scanSounds";
 import { useTheme } from "@/contexts/ThemeContext";
+import { BRAND_LOGO_URL } from "@shared/brand";
 
 // Motivational quotes displayed after login
 const WELCOME_QUOTES = [
@@ -35,8 +36,8 @@ const pageOrder = [
   { path: "/trash", permission: "trashAccess" },
 ];
 
-// Asset URLs - theme-conditional logos
-const LOGO_URL_DARK = "/manus-storage/milon-logo-nobg_82146518.png";
+// Official Milon logo (shared brand asset)
+const LOGO_URL_DARK = BRAND_LOGO_URL;
 
 
 export default function Login() {

@@ -22,6 +22,7 @@ import html2canvas from "html2canvas";
 import { toast } from "sonner";
 import { generateInvoiceQR } from "@/utils/invoiceQRHelper";
 import { CAIRO_FONT_BASE64 } from "@/utils/cairoFont";
+import { BRAND_LOGO_URL, resolveStoreLogoUrl } from "@shared/brand";
 
 interface InvoiceModalProps {
   entry: SalesEntry | null;
@@ -41,7 +42,7 @@ const defaultSettings: BusinessSettings = {
   phone: "",
   email: "",
   website: "",
-  logoUrl: "/manus-storage/logo_option_2_7b12dd74.png",
+  logoUrl: BRAND_LOGO_URL,
   storeNumber: "",
 };
 
@@ -386,7 +387,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
         storeNameEnglish: cloudSettings.storeNameEnglish || defaultSettings.storeNameEnglish,
         phone: cloudSettings.storePhone || defaultSettings.phone,
         address: cloudSettings.storeAddress || defaultSettings.address,
-        logoUrl: cloudSettings.storeLogoUrl || defaultSettings.logoUrl,
+        logoUrl: resolveStoreLogoUrl(cloudSettings.storeLogoUrl),
         tagline: cloudSettings.storeTagline || defaultSettings.tagline,
       });
     }

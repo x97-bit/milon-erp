@@ -57,15 +57,15 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
+      "icon": "client/public/brand/favicon.ico",
       "artifactName": "${productName}-${version}-Setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico",
+      "installerIcon": "client/public/brand/favicon.ico",
+      "uninstallerIcon": "client/public/brand/favicon.ico",
+      "installerHeaderIcon": "client/public/brand/favicon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Milon Sales Tracker",

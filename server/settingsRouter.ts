@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
+import { BRAND_LOGO_URL, resolveStoreLogoUrl } from "../shared/brand";
 
 // ============ SETTINGS & MISC ROUTER ============
 
@@ -80,7 +81,7 @@ export const settingsListRouter = router({
     const result: Record<string, string> = {
       storeNameArabic: 'متجر ميلون',
       storeNameEnglish: 'Milon Store',
-      storeLogoUrl: '/manus-storage/logo_bcd85d2c.png',
+      storeLogoUrl: BRAND_LOGO_URL,
       storePhone: '',
       storeEmail: '',
       storeAddress: '',
@@ -92,6 +93,8 @@ export const settingsListRouter = router({
         result[s.key] = s.value || '';
       }
     }
+    // Uploaded store logos are kept; empty or retired system logos resolve to the official logo.
+    result.storeLogoUrl = resolveStoreLogoUrl(result.storeLogoUrl);
     return result;
   }),
 

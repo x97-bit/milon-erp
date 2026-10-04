@@ -6,6 +6,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { trpc } from "@/lib/trpc";
+import { BRAND_LOGO_URL, resolveStoreLogoUrl } from "@shared/brand";
 
 export interface BusinessSettings {
   storeNameArabic: string;
@@ -29,7 +30,7 @@ const defaultSettings: BusinessSettings = {
   phone: "",
   email: "",
   website: "",
-  logoUrl: "/manus-storage/logo_option_2_7b12dd74.png",
+  logoUrl: BRAND_LOGO_URL,
   storeNumber: "",
 };
 
@@ -63,7 +64,7 @@ export function useBusinessSettings() {
         email: dbSettings.storeEmail || defaultSettings.email,
         address: dbSettings.storeAddress || defaultSettings.address,
         tagline: dbSettings.storeTagline || defaultSettings.tagline,
-        logoUrl: dbSettings.storeLogoUrl || defaultSettings.logoUrl,
+        logoUrl: resolveStoreLogoUrl(dbSettings.storeLogoUrl),
         businessName: dbSettings.storeNameEnglish || defaultSettings.businessName,
         storeNumber: dbSettings.storeNumber || defaultSettings.storeNumber,
       });

@@ -6,12 +6,13 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Search, User, Truck, Users, FileText, ArrowDownCircle, ArrowUpCircle, Printer, Building2, Receipt, CreditCard, Wallet, Calendar, Package, Download } from "lucide-react";
 import { formatDate } from "@/lib/formatDate";
+import { BRAND_LOGO_URL } from "@shared/brand";
 
 // ===== PDF EXPORT HELPER =====
 function generatePDF(_title: string, subtitle: string, stats: {label: string; value: string; color?: string}[], headers: string[], rows: string[][]) {
   const printWindow = window.open("", "_blank");
   if (!printWindow) return;
-  const logoUrl = "/manus-storage/milon-logo-full_c1466812.webp";
+  const logoUrl = BRAND_LOGO_URL;
   const statsHtml = stats.map(s => `<div class="stat"><span class="stat-label">${s.label}</span><span class="stat-value">${s.value}</span></div>`).join("");
   const rowsHtml = rows.map((row, i) => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("");
   const headersHtml = headers.map(h => `<th>${h}</th>`).join("");

@@ -468,7 +468,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'Milon Sales Tracker',
-    icon: path.join(__dirname, '../build/icon.ico'),
+    icon: path.join(__dirname, '../client/public/brand/favicon.ico'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -679,7 +679,7 @@ function showNotification(title, body, onClick) {
     const notification = new Notification({
       title: title,
       body: body,
-      icon: path.join(__dirname, '../build/icon.ico'),
+      icon: path.join(__dirname, '../client/public/brand/favicon.ico'),
       silent: false,
     });
     

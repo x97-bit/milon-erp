@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { motion } from "framer-motion";
+import { BRAND_LOGO_URL } from "@shared/brand";
 
 export default function AgentDashboard() {
   const [, setLocation] = useLocation();
@@ -68,7 +69,7 @@ export default function AgentDashboard() {
         <div className="container mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <img 
-              src="/manus-storage/logo_option_2_7b12dd74.png" 
+              src={BRAND_LOGO_URL} 
               alt="Milon - نظام إدارة شركات الموبايل" 
               className="w-[60px] h-[60px] object-contain animate-logo-pulse drop-shadow-[0_0_20px_rgba(16,185,129,0.3)]" 
             />

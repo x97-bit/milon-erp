@@ -101,7 +101,7 @@ Commands below are defined by [package.json](../package.json); listing a command
 | `pnpm db:push`                                    | `drizzle-kit generate && drizzle-kit migrate`    | **Changes database state** and may generate migration files; not a harmless schema check |
 | `pnpm format`                                     | Prettier `--write .`                             | Broad rewrite; format only intended files for focused changes                            |
 | `pnpm electron:dev`                               | Starts development stack and Electron            | Binary/development setup required; not validated here                                    |
-| `pnpm electron:build` / `pnpm electron:build:dir` | Build plus Windows electron-builder targets      | Not validated; icon resources and production URL need review                             |
+| `pnpm electron:build` / `pnpm electron:build:dir` | Build plus Windows electron-builder targets      | Not validated; production URL needs review (icon: `client/public/brand/favicon.ico`)    |
 
 For a separately approved local production-mode smoke test, `NODE_ENV=production node --env-file=.env dist/index.js` explicitly preloads the environment. It starts the API and is **not** part of service-free validation. Do not infer that deployment, TLS, proxy trust or scheduling has been configured.
 

@@ -23,6 +23,7 @@ import {
 import { useTheme } from "@/contexts/ThemeContext";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { BRAND_LOGO_URL } from "@shared/brand";
 
 const navItems = [
   { path: "/super-admin", label: "نظرة عامة", icon: LayoutDashboard, description: "لوحة التحكم الرئيسية" },
@@ -71,7 +72,7 @@ export function SuperAdminLayout({ children }: { children: React.ReactNode }) {
           <div className="relative">
             <div className="absolute inset-0 bg-primary/20 rounded-xl blur-md opacity-60" />
             <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-primary/20 to-primary/5 border border-primary/20 flex items-center justify-center">
-              <img src="/manus-storage/logo_option_2_7b12dd74.png" alt="Milon" className="w-7 h-7 object-contain" />
+              <img src={BRAND_LOGO_URL} alt="Milon" className="w-7 h-7 object-contain" />
             </div>
           </div>
           <div className="min-w-0">

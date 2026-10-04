@@ -19,6 +19,7 @@ import {
   Phone,
   MapPin,
 } from "lucide-react";
+import { BRAND_LOGO_ABSOLUTE_URL, BRAND_LOGO_URL } from "@shared/brand";
 
 // SEO meta injection
 function useAboutMeta() {
@@ -53,7 +54,7 @@ function useOrganizationSchema() {
       "name": "Milon",
       "alternateName": "ميلون",
       "url": "https://x-milon.com",
-      "logo": "https://x-milon.com/manus-storage/logo_option_2_7b12dd74.png",
+      "logo": BRAND_LOGO_ABSOLUTE_URL,
       "description": "نظام إدارة متكامل لشركات ومحلات الموبايل في العراق",
       "foundingDate": "2026",
       "areaServed": {
@@ -124,7 +125,7 @@ export default function About() {
           <Link href="/">
             <div className="flex items-center gap-3 cursor-pointer">
               <img
-                src="/manus-storage/logo_option_2_7b12dd74.png"
+                src={BRAND_LOGO_URL}
                 alt="Milon - نظام إدارة شركات الموبايل"
                 className="w-11 h-11 object-contain"
               />
@@ -407,7 +408,7 @@ export default function About() {
             <Link href="/">
               <div className="flex items-center gap-3 cursor-pointer">
                 <img
-                  src="/manus-storage/logo_option_2_7b12dd74.png"
+                  src={BRAND_LOGO_URL}
                   alt="Milon"
                   className="w-8 h-8 object-contain"
                 />

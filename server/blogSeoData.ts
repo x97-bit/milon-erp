@@ -3,6 +3,7 @@
  * This data is used to inject proper meta tags into the initial HTML
  * for blog routes so crawlers see article-specific metadata without JS.
  */
+import { BRAND_LOGO_URL } from "../shared/brand";
 
 export interface BlogSeoEntry {
   slug: string;
@@ -142,7 +143,7 @@ export function generateArticleJsonLd(article: BlogSeoEntry, baseUrl: string): s
       "name": "Milon",
       "logo": {
         "@type": "ImageObject",
-        "url": `${baseUrl}/manus-storage/logo_option_2_7b12dd74.png`
+        "url": `${baseUrl}${BRAND_LOGO_URL}`
       }
     },
     "mainEntityOfPage": {
