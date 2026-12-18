@@ -1,4 +1,5 @@
 import express from "express";
+import { loadInitialHtml } from "./initialHtml";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "./routers";
 import path from "path";
@@ -8,23 +9,55 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import cors from "cors";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { resolveClientAddress } from "./clientAddress";
 import "dotenv/config";
-import { extractAuthFromRequest, clearSessionCookie, logAuditEvent, type TokenPayload } from "./auth";
+import { extractAuthFromRequest, clearSessionCookie, logAuditEvent, resolveLiveUserPrincipal, revokeSession, type TokenPayload } from "./auth";
+import { AUTH_STATE_ANONYMOUS, AUTH_STATE_HEADER } from "../shared/sessionExpiry";
 import { performanceMiddleware, getMetrics } from "./middleware/performance";
+import { createSystemMonitoringHandler } from "./systemMonitoring";
 import { securityMiddleware, additionalSecurityHeaders, requestIdMiddleware, getSecurityStats, getBlockedIPs, blockIP, unblockIP } from "./middleware/security";
 import { csrfProtection } from "./middleware/csrf";
+import { scheduledTaskAuth } from "./middleware/scheduledTaskAuth";
 import { intrusionDetectionMiddleware, getIDSStats, getSecurityEvents } from "./middleware/intrusionDetection";
+import { sendApiRejection } from "./middleware/apiErrorResponse";
+import { createRequestPrincipalMiddleware } from "./middleware/requestPrincipal";
+import { createApiBudgetLimiter, createSignedInIpCeiling } from "./middleware/apiBudget";
+import { getCachedPresign, rememberPresign, redirectMaxAgeSeconds } from "./storagePresignCache";
 import { getSessionStats } from "./middleware/sessionSecurity";
-import { queryCache, metricsCollector } from "./db";
+import { pool, queryCache, metricsCollector } from "./db";
 import hpp from "hpp";
-import { backupHandler, manualBackupHandler } from "./scheduledBackup";
+import { backupHandler, manualBackupHandler, restoreDrillHandler } from "./scheduledBackup";
 import { warrantyCheckHandler } from "./scheduledWarrantyCheck";
 import { subscriptionCheckHandler } from "./scheduledSubscriptionCheck";
 import { notificationCheckHandler } from "./scheduledNotificationCheck";
 import { warrantyVerifyHandler } from "./warrantyVerify";
+import { maintenanceSlaCheckHandler } from "./maintenanceSlaService";
 import { findArticleBySlug, generateArticleHead, generateArticleJsonLd } from "./blogSeoData";
+import { installBoosthisServer } from "./boosthis";
+import { PUBLIC_HTML_CACHE_CONTROL, setPublicStaticHeaders } from "./publicHtmlCache";
+import { retirePublicPricingPage } from "./publicPricingRetirement";
+import { retireStoreAdminPage } from "./staffAdminUrlRetirement";
 
 const app = express();
+installBoosthisServer(app);
+
+async function requireLiveHttpPrincipal(req: express.Request): Promise<TokenPayload | null> {
+  const token = extractAuthFromRequest(req);
+  if (!token) return null;
+  try {
+    return await resolveLiveUserPrincipal(token);
+  } catch {
+    // Express 4 does not forward rejected async route handlers by default.
+    // Deny access if the live account cannot be verified.
+    console.error("[Auth] Live HTTP principal could not be verified");
+    return null;
+  }
+}
+
+async function requireLiveHttpAdmin(req: express.Request): Promise<TokenPayload | null> {
+  const principal = await requireLiveHttpPrincipal(req);
+  return principal?.role === "admin" ? principal : null;
+}
 
 // ==================== SECURITY HEADERS ====================
 // Helmet sets various HTTP headers for security
@@ -32,14 +65,22 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
+      // The owner's store-location map (Leaflet, bundled) needs no third-party script; its
+      // OpenStreetMap tiles are images (img-src https:) and place search runs on the server.
       scriptSrc: ["'self'", "'unsafe-inline'", "https://manus-analytics.com"],
       scriptSrcElem: ["'self'", "'unsafe-inline'", "https://manus-analytics.com"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      // Self-contained export documents embed the existing Cairo font, not a remote font.
+      fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "blob:", "https:"],
       mediaSrc: ["'self'", "https://d8j0ntlcm91z4.cloudfront.net", "https:"],
-      connectSrc: ["'self'", "https://x-milon.com", "https://www.x-milon.com", "https://mustafa.manus.space", "https://salestrack-2d3vtwbi.manus.space", "https://manus-analytics.com"],
-      frameSrc: ["'none'"],
+      // /manus-storage redirects uploaded store/official logos to this exact CORS-enabled
+      // storage distribution. img-src does not authorize the export's credential-free fetch.
+      // This SPA retains its document CSP across routes: do not use page-only headers or
+      // broaden connect-src to all HTTPS/CloudFront hosts.
+      connectSrc: ["'self'", "https://x-milon.com", "https://www.x-milon.com", "https://mustafa.manus.space", "https://salestrack-2d3vtwbi.manus.space", "https://manus-analytics.com", "https://www.boosthis.com", "https://d36hbw14aib5lz.cloudfront.net"],
+      // PDF capture uses a same-origin about:blank document; external frames remain blocked.
+      frameSrc: ["'self'"],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       formAction: ["'self'"],
@@ -73,6 +114,7 @@ app.use(additionalSecurityHeaders);
 
 // Request ID for tracing
 app.use(requestIdMiddleware);
+retireStoreAdminPage(app);
 
 // HTTP Parameter Pollution protection
 app.use(hpp());
@@ -87,79 +129,52 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization", "x-csrf-token"],
 }));
 
+// ==================== COOKIE PARSER ====================
+// Parsed before the API budget so a signed session can be recognised there.
+app.use(cookieParser());
+
+// ==================== REQUEST PRINCIPAL ====================
+// Signature-only check of the session token (no database). Used solely to put
+// each signed-in user in their own traffic budget; procedures still
+// authenticate every call through tRPC context and live principal checks.
+app.use("/api", createRequestPrincipalMiddleware(extractAuthFromRequest));
+
 // ==================== RATE LIMITING ====================
-// Global rate limit: 100 requests per minute per IP
-const globalLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 100,
-  standardHeaders: false, // Don't expose rate limit headers
-  legacyHeaders: false,
-  message: { error: "تم تجاوز الحد المسموح من الطلبات. حاول لاحقاً" },
-  keyGenerator: (req) => {
-    // SECURITY: Same logic as auth limiter - trust only CF-Connecting-IP
-    const cfIp = req.headers['cf-connecting-ip'] as string;
-    if (cfIp) return cfIp;
-    return req.socket.remoteAddress || 'unknown';
-  },
-});
-app.use(globalLimiter);
+// API-wide budget: per signed-in user, per IP for anonymous traffic. Static
+// frontend modules never consume it. See server/middleware/apiBudget.ts.
+const globalLimiter = createApiBudgetLimiter();
+app.use("/api", globalLimiter);
+app.use("/api", createSignedInIpCeiling());
 
 // Rate limit for auth endpoints: 10 attempts per 15 minutes per IP
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10,
   standardHeaders: false, // Don't expose rate limit info to attackers
   legacyHeaders: false,
-  message: { error: "تم تجاوز عدد محاولات تسجيل الدخول. حاول بعد 15 دقيقة" },
   skipSuccessfulRequests: true, // Only count failed attempts
+  handler: (req, res) => {
+    sendApiRejection(req, res, {
+      status: 429,
+      code: "TOO_MANY_REQUESTS",
+      message: "تم تجاوز عدد محاولات تسجيل الدخول. حاول بعد 15 دقيقة",
+      retryAfterSeconds: 15 * 60,
+    });
+  },
+  // SEC-01: the verified client address (CF-Connecting-IP only from a trusted proxy peer, otherwise
+  // the socket address). A request without the header is no longer skipped; an address that is only
+  // a shared proxy gets its own wider bucket so unrelated users are not blocked together.
+  max: (req) => (resolveClientAddress(req).attributed ? 10 : 200),
   keyGenerator: (req) => {
-    // SECURITY: Only trust CF-Connecting-IP (set by Cloudflare, cannot be spoofed)
-    // NEVER trust X-Forwarded-For as it can be forged by attackers
-    // In production: CF-Connecting-IP is always present (Cloudflare sets it)
-    // In dev: fall back to socket.remoteAddress (direct connection)
-    const cfIp = req.headers['cf-connecting-ip'] as string;
-    if (cfIp) return cfIp;
-    // Dev fallback - socket.remoteAddress is the actual client in dev
-    return req.socket.remoteAddress || 'unknown';
+    const address = resolveClientAddress(req);
+    return `${address.attributed ? "client" : "shared-proxy"}:${address.ip}`;
   },
-  skip: (req) => {
-    // In production (behind Cloudflare), skip rate limiting if CF-Connecting-IP is missing
-    // This prevents all users behind the proxy from sharing one bucket
-    if (process.env.NODE_ENV === 'production' && !req.headers['cf-connecting-ip']) {
-      return true;
-    }
-    return false;
-  },
+  validate: { keyGeneratorIpFallback: false },
 });
 
 // Apply auth limiter to all login and sensitive auth endpoints
 app.use("/api/trpc/users.login", authLimiter);
 app.use("/api/trpc/users.changePassword", authLimiter);
 app.use("/api/trpc/agent.login", authLimiter);
-
-// Strict rate limit for trial registration: 3 accounts per IP per hour
-const registrationLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 3,
-  standardHeaders: false,
-  legacyHeaders: false,
-  message: { error: "تم تجاوز الحد المسموح لإنشاء الحسابات. حاول بعد ساعة" },
-  keyGenerator: (req) => {
-    const cfIp = req.headers['cf-connecting-ip'] as string;
-    if (cfIp) return `reg_${cfIp}`;
-    return `reg_${req.socket.remoteAddress || 'unknown'}`;
-  },
-  skip: (req) => {
-    if (process.env.NODE_ENV === 'production' && !req.headers['cf-connecting-ip']) {
-      return true;
-    }
-    return false;
-  },
-});
-app.use("/api/trpc/trial.register", registrationLimiter);
-
-// ==================== COOKIE PARSER ====================
-app.use(cookieParser());
 
 // ==================== SECURITY SCANNING ====================
 // Deep request scanning for XSS, SQL injection, path traversal
@@ -169,15 +184,31 @@ app.use(securityMiddleware);
 // Double-submit cookie pattern for non-tRPC endpoints
 app.use(csrfProtection);
 
-// ==================== SCHEDULED ENDPOINTS (before IDS to avoid rate-limit blocks) ====================
-// Body parser needed for scheduled endpoints
-app.post("/api/scheduled/backup", express.json(), backupHandler);
-app.post("/api/scheduled/warranty-check", express.json(), warrantyCheckHandler);
-app.post("/api/scheduled/subscription-check", express.json(), subscriptionCheckHandler);
-app.post("/api/scheduled/notification-check", express.json(), notificationCheckHandler);
+// ==================== SCHEDULED ENDPOINTS ====================
+// Every periodic request is HMAC-authenticated before its handler can read or
+// mutate business data. This intentionally runs before IDS rate accounting.
+const scheduledJson = express.json({ limit: "16kb" });
+app.post("/api/scheduled/backup", scheduledJson, scheduledTaskAuth, backupHandler);
+app.post("/api/scheduled/backup-restore-drill", scheduledJson, scheduledTaskAuth, restoreDrillHandler);
+app.post("/api/scheduled/warranty-check", scheduledJson, scheduledTaskAuth, warrantyCheckHandler);
+app.post("/api/scheduled/subscription-check", scheduledJson, scheduledTaskAuth, subscriptionCheckHandler);
+app.post("/api/scheduled/notification-check", scheduledJson, scheduledTaskAuth, notificationCheckHandler);
+app.post("/api/scheduled/maintenance-sla-check", scheduledJson, scheduledTaskAuth, maintenanceSlaCheckHandler);
 
 // ==================== PUBLIC WARRANTY VERIFICATION (no auth required) ====================
-app.get("/api/public/warranty/verify/:warrantyNumber", warrantyVerifyHandler);
+const warrantyVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: (req) => (resolveClientAddress(req).attributed ? 20 : 400),
+  standardHeaders: false,
+  legacyHeaders: false,
+  message: { success: false, verified: false, error: "تعذر التحقق من رقم الضمان" },
+  keyGenerator: req => {
+    const address = resolveClientAddress(req);
+    return `${address.attributed ? "client" : "shared-proxy"}:${address.ip}`;
+  },
+  validate: { keyGeneratorIpFallback: false },
+});
+app.get("/api/public/warranty/verify/:warrantyNumber", warrantyVerifyLimiter, warrantyVerifyHandler);
 
 // ==================== INTRUSION DETECTION ====================
 // Monitor for DDoS, API abuse, and data exfiltration
@@ -211,8 +242,17 @@ app.use(
   createExpressMiddleware({
     router: appRouter,
     createContext: ({ req, res }) => {
+      if (req.path.slice(1).split(",").some(part => part.startsWith("customerDirectory."))) {
+        res.setHeader("Cache-Control", "private, no-store");
+        res.vary("Cookie");
+        res.vary("Authorization");
+      }
       // Extract auth from JWT cookie or Authorization header
       const authUser = extractAuthFromRequest(req);
+      // Session-expiry signal (shared/sessionExpiry.ts): set from the cookie
+      // alone, identically for every path, so it never reveals which routes
+      // exist. The browser uses it to send an expired session to /login.
+      if (!authUser) res.setHeader(AUTH_STATE_HEADER, AUTH_STATE_ANONYMOUS);
       return {
         req,
         res,
@@ -232,7 +272,7 @@ app.use(
           error.message?.includes('select ') ||
           error.message?.includes('update ') ||
           error.message?.includes('delete from')) {
-        console.error(`[tRPC Internal Error] path=${path}`, error.message);
+        console.error(`[tRPC Internal Error] path=${path}`, path?.startsWith("customerDirectory.") ? "Customer directory operation failed" : error.message);
         error.message = 'حدث خطأ داخلي في الخادم';
       }
     },
@@ -261,45 +301,52 @@ app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
 
 // ==================== HEALTH ENDPOINT ====================
-// Health check - restricted to authenticated admin users only
-app.get("/api/health", (req, res) => {
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser || authUser.role !== 'admin') {
-    // SECURITY: Return 404 to unauthenticated users (prevents service discovery)
-    res.status(404).json({ error: "Not found" });
-    return;
+// Hosting platforms need an unauthenticated, low-information 200 response to
+// determine whether the service is live. Detailed metrics remain admin-only.
+const healthHandler = (_req: express.Request, res: express.Response) => {
+  res.status(200).json({ status: "ok" });
+};
+app.get("/api/health", healthHandler);
+app.get("/healthz", healthHandler);
+
+let readinessCache: { checkedAt: number; ready: boolean } | null = null;
+const readinessHandler = async (_req: express.Request, res: express.Response) => {
+  const now = Date.now();
+  if (!readinessCache || now - readinessCache.checkedAt > 5_000) {
+    try {
+      await pool.query({ sql: "SELECT 1", timeout: 1_500 });
+      readinessCache = { checkedAt: now, ready: true };
+    } catch {
+      readinessCache = { checkedAt: now, ready: false };
+    }
   }
-  res.json({ status: "ok" });
-});
+  return res.status(readinessCache.ready ? 200 : 503).json({
+    status: readinessCache.ready ? "ready" : "unavailable",
+  });
+};
+app.get("/readyz", readinessHandler);
 
 // System monitoring endpoint (admin only - checked by frontend)
-app.get("/api/system/metrics", (req, res) => {
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser || authUser.role !== "admin") {
-    return res.status(404).json({ error: "Not found" });
-  }
-  res.json({
-    cache: queryCache.getStats(),
-    system: metricsCollector.getStats(),
-    endpoints: getMetrics(),
-    memory: process.memoryUsage(),
-    uptime: process.uptime(),
-    security: getSecurityStats(),
-    blockedIPs: getBlockedIPs(),
-    ids: getIDSStats(),
-    sessions: getSessionStats(),
-  });
-});
+app.get("/api/system/metrics", createSystemMonitoringHandler({
+  authorize: req => requireLiveHttpAdmin(req),
+  sources: {
+    cache: () => queryCache.getStats(),
+    system: () => metricsCollector.getStats(),
+    endpoints: getMetrics,
+    memory: () => process.memoryUsage(),
+    uptime: () => process.uptime(),
+  },
+}));
 
 // Security management endpoints (admin only)
-app.post("/api/security/block-ip", express.json(), (req, res) => {
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser || authUser.role !== "admin") {
+app.post("/api/security/block-ip", express.json(), async (req, res) => {
+  const authUser = await requireLiveHttpAdmin(req);
+  if (!authUser) {
     return res.status(404).json({ error: "Not found" });
   }
   const { ip, reason, duration } = req.body;
   if (!ip) return res.status(400).json({ error: "IP required" });
-  blockIP(ip, reason || "Manual block by admin", duration || 3600000);
+  blockIP(ip, reason || "Manual block by admin", duration || 3600000, { manual: true });
   logAuditEvent({
     action: "ip_manual_blocked",
     userId: authUser.userId,
@@ -308,9 +355,9 @@ app.post("/api/security/block-ip", express.json(), (req, res) => {
   res.json({ success: true });
 });
 
-app.post("/api/security/unblock-ip", express.json(), (req, res) => {
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser || authUser.role !== "admin") {
+app.post("/api/security/unblock-ip", express.json(), async (req, res) => {
+  const authUser = await requireLiveHttpAdmin(req);
+  if (!authUser) {
     return res.status(404).json({ error: "Not found" });
   }
   const { ip } = req.body;
@@ -325,9 +372,9 @@ app.post("/api/security/unblock-ip", express.json(), (req, res) => {
 });
 
 // Security events log (admin only)
-app.get("/api/security/events", (req, res) => {
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser || authUser.role !== "admin") {
+app.get("/api/security/events", async (req, res) => {
+  const authUser = await requireLiveHttpAdmin(req);
+  if (!authUser) {
     return res.status(404).json({ error: "Not found" });
   }
   const limit = parseInt(req.query.limit as string) || 50;
@@ -335,20 +382,31 @@ app.get("/api/security/events", (req, res) => {
 });
 
 // Logout endpoint - clears session cookie
-app.post("/api/logout", (req, res) => {
+app.post("/api/logout", async (req, res) => {
   // SECURITY: Require authentication for logout to prevent session manipulation
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser) {
+  const token = extractAuthFromRequest(req);
+  let authUser: TokenPayload | null = null;
+  try {
+    authUser = token ? await resolveLiveUserPrincipal(token) : null;
+  } catch {
+    return res.status(503).json({ error: "Session verification unavailable" });
+  }
+  if (!token || !authUser) {
     return res.status(404).json({ error: "Not found" });
+  }
+  try {
+    await revokeSession(token);
+  } catch {
+    return res.status(503).json({ error: "Session revocation unavailable" });
   }
   clearSessionCookie(res);
   res.json({ success: true });
 });
 
 // Manual backup trigger (admin only)
-app.post("/api/admin/backup", (req, res) => {
-  const authUser = extractAuthFromRequest(req);
-  if (!authUser || authUser.role !== "admin") {
+app.post("/api/admin/backup", async (req, res) => {
+  const authUser = await requireLiveHttpAdmin(req);
+  if (!authUser) {
     return res.status(404).json({ error: "Not found" });
   }
   manualBackupHandler(req, res);
@@ -359,7 +417,7 @@ app.post("/api/admin/backup", (req, res) => {
 app.post("/api/upload-image", async (req, res) => {
   try {
     // Verify authentication
-    const authUser = extractAuthFromRequest(req);
+    const authUser = await requireLiveHttpPrincipal(req);
     if (!authUser) {
       return res.status(404).json({ error: "Not found" });
     }
@@ -448,6 +506,24 @@ app.get("/manus-storage/*", async (req, res) => {
     if (!key) {
       return res.status(400).json({ error: "Missing storage key" });
     }
+    // Encrypted database backups are server-only. They are downloaded by the
+    // authenticated restore verifier directly through the storage service.
+    // Normalise before the check so "%2D", "//" or case tricks cannot reach a private key.
+    let normalizedKey = key;
+    try { normalizedKey = decodeURIComponent(key); } catch { return res.status(404).json({ error: "Not found" }); }
+    normalizedKey = normalizedKey.replace(/^\/+/, "").toLowerCase();
+    if (["backups/", "maintenance-private/", "attendance-private/", "customer-purchase-private/"].some(prefix => normalizedKey.startsWith(prefix))) {
+      return res.status(404).json({ error: "Not found" });
+    }
+
+    // Reuse a still-valid signed URL: saves a presign round trip per image and
+    // lets the browser keep the image cached instead of re-downloading it under
+    // a new signature on every page.
+    const cached = getCachedPresign(key);
+    if (cached) {
+      res.setHeader("Cache-Control", `private, max-age=${redirectMaxAgeSeconds(cached.remainingMs)}`);
+      return res.redirect(307, cached.url);
+    }
 
     const forgeBaseUrl = (process.env.BUILT_IN_FORGE_API_URL || "").replace(/\/+$/, "");
     const forgeKey = process.env.BUILT_IN_FORGE_API_KEY;
@@ -473,6 +549,8 @@ app.get("/manus-storage/*", async (req, res) => {
     }
 
     // Redirect to the presigned S3 URL
+    const reuseMs = rememberPresign(key, url);
+    res.setHeader("Cache-Control", reuseMs > 0 ? `private, max-age=${redirectMaxAgeSeconds(reuseMs)}` : "no-store");
     res.redirect(307, url);
   } catch (error: any) {
     console.error("[Storage Proxy] Error:", error.message);
@@ -512,18 +590,34 @@ if (isDev) {
   // In production, serve static files from dist/public
   const distPath = path.resolve(import.meta.dirname, "../dist/public");
   if (fs.existsSync(distPath)) {
+    // Retired public URLs must return a real non-indexable response, not SPA 200.
+    app.use(retirePublicPricingPage);
+    // Vite writes every JS/CSS chunk under /assets with a content hash in its
+    // name, so those files never change: cache them for a year without
+    // revalidation. Other public files keep the short 1-day cache, and the HTML
+    // shell is always revalidated so a new release is picked up immediately.
+    app.use("/assets", express.static(path.join(distPath, "assets"), {
+      maxAge: "365d",
+      immutable: true,
+      etag: true,
+      fallthrough: false,
+    }));
     app.use(express.static(distPath, {
+      index: false,
       maxAge: "1d", // Cache static assets for 1 day
       etag: true,
+      setHeaders: setPublicStaticHeaders,
     }));
 
     // Read index.html template once at startup for SEO injection
     const indexHtmlPath = path.join(distPath, "index.html");
-    const indexHtmlTemplate = fs.readFileSync(indexHtmlPath, "utf-8");
+    const renderShell = loadInitialHtml(fs.readFileSync(indexHtmlPath, "utf-8"), distPath);
+    const indexHtmlTemplate = renderShell("/blog");
     const baseUrl = "https://x-milon.com";
 
     // SPA fallback with server-side meta tag injection for blog routes
     app.get("*", (req, res) => {
+      res.setHeader("Cache-Control", PUBLIC_HTML_CACHE_CONTROL);
       // Check if this is a blog article route
       const blogMatch = req.path.match(/^\/blog\/([a-z0-9-]+)$/);
       if (blogMatch) {
@@ -602,25 +696,11 @@ if (isDev) {
         let html = indexHtmlTemplate;
         html = html.replace(/<title>[^<]*<\/title>/, `<title>من نحن - Milon | نظام إدارة شركات الموبايل</title>`);
         html = html.replace(/<meta name="title" content="[^"]*" \/>/, `<meta name="title" content="من نحن - Milon | نظام إدارة شركات الموبايل" />`);
-        html = html.replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="تعرّف على فريق Milon ورؤيتنا في تطوير أفضل نظام إدارة لشركات الموبايل في العراق. خبرة عملية في سوق الموبايل العراقي." />`);
+        html = html.replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="تعرّف على فريق Milon ورؤيتنا في تطوير أفضل نظام إدارة لشركات الموبايل. خبرة عملية في سوق الموبايل العراقي." />`);
         html = html.replace(/<link rel="canonical" href="[^"]*" \/>/, `<link rel="canonical" href="${baseUrl}/about" />`);
         html = html.replace(/<meta property="og:url" content="[^"]*" \/>/, `<meta property="og:url" content="${baseUrl}/about" />`);
         html = html.replace(/<meta property="og:title" content="[^"]*" \/>/, `<meta property="og:title" content="من نحن - Milon" />`);
-        html = html.replace(/<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="تعرّف على فريق Milon ورؤيتنا في تطوير أفضل نظام إدارة لشركات الموبايل في العراق." />`);
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.send(html);
-      }
-
-      // Server-side meta injection for /pricing page
-      if (req.path === '/pricing') {
-        let html = indexHtmlTemplate;
-        html = html.replace(/<title>[^<]*<\/title>/, `<title>الأسعار - Milon | اشتراك سنوي 75,000 دينار</title>`);
-        html = html.replace(/<meta name="title" content="[^"]*" \/>/, `<meta name="title" content="الأسعار - Milon | اشتراك سنوي 75,000 دينار" />`);
-        html = html.replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="اشتراك سنوي 75,000 دينار عراقي فقط. جميع الميزات بدون قيود - مبيعات، مخزون، صيانة، أقساط، ضمان، تقارير. تجربة مجانية 7 أيام." />`);
-        html = html.replace(/<link rel="canonical" href="[^"]*" \/>/, `<link rel="canonical" href="${baseUrl}/pricing" />`);
-        html = html.replace(/<meta property="og:url" content="[^"]*" \/>/, `<meta property="og:url" content="${baseUrl}/pricing" />`);
-        html = html.replace(/<meta property="og:title" content="[^"]*" \/>/, `<meta property="og:title" content="الأسعار - Milon | 75,000 IQD سنوياً" />`);
-        html = html.replace(/<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="اشتراك سنوي 75,000 دينار فقط. جميع الميزات بدون قيود. تجربة مجانية 7 أيام." />`);
+        html = html.replace(/<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="تعرّف على فريق Milon ورؤيتنا في تطوير أفضل نظام إدارة لشركات الموبايل." />`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.send(html);
       }
@@ -630,17 +710,18 @@ if (isDev) {
         let html = indexHtmlTemplate;
         html = html.replace(/<title>[^<]*<\/title>/, `<title>مدونة Milon - مقالات إدارة محلات الموبايل</title>`);
         html = html.replace(/<meta name="title" content="[^"]*" \/>/, `<meta name="title" content="مدونة Milon - مقالات إدارة محلات الموبايل" />`);
-        html = html.replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="مقالات ونصائح عملية لإدارة محلات الموبايل في العراق. إدارة المخزون، الأقساط، الصيانة، الموردين، وحساب الأرباح." />`);
+        html = html.replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="مقالات ونصائح عملية لإدارة محلات الموبايل. إدارة المخزون، الأقساط، الصيانة، الموردين، وحساب الأرباح." />`);
         html = html.replace(/<link rel="canonical" href="[^"]*" \/>/, `<link rel="canonical" href="${baseUrl}/blog" />`);
         html = html.replace(/<meta property="og:url" content="[^"]*" \/>/, `<meta property="og:url" content="${baseUrl}/blog" />`);
         html = html.replace(/<meta property="og:title" content="[^"]*" \/>/, `<meta property="og:title" content="مدونة Milon - مقالات إدارة محلات الموبايل" />`);
-        html = html.replace(/<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="مقالات ونصائح عملية لإدارة محلات الموبايل في العراق." />`);
+        html = html.replace(/<meta property="og:description" content="[^"]*" \/>/, `<meta property="og:description" content="مقالات ونصائح عملية لإدارة محلات الموبايل." />`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.send(html);
       }
 
-      // Default: serve index.html as-is for other routes
-      res.sendFile(indexHtmlPath);
+      // Default: serve index.html as-is for other routes (no SEO rewriting).
+      // Only resource hints vary; the HTML shell is always revalidated.
+      res.type("html").send(renderShell(req.path));
     });
   }
 }

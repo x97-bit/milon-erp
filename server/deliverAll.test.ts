@@ -1,3 +1,9 @@
+/**
+ * EXAMPLE-ONLY SUITE (TST-01): this file never imports the production module it is named after.
+ * It documents intended behaviour with test-local helpers/constants, so a regression in the real
+ * router, middleware or SQL would NOT fail it. Do not cite it as coverage for tenant isolation,
+ * returns, debts, delivery or subscriptions. Real coverage: *.caller.test.ts and *.mysql.test.ts.
+ */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 /**
@@ -5,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  * Tests the core logic: only completed items with matching storeId should be updated.
  */
 
-describe("deliverAll - bulk delivery logic", () => {
+describe("[example-only] deliverAll - bulk delivery logic", () => {
   it("should only update completed items matching provided IDs", () => {
     // Simulate the filtering logic used in the deliverAll procedure
     const devices = [

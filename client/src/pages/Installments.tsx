@@ -1,11 +1,14 @@
+import "@/styles/pearl-08-debts.css";
 import { formatDate } from "@/lib/formatDate";
 /**
  * Installments Page (الأقساط)
  * Professional installment sales management with contract tracking and payment recording
  */
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
+import { PosCustomerPicker } from "@/components/sales/pos/PosCustomerPicker";
+import type { PosCustomerProfile } from "@/components/sales/pos/customerDirectoryContract";
 import { trpc } from "@/lib/trpc";
-import { TableSkeleton } from "@/components/TableSkeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -20,12 +23,12 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
   CreditCard,
   Plus,
-  Trash2,
   Search,
   DollarSign,
   Banknote,
@@ -44,29 +47,60 @@ import {
   Eye,
 } from "lucide-react";
 import { toast } from "sonner";
-import { motion, AnimatePresence } from "framer-motion";
+import { CounterPage, CounterPageHeader, CounterPanel, CounterToolbar } from "@/components/counter/CounterPage";
+import { businessDate } from "@shared/businessDate";
+import { FinancialStatementDialog } from "@/components/FinancialStatementDialog";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { FinancialFormLayout } from "@/components/financial-forms/FinancialFormLayout";
 
 const formatAmount = (amount: string | number, currency: string) => {
   const num = typeof amount === "string" ? parseFloat(amount) : amount;
   if (currency === "USD") return `$${num.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
-  return `${num.toLocaleString()} IQD`;
+  return `${num.toLocaleString("en-US")} IQD`;
 };
 
-const statusConfig: Record<string, { label: string; color: string; icon: any; bg: string }> = {
-  active: { label: "نشط", color: "text-blue-600", icon: Clock, bg: "bg-primary/10 border-primary/20" },
-  completed: { label: "مكتمل", color: "text-green-600", icon: CheckCircle2, bg: "bg-green-500/10 border-green-500/20" },
-  overdue: { label: "متأخر", color: "text-red-600", icon: AlertTriangle, bg: "bg-red-500/10 border-red-500/20" },
-  cancelled: { label: "ملغي", color: "text-gray-500", icon: Ban, bg: "bg-gray-500/10 border-gray-500/20" },
-};
+const createStatusConfig = (text: (ar: string, en: string) => string): Record<string, { label: string; color: string; icon: any; bg: string }> => ({
+  active: { label: text("نشط", "Active"), color: "milon-v8-status--neutral", icon: Clock, bg: "bg-[var(--milon-surface)] border-[var(--milon-line)]" },
+  completed: { label: text("مكتمل", "Completed"), color: "milon-v8-status--success", icon: CheckCircle2, bg: "bg-[var(--milon-surface)] border-[var(--milon-line)]" },
+  overdue: { label: text("متأخر", "Overdue"), color: "milon-v8-status--danger", icon: AlertTriangle, bg: "bg-[var(--milon-surface)] border-[var(--milon-line)]" },
+  cancelled: { label: text("ملغي", "Cancelled"), color: "milon-v8-status--neutral", icon: Ban, bg: "bg-[var(--milon-surface)] border-[var(--milon-line)]" },
+});
 
-export default function Installments() {
+/** Show IQD and USD separately; never add the two currencies together. */
+function formatCurrencyPair(totals?: { IQD: number; USD: number }) {
+  if (!totals) return "—";
+  const parts: string[] = [];
+  if (totals.IQD || !totals.USD) parts.push(`${totals.IQD.toLocaleString("en-US")} IQD`);
+  if (totals.USD) parts.push(`$${totals.USD.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  return parts.join(" · ");
+}
+
+export default function Installments({ targetId, startPayment = false, onSettled }: { targetId?: string; startPayment?: boolean; onSettled?: () => void } = {}) {
+  const { canView, canManage } = usePermissions();
+  const { text, isRtl } = useWorkspaceLanguage();
+  const statusConfig = createStatusConfig(text);
+  const canReadInstallments = canView("installments");
+  const canManageInstallments = canManage("installments");
+  const [selectedProfile, setSelectedProfile] = useState<PosCustomerProfile | null>(null);
+  const workflow = trpc.customerDirectory?.workflowAvailability?.useQuery({ scope: "installment" }, { enabled: canManageInstallments && !targetId });
+  const profileRequired = workflow?.data?.required === true;
+  const profileAvailable = workflow?.data?.enabled === true;
+  const workflowUnready = !!workflow && (workflow.isLoading || workflow.isError || !workflow.data);
+  const openedTarget = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showPaymentDialog, setShowPaymentDialog] = useState(false);
   const [showDetailsDialog, setShowDetailsDialog] = useState(false);
-  const [selectedInstallmentId, setSelectedInstallmentId] = useState<string>("");
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [selectedInstallmentId, setSelectedInstallmentId] = useState<string>(targetId || "");
+  const [statement, setStatement] = useState<{ id: string; key: number; open: boolean } | null>(null);
+  const statementSequence = useRef(0);
+  const statementSession = useRef<{ key: number; open: boolean; opener: HTMLButtonElement | null; href: string } | null>(null);
+  const detailsOpener = useRef<{ id: string; button: HTMLButtonElement } | null>(null);
+  const detailsHandedOff = useRef(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -77,95 +111,127 @@ export default function Installments() {
     totalPrice: "",
     downPayment: "",
     numberOfMonths: "",
-    startDate: new Date().toISOString().split("T")[0],
+    startDate: businessDate(),
     notes: "",
   });
 
   // Payment form state
-  const [paymentData, setPaymentData] = useState({
+  const [paymentData, setPaymentData] = useState<{
+    amount: string;
+    paymentDate: string;
+    paymentMethod: "cash" | "card" | "transfer";
+    notes: string;
+  }>({
     amount: "",
-    paymentDate: new Date().toISOString().split("T")[0],
+    paymentDate: businessDate(),
     paymentMethod: "cash",
     notes: "",
   });
 
   // Queries
-  const { data: listData, isLoading, refetch } = trpc.installments.list.useQuery({
+  const { data: listData, isLoading, isError: listError, refetch } = trpc.installments.list.useQuery({
     status: statusFilter === "all" ? "all" : statusFilter as any,
     search: searchQuery || undefined,
-  });
-  const { data: stats } = trpc.installments.stats.useQuery();
-  const { data: detailsData, refetch: refetchDetails } = trpc.installments.getById.useQuery(
+  }, { enabled: canReadInstallments && !targetId });
+  const { data: stats, isLoading: statsLoading, isError: statsError, isFetching: statsFetching, refetch: refetchStats } = trpc.installments.stats.useQuery(undefined, { enabled: canReadInstallments && !targetId });
+  const { data: detailsData, isLoading: detailsLoading, isError: detailsError, isFetching: detailsFetching, refetch: refetchDetails } = trpc.installments.getById.useQuery(
     { id: selectedInstallmentId },
-    { enabled: !!selectedInstallmentId && (showDetailsDialog || showPaymentDialog) }
+    { enabled: canReadInstallments && !!selectedInstallmentId && (showDetailsDialog || showPaymentDialog || !!targetId) }
   );
+  const utils = trpc.useUtils();
+  useEffect(() => {
+    if (!targetId || !canReadInstallments) return;
+    setSelectedInstallmentId(targetId);
+  }, [targetId, canReadInstallments]);
+  useEffect(() => {
+    if (!targetId || detailsData?.installment?.id !== targetId || openedTarget.current === targetId) return;
+    openedTarget.current = targetId;
+    if (startPayment && canManageInstallments) {
+      setPaymentData({ amount: String(Math.min(Number(detailsData.installment.monthlyPayment), Number(detailsData.installment.remainingAmount))), paymentDate: businessDate(), paymentMethod: "cash", notes: "" });
+      setShowPaymentDialog(true);
+    } else setShowDetailsDialog(true);
+  }, [targetId, startPayment, canManageInstallments, detailsData]);
+
+  const invalidateFinancialQueries = () => {
+    void utils.installments.list.invalidate();
+    void utils.installments.stats.invalidate();
+    void utils.installments.statement.invalidate();
+    void utils.accounting.statements.invalidate();
+    void utils.customerView?.invalidate?.();
+    if (selectedInstallmentId) void utils.installments.getById.invalidate({ id: selectedInstallmentId });
+    void utils.cashRegister.invalidate();
+    void utils.accounting.overview.invalidate();
+    void utils.accounting.receivables.invalidate();
+    void utils.accounting.reports.period.invalidate();
+  };
 
   // Mutations
   const createMutation = trpc.installments.create.useMutation({
     onSuccess: () => {
-      refetch();
+      invalidateFinancialQueries();
+      if (!targetId) refetch();
       setShowAddDialog(false);
       resetForm();
-      toast.success("تم إنشاء عقد التقسيط بنجاح");
+      toast.success(text("تم إنشاء عقد التقسيط بنجاح", "Installment contract created successfully"));
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => { setCreateError(e.message); toast.error(e.message); },
   });
 
   const addPaymentMutation = trpc.installments.addPayment.useMutation({
     onSuccess: (result) => {
-      refetch();
+      invalidateFinancialQueries();
+      if (!targetId) refetch();
       refetchDetails();
       setShowPaymentDialog(false);
       resetPaymentForm();
+      onSettled?.();
       if (result.newStatus === "completed") {
-        toast.success("تم تسجيل الدفعة - العقد مكتمل! 🎉");
+        toast.success(text("تم تسجيل الدفعة - العقد مكتمل! 🎉", "Payment recorded — contract completed"));
       } else {
-        toast.success("تم تسجيل الدفعة بنجاح");
+        toast.success(text("تم تسجيل الدفعة بنجاح", "Payment recorded successfully"));
       }
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => { setPaymentError(e.message); toast.error(e.message); },
   });
 
   const updateStatusMutation = trpc.installments.updateStatus.useMutation({
     onSuccess: () => {
-      refetch();
-      toast.success("تم تحديث الحالة");
+      invalidateFinancialQueries();
+      if (!targetId) refetch();
+      toast.success(text("تم تحديث الحالة", "Status updated"));
     },
     onError: (e: any) => toast.error(e.message),
   });
 
-  const deleteMutation = trpc.installments.delete.useMutation({
-    onSuccess: () => {
-      refetch();
-      setDeleteConfirmId(null);
-      toast.success("تم حذف العقد");
-    },
-    onError: (e: any) => toast.error(e.message),
-  });
-
-  const resetForm = () => setFormData({
+  const resetForm = () => { setSelectedProfile(null); setFormData({
     customerName: "", customerPhone: "", itemDescription: "",
     currency: "IQD", totalPrice: "", downPayment: "",
-    numberOfMonths: "", startDate: new Date().toISOString().split("T")[0], notes: "",
-  });
+    numberOfMonths: "", startDate: businessDate(), notes: "",
+  }); };
 
   const resetPaymentForm = () => setPaymentData({
-    amount: "", paymentDate: new Date().toISOString().split("T")[0],
+    amount: "", paymentDate: businessDate(),
     paymentMethod: "cash", notes: "",
   });
 
   const handleCreateSubmit = () => {
+    if (!canManageInstallments || createMutation.isPending) return;
+    if (workflowUnready || (profileRequired && (!profileAvailable || !selectedProfile))) {
+      setCreateError(text("اختر ملف عميل محفوظ؛ يجب أن يكون دليل العملاء متاحاً", "Select a saved customer; the customer directory must be available"));
+      return;
+    }
     if (!formData.customerName || !formData.itemDescription || !formData.totalPrice || !formData.numberOfMonths) {
-      toast.error("يرجى ملء جميع الحقول المطلوبة");
+      toast.error(text("يرجى ملء جميع الحقول المطلوبة", "Please fill in all required fields"));
       return;
     }
     const totalPrice = parseFloat(formData.totalPrice);
     const downPayment = parseFloat(formData.downPayment || "0");
     if (downPayment >= totalPrice) {
-      toast.error("الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي");
+      toast.error(text("الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي", "The down payment must be less than the total amount"));
       return;
     }
     createMutation.mutate({
+      customerProfileId: selectedProfile?.id,
       customerName: formData.customerName,
       customerPhone: formData.customerPhone || undefined,
       itemDescription: formData.itemDescription,
@@ -179,12 +245,14 @@ export default function Installments() {
   };
 
   const handlePaymentSubmit = () => {
+    if (!canManageInstallments || addPaymentMutation.isPending || detailsError || detailsLoading || detailsFetching || detailsData?.installment?.id !== selectedInstallmentId) return;
     if (!paymentData.amount || parseFloat(paymentData.amount) <= 0) {
-      toast.error("يرجى إدخال مبلغ صحيح");
+      toast.error(text("يرجى إدخال مبلغ صحيح", "Enter a valid amount"));
       return;
     }
     addPaymentMutation.mutate({
       installmentId: selectedInstallmentId,
+      ...(detailsData?.customerProfileId ? { customerProfileId: detailsData.customerProfileId } : {}),
       amount: parseFloat(paymentData.amount),
       paymentDate: paymentData.paymentDate,
       paymentMethod: paymentData.paymentMethod,
@@ -192,163 +260,197 @@ export default function Installments() {
     });
   };
 
+  const openCreateDialog = () => {
+    if (!canManageInstallments) return;
+    setCreateError(null);
+    setShowAddDialog(true);
+  };
+
+  const openPaymentDialog = (item: any) => {
+    if (!canManageInstallments) return;
+    setPaymentError(null);
+    setSelectedInstallmentId(item.id);
+    // Each opening is a new payment for this contract, not another contract's draft.
+    // A rejected submission stays open with its complete draft for retry.
+    setPaymentData({
+      amount: item.monthlyPayment || "",
+      paymentDate: businessDate(),
+      paymentMethod: "cash",
+      notes: "",
+    });
+    setShowPaymentDialog(true);
+  };
+
+  const markOverdue = (id: string) => {
+    if (!canManageInstallments) return;
+    updateStatusMutation.mutate({ id, status: "overdue" });
+  };
+
+  const openStatement = (id: string, opener: HTMLButtonElement | null) => {
+    if (!canReadInstallments) return;
+    const key = ++statementSequence.current;
+    statementSession.current = { key, open: true, opener, href: window.location.href };
+    setStatement({ id, key, open: true });
+  };
+
+  const closeStatement = (key: number) => {
+    if (statementSession.current?.key !== key) return;
+    statementSession.current.open = false;
+    // Retain this instance for Radix's animation presence, not a guessed timer.
+    // open=false still disables the statement query immediately.
+    setStatement(current => current?.key === key ? { ...current, open: false } : current);
+  };
+
+  const finishStatementClose = (key: number) => {
+    const session = statementSession.current;
+    if (!session || session.key !== key || session.open) return;
+    statementSession.current = null;
+    setStatement(null);
+    if (window.location.href === session.href && session.opener?.isConnected && !session.opener.disabled &&
+      !session.opener.closest('[hidden], [inert], [aria-hidden="true"]')) session.opener.focus({ preventScroll: true });
+  };
+
   // Calculate monthly payment preview
   const monthlyPreview = useMemo(() => {
     const total = parseFloat(formData.totalPrice || "0");
     const down = parseFloat(formData.downPayment || "0");
     const months = parseInt(formData.numberOfMonths || "0");
-    if (total > 0 && months > 0 && total > down) {
-      return Math.ceil((total - down) / months);
+    if (Number.isFinite(total) && Number.isFinite(down) && total > 0 && months > 0 && total > down) {
+      const unit = formData.currency === "USD" ? 100 : 1;
+      return Math.ceil((Math.round(total * unit) - Math.round(down * unit)) / months) / unit;
     }
     return 0;
-  }, [formData.totalPrice, formData.downPayment, formData.numberOfMonths]);
+  }, [formData.totalPrice, formData.downPayment, formData.numberOfMonths, formData.currency]);
 
-  const installments = listData?.items || [];
+  const installments = targetId ? (detailsData?.installment?.id === targetId ? [detailsData.installment] : []) : listData?.items || [];
+  const hasFilters = Boolean(searchQuery) || statusFilter !== "all";
 
   return (
-    <>
-      <div className="p-4 md:p-6 max-w-7xl mx-auto">
+    <div data-milon-page="Installments" className="min-w-0">
+      <CounterPage page="installments" className="pearl-08-finance pearl-08-installments milon-v8-page">
         {/* Page Header */}
-        <div className="mb-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-foreground">الأقساط</h1>
-              <p className="text-muted-foreground text-sm mt-1">إدارة عقود البيع بالتقسيط وتتبع الدفعات</p>
-            </div>
-            <Button
-              onClick={() => setShowAddDialog(true)}
-              className="btn-primary rounded-xl px-5 h-10 text-[13px] font-semibold shadow-lg"
-            >
-              <Plus className="w-4 h-4 ml-1.5" />
-              عقد جديد
-            </Button>
+        <CounterPageHeader
+          icon={CreditCard}
+          eyebrow={text("التحصيل والمتابعة", "Collection and follow-up")}
+          title={text("الأقساط", "Installments")}
+          subtitle={text("إدارة عقود البيع بالتقسيط وتتبع الدفعات", "Manage installment contracts and track their independent payments")}
+          actions={canManageInstallments && !targetId ? (
+              <Button
+                onClick={openCreateDialog}
+                className="counter-action-primary h-12 px-5 text-base"
+              >
+                <Plus className="w-4 h-4 ms-1.5" />
+                {text("عقد جديد", "New contract")}
+              </Button>
+          ) : undefined}
+        />
+        {!canManageInstallments && canReadInstallments && (
+          <div className="counter-summary py-2.5" data-testid="installments-read-only" dir={isRtl ? "rtl" : "ltr"}>
+            <Eye className="h-4 w-4 shrink-0 text-[var(--milon-ink)]" aria-hidden="true" />
+            <p className="text-sm font-semibold text-[var(--milon-ink)]">
+              {text("عرض فقط — تفاصيل العقد وكشف الحساب متاحان.", "View only — contract details and statements remain available.")}
+            </p>
           </div>
-        </div>
+        )}
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-          <div className="bg-primary text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                <CreditCard className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <p className="text-sm opacity-90 font-medium">إجمالي العقود</p>
+        {/* Summary is authoritative and keeps currency balances separate. */}
+        {!targetId && <section className="counter-summary pearl-08-installment-summary milon-v8-panel" aria-label={text("ملخص عقود الأقساط", "Installment contract summary")} aria-busy={statsLoading || statsFetching}>
+          {statsError || !stats ? (
+            <div className="milon-v8-state col-span-full p-4" role={statsError ? "alert" : "status"}>
+              <p>{statsError ? text("تعذر تحميل ملخص الأقساط. لا يمكن تأكيد الأرصدة الحالية.", "The installment summary could not load. Current balances cannot be confirmed.") : statsLoading ? text("جارٍ تحميل ملخص الأقساط…", "Loading installment summary…") : text("ملخص الأقساط غير متاح حالياً.", "The installment summary is currently unavailable.")}</p>
+              {statsError && <Button variant="outline" className="mt-3" onClick={() => refetchStats()}>{text("إعادة المحاولة", "Retry")}</Button>}
             </div>
-            <div className="bg-white/10 rounded-lg p-2.5">
-              <p className="text-2xl font-bold">{stats?.totalContracts || 0}</p>
-            </div>
+          ) : (
+            <>
+          <div className="pearl-08-contract-counts">
+            <div><CreditCard aria-hidden="true" /><span>{text("إجمالي العقود", "Total contracts")}</span><strong className="counter-num">{stats ? stats.totalContracts : "—"}</strong></div>
+            <div><Clock aria-hidden="true" /><span>{text("نشطة", "Active")}</span><strong className="counter-num">{stats ? stats.activeContracts : "—"}</strong></div>
+            <div><CheckCircle2 aria-hidden="true" /><span>{text("مكتملة", "Completed")}</span><strong className="counter-num">{stats ? stats.completedContracts : "—"}</strong></div>
+            <div><AlertTriangle aria-hidden="true" /><span>{text("متأخرة", "Overdue")}</span><strong className="counter-num pearl-08-danger">{stats ? stats.overdueContracts : "—"}</strong></div>
           </div>
-
-          <div className="bg-amber-500 text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                <Clock className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <p className="text-sm opacity-90 font-medium">نشطة</p>
-            </div>
-            <div className="bg-white/10 rounded-lg p-2.5">
-              <p className="text-2xl font-bold">{stats?.activeContracts || 0}</p>
-            </div>
-          </div>
-
-          <div className="bg-primary text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                <CheckCircle2 className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <p className="text-sm opacity-90 font-medium">مكتملة</p>
-            </div>
-            <div className="bg-white/10 rounded-lg p-2.5">
-              <p className="text-2xl font-bold">{stats?.completedContracts || 0}</p>
-            </div>
-          </div>
-
-          <div className="bg-gradient-to-br from-amber-700 to-amber-900 text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <p className="text-sm opacity-90 font-medium">متأخرة</p>
-            </div>
-            <div className="bg-white/10 rounded-lg p-2.5">
-              <p className="text-2xl font-bold">{stats?.overdueContracts || 0}</p>
-            </div>
-          </div>
-
-          <div className="bg-primary text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                <Banknote className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <p className="text-sm opacity-90 font-medium">المحصّل</p>
-            </div>
-            <div className="bg-white/10 rounded-lg p-2.5">
-              <p className="text-lg font-bold">{(stats?.totalCollected || 0).toLocaleString()}</p>
-            </div>
-          </div>
-
-          <div className="bg-primary text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                <DollarSign className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <p className="text-sm opacity-90 font-medium">المتبقي</p>
-            </div>
-            <div className="bg-white/10 rounded-lg p-2.5">
-              <p className="text-lg font-bold">{(stats?.totalRemaining || 0).toLocaleString()}</p>
-            </div>
-          </div>
-        </div>
+          <div className="pearl-08-currency-total"><Banknote aria-hidden="true" /><span>{text("المحصّل", "Collected")}</span><strong className="counter-num milon-v8-number" dir="ltr">{formatCurrencyPair(stats?.collectedByCurrency)}</strong></div>
+          <div className="pearl-08-currency-total"><DollarSign aria-hidden="true" /><span>{text("المتبقي", "Remaining")}</span><strong className="counter-num" dir="ltr">{formatCurrencyPair(stats?.remainingByCurrency)}</strong></div>
+          {statsFetching && <p className="col-span-full px-4 pb-3 milon-v8-muted" role="status">{text("جارٍ تحديث الملخص — القيم المعروضة آخر قراءة متاحة.", "Updating summary — values shown are the last available reading.")}</p>}
+            </>
+          )}
+        </section>}
 
         {/* Filters */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mb-6">
+        <CounterToolbar label={text("أدوات تصفية عقود الأقساط", "Installment contract filters")} className="milon-v8-toolbar flex-col items-stretch sm:flex-row sm:items-center">
           <div className="relative flex-1">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--counter-muted)]" aria-hidden="true" />
             <Input
-              placeholder="بحث بالاسم أو المنتج أو الهاتف..."
+                    aria-label={text("بحث في السجل", "Search the register")}
+              placeholder={text("بحث بالاسم أو المنتج أو الهاتف...", "Search by name, item or phone…")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pr-10 bg-card/80 border-border/50 text-foreground placeholder:text-muted-foreground rounded-xl h-10"
+              className="h-11 bg-[var(--counter-panel)] ps-10 text-base"
             />
           </div>
-          <div className="flex items-center gap-1 bg-card/80 border border-border/50 rounded-xl p-1">
+          <div className="pearl-08-tabs pearl-08-installment-tabs" role="group" aria-label={text("حالة العقد", "Contract status")}>
             {[
-              { value: "all", label: "الكل" },
-              { value: "active", label: "نشط" },
-              { value: "overdue", label: "متأخر" },
-              { value: "completed", label: "مكتمل" },
-              { value: "cancelled", label: "ملغي" },
+              { value: "all", label: text("الكل", "All") },
+              { value: "active", label: text("نشط", "Active") },
+              { value: "overdue", label: text("متأخر", "Overdue") },
+              { value: "completed", label: text("مكتمل", "Completed") },
+              { value: "cancelled", label: text("ملغي", "Cancelled") },
             ].map((s) => (
               <button
                 key={s.value}
                 onClick={() => setStatusFilter(s.value)}
-                className={`px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all ${
+                aria-pressed={statusFilter === s.value}
+                className={`min-h-11 border px-3 text-sm font-bold transition-colors ${
                   statusFilter === s.value
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "border-[var(--milon-action)] bg-[var(--milon-selected)] text-[var(--milon-ink)]"
+                    : "border-transparent text-[var(--counter-muted)] hover:bg-[var(--milon-hover)] hover:text-[var(--milon-ink)]"
                 }`}
               >
                 {s.label}
               </button>
             ))}
           </div>
-        </div>
+        </CounterToolbar>
 
         {/* Installments List */}
-        {isLoading ? (
-          <TableSkeleton rows={5} columns={5} showStats={6} />
+        <CounterPanel
+          title={text("سجل عقود الأقساط", "Installment contract register")}
+          actions={<span role="status" className="counter-num text-sm font-bold text-[var(--counter-muted)]">{listError ? text("تعذر تحميل السجل", "Register unavailable") : isLoading ? text("جارٍ تحميل السجل…", "Loading register…") : `${installments.length} ${text("عقد", "contracts")}`}</span>}
+          className="milon-v8-panel [&_.counter-panel-body]:p-0"
+        >
+        {listError ? (
+          <div role="alert" className="pearl-08-load-error"><p>{text("تعذر تحميل عقود الأقساط. لا يمكن تأكيد الأرصدة الحالية.", "Installment contracts could not load. Current balances cannot be confirmed.")}</p><Button variant="outline" onClick={() => refetch()}>{text("إعادة المحاولة", "Retry")}</Button></div>
+        ) : isLoading ? (
+          <div aria-hidden="true" className="divide-y divide-[var(--milon-line)]">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="pearl-08-installment-row">
+                <div className="space-y-3 min-w-0"><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-1/2" /></div>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">{Array.from({ length: 4 }, (_, column) => <div key={column} className="space-y-2"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-6 w-full" /></div>)}</div>
+                <div className="pearl-08-row-actions"><Skeleton className="h-11 w-28" /><Skeleton className="h-11 w-28" /></div>
+                <div className="pearl-08-installment-progress"><Skeleton className="h-4 w-1/2 mb-2" /><Skeleton className="h-1.5 w-full" /></div>
+              </div>
+            ))}
+          </div>
         ) : installments.length === 0 ? (
-          <div className="text-center py-20 bg-card/50 rounded-2xl border border-border/30">
-            <CreditCard className="w-12 h-12 text-muted-foreground/40 mx-auto mb-3" />
-            <p className="text-muted-foreground text-sm">لا توجد عقود أقساط</p>
-            <Button onClick={() => setShowAddDialog(true)} variant="outline" className="mt-4 rounded-xl">
-              <Plus className="w-4 h-4 ml-1" />
-              إنشاء عقد جديد
-            </Button>
+          <div className="milon-v8-state bg-[var(--counter-panel)] px-4 py-16 text-center" role="status">
+            <CreditCard className="mx-auto mb-3 h-12 w-12 text-[var(--milon-muted)]" aria-hidden="true" />
+            <p className="text-base font-semibold text-[var(--counter-muted)]">{hasFilters ? text("لا توجد نتائج مطابقة للبحث أو الحالة المحددة.", "No contracts match the search or selected status.") : text("لا توجد عقود أقساط", "No installment contracts")}</p>
+            {hasFilters ? (
+              <Button variant="outline" className="counter-action-secondary mt-4 h-11" onClick={() => { setSearchQuery(""); setStatusFilter("all"); }}>{text("مسح الفلاتر", "Clear filters")}</Button>
+            ) : canManageInstallments && (
+              <Button onClick={openCreateDialog} variant="outline" className="counter-action-secondary mt-4 h-11">
+                <Plus className="w-4 h-4 ms-1" />
+                {text("إنشاء عقد جديد", "Create new contract")}
+              </Button>
+            )}
           </div>
         ) : (
-          <div className="space-y-3">
-            <AnimatePresence>
+          <div className="counter-table-wrap rounded-none border-x-0 border-b-0">
+            <div className="pearl-08-installment-head">
+              <span>{text("العميل والعقد", "Customer and contract")}</span>
+              <span>{text("الملخص المالي", "Financial summary")}</span>
+              <span className="text-end">{text("الإجراءات", "Actions")}</span>
+            </div>
+            <div className="divide-y divide-[var(--counter-grid)]">
               {installments.map((item: any, index: number) => {
                 const status = statusConfig[item.status] || statusConfig.active;
                 const StatusIcon = status.icon;
@@ -357,226 +459,258 @@ export default function Installments() {
                   : 0;
 
                 return (
-                  <div
+                  <article
                     key={item.id}
-                    className="bg-card/80 backdrop-blur-sm border border-border/50 rounded-xl p-4 hover:border-border transition-all"
+                    aria-labelledby={`installment-customer-${item.id}`}
+                    aria-describedby={`installment-reference-${item.id}`}
+                    className="pearl-08-installment-row"
                   >
-                    <div className="flex flex-col md:flex-row md:items-center gap-4">
+                    <div className="contents">
                       {/* Customer Info */}
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <User className="w-4 h-4 text-muted-foreground" />
-                          <span className="font-semibold text-foreground text-sm truncate">{item.customerName}</span>
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${status.bg} ${status.color}`}>
-                            <StatusIcon className="w-3 h-3" />
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <User className="h-4 w-4 shrink-0 text-[var(--counter-muted)]" aria-hidden="true" />
+                          <h3 id={`installment-customer-${item.id}`} className="pearl-08-customer-name" dir="auto">{item.customerName}</h3>
+                          <span className={`counter-status border ${status.bg} ${status.color}`}>
+                            <StatusIcon className="w-3 h-3" aria-hidden="true" />
                             {status.label}
                           </span>
                         </div>
-                        <p className="text-muted-foreground text-xs truncate">{item.itemDescription}</p>
+                        <p className="text-sm text-[var(--counter-muted)] pearl-08-wrap" dir="auto">{item.itemDescription}</p>
+                        <p id={`installment-reference-${item.id}`} className="pearl-08-reference">{text("مرجع العقد", "Contract reference")}: <bdi dir="ltr">{item.id}</bdi> · <bdi dir="ltr">{item.currency}</bdi></p>
+                        <p className="pearl-08-reference">{text("القسط التالي", "Next payment")}: <bdi dir="ltr">{item.nextPaymentDate || "—"}</bdi></p>
                         {item.customerPhone && (
                           <div className="flex items-center gap-1 mt-1">
-                            <Phone className="w-3 h-3 text-muted-foreground" />
-                            <span className="text-muted-foreground text-[11px]">{item.customerPhone}</span>
+                            <Phone className="h-3 w-3 text-[var(--counter-muted)]" aria-hidden="true" />
+                            <span className="counter-num text-xs text-[var(--counter-muted)]">{item.customerPhone}</span>
                           </div>
                         )}
                       </div>
 
                       {/* Financial Info */}
-                      <div className="flex items-center gap-6">
-                        <div className="text-center">
-                          <p className="text-[10px] text-muted-foreground">الإجمالي</p>
-                          <p className="text-sm font-bold text-foreground">
+                      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+                        <div className="min-w-0">
+                          <dt className="text-sm font-bold text-[var(--counter-muted)]">{text("الإجمالي", "Total")}</dt>
+                          <dd className="counter-num milon-v8-number mt-1 text-base font-semibold text-[var(--milon-ink)]">
                             {formatAmount(item.totalPrice, item.currency)}
-                          </p>
+                          </dd>
                         </div>
-                        <div className="text-center">
-                          <p className="text-[10px] text-muted-foreground">المدفوع</p>
-                          <p className="text-sm font-bold text-green-600">
+                        <div className="min-w-0">
+                          <dt className="text-sm font-bold text-[var(--counter-muted)]">{text("المدفوع", "Paid")}</dt>
+                          <dd className="counter-num milon-v8-number mt-1 text-base font-semibold text-[var(--milon-ink)]">
                             {formatAmount(item.paidAmount || "0", item.currency)}
-                          </p>
+                          </dd>
                         </div>
-                        <div className="text-center">
-                          <p className="text-[10px] text-muted-foreground">المتبقي</p>
-                          <p className="text-sm font-bold text-amber-600">
+                        <div className="min-w-0">
+                          <dt className="text-sm font-bold text-[var(--counter-muted)]">{text("المتبقي", "Remaining")}</dt>
+                          <dd className="counter-num milon-v8-number mt-1 text-base font-semibold text-[var(--milon-ink)]">
                             {formatAmount(item.remainingAmount || "0", item.currency)}
-                          </p>
+                          </dd>
                         </div>
-                        <div className="text-center">
-                          <p className="text-[10px] text-muted-foreground">القسط الشهري</p>
-                          <p className="text-sm font-bold text-foreground">
+                        <div className="min-w-0">
+                          <dt className="text-sm font-bold text-[var(--counter-muted)]">{text("القسط الشهري", "Monthly payment")}</dt>
+                          <dd className="counter-num milon-v8-number mt-1 text-base font-semibold text-[var(--milon-ink)]">
                             {formatAmount(item.monthlyPayment || "0", item.currency)}
-                          </p>
+                          </dd>
                         </div>
-                      </div>
+                      </dl>
 
                       {/* Actions */}
-                      <div className="flex items-center gap-2">
+                      <div className="pearl-08-row-actions">
                         <Button
-                          size="sm"
                           variant="outline"
-                          className="rounded-lg h-8 text-[11px]"
-                          onClick={() => {
+                          className="counter-action-secondary h-11 px-3 text-sm"
+                          data-testid={`installment-statement-${item.id}`}
+                          data-statement-opener=""
+                          aria-label={`${text("كشف العقد", "Contract statement for")} ${item.customerName}`}
+                          onClick={event => openStatement(item.id, event.currentTarget)}
+                        >
+                          <FileText aria-hidden="true" className="w-4 h-4 ms-1.5" />
+                          {text("كشف العقد", "Contract statement")}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="counter-action-secondary h-11 px-3 text-sm"
+                          data-statement-opener=""
+                          onClick={event => {
+                            detailsOpener.current = { id: item.id, button: event.currentTarget };
+                            detailsHandedOff.current = false;
                             setSelectedInstallmentId(item.id);
                             setShowDetailsDialog(true);
                           }}
                         >
-                          <Eye className="w-3.5 h-3.5 ml-1" />
-                          التفاصيل
+                          <Eye className="w-3.5 h-3.5 ms-1" />
+                          {text("التفاصيل", "Details")}
                         </Button>
-                        {item.status === "active" || item.status === "overdue" ? (
+                        {canManageInstallments && (item.status === "active" || item.status === "overdue") ? (
                           <Button
-                            size="sm"
-                            className="rounded-lg h-8 text-[11px] bg-green-600 hover:bg-green-700 text-white"
-                            onClick={() => {
-                              setSelectedInstallmentId(item.id);
-                              setPaymentData(prev => ({
-                                ...prev,
-                                amount: item.monthlyPayment || "",
-                              }));
-                              setShowPaymentDialog(true);
-                            }}
+                            className="counter-action-primary h-11 px-3 text-sm"
+                            onClick={() => openPaymentDialog(item)}
                           >
-                            <Receipt className="w-3.5 h-3.5 ml-1" />
-                            تسجيل دفعة
+                            <Receipt className="w-3.5 h-3.5 ms-1" />
+                            {text("تسجيل دفعة", "Record payment")}
                           </Button>
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="rounded-lg h-8 w-8 p-0 text-red-500 hover:text-red-600 hover:bg-red-500/10"
-                          onClick={() => setDeleteConfirmId(item.id)}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
                       </div>
                     </div>
 
-                    {/* Progress Bar */}
-                    <div className="mt-3">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-[10px] text-muted-foreground">
-                          {item.paidMonths || 0} من {item.numberOfMonths} شهر
+                      {/* Progress Bar */}
+                      <div className="pearl-08-installment-progress">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <span className="text-sm font-semibold text-[var(--counter-muted)]">
+                          {text("الأشهر المسددة:", "Paid months:")} {" "}
+                          {item.paidMonths || 0} {text("من", "of")} {item.numberOfMonths} {text("شهر", "months")}
                         </span>
-                        <span className="text-[10px] text-muted-foreground">{Math.round(progress)}%</span>
+                        <span className="text-sm font-bold text-[var(--counter-muted)]">{text("المسدّد من قيمة العقد:", "Paid share of contract value:")} <bdi dir="ltr">{Math.round(progress)}%</bdi></span>
                       </div>
-                      <div className="w-full h-1.5 bg-muted/50 rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full overflow-hidden bg-[var(--milon-line)]" role="progressbar" aria-label={`${text("المسدّد من قيمة العقد", "Paid share of contract value")} — ${item.customerName}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0, Math.min(progress, 100))} aria-valuetext={`${Math.round(progress)}%`}>
                         <div
-                          className={`h-full rounded-full transition-all duration-500 ${
-                            progress >= 100 ? "bg-green-500" : progress > 50 ? "bg-primary" : "bg-amber-500"
+                          className={`h-full transition-colors ${
+                            progress >= 100 ? "bg-[var(--milon-success)]" : "bg-[var(--milon-action)]"
                           }`}
                           style={{ width: `${Math.min(progress, 100)}%` }}
                         />
                       </div>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
-            </AnimatePresence>
+            </div>
           </div>
         )}
+        </CounterPanel>
 
         {/* Create Contract Dialog */}
-        <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <Dialog open={canManageInstallments && showAddDialog} onOpenChange={(open) => { if (!open) setShowAddDialog(false); }}>
+          <DialogContent dir={isRtl ? "rtl" : "ltr"} className="xm-financial-dialog pearl-08-dialog max-w-lg rounded-2xl border-[var(--milon-line)] bg-[var(--milon-surface)] p-0 shadow-none">
+            <FinancialFormLayout header={
             <DialogHeader>
-              <DialogTitle className="text-right">عقد تقسيط جديد</DialogTitle>
+              <DialogTitle tabIndex={-1} className="text-start text-xl font-semibold text-[var(--milon-ink)]">{text("عقد تقسيط جديد", "New installment contract")}</DialogTitle>
+              <DialogDescription>{text("العقد والدفعة الأولى المسجلة كما يحددها النموذج؛ الدفعات اللاحقة إجراءات مستقلة.", "The contract includes the entered down payment; later payments are separate actions.")}</DialogDescription>
+              {formData.customerName && <p className="text-sm text-[var(--milon-muted)]" dir="auto">{formData.customerName}</p>}
             </DialogHeader>
-            <div className="space-y-4 py-2">
-              <div className="grid grid-cols-2 gap-3">
+            } summary={
+              <div aria-busy={createMutation.isPending}>
+                <label htmlFor="installment-down" className="text-sm font-bold text-[var(--milon-muted)]">
+                  {text("الدفعة الأولى", "Down payment")} · <bdi dir="ltr">{formData.currency}</bdi>
+                </label>
+                <Input
+                  id="installment-down" aria-label={`${text("الدفعة الأولى", "Down payment")} (${formData.currency})`}
+                  type="number" dir="ltr"
+                  value={formData.downPayment}
+                  onChange={(e) => setFormData(prev => ({ ...prev, downPayment: e.target.value }))}
+                  placeholder="0"
+                  className="h-11 text-base"
+                />
+              </div>
+            } actions={
+              <>
+                <Button variant="outline" onClick={() => setShowAddDialog(false)} className="counter-action-secondary">
+                  {text("إلغاء", "Cancel")}
+                </Button>
+                <Button onClick={handleCreateSubmit} disabled={createMutation.isPending} className="counter-action-primary">
+                  {createMutation.isPending ? text("جاري الإنشاء...", "Creating…") : text("إنشاء العقد", "Create contract")}
+                </Button>
+              </>
+            }>
+            <div className="space-y-4" aria-busy={createMutation.isPending}>
+              {profileRequired ? (
+                <PosCustomerPicker name="" phone="" selected={selectedProfile} required scope="installment" disabled={createMutation.isPending || !profileAvailable}
+                  onSelect={(profile) => { setSelectedProfile(profile); setFormData(previous => ({ ...previous, customerName: profile.name, customerPhone: profile.phone || "" })); }}
+                  onClear={() => { setSelectedProfile(null); setFormData(previous => ({ ...previous, customerName: "", customerPhone: "" })); }} />
+              ) : (
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">اسم العميل *</label>
+                  <label htmlFor="installment-customer" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("اسم العميل *", "Customer name *")}</label>
                   <Input
+                    id="installment-customer" aria-required="true" aria-describedby={createError ? "installment-create-error" : undefined} aria-label={text("اسم العميل", "Customer name")}
                     value={formData.customerName}
                     onChange={(e) => setFormData(prev => ({ ...prev, customerName: e.target.value }))}
-                    placeholder="اسم العميل"
-                    className="h-9 text-sm"
+                    placeholder={text("اسم العميل", "Customer name")}
+                    className="h-11 text-base"
                   />
                 </div>
                 <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">رقم الهاتف</label>
-                  <Input
+                  <label htmlFor="installment-phone" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("رقم الهاتف", "Phone number")}</label>
+                  <Input type="tel" dir="ltr"
+                    id="installment-phone" aria-label={text("رقم الهاتف", "Phone number")}
                     value={formData.customerPhone}
                     onChange={(e) => setFormData(prev => ({ ...prev, customerPhone: e.target.value }))}
                     placeholder="07xxxxxxxxx"
-                    className="h-9 text-sm"
+                    className="h-11 text-base"
                   />
                 </div>
               </div>
+              )}
 
               <div>
-                <label className="text-[12px] text-muted-foreground mb-1 block">وصف المنتج/الخدمة *</label>
+                <label htmlFor="installment-description" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("وصف المنتج/الخدمة *", "Item / service description *")}</label>
                 <Input
+                    id="installment-description" aria-required="true" aria-describedby={createError ? "installment-create-error" : undefined} aria-label={text("وصف المنتج أو الخدمة", "Item or service description")}
                   value={formData.itemDescription}
                   onChange={(e) => setFormData(prev => ({ ...prev, itemDescription: e.target.value }))}
-                  placeholder="مثال: iPhone 15 Pro Max 256GB"
-                  className="h-9 text-sm"
+                  placeholder={text("مثال: iPhone 15 Pro Max 256GB", "Example: iPhone 15 Pro Max 256GB")}
+                  className="h-11 text-base"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">العملة</label>
+                  <label htmlFor="installment-currency" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("العملة", "Currency")}</label>
                   <Select value={formData.currency} onValueChange={(v: any) => setFormData(prev => ({ ...prev, currency: v }))}>
-                    <SelectTrigger className="h-9 text-sm">
+                    <SelectTrigger id="installment-currency" aria-label={text("العملة", "Currency")}  className="h-11 text-base">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="IQD">دينار عراقي</SelectItem>
-                      <SelectItem value="USD">دولار أمريكي</SelectItem>
+                      <SelectItem value="IQD">{text("دينار عراقي", "Iraqi dinar")}</SelectItem>
+                      <SelectItem value="USD">{text("دولار أمريكي", "US dollar")}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
                 <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">المبلغ الإجمالي *</label>
+                  <label htmlFor="installment-total" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("المبلغ الإجمالي *", "Total amount *")}</label>
                   <Input
+                    id="installment-total" aria-required="true" aria-describedby={createError ? "installment-create-error" : undefined} aria-label={text("المبلغ الإجمالي", "Total amount")}
                     type="number"
                     value={formData.totalPrice}
                     onChange={(e) => setFormData(prev => ({ ...prev, totalPrice: e.target.value }))}
                     placeholder="0"
-                    className="h-9 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">الدفعة الأولى</label>
-                  <Input
-                    type="number"
-                    value={formData.downPayment}
-                    onChange={(e) => setFormData(prev => ({ ...prev, downPayment: e.target.value }))}
-                    placeholder="0"
-                    className="h-9 text-sm"
+                    className="h-11 text-base"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">عدد الأشهر *</label>
+                  <label htmlFor="installment-months" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("عدد الأشهر *", "Number of months *")}</label>
                   <Input
+                    id="installment-months" aria-required="true" aria-describedby={createError ? "installment-create-error" : undefined} aria-label={text("عدد الأشهر", "Number of months")}
                     type="number"
                     value={formData.numberOfMonths}
                     onChange={(e) => setFormData(prev => ({ ...prev, numberOfMonths: e.target.value }))}
                     placeholder="12"
                     min="1"
-                    className="h-9 text-sm"
+                    className="h-11 text-base"
                   />
                 </div>
                 <div>
-                  <label className="text-[12px] text-muted-foreground mb-1 block">تاريخ البدء</label>
+                  <label htmlFor="installment-start" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("تاريخ البدء", "Start date")}</label>
                   <Input
+                    id="installment-start" aria-label={text("تاريخ البدء", "Start date")}
                     type="date"
                     value={formData.startDate}
                     onChange={(e) => setFormData(prev => ({ ...prev, startDate: e.target.value }))}
-                    className="h-9 text-sm"
+                    className="h-11 text-base"
                   />
                 </div>
               </div>
 
               {/* Monthly Payment Preview */}
               {monthlyPreview > 0 && (
-                <div className="bg-primary/5 border border-primary/20 rounded-xl p-3">
+                <div className="border border-[var(--milon-line)] bg-[var(--milon-header)] p-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">القسط الشهري المتوقع:</span>
-                    <span className="text-lg font-bold text-primary">
+                    <span className="text-sm font-bold text-[var(--milon-muted)]">{text("القسط الشهري المتوقع:", "Expected monthly payment:")}</span>
+                    <span className="counter-num text-lg font-semibold text-[var(--milon-ink)]">
                       {formatAmount(monthlyPreview, formData.currency)}
                     </span>
                   </div>
@@ -584,97 +718,107 @@ export default function Installments() {
               )}
 
               <div>
-                <label className="text-[12px] text-muted-foreground mb-1 block">ملاحظات</label>
+                <label htmlFor="installment-create-notes" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("ملاحظات", "Notes")}</label>
                 <Input
+                    id="installment-create-notes" aria-label={text("ملاحظات", "Notes")}
                   value={formData.notes}
                   onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))}
-                  placeholder="ملاحظات إضافية..."
-                  className="h-9 text-sm"
+                  placeholder={text("ملاحظات إضافية...", "Additional notes…")}
+                  className="h-11 text-base"
                 />
               </div>
             </div>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setShowAddDialog(false)} className="rounded-xl">
-                إلغاء
-              </Button>
-              <Button
-                onClick={handleCreateSubmit}
-                disabled={createMutation.isPending}
-                className="rounded-xl bg-primary hover:bg-primary/90"
-              >
-                {createMutation.isPending ? "جاري الإنشاء..." : "إنشاء العقد"}
-              </Button>
-            </DialogFooter>
+            {createError && <p id="installment-create-error" className="milon-v8-state milon-v8-status--danger" role="alert" dir="auto">{createError}</p>}
+            </FinancialFormLayout>
           </DialogContent>
         </Dialog>
 
         {/* Record Payment Dialog */}
-        <Dialog open={showPaymentDialog} onOpenChange={setShowPaymentDialog}>
-          <DialogContent className="max-w-sm">
-            <DialogHeader>
-              <DialogTitle className="text-right">تسجيل دفعة</DialogTitle>
+        <Dialog open={canManageInstallments && showPaymentDialog} onOpenChange={(open) => { if (!open) setShowPaymentDialog(false); }}>
+          <DialogContent dir={isRtl ? "rtl" : "ltr"} className="pearl-08-dialog max-h-[calc(100dvh-24px)] overflow-y-auto max-w-sm rounded-2xl border-[var(--milon-line)] bg-[var(--milon-surface)] p-0 shadow-none">
+            <DialogHeader className="border-b border-[var(--milon-line)] bg-[var(--milon-header)] px-5 py-4">
+              <DialogTitle className="text-start text-xl font-semibold text-[var(--milon-ink)]">{text("تسجيل دفعة", "Record payment")}</DialogTitle>
+              <DialogDescription>{text("تُسجّل الدفعة على العقد المحدد وبعملته دون تحويل أو تسجيل تلقائي.", "Record payment on the selected contract in its own currency, without conversion or automatic collection.")}</DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-2">
-              {detailsData?.installment && (
-                <div className="bg-muted/30 rounded-xl p-3 text-sm">
-                  <p className="font-medium text-foreground">{detailsData.installment.customerName}</p>
-                  <p className="text-muted-foreground text-xs mt-1">
-                    المتبقي: {formatAmount(detailsData.installment.remainingAmount || "0", detailsData.installment.currency)}
-                  </p>
-                </div>
-              )}
+            <div className="milon-v8-dialog-body space-y-4 px-5 py-4" aria-busy={addPaymentMutation.isPending}>
+              <section className="milon-v8-panel border border-[var(--milon-line)] bg-[var(--milon-header)] p-3 text-base" aria-label={text("سياق الدفعة", "Payment context")} aria-busy={detailsLoading || detailsFetching}>
+                <p className="pearl-08-reference">{text("مرجع العقد:", "Contract reference:")} <bdi dir="ltr">{selectedInstallmentId}</bdi></p>
+                {detailsError ? (
+                  <div role="alert" className="milon-v8-state milon-v8-status--danger mt-2">
+                    <p>{text("تعذر تحميل سياق الدفعة. لا يمكن تأكيد العميل والرصيد الحالي.", "Payment context could not load. The customer and current balance cannot be confirmed.")}</p>
+                    <Button variant="outline" className="mt-3" onClick={() => refetchDetails()}>{text("إعادة المحاولة", "Retry")}</Button>
+                  </div>
+                ) : detailsData?.installment?.id === selectedInstallmentId ? (
+                  <>
+                    <p className="font-semibold text-[var(--milon-ink)]" dir="auto">{detailsData.installment.customerName}</p>
+                    <p className="mt-1 text-[var(--milon-muted)]">{text("العملة:", "Currency:")} <bdi dir="ltr">{detailsData.installment.currency}</bdi></p>
+                    <p className="mt-1 text-[var(--milon-muted)]">{text("المتبقي:", "Remaining:")} <bdi dir="ltr" className="milon-v8-number">{formatAmount(detailsData.installment.remainingAmount || "0", detailsData.installment.currency)}</bdi></p>
+                    {detailsFetching && <p className="milon-v8-muted mt-2" role="status">{text("جارٍ تحديث السياق — الرصيد آخر قراءة متاحة.", "Updating context — the balance is the last available reading.")}</p>}
+                  </>
+                ) : (
+                  <p className="milon-v8-state mt-2" role="status">{detailsLoading || detailsFetching ? text("جارٍ تحميل العميل والعملة والمتبقي…", "Loading customer, currency and remaining balance…") : text("سياق الدفعة غير متاح حالياً.", "Payment context is currently unavailable.")}</p>
+                )}
+              </section>
               <div>
-                <label className="text-[12px] text-muted-foreground mb-1 block">المبلغ *</label>
+                <label htmlFor="installment-payment-amount" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("المبلغ *", "Amount *")}</label>
                 <Input
+                    id="installment-payment-amount" aria-required="true" aria-describedby={paymentError ? "installment-payment-error" : undefined} aria-label={text("المبلغ", "Amount")}
                   type="number"
                   value={paymentData.amount}
                   onChange={(e) => setPaymentData(prev => ({ ...prev, amount: e.target.value }))}
                   placeholder="0"
-                  className="h-9 text-sm"
+                  className="h-11 text-base"
                 />
               </div>
               <div>
-                <label className="text-[12px] text-muted-foreground mb-1 block">تاريخ الدفع</label>
+                <label htmlFor="installment-payment-date" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("تاريخ الدفع", "Payment date")}</label>
                 <Input
+                    id="installment-payment-date" aria-label={text("تاريخ الدفع", "Payment date")}
                   type="date"
                   value={paymentData.paymentDate}
                   onChange={(e) => setPaymentData(prev => ({ ...prev, paymentDate: e.target.value }))}
-                  className="h-9 text-sm"
+                  className="h-11 text-base"
                 />
               </div>
               <div>
-                <label className="text-[12px] text-muted-foreground mb-1 block">طريقة الدفع</label>
-                <Select value={paymentData.paymentMethod} onValueChange={(v) => setPaymentData(prev => ({ ...prev, paymentMethod: v }))}>
-                  <SelectTrigger className="h-9 text-sm">
+                <label htmlFor="installment-payment-method" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("طريقة الدفع", "Payment method")}</label>
+                <Select value={paymentData.paymentMethod} onValueChange={(v) => {
+                  if (v === "cash" || v === "card" || v === "transfer") {
+                    setPaymentData(prev => ({ ...prev, paymentMethod: v }));
+                  }
+                }}>
+                  <SelectTrigger id="installment-payment-method" aria-label={text("طريقة الدفع", "Payment method")}  className="h-11 text-base">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="cash">نقداً</SelectItem>
-                    <SelectItem value="transfer">تحويل</SelectItem>
-                    <SelectItem value="card">بطاقة</SelectItem>
+                    <SelectItem value="cash">{text("نقداً", "Cash")}</SelectItem>
+                    <SelectItem value="transfer">{text("تحويل", "Transfer")}</SelectItem>
+                    <SelectItem value="card">{text("بطاقة", "Card")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <label className="text-[12px] text-muted-foreground mb-1 block">ملاحظات</label>
+                <label htmlFor="installment-payment-notes" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("ملاحظات", "Notes")}</label>
                 <Input
+                    id="installment-payment-notes" aria-label={text("ملاحظات", "Notes")}
                   value={paymentData.notes}
                   onChange={(e) => setPaymentData(prev => ({ ...prev, notes: e.target.value }))}
-                  placeholder="ملاحظات..."
-                  className="h-9 text-sm"
+                  placeholder={text("ملاحظات...", "Notes…")}
+                  className="h-11 text-base"
                 />
               </div>
             </div>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setShowPaymentDialog(false)} className="rounded-xl">
-                إلغاء
+            {paymentError && <p id="installment-payment-error" className="milon-v8-state milon-v8-status--danger mx-5 mb-4" role="alert" dir="auto">{paymentError}</p>}
+            <DialogFooter className="milon-v8-dialog-footer gap-2 border-t border-[var(--milon-line)] bg-[var(--milon-header)] px-5 py-3">
+              <Button variant="outline" onClick={() => setShowPaymentDialog(false)} className="counter-action-secondary h-11">
+                {text("إلغاء", "Cancel")}
               </Button>
               <Button
                 onClick={handlePaymentSubmit}
                 disabled={addPaymentMutation.isPending}
-                className="rounded-xl bg-green-600 hover:bg-green-700 text-white"
+                className="counter-action-primary h-12"
               >
-                {addPaymentMutation.isPending ? "جاري التسجيل..." : "تسجيل الدفعة"}
+                {addPaymentMutation.isPending ? text("جاري التسجيل...", "Recording…") : text("تسجيل الدفعة", "Record payment")}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -682,142 +826,141 @@ export default function Installments() {
 
         {/* Contract Details Dialog */}
         <Dialog open={showDetailsDialog} onOpenChange={setShowDetailsDialog}>
-          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-right">تفاصيل العقد</DialogTitle>
+          <DialogContent
+            dir={isRtl ? "rtl" : "ltr"}
+            className="pearl-08-dialog max-h-[calc(100dvh-24px)] max-w-lg overflow-y-auto rounded-2xl border-[var(--milon-line)] bg-[var(--milon-surface)] p-0 shadow-none"
+            onCloseAutoFocus={event => {
+              // The details exit can finish after the statement has focused its
+              // heading (or even closed). Never restore its removed inner button.
+              if (detailsHandedOff.current) event.preventDefault();
+            }}
+          >
+            <DialogHeader className="border-b border-[var(--milon-line)] bg-[var(--milon-header)] px-5 py-4">
+              <DialogTitle className="text-start text-xl font-semibold text-[var(--milon-ink)]">{text("تفاصيل العقد", "Contract details")}</DialogTitle>
+              <DialogDescription>{text("بيانات العقد والدفعات المسجلة وكشف الحساب، دون تغيير رصيده.", "Contract details, recorded payments and statement, without changing its balance.")}</DialogDescription>
             </DialogHeader>
-            {detailsData?.installment && (
-              <div className="space-y-4 py-2">
+            {detailsData?.installment ? (
+              <div className="milon-v8-dialog-body space-y-4 px-5 py-4">
+                <Button
+                  variant="outline"
+                  className="counter-action-secondary h-11 w-full"
+                  onClick={() => {
+                    const id = detailsData.installment.id;
+                    detailsHandedOff.current = true;
+                    setShowDetailsDialog(false);
+                    openStatement(id, detailsOpener.current?.id === id ? detailsOpener.current.button : null);
+                  }}
+                >
+                  <FileText aria-hidden="true" className="w-4 h-4 ms-1.5" />
+                  {text("سحب كشف حساب العقد", "Open contract statement")}
+                </Button>
                 {/* Contract Summary */}
-                <div className="bg-muted/30 rounded-xl p-4 space-y-3">
+                <div className="space-y-3 border border-[var(--milon-line)] bg-[var(--milon-header)] p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">العميل</span>
-                    <span className="font-semibold text-foreground">{detailsData.installment.customerName}</span>
+                    <span className="text-sm font-bold text-[var(--milon-muted)]">{text("العميل", "Customer")}</span>
+                    <span className="pearl-08-wrap font-semibold text-[var(--milon-ink)]" dir="auto">{detailsData.installment.customerName}</span>
                   </div>
                   {detailsData.installment.customerPhone && (
                     <div className="flex items-center justify-between">
-                      <span className="text-sm text-muted-foreground">الهاتف</span>
-                      <span className="text-foreground">{detailsData.installment.customerPhone}</span>
+                      <span className="text-sm font-bold text-[var(--milon-muted)]">{text("الهاتف", "Phone")}</span>
+                      <span className="counter-num text-[var(--milon-ink)]">{detailsData.installment.customerPhone}</span>
                     </div>
                   )}
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">المنتج</span>
-                    <span className="text-foreground">{detailsData.installment.itemDescription}</span>
+                    <span className="text-sm font-bold text-[var(--milon-muted)]">{text("المنتج", "Item")}</span>
+                    <span className="pearl-08-wrap min-w-0 text-[var(--milon-ink)]" dir="auto">{detailsData.installment.itemDescription}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">تاريخ البدء</span>
-                    <span className="text-foreground">{detailsData.installment.startDate}</span>
+                    <span className="text-sm font-bold text-[var(--milon-muted)]">{text("تاريخ البدء", "Start date")}</span>
+                    <span className="counter-num text-[var(--milon-ink)]">{detailsData.installment.startDate}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground">القسط التالي</span>
-                    <span className="text-foreground">{detailsData.installment.nextPaymentDate || "—"}</span>
+                    <span className="text-sm font-bold text-[var(--milon-muted)]">{text("القسط التالي", "Next payment")}</span>
+                    <span className="counter-num text-[var(--milon-ink)]">{detailsData.installment.nextPaymentDate || "—"}</span>
                   </div>
-                  <hr className="border-border/50" />
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="text-center p-2 bg-background/50 rounded-lg">
-                      <p className="text-[10px] text-muted-foreground">الإجمالي</p>
-                      <p className="font-bold text-foreground">{formatAmount(detailsData.installment.totalPrice, detailsData.installment.currency)}</p>
+                  <hr className="border-[var(--milon-line)]" />
+                  <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
+                    <div className="border border-[var(--milon-line)] bg-[var(--milon-surface)] p-2 text-center">
+                      <p className="text-xs font-bold text-[var(--milon-muted)]">{text("الإجمالي", "Total")}</p>
+                      <p className="counter-num font-semibold text-[var(--milon-ink)]">{formatAmount(detailsData.installment.totalPrice, detailsData.installment.currency)}</p>
                     </div>
-                    <div className="text-center p-2 bg-background/50 rounded-lg">
-                      <p className="text-[10px] text-muted-foreground">الدفعة الأولى</p>
-                      <p className="font-bold text-foreground">{formatAmount(detailsData.installment.downPayment || "0", detailsData.installment.currency)}</p>
+                    <div className="border border-[var(--milon-line)] bg-[var(--milon-surface)] p-2 text-center">
+                      <p className="text-xs font-bold text-[var(--milon-muted)]">{text("الدفعة الأولى", "Down payment")}</p>
+                      <p className="counter-num font-semibold text-[var(--milon-ink)]">{formatAmount(detailsData.installment.downPayment || "0", detailsData.installment.currency)}</p>
                     </div>
-                    <div className="text-center p-2 bg-green-500/10 rounded-lg">
-                      <p className="text-[10px] text-muted-foreground">المدفوع</p>
-                      <p className="font-bold text-green-600">{formatAmount(detailsData.installment.paidAmount || "0", detailsData.installment.currency)}</p>
+                    <div className="border border-[var(--milon-line)] bg-[var(--milon-header)] p-2 text-center">
+                      <p className="text-xs font-bold text-[var(--milon-muted)]">{text("المدفوع", "Paid")}</p>
+                      <p className="counter-num milon-v8-number font-semibold text-[var(--milon-ink)]">{formatAmount(detailsData.installment.paidAmount || "0", detailsData.installment.currency)}</p>
                     </div>
-                    <div className="text-center p-2 bg-amber-500/10 rounded-lg">
-                      <p className="text-[10px] text-muted-foreground">المتبقي</p>
-                      <p className="font-bold text-amber-600">{formatAmount(detailsData.installment.remainingAmount || "0", detailsData.installment.currency)}</p>
+                    <div className="border border-[var(--milon-line)] bg-[var(--milon-header)] p-2 text-center">
+                      <p className="text-xs font-bold text-[var(--milon-muted)]">{text("المتبقي", "Remaining")}</p>
+                      <p className="counter-num font-semibold text-[var(--milon-ink)]">{formatAmount(detailsData.installment.remainingAmount || "0", detailsData.installment.currency)}</p>
                     </div>
                   </div>
                 </div>
 
                 {/* Status Actions */}
-                {(detailsData.installment.status === "active") && (
+                {canManageInstallments && (detailsData.installment.status === "active") && (
                   <div className="flex gap-2">
                     <Button
-                      size="sm"
                       variant="outline"
-                      className="rounded-lg text-[11px] text-red-600 border-red-200 hover:bg-red-50"
-                      onClick={() => {
-                        updateStatusMutation.mutate({ id: detailsData.installment.id, status: "overdue" });
-                      }}
+                      className="h-11 border-[var(--milon-danger)] text-sm text-[var(--milon-danger)] hover:bg-[var(--milon-hover)]"
+                      onClick={() => markOverdue(detailsData.installment.id)}
                     >
-                      <AlertTriangle className="w-3.5 h-3.5 ml-1" />
-                      تحديد كمتأخر
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="rounded-lg text-[11px] text-gray-600 border-gray-200 hover:bg-gray-50"
-                      onClick={() => {
-                        updateStatusMutation.mutate({ id: detailsData.installment.id, status: "cancelled" });
-                      }}
-                    >
-                      <Ban className="w-3.5 h-3.5 ml-1" />
-                      إلغاء العقد
+                      <AlertTriangle className="w-3.5 h-3.5 ms-1" />
+                      {text("تحديد كمتأخر", "Mark overdue")}
                     </Button>
                   </div>
                 )}
 
                 {/* Payments History */}
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground mb-3">سجل الدفعات</h3>
+                  <h3 className="mb-3 border-b border-[var(--milon-line)] pb-2 text-base font-semibold text-[var(--milon-ink)]">{text("سجل الدفعات", "Payment history")}</h3>
                   {detailsData.payments && detailsData.payments.length > 0 ? (
-                    <div className="space-y-2">
+                    <div className="divide-y divide-[var(--milon-line)] border border-[var(--milon-line)]">
                       {detailsData.payments.map((payment: any, idx: number) => (
-                        <div key={payment.id} className="flex items-center justify-between p-2.5 bg-background/50 border border-border/30 rounded-lg">
+                        <div key={payment.id} className="flex flex-wrap items-center justify-between gap-3 bg-[var(--milon-surface)] p-3">
                           <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 rounded-full bg-green-500/10 flex items-center justify-center">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
+                            <div className="flex h-7 w-7 items-center justify-center bg-[var(--milon-header)]">
+                              <CheckCircle2 className="h-4 w-4 text-[var(--milon-success)]" aria-hidden="true" />
                             </div>
                             <div>
-                              <p className="text-xs font-medium text-foreground">
-                                {payment.monthNumber === 0 ? "دفعة أولى" : `الشهر ${payment.monthNumber}`}
+                              <p className="text-sm font-bold text-[var(--milon-ink)]">
+                                {payment.monthNumber === 0 ? text("دفعة أولى", "Down payment") : `${text("الشهر", "Month")} ${payment.monthNumber}`}
                               </p>
-                              <p className="text-[10px] text-muted-foreground">{formatDate(payment.paymentDate)}</p>
+                              <p className="counter-num text-xs text-[var(--milon-muted)]">{formatDate(payment.paymentDate)}</p>
                             </div>
                           </div>
-                          <span className="text-sm font-bold text-green-600">
+                          <span className="counter-num milon-v8-number text-base font-semibold text-[var(--milon-ink)]">
                             {formatAmount(payment.amount, detailsData.installment.currency)}
                           </span>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-center text-muted-foreground text-xs py-4">لا توجد دفعات مسجلة</p>
+                    <p className="border border-dashed border-[var(--milon-line)] py-5 text-center text-sm font-semibold text-[var(--milon-muted)]">{text("لا توجد دفعات مسجلة", "No payments recorded")}</p>
                   )}
                 </div>
+              </div>
+            ) : (
+              <div className="pearl-08-load-error" role={detailsError ? "alert" : "status"}>
+                <p>{detailsError ? text("تعذر تحميل تفاصيل العقد.", "Contract details could not load.") : detailsLoading ? text("جارٍ تحميل تفاصيل العقد…", "Loading contract details…") : text("تفاصيل العقد غير متاحة حالياً.", "Contract details are currently unavailable.")}</p>
+                {detailsError && <Button variant="outline" onClick={() => refetchDetails()}>{text("إعادة المحاولة", "Retry")}</Button>}
               </div>
             )}
           </DialogContent>
         </Dialog>
-
-        {/* Delete Confirmation Dialog */}
-        <Dialog open={!!deleteConfirmId} onOpenChange={() => setDeleteConfirmId(null)}>
-          <DialogContent className="max-w-sm">
-            <DialogHeader>
-              <DialogTitle className="text-right text-red-600">تأكيد الحذف</DialogTitle>
-            </DialogHeader>
-            <p className="text-sm text-muted-foreground text-right py-2">
-              هل أنت متأكد من حذف هذا العقد؟ سيتم حذف جميع الدفعات المرتبطة به.
-            </p>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setDeleteConfirmId(null)} className="rounded-xl">
-                إلغاء
-              </Button>
-              <Button
-                onClick={() => deleteConfirmId && deleteMutation.mutate({ id: deleteConfirmId })}
-                disabled={deleteMutation.isPending}
-                className="rounded-xl bg-red-600 hover:bg-red-700 text-white"
-              >
-                {deleteMutation.isPending ? "جاري الحذف..." : "حذف"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
-    </>
+        {statement && (
+          <FinancialStatementDialog
+            key={statement.key}
+            kind="installment"
+            recordId={statement.id}
+            open={statement.open}
+            onOpenChange={open => { if (!open) closeStatement(statement.key); }}
+            onAfterClose={() => finishStatementClose(statement.key)}
+          />
+        )}
+      </CounterPage>
+    </div>
   );
 }

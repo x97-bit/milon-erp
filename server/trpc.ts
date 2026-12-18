@@ -28,9 +28,12 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { Request, Response } from "express";
-import type { TokenPayload } from "./auth";
+import { credentialVersion, credentialsMatch, isSessionActive, type TokenPayload } from "./auth";
 import { db, schema, queryCache, CACHE_TTL, metricsCollector } from "./db";
-import { eq, and } from "drizzle-orm";
+import { pickEffectiveSubscription } from "./subscriptionEffective";
+import { subscriptionAccessStatus } from "./subscriptionAccess";
+import { eq } from "drizzle-orm";
+import { isPinnedPlatformOwner, platformAccountGuardsEnabled } from "./platformIdentity";
 
 // ==================== CONTEXT TYPE ====================
 export interface TRPCContext {
@@ -126,6 +129,87 @@ const isAuthenticated = middleware(async ({ ctx, next }) => {
   });
 });
 
+const PRINCIPAL_CACHE_TTL_MS = 5_000;
+
+export async function clearPrincipalCache(userId?: string) {
+  await queryCache.invalidate(userId ? `principal:${userId}` : "principal:");
+}
+
+export async function resolveLivePrincipal(token: TokenPayload): Promise<TokenPayload> {
+  if (!await isSessionActive(token)) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "SESSION_REVOKED" });
+  }
+  // Every user session is bound to the current password hash. A token without
+  // that binding cannot be checked, so it is never accepted (a leaked signing
+  // secret alone must not be enough to open an account).
+  if (!token.credentialVersion) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "SESSION_CHANGED" });
+  }
+  const cacheKey = `principal:${token.userId}`;
+  const cached = isPinnedPlatformOwner(token.userId) || platformAccountGuardsEnabled() ? null : await queryCache.get<TokenPayload>(cacheKey);
+  if (cached) {
+    if (cached.storeId !== token.storeId || cached.role !== token.role ||
+        !credentialsMatch(token.credentialVersion, cached.credentialVersion)) {
+      throw new TRPCError({ code: "UNAUTHORIZED", message: "SESSION_CHANGED" });
+    }
+    // Cache account state, never another request's session identity.
+    return { ...cached, sessionId: token.sessionId, sessionIssuedAt: token.sessionIssuedAt };
+  }
+
+  const [record] = await db.select({
+    userId: schema.users.openId,
+    storeId: schema.users.storeId,
+    role: schema.users.role,
+    name: schema.users.displayName,
+    username: schema.users.username,
+    userActive: schema.users.isActive,
+    password: schema.users.password,
+    storeActive: schema.stores.isActive,
+  }).from(schema.users)
+    .leftJoin(schema.stores, eq(schema.stores.id, schema.users.storeId))
+    .where(eq(schema.users.openId, token.userId))
+    .limit(1);
+
+  if (!record || record.userActive !== true) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "SESSION_REVOKED" });
+  }
+  const liveCredentialVersion = credentialVersion(record.password);
+  if (record.storeId !== token.storeId || record.role !== token.role ||
+      !credentialsMatch(token.credentialVersion, liveCredentialVersion)) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "SESSION_CHANGED" });
+  }
+  if (record.role !== "admin" && record.role !== "root" && !isPinnedPlatformOwner(record.userId) && record.storeActive !== true) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "STORE_DISABLED" });
+  }
+
+  const principal: TokenPayload = {
+    userId: record.userId,
+    storeId: record.storeId,
+    role: record.role,
+    name: record.name || record.username || token.name,
+    credentialVersion: liveCredentialVersion,
+  };
+  if (!isPinnedPlatformOwner(record.userId) && !platformAccountGuardsEnabled()) await queryCache.set(cacheKey, principal, PRINCIPAL_CACHE_TTL_MS);
+  return { ...principal, sessionId: token.sessionId, sessionIssuedAt: token.sessionIssuedAt };
+}
+
+const hasLivePrincipal = middleware(async ({ ctx, next }) => {
+  if (!ctx.user) throw new TRPCError({ code: "NOT_FOUND", message: "يجب تسجيل الدخول أولاً" });
+  // Router createCaller() is an internal/test mechanism and has no Express headers.
+  // Real HTTP requests always carry a headers object and must pass the live lookup.
+  if (!(ctx.req as Partial<Request>).headers && !isPinnedPlatformOwner(ctx.user.userId) && !platformAccountGuardsEnabled()) {
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  }
+  try {
+    const liveUser = await resolveLivePrincipal(ctx.user);
+    return next({ ctx: { ...ctx, user: liveUser } });
+  } catch (error) {
+    if (error instanceof TRPCError) throw error;
+    console.error("[Principal Check] Database error:", error);
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر التحقق من الجلسة" });
+  }
+});
+
 // ==================== SUBSCRIPTION CHECK MIDDLEWARE ====================
 // Checks if the store's subscription is active
 // Admin (Super Admin) is ALWAYS exempt from subscription checks
@@ -139,7 +223,7 @@ const hasActiveSubscription = middleware(async ({ ctx, next }) => {
   }
 
   // Admin (Super Admin) is ALWAYS exempt from subscription checks
-  if (ctx.user.role === "admin") {
+  if (ctx.user.role === "admin" || ctx.user.role === "root" || isPinnedPlatformOwner(ctx.user.userId)) {
     return next({ ctx: { ...ctx, user: ctx.user } });
   }
 
@@ -156,12 +240,12 @@ const hasActiveSubscription = middleware(async ({ ctx, next }) => {
     let subscription = await queryCache.get<any>(cacheKey);
     
     if (subscription === null) {
-      const [dbSub] = await db
+      // TEN-12: a store may hold several rows (trial, renewals); one rule picks the row that decides access.
+      const dbSubs = await db
         .select()
         .from(schema.subscriptions)
-        .where(eq(schema.subscriptions.storeId, storeId))
-        .limit(1);
-      subscription = dbSub || undefined;
+        .where(eq(schema.subscriptions.storeId, storeId));
+      subscription = pickEffectiveSubscription(dbSubs as any[]) || undefined;
       // Cache the result (even undefined means "no subscription")
       await queryCache.set(cacheKey, subscription, CACHE_TTL.SUBSCRIPTION);
     }
@@ -172,22 +256,23 @@ const hasActiveSubscription = middleware(async ({ ctx, next }) => {
     }
 
     // Check subscription status
-    if (subscription.status === "suspended") {
+    const status = subscriptionAccessStatus(subscription);
+    if (status === "suspended") {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "SUBSCRIPTION_SUSPENDED",
       });
     }
 
-    if (subscription.status === "cancelled") {
+    if (status === "cancelled") {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "SUBSCRIPTION_CANCELLED",
       });
     }
 
-    // Check if subscription has expired (endDate is in the past)
-    if (subscription.endDate && new Date(subscription.endDate) < new Date()) {
+    // A stored expired state closes access even if its legacy date is absent/future.
+    if (status === "expired") {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "SUBSCRIPTION_EXPIRED",
@@ -218,7 +303,11 @@ const hasActiveSubscription = middleware(async ({ ctx, next }) => {
 // ==================== PROTECTED PROCEDURE ====================
 // Requires valid JWT token + active subscription
 // ctx.user is guaranteed to have: userId, storeId, role, name
-export const protectedProcedure = t.procedure.use(isAuthenticated).use(hasActiveSubscription);
+export const protectedProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(hasActiveSubscription);
+
+// Live session without the subscription gate: for session/profile endpoints
+// that must still answer when the store's subscription has ended.
+export const liveSessionProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal);
 
 // ==================== STORE ADMIN MIDDLEWARE ====================
 // Allows store_admin (store owner) and admin (super admin) - for store management operations
@@ -248,7 +337,7 @@ const isStoreAdmin = middleware(async ({ ctx, next }) => {
 
 // ==================== STORE ADMIN PROCEDURE ====================
 // Requires store_admin or admin role - for store-level management (user management, settings)
-export const storeAdminProcedure = t.procedure.use(isStoreAdmin).use(hasActiveSubscription);
+export const storeAdminProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(isStoreAdmin).use(hasActiveSubscription);
 
 // Keep legacy name for backward compatibility
 export const adminProcedure = storeAdminProcedure;
@@ -268,7 +357,7 @@ const isSuperAdmin = middleware(async ({ ctx, next }) => {
   }
 
   // "admin" role = platform super admin (NOT store_admin)
-  if (ctx.user.role !== "admin") {
+  if (ctx.user.role !== "admin" && !isPinnedPlatformOwner(ctx.user.userId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "هذا القسم مخصص للمدير العام فقط",
@@ -278,7 +367,7 @@ const isSuperAdmin = middleware(async ({ ctx, next }) => {
   return next({
     ctx: {
       ...ctx,
-      user: ctx.user,
+      user: isPinnedPlatformOwner(ctx.user.userId) ? { ...ctx.user, role: "admin" } : ctx.user,
     },
   });
 });
@@ -286,4 +375,4 @@ const isSuperAdmin = middleware(async ({ ctx, next }) => {
 // ==================== SUPER ADMIN PROCEDURE ====================
 // Requires admin role - can access ALL stores data (Super Admin dashboard)
 // Note: NO subscription check for super admin - they always have access
-export const superAdminProcedure = t.procedure.use(isSuperAdmin);
+export const superAdminProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(isSuperAdmin);

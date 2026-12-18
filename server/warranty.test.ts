@@ -1,4 +1,10 @@
 /**
+ * EXAMPLE-ONLY SUITE (TST-01): this file never imports the production module it is named after.
+ * It documents intended behaviour with test-local helpers/constants, so a regression in the real
+ * router, middleware or SQL would NOT fail it. Do not cite it as coverage for tenant isolation,
+ * returns, debts, delivery or subscriptions. Real coverage: *.caller.test.ts and *.mysql.test.ts.
+ */
+/**
  * Warranty Router Tests
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -38,7 +44,7 @@ vi.mock("./db", () => {
   };
 });
 
-describe("Warranty System", () => {
+describe("[example-only] Warranty System", () => {
   describe("Warranty Number Generation", () => {
     it("should generate warranty numbers in WR-YYYY-NNNN format", () => {
       const year = new Date().getFullYear();

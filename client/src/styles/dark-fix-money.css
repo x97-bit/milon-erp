@@ -1,0 +1,93 @@
+/* Money audit: source-exact classes; authenticated store body also covers Radix
+ * portals mounted outside .store-workspace. Keep brand, light and exports intact.
+ * Existing unified-screen/v3 aliases already fix cash/debt/installment neutrals.
+ */
+@media screen {
+  /* FinancialStatementDialog.tsx still uses light-only presentation literals.
+   * Reuse the final charcoal aliases rather than introducing another palette.
+   * Exclude export buttons; neither print/PDF templates nor their controls change.
+   */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] [class~="bg-[#FFFFFF]"]:not([data-slot="button"]) {
+    background-color: var(--milon-surface);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] :is(
+    [class~="bg-[#F5F6F8]"], [class~="bg-[#18283E]/5"], [class~="bg-[#18283E]/8"]
+  ):not([data-slot="button"]) {
+    background-color: var(--milon-header);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] tbody > tr[class~="odd:bg-[#FFFFFF]"]:nth-child(odd) {
+    background-color: var(--milon-surface);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] tbody > tr[class~="even:bg-[#F5F6F8]"]:nth-child(even) {
+    background-color: var(--milon-header);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] [class~="text-[#18283E]"]:not([data-slot="button"]) {
+    color: var(--milon-ink);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] [class~="text-[#5D6A7A]"] {
+    color: var(--milon-muted);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] [class~="text-[#25634A]"] {
+    color: var(--milon-success);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] [class~="text-[#815800]"] {
+    color: var(--milon-warning);
+  }
+
+  /* CashRegister.tsx: destructive header and closing-count footer pair white
+   * text with the pale danger-text token. Leave default-variant actions alone.
+   * !important is needed against their exact !bg/!border utility declarations;
+   * reuse the existing solid destructive token, retaining danger semantics.
+   */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .store-workspace .pearl-cash-workspace[data-counter-page="cash-register"]
+  [data-slot="button"][data-variant="destructive"][class~="!bg-[var(--pearl-cash-danger)]"],
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-cash-dialog[data-slot="dialog-content"]
+  [data-slot="button"][data-variant="destructive"][class~="!bg-[var(--pearl-cash-danger)]"] {
+    background-color: var(--destructive) !important;
+    border-color: var(--destructive) !important;
+  }
+}
+
+/* Statement print action is screen UI, not the printed document. Keep its
+ * existing outline surface/hover, icon currentColor, light mode and print intact.
+ */
+@media screen {
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"]
+  [data-slot="button"][data-variant="outline"][class~="text-[#18283E]"] {
+    color: var(--milon-ink);
+  }
+}
+
+/* Deep statement audit: neutral aliases do not replace literal navy/pale borders.
+ * The real debt/installment statement is body-portalled, so keep its own root.
+ * Map only existing descendant presentation classes; preserve semantic controls,
+ * focus, layout, all light styles and the detached print/PDF document verbatim.
+ */
+@media screen {
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+  .pearl-09-financial-dialog[data-slot="dialog-content"] :is(
+    [class~="border-[#18283E]/10"], [class~="border-[#18283E]/15"],
+    [class~="border-[#18283E]/25"], [class~="border-[#18283E]/40"],
+    [class~="border-[#18283E]/45"], [class~="border-[#DCE1E7]"]
+  ):not([data-slot="button"]) {
+    border-color: var(--milon-line);
+  }
+}

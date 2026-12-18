@@ -1,0 +1,28 @@
+/* Shared dark text contrast; keep solid destructive controls and brand tokens.
+ * Authenticated body classes come from AppLayout / SuperAdminLayout, not App's
+ * public-shared counter scope. Body ancestry also covers real Radix portals.
+ * Evidence and offline replay: evidence/shared/README.md and replay.py.
+ */
+@media screen {
+  /* Loyalty's text-only Clear/Remove actions exist on the page and in dialogs.
+   * The solid --destructive fill is too dim as small text on these dark surfaces.
+   */
+  html.dark body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.store-workspace, [data-slot="dialog-content"]) [data-slot="button"][data-variant="ghost"].text-destructive {
+    color: var(--milon-danger);
+  }
+
+  /* Employee permission-save feedback is a body-portalled paragraph, not a
+   * destructive button. Keep its error meaning using the existing dark ink.
+   */
+  html.dark body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .pearl-branch-grants-dialog .pearl-branch-save-review > p[role="alert"].text-destructive {
+    color: var(--milon-danger);
+  }
+
+  /* Inventory's destructive menu item uses --destructive for its label, icon
+   * (including the component's important icon utility), and focus wash. A local
+   * text/menu token fixes all three without changing any solid destructive fill.
+   */
+  html.dark body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .pearl-inventory-menu [data-slot="dropdown-menu-item"][data-variant="destructive"] {
+    --destructive: var(--milon-danger);
+  }
+}

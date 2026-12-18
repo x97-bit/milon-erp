@@ -1,0 +1,369 @@
+/* Pearl POS. Presentation-only, scoped to the real counter and its portals.
+ * The former fixed ivory desktop stylesheet is intentionally not imported. */
+.milon-pos,
+.milon-pos-dialog {
+  --win: #F5F6F8;
+  --bar: #FFFFFF;
+  --panel: #FFFFFF;
+  --field: #FFFFFF;
+  --line: #DCE1E7;
+  --grid: #DCE1E7;
+  --alt: #F5F6F8;
+  --text: #18283E;
+  --text2: #5D6A7A;
+  --navy: #18283E;
+  --red: #9C3542;
+  --green: #25634A;
+  --warning: #815800;
+  --sel: #F5F6F8;
+  --hover: #F5F6F8;
+  --press: #DCE1E7;
+  --dis-bg: #F5F6F8;
+  --dis-text: #5D6A7A;
+  --danger-bg: color-mix(in srgb, #9C3542 7%, #FFFFFF);
+  --invalid-bg: color-mix(in srgb, #9C3542 5%, #FFFFFF);
+  --radius: 8px;
+  color: var(--text);
+  font-family: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-wrap: pretty;
+}
+.milon-pos[dir="ltr"], .milon-pos-dialog[dir="ltr"] { font-family: "Noto Sans", "Noto Sans Arabic", sans-serif; }
+.milon-pos *, .milon-pos-dialog * { box-sizing: border-box; }
+.milon-pos :is(button, input, select), .milon-pos-dialog :is(button, input, select) { font: inherit; color: inherit; }
+.milon-pos [hidden], .milon-pos-dialog [hidden] { display: none !important; }
+.milon-pos :focus-visible, .milon-pos-dialog :focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; }
+.milon-pos .num, .milon-pos-dialog .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
+.milon-pos :is(.t-navy, .t-orange), .milon-pos-dialog :is(.t-navy, .t-orange) { color: var(--navy); }
+.milon-pos .t-red, .milon-pos-dialog .t-red { color: var(--red); }
+.milon-pos .t-green, .milon-pos-dialog .t-green { color: var(--green); }
+.milon-pos .sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.milon-pos {
+  min-block-size: calc(100dvh - 160px);
+  background: var(--win);
+  padding-block: 24px max(24px, env(safe-area-inset-bottom));
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  max-inline-size: 1800px;
+  margin-inline: auto;
+}
+.milon-pos .pos-titlebar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block-end: 24px; }
+.milon-pos .pos-mark { inline-size: 36px; block-size: 36px; object-fit: contain; flex: none; }
+.milon-pos .pos-mark.on-dark { display: none; }
+.milon-pos h1.pos-title { margin: 0; font-size: clamp(28px, 2.2vw, 32px); font-weight: 600; line-height: 1.4; }
+.milon-pos h1.pos-title span { color: var(--text2); font-weight: 400; font-size: 20px; }
+.milon-pos .pos-meta { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 16px; color: var(--text2); font-size: 15px; }
+.milon-pos .pos-meta b { color: var(--text); font-weight: 600; }
+.milon-pos .pos-till { margin-inline-start: auto; }
+.milon-pos .pos-alert { margin-block-end: 16px; }
+.pearl-till { border-color: #DCE1E7; background: #F5F6F8; color: #5D6A7A; font-size: 16px; line-height: 1.6; }
+.pearl-till-open { color: #25634A; background: color-mix(in srgb, #25634A 5%, #FFFFFF); }
+.pearl-till-blocked { color: #9C3542; background: color-mix(in srgb, #9C3542 5%, #FFFFFF); }
+.pearl-till-warning { color: #815800; background: color-mix(in srgb, #815800 5%, #FFFFFF); }
+.pearl-till :is(a, button) { min-block-size: 44px; }
+.milon-pos .pos-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); grid-template-areas: "workspace ctrl"; gap: 24px; align-items: start; align-content: start; }
+.milon-pos .pos-workspace { grid-area: workspace; display: flex; flex-direction: column; gap: 16px; min-inline-size: 0; }
+.milon-pos .pos-header { min-inline-size: 0; }
+.milon-pos .pos-items { min-inline-size: 0; }
+.milon-pos .pos-ctrl { grid-area: ctrl; min-inline-size: 0; display: flex; flex-direction: column; gap: 16px; }
+.milon-pos :is(.pos-header, .pos-items, .pos-ctrl) { padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.milon-pos .pos-section-title { display: flex; justify-content: space-between; align-items: center; margin: 0 0 16px; font-size: 20px; font-weight: 600; }
+.milon-pos .pos-section-title small { color: var(--text2); font-size: 14px; font-weight: 400; }
+.milon-pos .frow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-block-end: 16px; }
+.milon-pos .frow:last-child { margin-block-end: 0; }
+.milon-pos .f { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-inline-size: 0; }
+.milon-pos .f > label { inline-size: 100%; font-size: 16px; font-weight: 600; }
+.milon-pos .f :is(input, select) { inline-size: 100%; }
+.milon-pos .f.pair :is(select, input) { flex: 1 1 80px; inline-size: 0; }
+.milon-pos .f.pair .w-days { flex: 0 1 72px; }
+.milon-pos .frow.extra { padding-block-start: 16px; border-block-start: 1px solid var(--line); }
+.milon-pos .extra > section { grid-column: 1 / -1; inline-size: 100%; }
+.milon-pos .extra > .hint { grid-column: 1 / -1; }
+.milon-pos .req { color: var(--red); margin-inline-start: 4px; }
+.milon-pos :is(input, select), .milon-pos-dialog :is(input, select) { min-block-size: 48px; min-inline-size: 0; padding-block: 8px; padding-inline: 12px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; font-weight: 400; }
+.milon-pos :is(input, select):disabled, .milon-pos-dialog :is(input, select):disabled { background: var(--dis-bg); color: var(--dis-text); cursor: not-allowed; opacity: 1; }
+.milon-pos input::placeholder, .milon-pos-dialog input::placeholder { color: var(--text2); opacity: 1; }
+.milon-pos :is(input, select):hover:not(:disabled), .milon-pos-dialog :is(input, select):hover:not(:disabled) { border-color: var(--text2); }
+.milon-pos :is(input, select)[aria-invalid="true"], .milon-pos-dialog :is(input, select)[aria-invalid="true"] { border-color: var(--red); background: var(--invalid-bg); }
+.milon-pos select, .milon-pos-dialog select { appearance: auto; cursor: pointer; }
+.milon-pos input[type="date"] { direction: ltr; color-scheme: light; }
+.milon-pos .hint, .milon-pos-dialog .hint { color: var(--text2); font-size: 15px; font-weight: 400; }
+.milon-pos .btn, .milon-pos-dialog .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-block-size: 48px; padding-block: 8px; padding-inline: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-weight: 600; font-size: 16px; text-decoration: none; cursor: pointer; line-height: 1.4; }
+.milon-pos .btn:hover:not(:disabled), .milon-pos-dialog .btn:hover:not(:disabled) { background: var(--hover); border-color: var(--text2); }
+.milon-pos .btn:active:not(:disabled), .milon-pos-dialog .btn:active:not(:disabled) { background: var(--press); }
+.milon-pos .btn:disabled, .milon-pos-dialog .btn:disabled { color: var(--dis-text); background: var(--dis-bg); cursor: not-allowed; }
+.milon-pos .btn svg, .milon-pos-dialog .btn svg { flex: none; inline-size: 22px; block-size: 22px; }
+.milon-pos .kbd, .milon-pos-dialog .kbd { color: var(--text2); font-size: 13px; font-weight: 400; direction: ltr; unicode-bidi: isolate; }
+.milon-pos .searchrow { display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 16px; }
+.milon-pos .search { position: relative; flex: 1 1 260px; min-inline-size: 0; }
+.milon-pos .search input { inline-size: 100%; padding-inline-start: 44px; }
+.milon-pos .search .ico { position: absolute; inset-block-start: 12px; inset-inline-start: 12px; inline-size: 22px; block-size: 22px; pointer-events: none; }
+.milon-pos .results { position: absolute; inset-block-start: calc(100% + 8px); inset-inline: 0; z-index: 30; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); max-block-size: 360px; overflow: auto; box-shadow: 0 8px 24px #18283E12; }
+.milon-pos .results li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 12px; border-block-end: 1px solid var(--line); cursor: pointer; }
+.milon-pos .results li:hover, .milon-pos .results li[aria-selected="true"] { background: var(--sel); }
+.milon-pos .results li.out { color: var(--text2); cursor: not-allowed; }
+.milon-pos .results .txt { min-inline-size: 0; }
+.milon-pos .results .nm { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.milon-pos .results :is(.sub, .stk) { display: block; color: var(--text2); font-size: 14px; }
+.milon-pos .results .empty { display: block; }
+.milon-pos .pos-conflict { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; padding: 16px; margin-block-end: 16px; border: 1px solid var(--line); background: var(--invalid-bg); color: var(--red); border-radius: 12px; }
+.milon-pos .pos-conflict > :last-child { grid-column: 1 / -1; }
+.pearl-stock { color: #25634A; border-color: #DCE1E7; background: #FFFFFF; font-family: "Noto Sans Arabic", "Noto Sans", sans-serif; }
+.pearl-stock-danger { color: #9C3542; }
+.pearl-stock-warning { color: #815800; }
+.pearl-stock-success { color: #25634A; }
+.pearl-stock svg { flex: none; }
+.pearl-stock dd, .pearl-stock .tabular-nums { direction: ltr; unicode-bidi: isolate; }
+.pearl-stock-grid > * + * { border-inline-start: 1px solid #DCE1E7; }
+.milon-pos .gridwrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; max-block-size: 60dvh; }
+.milon-pos table.cart { inline-size: 100%; min-inline-size: 680px; border-collapse: collapse; table-layout: fixed; }
+.milon-pos .cart col.c-num { inline-size: 36px; }
+.milon-pos .cart col.c-rem { inline-size: 88px; }
+.milon-pos .cart col.c-qty { inline-size: 56px; }
+.milon-pos .cart col.c-price, .milon-pos .cart col.c-total { inline-size: 112px; }
+.milon-pos .cart col.c-del { inline-size: 72px; }
+.milon-pos .cart th { overflow-wrap: anywhere;  position: sticky; inset-block-start: 0; z-index: 2; background: var(--win); color: var(--text2); block-size: 48px; padding: 8px; text-align: start; font-size: 14px; font-weight: 600; border-block-end: 1px solid var(--line); }
+.milon-pos .cart td { padding: 12px 8px; border-block-end: 1px solid var(--line); text-align: start; font-size: 16px; vertical-align: middle; overflow-wrap: anywhere; }
+.milon-pos .cart td:is(.price, .total) { text-align: end; font-weight: 600; }
+.milon-pos .cart tr.sel { background: var(--sel); }
+.milon-pos .cart tr.loss :is(.sub, .price) { color: var(--red); }
+.milon-pos .cart .nmbtn { display: flex; align-items: center; gap: 8px; min-block-size: 48px; inline-size: 100%; border: 0; padding: 0; border-radius: 8px; background: transparent; font: inherit; text-align: start; cursor: pointer; }
+.milon-pos .cart .txt { min-inline-size: 0; }
+.milon-pos .cart .nm { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.milon-pos .cart .sub { display: block; color: var(--text2); font-size: 13px; direction: inherit; unicode-bidi: plaintext; overflow-wrap: anywhere; }
+.milon-pos .cart .zero { color: var(--warning); }
+.milon-pos .cart td.del button { display: grid; place-items: center; inline-size: 44px; block-size: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--red); cursor: pointer; }
+.milon-pos .cart td.del button:hover { background: var(--danger-bg); }
+.milon-pos .cart tr.empty-row td { block-size: 240px; text-align: center; white-space: normal; color: var(--text2); padding: 32px 16px; }
+.milon-pos .empty-row > td > svg { display: block; margin-inline: auto; margin-block-end: 16px; }
+.milon-pos .empty-row .btn { margin-block-start: 16px; }
+.milon-pos .cart tfoot td { background: var(--panel); position: sticky; inset-block-end: 0; border-block-start: 1px solid var(--line); font-size: 14px; }
+.milon-pos .cell-box { font-weight: 600; }
+.milon-pos .netrow { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; padding-block-end: 16px; border-block-end: 1px solid var(--line); }
+.milon-pos .netlabel { display: flex; flex-direction: column; gap: 4px; }
+.milon-pos .netlabel strong { font-weight: 600; font-size: 20px; }
+.milon-pos .netlabel span { color: var(--text2); font-size: 14px; }
+.milon-pos .netbox { display: inline-flex; gap: 6px; align-items: baseline; direction: ltr; unicode-bidi: isolate; }
+.milon-pos .netbox .v { font-size: clamp(28px, 2.5vw, 36px); font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.milon-pos .netbox .cur { color: var(--text2); font-size: 14px; }
+.milon-pos .wordsrow { display: flex; flex-direction: column; gap: 16px; }
+.milon-pos .words { font-size: 14px; color: var(--text2); }
+.milon-pos .change { display: flex; justify-content: space-between; gap: 12px; border-block-end: 1px solid var(--line); padding-block-end: 16px; }
+.milon-pos .change output { font-weight: 600; }
+.milon-pos .change output.short { color: var(--red); }
+.milon-pos .change output.give { color: var(--green); }
+.milon-pos .entrywrap { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 8px; }
+.milon-pos .entry { display: flex; justify-content: space-between; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 8px; gap: 8px; }
+.milon-pos .entry .lab { display: flex; flex-direction: column; min-inline-size: 0; }
+.milon-pos .entry .cap { font-size: 16px; font-weight: 600; }
+.milon-pos .target { font-size: 13px; color: var(--text2); overflow-wrap: anywhere; }
+.milon-pos .entry .v { font-size: 26px; direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+.milon-pos .keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; direction: ltr; }
+.milon-pos .keypad .key { min-block-size: 48px; font-size: 20px; font-weight: 400; }
+.milon-pos .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.milon-pos .actions .btn { padding-inline: 6px; font-size: 14px; }
+.milon-pos .totals { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; border-block-start: 1px solid var(--line); padding-block-start: 16px; }
+.milon-pos .totals > .lbl { grid-column: 1 / -1; font-size: 16px; font-weight: 600; }
+.milon-pos .totals input { inline-size: 100%; }
+.milon-pos .totals > .hint { font-size: 13px; }
+.milon-pos .seg { display: inline-flex; gap: 4px; }
+.milon-pos .seg button { min-block-size: 48px; min-inline-size: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.milon-pos .seg button[aria-pressed="true"] { background: var(--sel); border-color: var(--text2); font-weight: 600; }
+.milon-pos .exact { font-size: 13px; }
+.milon-pos .links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border-block-start: 1px solid var(--line); padding-block-start: 16px; }
+.milon-pos .links .btn { font-size: 14px; }
+.milon-pos .bottombar { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 24px; }
+.milon-pos .bb-pay, .milon-pos-dialog .pearl-primary { background: var(--navy); border-color: var(--navy); color: #FFFFFF; }
+.milon-pos .bb-pay .kbd { color: #FFFFFF; }
+.milon-pos .bb-pay:hover:not(:disabled), .milon-pos-dialog .pearl-primary:hover:not(:disabled) { background: var(--navy); color: #FFFFFF; opacity: .9; }
+.milon-pos .bb-pay:disabled { background: var(--dis-bg); border-color: var(--line); color: var(--text2); }
+.milon-pos .bb-pay:disabled .kbd { color: var(--text2); }
+.milon-pos .bb-exit { margin-inline-start: auto; }
+.milon-pos .lbl-short { display: none; }
+.milon-pos .pos-checkout-reason { margin-block: 12px; font-size: 15px; color: var(--text2); }
+/* The actual checkout and net total live before the long invoice/keypad panels.
+ * Sticky keeps their real DOM/focus order and reserves space, unlike a fixed
+ * bottom overlay. Stay below portal dialogs and above cart/search scrollers. */
+.milon-pos .pos-checkout-dock {
+  position: sticky;
+  inset-block-start: max(8px, env(safe-area-inset-top, 0px));
+  z-index: 35;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 280px);
+  grid-template-areas: "summary pay" "reason reason";
+  align-items: center;
+  gap: 8px 24px;
+  margin-block-end: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--milon-line, var(--line));
+  border-radius: 12px;
+  background: var(--milon-surface, var(--panel));
+  color: var(--milon-ink, var(--text));
+}
+.milon-pos .pos-checkout-summary { grid-area: summary; min-inline-size: 0; }
+.milon-pos .pos-checkout-dock .netrow { gap: 8px 16px; padding: 0; border: 0; }
+.milon-pos .pos-checkout-dock .netlabel { gap: 0; }
+.milon-pos .pos-checkout-dock .netlabel strong { font-size: 18px; }
+.milon-pos .pos-checkout-dock .netbox { max-inline-size: 100%; flex-wrap: wrap; }
+.milon-pos .pos-checkout-dock .netbox .v { font-size: clamp(24px, 2.2vw, 32px); overflow-wrap: anywhere; }
+.milon-pos .pos-checkout-dock .bb-pay { grid-area: pay; inline-size: 100%; min-block-size: 48px; min-inline-size: 0; }
+.milon-pos .pos-checkout-context { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--milon-muted, var(--text2)); overflow-wrap: anywhere; }
+.milon-pos .pos-checkout-dock .pos-checkout-reason { grid-area: reason; margin: 0; font-size: 14px; line-height: 1.45; color: var(--milon-muted, var(--text2)); overflow-wrap: anywhere; }
+.milon-pos :is(input, select, button, [tabindex], [aria-invalid="true"]) { scroll-margin-block-start: calc(160px + env(safe-area-inset-top, 0px)); scroll-margin-block-end: 24px; }
+.dark .milon-pos .pos-checkout-dock { background: var(--milon-surface, #1F2937); color: var(--milon-ink, #F3F4F6); border-color: var(--milon-line, #4B5563); }
+.dark .milon-pos .pos-checkout-dock :is(.netlabel span, .netbox .cur, .pos-checkout-context, .pos-checkout-reason) { color: var(--milon-muted, #CBD5E1); }
+.milon-pos .statusbar { display: flex; flex-wrap: wrap; gap: 8px 24px; border-block-start: 1px solid var(--line); padding-block-start: 12px; color: var(--text2); font-size: 14px; }
+.milon-pos .statusbar .msg { flex: 1 1 360px; overflow-wrap: anywhere; }
+.milon-pos .msg.ok { color: var(--green); }
+.milon-pos .msg.warn { color: var(--warning); }
+.milon-pos .msg.err { color: var(--red); }
+.milon-pos-dialog.pos-dlg { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 0; padding: 0; inline-size: min(640px, calc(100vw - 32px)); max-inline-size: none; max-block-size: calc(100dvh - 32px); border: 1px solid var(--line); border-radius: 16px; background: var(--panel); overflow: hidden; box-shadow: 0 16px 48px #18283E1F; }
+.milon-pos-dialog.pos-dlg.wide { inline-size: min(1080px, calc(100vw - 32px)); }
+.milon-pos-dialog .dlg-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-block-end: 1px solid var(--line); }
+.milon-pos-dialog .dlg-title h2 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.5; }
+.milon-pos-dialog .dlg-x { inline-size: 44px; block-size: 44px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; cursor: pointer; flex: none; }
+.milon-pos-dialog .dlg-x:hover { background: var(--hover); }
+.milon-pos-dialog .dlg-body { padding: 20px; overflow: auto; min-block-size: 0; }
+.milon-pos-dialog .dlg-body p { margin-block: 0 16px; }
+.milon-pos-dialog .dlg-msg { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; align-items: start; }
+.milon-pos-dialog .dlg-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 20px max(16px, env(safe-area-inset-bottom)); border-block-start: 1px solid var(--line); background: var(--panel); }
+.milon-pos-dialog .dlg-list { margin-block: 12px; padding: 0; list-style: none; }
+.milon-pos-dialog .dlg-list li { display: flex; justify-content: space-between; gap: 16px; border-block-end: 1px solid var(--line); padding-block: 8px; }
+.milon-pos-dialog .kv { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(0, 1fr); gap: 12px 24px; margin: 0; }
+.milon-pos-dialog .kv dt { color: var(--text2); }
+.milon-pos-dialog .kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.milon-pos-dialog .pearl-settlement-note { border-block-start: 1px solid var(--line); padding-block-start: 16px; margin-block-start: 16px; }
+.milon-pos-dialog .line-head { display: flex; align-items: center; gap: 16px; margin-block-end: 16px; }
+.milon-pos-dialog .line-head .txt { min-inline-size: 0; }
+.milon-pos-dialog .line-head .nm { margin: 0; font-size: 20px; font-weight: 600; }
+.milon-pos-dialog .line-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; margin-block: 16px; }
+.milon-pos-dialog .stepper { display: inline-flex; gap: 4px; direction: ltr; }
+.milon-pos-dialog .stepper input { inline-size: 80px; text-align: center; }
+.milon-pos-dialog .stepper .btn { min-inline-size: 48px; }
+.milon-pos-dialog .line-grid input.price { inline-size: 100%; }
+.milon-pos-dialog .pick-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 16px 20px; border-block-end: 1px solid var(--line); }
+.milon-pos-dialog .pick-tools input[type="search"] { flex: 1 1 320px; }
+.milon-pos-dialog .radios { display: flex; flex-wrap: wrap; gap: 8px 16px; inline-size: 100%; }
+.milon-pos-dialog .radios label { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; cursor: pointer; }
+.milon-pos-dialog .radios input { inline-size: 20px; block-size: 20px; min-block-size: 20px; padding: 0; margin: 0; accent-color: var(--navy); }
+.milon-pos-dialog .radios .c { color: var(--text2); font-size: 14px; }
+.milon-pos-dialog .dlg-body.pick-body { padding: 0; }
+.milon-pos-dialog .pick-scroll { overflow: auto; min-block-size: 160px; max-block-size: 42dvh; }
+.milon-pos-dialog table.pick { inline-size: 100%; min-inline-size: 640px; border-collapse: collapse; }
+.milon-pos-dialog .pick th { position: sticky; inset-block-start: 0; background: var(--win); font-weight: 600; color: var(--text2); font-size: 14px; padding: 12px; text-align: start; }
+.milon-pos-dialog .pick td { padding: 12px; border-block-end: 1px solid var(--line); font-size: 16px; text-align: start; }
+.milon-pos-dialog .pick tbody tr { cursor: pointer; }
+.milon-pos-dialog .pick tbody tr[aria-selected="true"] { background: var(--sel); }
+.milon-pos-dialog .pick tbody tr.out { color: var(--text2); cursor: not-allowed; }
+.milon-pos-dialog .pick .n-cell { display: flex; align-items: center; gap: 12px; min-inline-size: 0; }
+.milon-pos-dialog .pick-preview { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 300px); gap: 16px; align-items: center; padding: 20px; border-block-start: 1px solid var(--line); }
+.milon-pos .pos-thumb, .milon-pos-dialog .pos-thumb { --thumb: 40px; inline-size: var(--thumb); block-size: var(--thumb); flex: none; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--win); overflow: hidden; }
+.milon-pos .pos-thumb img, .milon-pos-dialog .pos-thumb img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; padding: 2px; }
+.milon-pos .pos-thumb .type-ico, .milon-pos-dialog .pos-thumb .type-ico { inline-size: 60%; block-size: 60%; color: var(--text2); }
+.milon-pos-dialog .pos-thumb-md { --thumb: 72px; }
+.milon-pos-dialog .pos-thumb-lg { --thumb: 104px; }
+@media (max-width: 1180px) {
+  .milon-pos .pos-main { grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; }
+  .milon-pos .frow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .milon-pos .pos-meta { inline-size: 100%; margin-inline-start: 48px; }
+  .milon-pos :is(.pos-header, .pos-items, .pos-ctrl) { padding: 16px; }
+}
+@media (max-width: 900px) {
+  .milon-pos .pos-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "workspace" "ctrl"; }
+  .milon-pos .pos-ctrl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .milon-pos .pos-ctrl > :is(.pos-section-title, .netrow, .wordsrow, .links, .bb-pay) { grid-column: 1 / -1; }
+  .milon-pos .entrywrap { grid-column: 1 / -1; }
+  .milon-pos .keypad { grid-row: span 2; }
+  .milon-pos .actions { grid-template-columns: minmax(0, 1fr); }
+  .milon-pos .bottombar { position: static; }
+}
+@media (max-width: 600px) {
+  .milon-pos { padding-block-start: 16px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
+  .milon-pos .pos-titlebar { gap: 8px; margin-block-end: 16px; }
+  .milon-pos h1.pos-title span { font-size: 17px; }
+  .milon-pos .pos-till { inline-size: 100%; margin-inline-start: 0; }
+  .milon-pos .pos-meta { margin-inline-start: 0; font-size: 14px; }
+  .milon-pos .frow { grid-template-columns: minmax(0, 1fr); }
+  .milon-pos .pos-section-title { font-size: 19px; }
+  .milon-pos .pos-ctrl { display: flex; }
+  .milon-pos .pos-checkout-dock { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "pay" "reason"; gap: 8px; padding: 10px 12px; }
+  .milon-pos .pos-checkout-dock .netlabel strong { font-size: 16px; }
+  .milon-pos .pos-checkout-dock .netlabel span { font-size: 13px; }
+  .milon-pos .pos-checkout-dock .netbox .v { font-size: 26px; }
+  .milon-pos :is(input, select, button, [tabindex], [aria-invalid="true"]) { scroll-margin-block-start: calc(240px + env(safe-area-inset-top, 0px)); }
+  .milon-pos .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .milon-pos .actions .btn { font-size: 14px; }
+  .milon-pos .search { flex-basis: 100%; }
+  .milon-pos .searchrow .btn { flex: 1; }
+  .milon-pos .results li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .milon-pos .results .stk { grid-column: 2; }
+  .milon-pos .results .pr { grid-column: 3; grid-row: 1 / span 2; font-size: 14px; }
+  .milon-pos .gridwrap { max-block-size: none; overflow: visible; }
+  .milon-pos table.cart { min-inline-size: 0; }
+  .milon-pos .cart, .milon-pos .cart tbody { display: block; }
+  .milon-pos .cart colgroup, .milon-pos .cart thead { display: none; }
+  .milon-pos .cart tbody tr { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) 44px; grid-template-areas: "num name name del" "num rem qty del" "num price total del"; gap: 4px; border-block-end: 1px solid var(--line); padding: 12px 4px; }
+  .milon-pos .cart tbody td { border: 0; padding: 2px; font-size: 15px; }
+  .milon-pos .cart tbody td:first-child { grid-area: num; }
+  .milon-pos .cart td.name { grid-area: name; }
+  .milon-pos .cart td.rem { grid-area: rem; font-size: 14px; direction: inherit; }
+  .milon-pos .cart td.qty { grid-area: qty; font-size: 14px; direction: inherit; }
+  .milon-pos .cart td.price { grid-area: price; text-align: start; }
+  .milon-pos .cart td.total { grid-area: total; }
+  .milon-pos .cart td.del { grid-area: del; }
+  .milon-pos .cart td.rem::before { content: "المتبقي: "; color: var(--text2); }
+  .milon-pos .cart td.qty::before { content: "الكمية: "; color: var(--text2); }
+  .milon-pos[dir="ltr"] .cart td.rem::before { content: "Remaining: "; }
+  .milon-pos[dir="ltr"] .cart td.qty::before { content: "Qty: "; }
+  .milon-pos .cart td.price::before { content: "× "; color: var(--text2); }
+  .milon-pos .cart tbody tr.empty-row { display: block; }
+  .milon-pos .cart tbody tr.empty-row td { display: block; block-size: auto; padding: 24px 12px; }
+  .milon-pos .cart tfoot, .milon-pos .cart tfoot tr { display: flex; flex-wrap: wrap; }
+  .milon-pos .cart tfoot tr { inline-size: 100%; }
+  .milon-pos .cart tfoot td { position: static; flex: 1; }
+  .milon-pos .cart tfoot td.lab { flex-basis: 100%; }
+  .milon-pos .cart tfoot td.ph { display: none; }
+  .milon-pos .bottombar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .milon-pos .bb-pay { grid-column: 1 / -1; }
+  .milon-pos .bb-exit { margin-inline-start: 0; }
+  .milon-pos .bottombar .btn { font-size: 15px; padding-inline: 8px; }
+  .milon-pos .bottombar .kbd { display: none; }
+  .milon-pos-dialog.pos-dlg, .milon-pos-dialog.pos-dlg.wide { inline-size: calc(100vw - 16px); max-block-size: calc(100dvh - 16px); }
+  .milon-pos-dialog .dlg-title, .milon-pos-dialog .dlg-body, .milon-pos-dialog .pick-tools { padding: 16px; }
+  .milon-pos-dialog .dlg-title h2 { font-size: 20px; }
+  .milon-pos-dialog .dlg-foot { padding-inline: 16px; }
+  .milon-pos-dialog .dlg-foot .btn { flex: 1 1 160px; }
+  .milon-pos-dialog .dlg-foot .kbd { display: none; }
+  .milon-pos-dialog .pick-preview { grid-template-columns: auto minmax(0, 1fr); padding: 16px; }
+  .milon-pos-dialog .pick-preview > :last-child { grid-column: 1 / -1; }
+  .milon-pos-dialog .line-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .milon-pos-dialog .dlg-msg { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .milon-pos *, .milon-pos-dialog * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* UX-14: actual button boxes, not icon size or a stretched row overlay.
+ * A POS-only layer beats the workspace's compact unlayered !important sizes.
+ * Preserve the existing grid gaps, amount columns, Torino paint and icons. */
+@layer pos-touch-targets {
+  .milon-pos :is(
+    .links > .btn,
+    .bottombar > .bb-new,
+    .bottombar > .bb-find,
+    .bottombar > .bb-exit,
+    .searchrow > .btn
+  ) {
+    min-block-size: 44px !important;
+    min-height: 44px !important;
+    min-inline-size: 44px !important;
+    min-width: 44px !important;
+  }
+  /* Workspace-wide compact button sizes must not shrink the primary action. */
+  .milon-pos .pos-checkout-dock > .bb-pay {
+    min-block-size: 48px !important;
+    min-height: 48px !important;
+  }
+}

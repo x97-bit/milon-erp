@@ -1,218 +1,196 @@
-/**
- * Subscription Blocked Page
- * Shown when a store's subscription is suspended, expired, or cancelled
- * The user cannot access any store features until the subscription is restored
- */
-
-import { motion } from "framer-motion";
-import { ShieldOff, Clock, Ban, Phone, LogOut, AlertTriangle } from "lucide-react";
+import { useDisplayLocale } from "@/lib/displayCopy";
+/** Presentation only. The caller supplies server-confirmed status and a fresh verification read. */
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ShieldOff, Clock, Ban, LogOut, AlertTriangle, MessageCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useLocation } from "wouter";
+import { useSessionLogout } from "@/hooks/useSessionLogout";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { ContactCopyFallback, getOfficialMilonContact, type MilonContactState } from "@/lib/officialMilonContact";
 
-interface SubscriptionBlockedProps {
+// Keep OFF standalone Batch1 previews free of the capability hook and its providers.
+// Optional env supports the existing offline esbuild preview, which has no Vite env.
+const OWNER_RENEWAL_CLIENT_OPT_IN = import.meta.env?.VITE_MILON_RENEWAL_REQUESTS === "1";
+const OwnerRenewalFeature = lazy(() => import("@/components/renewals/OwnerRenewalFeature"));
+
+export interface SubscriptionBlockedProps {
   status: "suspended" | "expired" | "cancelled";
+  audience: "owner" | "employee";
+  expiryOrigin: "trial" | "paid" | "unknown";
+  onVerify: () => Promise<"inactive" | "active" | "error">;
+  /** Only the permitted, safe reason supplied by the server. */
   reason?: string | null;
   endDate?: Date | string | null;
   storeName?: string | null;
+  /** Server-confirmed scope only. Omit while the caller is rechecking identity. */
+  actorId?: string;
+  storeId?: string;
 }
 
-export default function SubscriptionBlocked({ status, reason, endDate, storeName }: SubscriptionBlockedProps) {
-  const [, setLocation] = useLocation();
+export default function SubscriptionBlocked({ status, audience, expiryOrigin, onVerify, reason, endDate, storeName, actorId, storeId }: SubscriptionBlockedProps) {
+  const displayLocale = useDisplayLocale();
+  const { logout, isPending } = useSessionLogout();
+  const { language, isRtl, text } = useWorkspaceLanguage();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const logoutLock = useRef(false);
+  const verifyLock = useRef(false);
+  const verifyAttempt = useRef(0);
+  const mounted = useRef(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [verification, setVerification] = useState<"idle" | "checking" | "inactive" | "active" | "error">("idle");
+  const logoutPending = isPending || isLoggingOut;
+  const owner = audience === "owner";
 
+  useEffect(() => {
+    mounted.current = true;
+    titleRef.current?.focus({ preventScroll: true });
+    return () => { mounted.current = false; };
+  }, []);
+
+  const date = endDate ? new Date(endDate) : null;
+  const formattedDate = date && Number.isFinite(date.getTime())
+    ? date.toLocaleDateString(displayLocale === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB", {
+      timeZone: "Asia/Baghdad", year: "numeric", month: "long", day: "numeric",
+    }) : null;
   const statusConfig = {
     suspended: {
       icon: ShieldOff,
-      title: "تم تجميد الاشتراك",
-      subtitle: "تم تجميد اشتراك متجرك مؤقتاً",
-      description: "لا يمكنك الوصول إلى النظام حالياً. يرجى التواصل مع مدير النظام لإعادة تفعيل اشتراكك.",
-      color: "text-amber-500",
-      bgColor: "bg-amber-500/10",
-      borderColor: "border-amber-500/20",
-      gradientFrom: "from-amber-500",
-      gradientTo: "to-orange-500",
+      title: text("تم تجميد الاشتراك", "Subscription suspended"),
+      label: text("مجمّد", "Suspended"),
+      statusClass: "milon-v8-status--warning",
+      color: "text-[var(--milon-warning)]",
     },
     expired: {
       icon: Clock,
-      title: "انتهى الاشتراك",
-      subtitle: "انتهت صلاحية اشتراك متجرك",
-      description: "لقد انتهت مدة اشتراكك. يرجى تجديد الاشتراك للاستمرار في استخدام النظام.",
-      color: "text-red-500",
-      bgColor: "bg-red-500/10",
-      borderColor: "border-red-500/20",
-      gradientFrom: "from-red-500",
-      gradientTo: "to-rose-500",
+      title: expiryOrigin === "trial" && owner ? text("انتهت التجربة المجانية", "Free trial expired")
+        : expiryOrigin === "unknown" && owner ? text("انتهت مدة الوصول", "Store access expired")
+        : text("انتهى الاشتراك", "Subscription expired"),
+      label: text("منتهي", "Expired"),
+      statusClass: "milon-v8-status--danger",
+      color: "text-[var(--milon-danger)]",
     },
     cancelled: {
       icon: Ban,
-      title: "تم إلغاء الاشتراك",
-      subtitle: "تم إلغاء اشتراك متجرك",
-      description: "تم إلغاء اشتراكك في النظام. يرجى التواصل مع مدير النظام لمزيد من المعلومات.",
-      color: "text-red-600",
-      bgColor: "bg-red-600/10",
-      borderColor: "border-red-600/20",
-      gradientFrom: "from-red-600",
-      gradientTo: "to-red-800",
+      title: text("تم إلغاء الاشتراك", "Subscription cancelled"),
+      label: text("ملغي", "Cancelled"),
+      statusClass: "milon-v8-status--danger",
+      color: "text-[var(--milon-danger)]",
     },
   };
-
   const config = statusConfig[status];
   const Icon = config.icon;
+  const description = status === "expired"
+    ? !owner ? text("اشتراك المتجر منتهي. التجديد من مسؤولية صاحب المتجر.", "The store subscription has expired. Renewal is the store owner's responsibility.")
+      : expiryOrigin === "trial" ? text("انتهت تجربتك المجانية. فعّل اشتراك متجرك حتى ترجع للشغل بنفس الحساب.", "Your free trial has ended. Activate your store subscription to get back to work with the same account.")
+      : expiryOrigin === "paid" ? (formattedDate
+        ? <>{text("انتهى اشتراك متجرك بتاريخ ", "Your store subscription expired on ")}<bdi>{formattedDate}</bdi>{text(". تقدر تطلب تجديده من هنا.", ". You can request renewal here.")}</>
+        : text("انتهى اشتراك متجرك. تقدر تطلب تجديده من هنا.", "Your store subscription has expired. You can request renewal here."))
+      : text("انتهت مدة الوصول إلى متجرك. تواصل مع ميلون لمعرفة خيارات التفعيل", "Access to your store has expired. Contact Milon to discuss activation options.")
+    : status === "suspended"
+      ? owner ? text("تم تجميد اشتراك متجرك. تواصل مع إدارة ميلون لمعرفة السبب والخطوات المسموحة.", "Your store subscription is suspended. Contact Milon administration about the reason and permitted next steps.")
+        : text("اشتراك المتجر مجمّد. تواصل مع مدير المتجر لمتابعة الحالة.", "The store subscription is suspended. Contact your store manager to follow up.")
+      : owner ? text("تم إلغاء اشتراك متجرك. تواصل مع إدارة ميلون لمعرفة السبب والخطوات المسموحة.", "Your store subscription is cancelled. Contact Milon administration about the reason and permitted next steps.")
+        : text("اشتراك المتجر ملغي. تواصل مع مدير المتجر لمتابعة الحالة.", "The store subscription is cancelled. Contact your store manager to follow up.");
+  const primaryLabel = status !== "expired" ? text("تواصل مع إدارة ميلون", "Contact Milon administration")
+    : expiryOrigin === "trial" ? text("اطلب التفعيل عبر واتساب", "Request activation via WhatsApp")
+    : expiryOrigin === "paid" ? text("اطلب التجديد عبر واتساب", "Request renewal via WhatsApp")
+    : text("تواصل مع ميلون", "Contact Milon");
+  const contactState: MilonContactState = status !== "expired" ? status
+    : expiryOrigin === "trial" ? "trial-expired" : expiryOrigin === "paid" ? "paid-expired" : "expired-unknown";
+  const contact = getOfficialMilonContact(contactState, displayLocale ?? language);
+  const managerMessage = status === "expired"
+    ? text("اشتراك المتجر منتهي. التجديد من مسؤولية صاحب المتجر. يرجى متابعة الحالة مع ميلون.", "The store subscription has expired. Renewal is the store owner's responsibility. Please follow up with Milon.")
+    : status === "suspended"
+      ? text("اشتراك المتجر مجمّد. يرجى متابعة الحالة مع إدارة ميلون.", "The store subscription is suspended. Please follow up with Milon administration.")
+      : text("اشتراك المتجر ملغي. يرجى متابعة الحالة مع إدارة ميلون.", "The store subscription is cancelled. Please follow up with Milon administration.");
 
-  const handleLogout = () => {
-    // Clear all auth state
-    sessionStorage.removeItem("isAuthenticated");
-    sessionStorage.removeItem("authUser");
-    sessionStorage.removeItem("authRole");
-    sessionStorage.removeItem("authDisplayName");
-    sessionStorage.removeItem("authStoreName");
-    sessionStorage.removeItem("authOpenId");
-    sessionStorage.removeItem("authLogoUrl");
-    sessionStorage.removeItem("authTime");
-    sessionStorage.removeItem("authToken");
-    sessionStorage.removeItem("currentStoreId");
-    sessionStorage.removeItem("currentStoreName");
-    fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
-    setLocation("/login");
+  const handleVerify = async () => {
+    if (verifyLock.current || logoutLock.current || isPending || verification === "active") return;
+    verifyLock.current = true;
+    const attempt = ++verifyAttempt.current;
+    setVerification("checking");
+    try {
+      const result = await onVerify();
+      if (mounted.current && attempt === verifyAttempt.current) setVerification(result === "active" || result === "inactive" ? result : "error");
+    } catch {
+      if (mounted.current && attempt === verifyAttempt.current) setVerification("error");
+    } finally {
+      verifyLock.current = false;
+    }
   };
+  const handleLogout = async () => {
+    if (logoutLock.current || isPending) return;
+    logoutLock.current = true;
+    verifyAttempt.current += 1;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      logoutLock.current = false;
+      if (mounted.current) {
+        setIsLoggingOut(false);
+        setVerification(current => current === "checking" ? "idle" : current);
+      }
+    }
+  };
+  const verificationText = verification === "checking" ? text("جارٍ التحقق من التفعيل…", "Checking activation…")
+    : verification === "inactive" ? text("لم يتم التفعيل بعد. يمكنك التحقق مرة أخرى.", "Not activated yet. You can check again.")
+    : verification === "error" ? text("تعذر التحقق. تحقق من الاتصال وحاول مرة أخرى.", "Couldn't verify. Check your connection and retry.")
+    : verification === "active" ? text("تم التفعيل. جارٍ العودة إلى مساحة العمل…", "Activated. Returning to your workspace…") : "";
 
-  const formatDate = (date: Date | string | null | undefined) => {
-    if (!date) return null;
-    const d = new Date(date);
-    return d.toLocaleDateString("ar-IQ", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-  };
+  const eligibleRenewal = OWNER_RENEWAL_CLIENT_OPT_IN && owner && status === "expired" && !!actorId && !!storeId;
+  const ownerContact = (capable: boolean) => <>
+    <a data-testid="owner-whatsapp" data-secondary={capable ? "true" : "false"} href={contact.href} target="_blank" rel="noopener noreferrer"
+      className={`flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-center text-base font-semibold [overflow-wrap:anywhere] hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)] ${capable ? "border border-[var(--milon-line)] bg-[var(--milon-surface)] text-[var(--milon-ink)]" : "counter-action-primary bg-[var(--milon-action)] text-[var(--milon-action-ink)]"}`}
+      aria-label={`${capable ? text("تواصل عبر واتساب", "Contact via WhatsApp") : primaryLabel} — ${text("يفتح واتساب في نافذة جديدة", "opens WhatsApp in a new window")}`}>
+      <MessageCircle className="h-5 w-5 shrink-0" aria-hidden="true" /><span>{capable ? text("تواصل عبر واتساب", "Contact via WhatsApp") : primaryLabel}</span>
+    </a>
+    <p className="text-base leading-relaxed text-[var(--milon-muted)]">{text("فتح واتساب لا يرسل رسالة من التطبيق، ولا يؤكد طلباً أو دفعاً أو تفعيل اشتراك.", "Opening WhatsApp does not send a message from this app or confirm a request, payment or subscription activation.")}</p>
+    <ContactCopyFallback key={`${contactState}-${language}`} locale={language} message={contact.message} />
+  </>;
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4" dir="rtl">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.12, ease: [0.25, 0.1, 0.25, 1] }}
-        className="w-full max-w-lg"
-      >
-        {/* Main Card */}
-        <div className={`bg-card border ${config.borderColor} rounded-3xl p-8 shadow-xl relative overflow-hidden`}>
-          {/* Background decoration */}
-          <div className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${config.gradientFrom} ${config.gradientTo}`} />
-          
-          {/* Icon */}
-          <motion.div
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
-            className={`w-20 h-20 mx-auto mb-6 rounded-2xl ${config.bgColor} flex items-center justify-center`}
-          >
-            <Icon className={`w-10 h-10 ${config.color}`} />
-          </motion.div>
-
-          {/* Title */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-            className="text-center mb-6"
-          >
-            <h1 className={`text-2xl font-bold ${config.color} mb-2`}>{config.title}</h1>
-            <p className="text-muted-foreground text-sm">{config.subtitle}</p>
-          </motion.div>
-
-          {/* Store Name */}
-          {storeName && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.4 }}
-              className="text-center mb-4"
-            >
-              <span className="text-foreground font-semibold text-lg">{storeName}</span>
-            </motion.div>
-          )}
-
-          {/* Description */}
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.5 }}
-            className="text-center text-muted-foreground text-sm leading-relaxed mb-6"
-          >
-            {config.description}
-          </motion.p>
-
-          {/* Details Card */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.6 }}
-            className="bg-muted/50 rounded-xl p-4 mb-6 space-y-3"
-          >
-            {/* Status */}
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground text-sm">الحالة</span>
-              <span className={`px-3 py-1 rounded-full text-xs font-medium ${config.bgColor} ${config.color}`}>
-                {status === "suspended" ? "مجمّد" : status === "expired" ? "منتهي" : "ملغي"}
-              </span>
-            </div>
-
-            {/* End Date */}
-            {endDate && (
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground text-sm">تاريخ الانتهاء</span>
-                <span className="text-foreground text-sm font-medium">{formatDate(endDate)}</span>
-              </div>
-            )}
-
-            {/* Reason */}
-            {reason && (
-              <div className="pt-2 border-t border-border">
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
-                  <div>
-                    <span className="text-muted-foreground text-xs block mb-1">السبب</span>
-                    <span className="text-foreground text-sm">{reason}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </motion.div>
-
-          {/* Contact Info */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.7 }}
-            className="bg-primary/5 border border-primary/10 rounded-xl p-4 mb-6"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                <Phone className="w-5 h-5 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-foreground">تواصل مع مدير النظام</p>
-                <p className="text-xs text-muted-foreground">للاستفسار عن حالة اشتراكك أو تجديده</p>
-              </div>
-            </div>
-          </motion.div>
-
-          {/* Logout Button */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.8 }}
-          >
-            <Button
-              onClick={handleLogout}
-              variant="outline"
-              className="w-full h-12 rounded-xl text-sm font-medium"
-            >
-              <LogOut className="w-4 h-4 ml-2" />
-              تسجيل الخروج
-            </Button>
-          </motion.div>
+    <div data-testid="subscription-blocked" data-milon-page="SubscriptionBlocked" className="milon-v8-page flex w-full min-w-0 justify-center bg-[var(--milon-ground)] px-4 py-6 sm:py-8" dir={isRtl ? "rtl" : "ltr"} lang={displayLocale ?? language}>
+      <section style={{ maxInlineSize: "36rem", marginInline: "auto" }} className="milon-v8-panel milon-v8-state w-full min-w-0 max-w-lg rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-5 text-[var(--milon-ink)] sm:p-6" aria-labelledby="subscription-blocked-title" aria-describedby="subscription-blocked-description">
+        <div className={`mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl border border-[var(--milon-line)] ${config.color}`} aria-hidden="true"><Icon className="h-7 w-7" /></div>
+        <div className="mb-6 text-center">
+          <h1 ref={titleRef} id="subscription-blocked-title" tabIndex={-1} className="milon-v8-title mx-auto mb-2 w-fit max-w-full rounded-lg text-2xl font-bold text-[var(--milon-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--milon-focus)] sm:text-3xl">{config.title}</h1>
+          {storeName && <p className="mt-3 min-w-0 text-lg font-semibold [overflow-wrap:anywhere]"><bdi dir="auto">{storeName}</bdi></p>}
         </div>
-      </motion.div>
+        <p id="subscription-blocked-description" className="mb-6 text-center text-base leading-relaxed text-[var(--milon-muted)] [overflow-wrap:anywhere]">{description}</p>
+        <dl className="mb-6 space-y-4 rounded-xl border border-[var(--milon-line)] p-4 text-base">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <dt className="text-[var(--milon-muted)]">{text("الحالة", "Status")}</dt>
+            <dd className={`${config.statusClass} ${config.color} rounded-lg px-3 py-1 font-medium`}>{config.label}</dd>
+          </div>
+          {formattedDate && <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <dt className="text-[var(--milon-muted)]">{text("تاريخ الانتهاء", "Expiry date")}</dt>
+            <dd className="min-w-0 font-medium [overflow-wrap:anywhere]"><bdi>{formattedDate}</bdi></dd>
+          </div>}
+          {reason && <div className="min-w-0 border-t border-[var(--milon-line)] pt-4">
+            <dt className="mb-1 text-[var(--milon-muted)]">{text("السبب", "Reason")}</dt>
+            <dd className="flex min-w-0 items-start gap-2 leading-relaxed"><AlertTriangle className="mt-1 h-5 w-5 shrink-0 text-[var(--milon-warning)]" aria-hidden="true" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><bdi dir="auto">{reason}</bdi></span></dd>
+          </div>}
+        </dl>
+        <div className="mb-6 space-y-3">
+          {owner ? eligibleRenewal ? <Suspense fallback={ownerContact(false)}>
+            <OwnerRenewalFeature key={JSON.stringify([actorId, storeId])} actorId={actorId!} storeId={storeId!} expiryOrigin={expiryOrigin} endDate={endDate} disabled={logoutPending || verification === "checking" || verification === "active"}>
+              {ownerContact}
+            </OwnerRenewalFeature>
+          </Suspense> : ownerContact(false) : <ContactCopyFallback key={`${status}-${language}`} locale={language} message={managerMessage} includeNumber={false} />}
+        </div>
+        <div className="mb-4 space-y-3">
+          <Button type="button" data-testid="subscription-verify" data-action="verify" variant="outline" onClick={() => void handleVerify()} aria-disabled={verification === "checking" || verification === "active" || logoutPending} aria-busy={verification === "checking"}
+            className="h-auto min-h-12 w-full gap-2 whitespace-normal rounded-xl py-3 text-base font-medium">
+            <RefreshCw className="h-5 w-5 shrink-0" aria-hidden="true" />
+            {verification === "error" ? text("إعادة التحقق من التفعيل", "Retry activation check") : text("تحقق من التفعيل", "Verify activation")}
+          </Button>
+          <p role="status" aria-live="polite" aria-atomic="true" className={`text-base leading-relaxed ${verification === "active" ? "text-[var(--milon-success)]" : "text-[var(--milon-muted)]"}`}>{verificationText}</p>
+        </div>
+        <Button type="button" data-testid="subscription-logout" data-action="logout" onClick={() => void handleLogout()} variant="outline" disabled={logoutPending} aria-busy={logoutPending} className="h-auto min-h-12 w-full gap-2 whitespace-normal rounded-xl py-3 text-base font-medium">
+          <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span role="status" aria-live="polite" aria-atomic="true">{logoutPending ? text("جارٍ تسجيل الخروج…", "Signing out…") : text("تسجيل الخروج", "Sign out")}</span>
+        </Button>
+      </section>
     </div>
   );
 }

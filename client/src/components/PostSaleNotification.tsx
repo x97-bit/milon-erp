@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * PostSaleNotification - Shows after a successful sale what the customer is eligible for
  * Displays: spin wheel eligibility, raffle entry, discount availability
@@ -34,6 +35,7 @@ export function PostSaleNotification({
   customerTotalPoints,
   onSpinWheel,
 }: PostSaleNotificationProps) {
+  const uiCopy = useDisplayCopy();
   if (!isOpen) return null;
 
   const hasAnyEligibility = spinEligible || discountEligible || activeRaffleTitle;
@@ -56,7 +58,7 @@ export function PostSaleNotification({
           dir="rtl"
         >
           {/* Close button */}
-          <button
+          <button type="button" aria-label={uiCopy("إغلاق")}
             onClick={onClose}
             className="absolute top-4 left-4 w-8 h-8 rounded-full bg-muted flex items-center justify-center hover:bg-accent transition-colors"
           >
@@ -73,13 +75,11 @@ export function PostSaleNotification({
             >
               <Star className="w-7 h-7 text-green-400" />
             </motion.div>
-            <h3 className="text-white text-lg font-bold">تم البيع بنجاح!</h3>
-            <p className="text-white/50 text-sm mt-1">
-              الفاتورة: <span className="text-white/70 font-mono">{invoiceNumber}</span>
+            <h3 className="text-white text-lg font-bold">{uiCopy("تم البيع بنجاح!")}</h3>
+            <p className="text-white/50 text-sm mt-1">{uiCopy("الفاتورة: ")}<span className="text-white/70 font-mono">{invoiceNumber}</span>
             </p>
             {customerName && (
-              <p className="text-white/60 text-sm mt-0.5">
-                العميل: <span className="text-white/80 font-medium">{customerName}</span>
+              <p className="text-white/60 text-sm mt-0.5">{uiCopy("العميل: ")}<span className="text-white/80 font-medium">{customerName}</span>
               </p>
             )}
           </div>
@@ -97,11 +97,8 @@ export function PostSaleNotification({
               </div>
               <div>
                 <p className="text-amber-300 text-sm font-medium">
-                  +{loyaltyPointsEarned} نقطة مكتسبة
-                </p>
-                <p className="text-white/40 text-xs">
-                  الرصيد الحالي: {customerTotalPoints} نقطة
-                </p>
+                  +{loyaltyPointsEarned}{uiCopy(" نقطة مكتسبة")}</p>
+                <p className="text-white/40 text-xs">{uiCopy("الرصيد الحالي: ")}{customerTotalPoints}{uiCopy(" نقطة")}</p>
               </div>
             </motion.div>
           )}
@@ -109,9 +106,7 @@ export function PostSaleNotification({
           {/* Eligibility Cards */}
           {hasAnyEligibility && (
             <div className="space-y-3 mb-4">
-              <p className="text-white/60 text-xs font-medium uppercase tracking-wide">
-                العميل يستحق:
-              </p>
+              <p className="text-white/60 text-xs font-medium uppercase tracking-wide">{uiCopy("العميل يستحق:")}</p>
 
               {/* Spin Wheel */}
               {spinEligible && (
@@ -125,8 +120,8 @@ export function PostSaleNotification({
                     <Gift className="w-5 h-5 text-teal-400" />
                   </div>
                   <div className="flex-1">
-                    <p className="text-teal-300 text-sm font-bold">تدوير عجلة الحظ! 🎡</p>
-                    <p className="text-white/40 text-xs">فرصة للفوز بجائزة</p>
+                    <p className="text-teal-300 text-sm font-bold">{uiCopy("تدوير عجلة الحظ! 🎡")}</p>
+                    <p className="text-white/40 text-xs">{uiCopy("فرصة للفوز بجائزة")}</p>
                   </div>
                   <Button
                     onClick={() => {
@@ -135,9 +130,7 @@ export function PostSaleNotification({
                     }}
                     size="sm"
                     className="bg-teal-600 hover:bg-teal-700 text-white text-xs px-3 h-8 rounded-lg"
-                  >
-                    دوّر!
-                  </Button>
+                  >{uiCopy("دوّر!")}</Button>
                 </motion.div>
               )}
 
@@ -153,13 +146,12 @@ export function PostSaleNotification({
                     <Ticket className="w-5 h-5 text-primary" />
                   </div>
                   <div className="flex-1">
-                    <p className="text-emerald-300 text-sm font-bold">مؤهل للسحب! 🎟️</p>
-                    <p className="text-white/40 text-xs">
-                      سحب: {activeRaffleTitle}
+                    <p className="text-emerald-300 text-sm font-bold">{uiCopy("مؤهل للسحب! 🎟️")}</p>
+                    <p className="text-white/40 text-xs">{uiCopy("سحب: ")}{activeRaffleTitle}
                     </p>
                   </div>
                   <div className="bg-primary/20 rounded-lg px-2 py-1">
-                    <span className="text-emerald-300 text-xs font-medium">مسجّل</span>
+                    <span className="text-emerald-300 text-xs font-medium">{uiCopy("مسجّل")}</span>
                   </div>
                 </motion.div>
               )}
@@ -176,13 +168,11 @@ export function PostSaleNotification({
                     <Percent className="w-5 h-5 text-green-400" />
                   </div>
                   <div className="flex-1">
-                    <p className="text-green-300 text-sm font-bold">يستحق خصم! 💰</p>
-                    <p className="text-white/40 text-xs">
-                      لديه {discountPoints} نقطة يمكن استبدالها بخصم
-                    </p>
+                    <p className="text-green-300 text-sm font-bold">{uiCopy("يستحق خصم! 💰")}</p>
+                    <p className="text-white/40 text-xs">{uiCopy("لديه ")}{discountPoints}{uiCopy(" نقطة يمكن استبدالها بخصم")}</p>
                   </div>
                   <div className="bg-green-500/20 rounded-lg px-2 py-1">
-                    <span className="text-green-300 text-xs font-medium">متاح</span>
+                    <span className="text-green-300 text-xs font-medium">{uiCopy("متاح")}</span>
                   </div>
                 </motion.div>
               )}
@@ -192,12 +182,8 @@ export function PostSaleNotification({
           {/* No eligibility message */}
           {!hasAnyEligibility && loyaltyPointsEarned === 0 && (
             <div className="text-center py-3">
-              <p className="text-white/40 text-sm">
-                لا توجد مكافآت متاحة حالياً
-              </p>
-              <p className="text-white/30 text-xs mt-1">
-                أضف رقم هاتف العميل لتفعيل نظام الولاء
-              </p>
+              <p className="text-white/40 text-sm">{uiCopy("لا توجد مكافآت متاحة حالياً")}</p>
+              <p className="text-white/30 text-xs mt-1">{uiCopy("أضف رقم هاتف العميل لتفعيل نظام الولاء")}</p>
             </div>
           )}
 
@@ -206,9 +192,7 @@ export function PostSaleNotification({
             onClick={onClose}
             variant="outline"
             className="w-full border-white/20 text-white hover:bg-white/10 rounded-xl h-10 mt-2"
-          >
-            حسناً
-          </Button>
+          >{uiCopy("حسناً")}</Button>
         </motion.div>
       </motion.div>
     </AnimatePresence>

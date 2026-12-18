@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db, schema } from "./db";
 import { eq, desc, sql, and, like, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { TRPCError } from "@trpc/server";
 
 // ============ ACCESSORIES ROUTER ============
 export const accessoriesRouter = router({
@@ -56,7 +57,10 @@ export const accessoriesRouter = router({
       // Check if category has items
       const items = await db.select({ count: sql<number>`COUNT(*)` })
         .from(schema.accessoriesInventory)
-        .where(eq(schema.accessoriesInventory.categoryId, input.id));
+        .where(and(
+          eq(schema.accessoriesInventory.categoryId, input.id),
+          eq(schema.accessoriesInventory.storeId, ctx.user.storeId),
+        ));
       if (items[0]?.count > 0) {
         throw new Error("لا يمكن حذف الفئة - يوجد عناصر مرتبطة بها");
       }
@@ -68,7 +72,7 @@ export const accessoriesRouter = router({
 
   // ---- INVENTORY ----
   inventory: router({
-    list: protectedProcedure.input(z.object({
+    list: protectedProcedure.use(requirePermission("accessoriesView")).input(z.object({
       categoryId: z.string().optional(),
       status: z.string().optional(),
       search: z.string().optional(),
@@ -121,6 +125,17 @@ export const accessoriesRouter = router({
       sku: z.string().optional(),
       notes: z.string().optional(),
     })).mutation(async ({ input, ctx }: any) => {
+      const [category] = await db.select({ id: schema.accessoriesCategories.id })
+        .from(schema.accessoriesCategories)
+        .where(and(
+          eq(schema.accessoriesCategories.id, input.categoryId),
+          eq(schema.accessoriesCategories.storeId, ctx.user.storeId),
+        ))
+        .limit(1);
+      if (!category) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "فئة الإكسسوارات غير موجودة في متجرك" });
+      }
+
       const id = nanoid(16);
       await db.insert(schema.accessoriesInventory).values({
         id,
@@ -162,6 +177,18 @@ export const accessoriesRouter = router({
       notes: z.string().optional(),
     })).mutation(async ({ input, ctx }: any) => {
       const { id, ...data } = input;
+      if (data.categoryId !== undefined) {
+        const [category] = await db.select({ id: schema.accessoriesCategories.id })
+          .from(schema.accessoriesCategories)
+          .where(and(
+            eq(schema.accessoriesCategories.id, data.categoryId),
+            eq(schema.accessoriesCategories.storeId, ctx.user.storeId),
+          ))
+          .limit(1);
+        if (!category) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "فئة الإكسسوارات غير موجودة في متجرك" });
+        }
+      }
       const updateData: any = {};
       Object.entries(data).forEach(([key, value]) => {
         if (value !== undefined) updateData[key] = value;
@@ -181,15 +208,21 @@ export const accessoriesRouter = router({
     // Add stock (increase quantity)
     addStock: protectedProcedure.use(requirePermission("accessoriesManage")).input(z.object({
       id: z.string(),
-      quantity: z.number().min(1),
-      purchasePriceDinar: z.number().min(0).optional(),
-    })).mutation(async ({ input, ctx }: any) => {
-      const [item] = await db.select().from(schema.accessoriesInventory)
-        .where(and(eq(schema.accessoriesInventory.id, input.id), eq(schema.accessoriesInventory.storeId, ctx.user.storeId)));
-      if (!item) throw new Error("العنصر غير موجود");
-      
-      const newQuantity = item.quantity + input.quantity;
-      const updateData: any = { quantity: newQuantity, updatedAt: new Date() };
+      quantity: z.number().int().min(1).max(2_147_483_647),
+      purchasePriceDinar: z.number().int().min(0).max(2_147_483_647).optional(),
+    })).mutation(async ({ input, ctx }: any) => db.transaction(async (tx: any) => {
+      // Lock the row so two concurrent additions are applied one after the other, and
+      // add inside the database instead of writing back a quantity computed from a stale read.
+      const [item] = await tx.select().from(schema.accessoriesInventory)
+        .where(and(eq(schema.accessoriesInventory.id, input.id), eq(schema.accessoriesInventory.storeId, ctx.user.storeId)))
+        .limit(1)
+        .for("update");
+      if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "العنصر غير موجود" });
+      const newQuantity = Number(item.quantity || 0) + input.quantity;
+      if (!Number.isSafeInteger(newQuantity) || newQuantity > 2_147_483_647) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "الكمية الإجمالية تتجاوز الحد المسموح" });
+      }
+      const updateData: any = { quantity: sql`${schema.accessoriesInventory.quantity} + ${input.quantity}`, updatedAt: new Date() };
       if (input.purchasePriceDinar !== undefined) {
         updateData.purchasePriceDinar = input.purchasePriceDinar;
       }
@@ -197,10 +230,12 @@ export const accessoriesRouter = router({
       if (item.status === "out_of_stock") {
         updateData.status = "active";
       }
-      await db.update(schema.accessoriesInventory).set(updateData).where(eq(schema.accessoriesInventory.id, input.id));
+      await tx.update(schema.accessoriesInventory).set(updateData).where(and(
+        eq(schema.accessoriesInventory.id, input.id),
+        eq(schema.accessoriesInventory.storeId, ctx.user.storeId),
+      ));
       return { success: true, newQuantity };
-    }),
-
+    })),
     // Get low stock items
     lowStock: protectedProcedure.use(requirePermission("accessoriesView")).query(async ({ ctx }: any) => {
       const items = await db.select().from(schema.accessoriesInventory)
@@ -240,7 +275,7 @@ export const accessoriesRouter = router({
 
   // ---- SALES ----
   sales: router({
-    list: protectedProcedure.input(z.object({
+    list: protectedProcedure.use(requirePermission("accessoriesView")).input(z.object({
       startDate: z.string().optional(),
       endDate: z.string().optional(),
       search: z.string().optional(),
@@ -280,67 +315,18 @@ export const accessoriesRouter = router({
       saleDate: z.string(),
       saleId: z.string().optional(),
       notes: z.string().optional(),
-    })).mutation(async ({ input, ctx }: any) => {
-      // Check stock availability (scoped to store)
-      const [item] = await db.select().from(schema.accessoriesInventory)
-        .where(and(eq(schema.accessoriesInventory.id, input.inventoryItemId), eq(schema.accessoriesInventory.storeId, ctx.user.storeId)));
-      if (!item) throw new Error("العنصر غير موجود");
-      if (item.quantity < input.quantity) throw new Error(`الكمية المتاحة ${item.quantity} فقط`);
-
-      const discount = input.discount || 0;
-      const totalPrice = (input.unitPrice * input.quantity) - discount;
-      const id = nanoid(16);
-
-      // Create sale record
-      await db.insert(schema.accessoriesSales).values({
-        id,
-        storeId: ctx.user.storeId,
-        userId: ctx.user.userId,
-        saleId: input.saleId || null,
-        inventoryItemId: input.inventoryItemId,
-        quantity: input.quantity,
-        unitPrice: input.unitPrice,
-        totalPrice,
-        discount,
-        customerName: input.customerName || null,
-        sellerName: input.sellerName || null,
-        saleDate: input.saleDate,
-        notes: input.notes || null,
+    })).mutation(async ({ input, ctx }: any): Promise<{ id: string; totalPrice: number }> => {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "مسار مبيعات الإكسسوارات القديم متوقف. استخدم المبيعات الموحدة إلى أن تكتمل الترحيل المحاسبي.",
       });
-
-      // Decrease inventory quantity
-      const newQuantity = item.quantity - input.quantity;
-      const updateData: any = { quantity: newQuantity, updatedAt: new Date() };
-      if (newQuantity === 0) {
-        updateData.status = "out_of_stock";
-      }
-      await db.update(schema.accessoriesInventory).set(updateData)
-        .where(eq(schema.accessoriesInventory.id, input.inventoryItemId));
-
-      return { id, totalPrice };
     }),
 
     delete: protectedProcedure.use(requirePermission("accessoriesManage")).input(z.object({ id: z.string() })).mutation(async ({ input, ctx }: any) => {
-      // Get sale to restore quantity
-      const [sale] = await db.select().from(schema.accessoriesSales)
-        .where(eq(schema.accessoriesSales.id, input.id));
-      if (!sale) throw new Error("عملية البيع غير موجودة");
-
-      // Restore inventory quantity
-      const [item] = await db.select().from(schema.accessoriesInventory)
-        .where(eq(schema.accessoriesInventory.id, sale.inventoryItemId));
-      if (item) {
-        const newQuantity = item.quantity + sale.quantity;
-        await db.update(schema.accessoriesInventory).set({ 
-          quantity: newQuantity, 
-          status: "active",
-          updatedAt: new Date() 
-        }).where(eq(schema.accessoriesInventory.id, sale.inventoryItemId));
-      }
-
-      // Delete sale
-      await db.delete(schema.accessoriesSales).where(eq(schema.accessoriesSales.id, input.id));
-      return { success: true };
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "مسار حذف مبيعات الإكسسوارات القديم متوقف. استخدم المبيعات الموحدة وإجراء عكس موثق إلى أن تكتمل الترحيل المحاسبي.",
+      });
     }),
 
     // Sales stats
@@ -348,7 +334,7 @@ export const accessoriesRouter = router({
       startDate: z.string().optional(),
       endDate: z.string().optional(),
     }).optional()).query(async ({ input, ctx }: any) => {
-      const conditions: any[] = [];
+      const conditions: any[] = [eq(schema.accessoriesSales.storeId, ctx.user.storeId)];
       if (input?.startDate) {
         conditions.push(sql`${schema.accessoriesSales.saleDate} >= ${input.startDate}`);
       }

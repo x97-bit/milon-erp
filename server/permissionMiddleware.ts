@@ -19,6 +19,7 @@ import { middleware, TRPCContext } from "./trpc";
 import { TRPCError } from "@trpc/server";
 import { db, schema } from "./db";
 import { eq } from "drizzle-orm";
+import { RESTRICTED_EMPLOYEE_PERMISSIONS } from "../shared/employeePermissions";
 
 // Cache permissions in memory for performance (per-request is fine since middleware runs per call)
 const permissionsCache = new Map<string, { data: any; timestamp: number }>();
@@ -53,8 +54,10 @@ type PermissionKey =
   | "purchasesView" | "purchasesManage"
   | "suppliersView" | "suppliersManage"
   | "maintenanceView" | "maintenanceManage"
+  | "maintenanceReceive" | "maintenanceDiagnose" | "maintenanceParts" | "maintenancePrice"
+  | "maintenanceComplete" | "maintenanceQa" | "maintenanceFinancialDelivery" | "maintenanceCancel"
   | "reportsView"
-  | "accountingView" | "accountingManage"
+  | "accountingView" | "accountingManage" | "journalView" | "cashRegisterOperate"
   | "accessoriesView" | "accessoriesManage"
   | "returnsView" | "returnsManage"
   | "debtsView" | "debtsManage"
@@ -106,13 +109,9 @@ export function requirePermission(...requiredPermissions: PermissionKey[]) {
         // No record - use schema defaults
         hasPermission = getDefaultPermission(permission);
       } else {
-        // Check the specific field
-        hasPermission = perms[permission] !== false && perms[permission] !== null && perms[permission] !== 0;
-        // For fields that default to false (like salesDelete, trashAccess), 
-        // explicitly check for true
-        if (isRestrictedByDefault(permission)) {
-          hasPermission = perms[permission] === true || perms[permission] === 1;
-        }
+        // A stored row grants only explicit true. Missing/NULL columns are
+        // denied, including newly added HR permissions on legacy rows.
+        hasPermission = perms[permission] === true || perms[permission] === 1;
       }
 
       if (!hasPermission) {
@@ -123,6 +122,51 @@ export function requirePermission(...requiredPermissions: PermissionKey[]) {
       }
     }
 
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  });
+}
+
+/**
+ * Same decision as requirePermission for a single key, as a boolean, for
+ * procedures that adapt their RESPONSE (not access) to the caller.
+ */
+export async function userHasPermission(
+  user: { userId: string; role?: string | null } | null | undefined,
+  permission: PermissionKey,
+): Promise<boolean> {
+  if (!user) return false;
+  if (user.role === "admin" || user.role === "store_admin" || user.role === "root") return true;
+  const perms = await getUserPermissions(user.userId);
+  if (!perms) return getDefaultPermission(permission);
+  return perms[permission] === true || perms[permission] === 1;
+}
+
+/**
+ * Like requirePermission, but passes when the employee holds AT LEAST ONE of
+ * the given permissions (requirePermission requires all of them).
+ * Owner/admin roles bypass exactly as in requirePermission.
+ */
+export function requireAnyPermission(...anyOf: PermissionKey[]) {
+  return middleware(async ({ ctx, next }) => {
+    if (!ctx.user) {
+      throw new TRPCError({
+        code: "NOT_FOUND", // SECURITY: masked to prevent API enumeration
+        message: "يجب تسجيل الدخول أولاً",
+      });
+    }
+    if (ctx.user.role === "admin" || ctx.user.role === "store_admin" || ctx.user.role === "root") {
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    const perms = await getUserPermissions(ctx.user.userId);
+    const granted = anyOf.some((permission) => perms
+      ? perms[permission] === true || perms[permission] === 1
+      : getDefaultPermission(permission));
+    if (!granted) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `ليس لديك صلاحية: ${anyOf.map(getPermissionLabel).join(" أو ")}`,
+      });
+    }
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -151,91 +195,9 @@ export function requireStoreAdmin() {
   });
 }
 
-// Permissions that are restricted (false) by default for new users
-function isRestrictedByDefault(permission: PermissionKey): boolean {
-  return [
-    "salesDelete",
-    "suppliersManage",
-    "accountingManage",
-    "accessoriesManage",
-    "returnsManage",
-    "debtsManage",
-    "installmentsManage",
-    "loyaltyManage",
-    "gamesManage",
-    "usersView",
-    "usersManage",
-    "hrManage",
-    "hrEmployeesManage",
-    "hrAttendanceManage",
-    "hrLeavesManage",
-    "hrAdvancesManage",
-    "hrPayrollView",
-    "hrPayrollManage",
-    "hrShiftsManage",
-    "hrRewardsManage",
-    "hrHolidaysManage",
-    "settingsAccess",
-    "trashAccess",
-    "backupAccess",
-  ].includes(permission);
-}
-
-// Get default permission value (matches schema defaults)
+// Legacy employees without a row follow the same least-privilege baseline as new employees.
 function getDefaultPermission(permission: PermissionKey): boolean {
-  const defaults: Record<PermissionKey, boolean> = {
-    salesView: true,
-    salesAdd: true,
-    salesEdit: true,
-    salesDelete: false,
-    inventoryView: true,
-    inventoryManage: true,
-    purchasesView: true,
-    purchasesManage: true,
-    suppliersView: true,
-    suppliersManage: false,
-    maintenanceView: true,
-    maintenanceManage: true,
-    reportsView: true,
-    accountingView: true,
-    accountingManage: false,
-    accessoriesView: true,
-    accessoriesManage: false,
-    returnsView: true,
-    returnsManage: false,
-    debtsView: true,
-    debtsManage: false,
-    installmentsView: true,
-    installmentsManage: false,
-    loyaltyView: true,
-    loyaltyManage: false,
-    gamesView: true,
-    gamesManage: false,
-    usersView: false,
-    usersManage: false,
-    hrView: true,
-    hrManage: false,
-    hrEmployeesView: true,
-    hrEmployeesManage: false,
-    hrAttendanceView: true,
-    hrAttendanceManage: false,
-    hrLeavesView: true,
-    hrLeavesManage: false,
-    hrAdvancesView: true,
-    hrAdvancesManage: false,
-    hrPayrollView: false,
-    hrPayrollManage: false,
-    hrShiftsView: true,
-    hrShiftsManage: false,
-    hrRewardsView: true,
-    hrRewardsManage: false,
-    hrHolidaysView: true,
-    hrHolidaysManage: false,
-    settingsAccess: false,
-    trashAccess: false,
-    backupAccess: false,
-  };
-  return defaults[permission] ?? false;
+  return RESTRICTED_EMPLOYEE_PERMISSIONS[permission] ?? false;
 }
 
 // Arabic labels for permission error messages
@@ -253,9 +215,19 @@ function getPermissionLabel(permission: PermissionKey): string {
     suppliersManage: "إدارة الموردين",
     maintenanceView: "عرض الصيانة",
     maintenanceManage: "إدارة الصيانة",
+    maintenanceReceive: "استلام أجهزة الصيانة",
+    maintenanceDiagnose: "تشخيص أجهزة الصيانة",
+    maintenanceParts: "صرف واسترجاع قطع الصيانة",
+    maintenancePrice: "تسعير الصيانة",
+    maintenanceComplete: "إكمال أعمال الصيانة",
+    maintenanceQa: "اعتماد فحص الجودة للصيانة",
+    maintenanceFinancialDelivery: "تسليم الصيانة وتسجيل التحصيل",
+    maintenanceCancel: "إلغاء طلبات الصيانة",
     reportsView: "عرض التقارير",
     accountingView: "عرض المحاسبة",
     accountingManage: "إدارة المحاسبة",
+    journalView: "عرض دفتر اليومية",
+    cashRegisterOperate: "فتح وإغلاق القاصة",
     accessoriesView: "عرض الإكسسوارات",
     accessoriesManage: "إدارة الإكسسوارات",
     returnsView: "عرض المرتجعات",
@@ -274,8 +246,8 @@ function getPermissionLabel(permission: PermissionKey): string {
     hrManage: "إدارة الموظفين",
     hrEmployeesView: "عرض بيانات الموظفين",
     hrEmployeesManage: "إدارة بيانات الموظفين",
-    hrAttendanceView: "عرض الحضور",
-    hrAttendanceManage: "تسجيل الحضور",
+    hrAttendanceView: "عرض البصمة",
+    hrAttendanceManage: "إدارة البصمة",
     hrLeavesView: "عرض الإجازات",
     hrLeavesManage: "إدارة الإجازات",
     hrAdvancesView: "عرض السلف",

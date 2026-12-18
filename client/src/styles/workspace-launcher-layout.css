@@ -1,0 +1,175 @@
+/* Workspace rearrangement only. Imported after the existing launcher styles.
+ * The scope intentionally outranks milon-identity's !important stage rules,
+ * including the handset :has(.launcher-category-field) toolbar override.
+ * Do not change artwork, tile typography, color, radius, shadow or motion.
+ */
+@media screen {
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"] {
+    --workspace-launcher-columns: 4;
+    --workspace-launcher-group-gap: 16px;
+    --workspace-launcher-label-height: 20px;
+    box-sizing: border-box;
+    inline-size: 100% !important;
+    max-inline-size: 1200px !important;
+    margin-inline: auto !important;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-counter-header {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-discovery {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 232px) !important;
+    align-items: center !important;
+    gap: 12px !important;
+    inline-size: 100% !important;
+    min-inline-size: 0 !important;
+    margin-block-end: 24px !important;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    :is(.launcher-search-area, .launcher-category-field) {
+    inline-size: 100% !important;
+    min-inline-size: 0 !important;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .workspace-launcher-groups {
+    display: grid;
+    gap: var(--workspace-launcher-group-gap);
+    min-inline-size: 0;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .workspace-launcher-group {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    :is(.workspace-launcher-group-label, .workspace-launcher-group-label-slot) {
+    display: block;
+    min-block-size: var(--workspace-launcher-label-height);
+    margin-block: 0 4px;
+    margin-inline: 0;
+    padding: 0;
+    color: var(--launcher-muted);
+    font-family: inherit;
+    font-size: var(--milon-rhythm-caption, 0.8125rem);
+    font-weight: 400;
+    line-height: var(--workspace-launcher-label-height);
+    text-align: start;
+  }
+
+  /* Fixed equal slots from first paint; incomplete rows remain in DOM order.
+   * Explicit grid-column auto defeats Pearl's old doubled-track tile span.
+   */
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-grid {
+    display: grid !important;
+    grid-template-columns: repeat(
+      var(--workspace-launcher-columns),
+      minmax(0, 1fr)
+    ) !important;
+    grid-auto-flow: row !important;
+    align-items: stretch !important;
+    justify-content: normal !important;
+    inline-size: 100% !important;
+    max-inline-size: 100% !important;
+    min-inline-size: 0 !important;
+    gap: 12px var(--launcher-v2-gap, 16px) !important;
+    margin-inline: 0 !important;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-grid
+    > .launcher-tile {
+    grid-column: auto !important;
+  }
+
+  /* Match one natural tile row while grants load; actual rows size to the
+     longest visible label instead of reserving a phantom line for every tile. */
+  html body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .workspace-launcher-loading-grid > .launcher-skeleton {
+    min-block-size: calc(var(--launcher-v2-icon, 116px) + 5px + 1.65em + 16px) !important;
+  }
+
+}
+
+@media screen and (min-width: 1200px) {
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"] {
+    --workspace-launcher-columns: 7;
+  }
+}
+
+@media screen and (max-width: 650px) {
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"] {
+    --workspace-launcher-columns: 3;
+    --workspace-launcher-group-gap: 16px;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-discovery {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 12px !important;
+    margin-block-end: 16px !important;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-search-area {
+    grid-column: 1 / -1;
+  }
+
+  html
+    body.milon-unified-screen.milon-counter-active
+    .counter-launcher-page.launcher-page[data-counter-page="store-launcher"]
+    .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]
+    .launcher-grid {
+    row-gap: 8px !important;
+  }
+}

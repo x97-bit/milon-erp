@@ -1,0 +1,24 @@
+packages:
+  - .
+  - lib/*
+
+catalog:
+  react: ^19.2.8
+  react-dom: ^19.2.8
+  vitest: ^2.1.9
+
+overrides:
+  tailwindcss>nanoid: 3.3.7
+  brace-expansion@1.1.18: 1.1.21
+  brace-expansion@2.1.4: 2.1.7
+  ip-address@10.7.0: 10.7.1
+  dompurify: 3.4.16
+
+# esbuild downloads its platform binary during install. The production build
+# depends on that binary to generate dist/index.js before the server starts.
+onlyBuiltDependencies:
+  - esbuild
+
+ignoredBuiltDependencies:
+  - electron
+  - electron-winstaller

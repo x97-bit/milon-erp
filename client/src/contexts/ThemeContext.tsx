@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useRef } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useRef } from "react";
 
 type Theme = "light" | "dark";
 
@@ -32,32 +32,20 @@ export function ThemeProvider({
     return defaultTheme;
   });
 
-  // Track whether theme is temporarily overridden (e.g., login page forcing dark)
+  // A public sign-in page can override the workspace preference temporarily.
   const isTemporaryRef = useRef(false);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    
-    // Add transition class for smooth theme switching
-    root.classList.add("theme-transition");
-    
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
+  // Commit one palette before the browser paints this React update. Components
+  // keep their own interaction transitions instead of animating every table cell.
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
 
+  useEffect(() => {
     // Only persist to localStorage when NOT in temporary mode
     if (switchable && !isTemporaryRef.current) {
       localStorage.setItem("theme", theme);
     }
-    
-    // Remove transition class after animation completes to avoid interfering with other transitions
-    const timeout = setTimeout(() => {
-      root.classList.remove("theme-transition");
-    }, 600);
-    
-    return () => clearTimeout(timeout);
   }, [theme, switchable]);
 
   // Normal setTheme that persists

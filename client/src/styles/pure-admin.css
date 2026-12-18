@@ -1,0 +1,449 @@
+/* Torino Pure: administration + agent workspace only. Print retains legacy rules. */
+@media screen {
+  @layer pureAdmin {
+    html.milon-workspace-scale:has(.tp-admin-shell),
+    html.milon-agent-scale:has([data-milon-page="AgentDashboard"]) {
+      font-size: 16px !important;
+    }
+
+    :is(.tp-admin-shell, .tp-admin-utilities, [data-milon-page="AgentDashboard"]) {
+      --admin-ground: var(--tp-bg, #f0f0f2) !important;
+      --admin-surface: var(--tp-paper, #fff) !important;
+      --admin-ink: var(--tp-ink, #19191b) !important;
+      --admin-muted: var(--tp-muted, #6b6b70) !important;
+      --admin-line: var(--tp-edge, #e4e4e7) !important;
+      --admin-line-soft: var(--tp-edge, #e4e4e7) !important;
+      --admin-wash: var(--tp-soft, #fafafa) !important;
+      --admin-action: #df1948 !important;
+      --admin-action-wash: color-mix(in srgb, #df1948 8%, var(--tp-paper, #fff)) !important;
+      --admin-shadow: 0 3px 14px #11111304 !important;
+      --milon-ground: var(--tp-bg, #f0f0f2) !important;
+      --milon-surface: var(--tp-paper, #fff) !important;
+      --milon-header: var(--tp-paper, #fff) !important;
+      --milon-ink: var(--tp-ink, #19191b) !important;
+      --milon-muted: var(--tp-muted, #6b6b70) !important;
+      --milon-line: var(--tp-edge, #e4e4e7) !important;
+      --milon-hover: var(--tp-soft, #fafafa) !important;
+      --milon-action: #df1948 !important;
+      color: var(--tp-ink, #19191b) !important;
+      background: var(--tp-bg, #f0f0f2) !important;
+      font-family: "Milon Cairo", "Cairo", "Segoe UI", Tahoma, sans-serif !important;
+    }
+    :is(.tp-admin-shell, .tp-admin-utilities, [data-milon-page="AgentDashboard"]),
+    :is(.tp-admin-shell, [data-milon-page="AgentDashboard"]) :is(.counter-page, .counter-system) {
+      --counter-window: var(--tp-bg, #f0f0f2) !important;
+      --counter-bar: var(--tp-paper, #fff) !important;
+      --counter-panel: var(--tp-paper, #fff) !important;
+      --counter-line: var(--tp-edge, #e4e4e7) !important;
+      --counter-grid: var(--tp-edge, #e4e4e7) !important;
+      --counter-text: var(--tp-ink, #19191b) !important;
+      --counter-muted: var(--tp-muted, #6b6b70) !important;
+      --counter-navy: var(--tp-ink, #19191b) !important;
+      --counter-orange: #df1948 !important;
+      --counter-hover: var(--tp-soft, #fafafa) !important;
+      --counter-selected: var(--tp-soft, #fafafa) !important;
+    }
+    .tp-admin-shell .xm-admin-brand .xm-admin-logo,
+    [data-milon-page="AgentDashboard"] header img[data-xm-brand] {
+      background: #111113 !important;
+      border-radius: 6px !important;
+      padding: 6px 8px !important;
+    }
+    :is(.tp-admin-shell, [data-milon-page="AgentDashboard"]) .counter-page-header {
+      padding: 0 0 18px !important;
+      background: transparent !important;
+      border: 0 !important;
+      box-shadow: none !important;
+    }
+    :is(.tp-admin-shell, [data-milon-page="AgentDashboard"]) .counter-page-title {
+      color: var(--tp-ink, #19191b) !important;
+      font-size: clamp(25px, 2.4vw, 32px) !important;
+      line-height: 1.4 !important;
+    }
+    :is(.tp-admin-shell, [data-milon-page="AgentDashboard"]) .counter-heading-icon {
+      color: #df1948 !important;
+    }
+    .tp-admin-shell {
+      display: flex !important;
+      flex-direction: column !important;
+      height: 100dvh !important;
+      min-width: 0 !important;
+      overflow: hidden !important;
+      padding: 0 !important;
+    }
+    .tp-admin-shell .xm-admin-home {
+      --xm-home-surface: var(--tp-paper, #fff) !important;
+      --xm-home-ink: var(--tp-ink, #19191b) !important;
+      --xm-home-muted: var(--tp-muted, #6b6b70) !important;
+      --xm-home-line: var(--tp-edge, #e4e4e7) !important;
+      --xm-home-line-soft: var(--tp-edge, #e4e4e7) !important;
+      --xm-home-wash: var(--tp-soft, #fafafa) !important;
+      --xm-home-red: #df1948 !important;
+      --xm-home-red-wash: color-mix(in srgb, #df1948 8%, var(--tp-paper, #fff)) !important;
+    }
+    .tp-admin-shell .xm-admin-mast {
+      background: var(--tp-paper, #fff) !important;
+      border-bottom: 1px solid var(--tp-edge, #e4e4e7) !important;
+      box-shadow: none !important;
+      flex: none !important;
+    }
+    .tp-admin-shell .xm-admin-mast-inner {
+      min-height: 66px !important;
+      padding: 8px 28px !important;
+      max-width: none !important;
+      grid-template-columns: auto 1fr auto !important;
+      gap: 20px !important;
+    }
+    .tp-admin-shell .xm-admin-brand-caption {
+      color: var(--tp-muted, #6b6b70) !important;
+      font-size: 12px !important;
+      font-weight: 600 !important;
+    }
+    .tp-admin-shell .xm-admin-tabs {
+      background: transparent !important;
+      border: 0 !important;
+      justify-self: start !important;
+      gap: 6px !important;
+    }
+    .tp-admin-shell .xm-admin-tabs a {
+      color: var(--tp-muted, #6b6b70) !important;
+      border: 0 !important;
+      font-size: 13px !important;
+      min-height: 40px !important;
+      padding: 6px 14px !important;
+      box-shadow: none !important;
+    }
+    .tp-admin-shell .xm-admin-tabs a[aria-current] {
+      background: var(--tp-soft, #fafafa) !important;
+      color: var(--tp-ink, #19191b) !important;
+    }
+    .tp-admin-shell .xm-admin-tool {
+      color: var(--tp-muted, #6b6b70) !important;
+      background: transparent !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+    }
+    .tp-admin-shell .xm-admin-unread {
+      background: #df1948 !important;
+      color: white !important;
+    }
+    .tp-admin-shell .xm-admin-scroller {
+      background: var(--tp-bg, #f0f0f2) !important;
+      min-width: 0 !important;
+      flex: 1 !important;
+    }
+    .tp-admin-shell .xm-admin-content {
+      max-width: 1440px !important;
+      padding: 30px 36px 40px !important;
+      width: 100% !important;
+    }
+    .tp-admin-shell .xm-admin-backline { margin-block: -8px 20px !important; }
+    .tp-admin-shell .xm-admin-back {
+      background: var(--tp-paper, #fff) !important;
+      border: 1px solid var(--tp-edge, #e4e4e7) !important;
+      color: var(--tp-muted, #6b6b70) !important;
+      border-radius: 10px !important;
+    }
+    .tp-admin-shell :is(.xm-admin-decisions, .xm-admin-app-groups) {
+      border-radius: 18px !important;
+      border-color: var(--tp-edge, #e4e4e7) !important;
+      box-shadow: 0 3px 12px #11111303 !important;
+    }
+    .tp-admin-shell .xm-admin-decision-bullet {
+      border: 0 !important;
+      color: #df1948 !important;
+      background: color-mix(in srgb, #df1948 8%, var(--tp-paper, #fff)) !important;
+    }
+    .tp-admin-shell .xm-admin-decision-row:nth-child(3n + 2) .xm-admin-decision-bullet {
+      color: #3975cd !important;
+      background: color-mix(in srgb, #3975cd 9%, var(--tp-paper, #fff)) !important;
+    }
+    .tp-admin-shell .xm-admin-decision-row:nth-child(3n) .xm-admin-decision-bullet {
+      color: #008b71 !important;
+      background: color-mix(in srgb, #008b71 9%, var(--tp-paper, #fff)) !important;
+    }
+    .tp-admin-shell .xm-admin-app-tile:hover {
+      background: var(--tp-soft, #fafafa) !important;
+    }
+
+    /* The rail reuses the exact existing route catalog; it does not grant access. */
+    .tp-admin-rail { display: none !important; }
+    .tp-admin-rail-brand {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      min-height: 87px !important;
+      margin: 0 16px !important;
+      border-bottom: 1px solid #ffffff12 !important;
+    }
+    .tp-admin-rail-brand img {
+      width: 164px !important;
+      height: 48px !important;
+      object-fit: contain !important;
+    }
+    .tp-admin-rail-nav {
+      flex: 1 !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      padding: 8px 15px 18px !important;
+      scrollbar-width: thin !important;
+      scrollbar-color: #39393c transparent !important;
+    }
+    .tp-admin-rail-nav h2 {
+      margin: 15px 14px 8px !important;
+      color: #99999e !important;
+      font-size: 11px !important;
+      font-weight: 600 !important;
+      line-height: 1.8 !important;
+    }
+    .tp-admin-rail :is(a:not(.tp-admin-rail-brand), button) {
+      display: flex !important;
+      align-items: center !important;
+      gap: 12px !important;
+      min-height: 47px !important;
+      padding: 10px 14px !important;
+      margin-bottom: 4px !important;
+      border: 0 !important;
+      border-radius: 11px !important;
+      color: #dcdce0 !important;
+      background: transparent !important;
+      font-size: 13px !important;
+      font-weight: 600 !important;
+      line-height: 1.6 !important;
+      text-decoration: none !important;
+      width: 100% !important;
+      text-align: start !important;
+      cursor: pointer !important;
+    }
+    .tp-admin-rail svg {
+      width: 19px !important;
+      height: 19px !important;
+      flex: none !important;
+      color: #89bdf5 !important;
+      stroke-width: 1.8 !important;
+    }
+    .tp-admin-rail-nav a:nth-of-type(3n + 2) svg { color: #65cfb6 !important; }
+    .tp-admin-rail-nav a:nth-of-type(3n) svg { color: #b99cf8 !important; }
+    .tp-admin-rail-nav a[aria-current="page"] {
+      color: #fff !important;
+      background: #df1948 !important;
+      box-shadow: 0 4px 12px #df194825 !important;
+    }
+    .tp-admin-rail-nav a[aria-current="page"] svg { color: #fff !important; }
+    .tp-admin-rail :is(a:not([aria-current]):hover, button:hover) { background: #ffffff0c !important; }
+    .tp-admin-rail-count {
+      margin-inline-start: auto !important;
+      color: #f5cc78 !important;
+      background: #f5cc7815 !important;
+      border-radius: 6px !important;
+      padding: 1px 6px !important;
+      font-size: 11px !important;
+    }
+    .tp-admin-rail-footer {
+      flex: none !important;
+      padding: 12px 15px max(14px, env(safe-area-inset-bottom)) !important;
+      border-top: 1px solid #ffffff12 !important;
+    }
+    .tp-admin-rail-footer button { color: #f4a5b6 !important; }
+    .tp-admin-rail button:disabled { opacity: .5 !important; cursor: wait !important; }
+    .tp-admin-overlay { background: #11111380 !important; backdrop-filter: blur(3px) !important; }
+    .tp-admin-utilities {
+      background: var(--tp-paper, #fff) !important;
+      color: var(--tp-ink, #19191b) !important;
+      border-color: var(--tp-edge, #e4e4e7) !important;
+      border-radius: 20px !important;
+    }
+    .tp-admin-utilities .xm-admin-secondary-nav a {
+      border-radius: 10px !important;
+      color: var(--tp-ink, #19191b) !important;
+    }
+    .tp-admin-utilities .xm-admin-secondary-nav a svg { color: #3975cd !important; }
+    .tp-admin-utilities .xm-admin-secondary-nav a[aria-current] {
+      background: #df1948 !important;
+      color: #fff !important;
+      border-color: #df1948 !important;
+    }
+    .tp-admin-utilities .xm-admin-secondary-nav a[aria-current] svg { color: #fff !important; }
+    :is(.tp-admin-shell, .tp-admin-utilities, [data-milon-page="AgentDashboard"]) :is(a, button):focus-visible {
+      outline: 2px solid #df1948 !important;
+      outline-offset: 3px !important;
+    }
+
+    /* Agent controls stay the original buttons, including pending/dirty guards. */
+    [data-milon-page="AgentDashboard"] > [data-counter-page] {
+      background: var(--tp-bg, #f0f0f2) !important;
+      min-height: 100dvh !important;
+    }
+    [data-milon-page="AgentDashboard"] [data-counter-page] > header {
+      background: var(--tp-paper, #fff) !important;
+      border-color: var(--tp-edge, #e4e4e7) !important;
+      box-shadow: none !important;
+    }
+    [data-milon-page="AgentDashboard"] header img[data-xm-brand] {
+      content: url("/milon-brand/v3/milon-logo-dark.png") !important;
+      width: 104px !important;
+      height: 42px !important;
+      object-fit: contain !important;
+    }
+    [data-milon-page="AgentDashboard"] main > .counter-toolbar {
+      display: flex !important;
+      gap: 6px !important;
+      border: 1px solid var(--tp-edge, #e4e4e7) !important;
+      background: var(--tp-paper, #fff) !important;
+      border-radius: 14px !important;
+      padding: 8px !important;
+      flex-wrap: wrap !important;
+    }
+    [data-milon-page="AgentDashboard"] [id^="agent-section-"] {
+      color: var(--tp-muted, #6b6b70) !important;
+      background: transparent !important;
+      border: 0 !important;
+      border-radius: 9px !important;
+      box-shadow: none !important;
+      font-size: 13px !important;
+      min-height: 44px !important;
+      gap: 9px !important;
+    }
+    [data-milon-page="AgentDashboard"] [id^="agent-section-"] svg { color: #3975cd !important; }
+    [data-milon-page="AgentDashboard"] [id^="agent-section-"]:nth-child(3n + 2) svg { color: #008b71 !important; }
+    [data-milon-page="AgentDashboard"] [id^="agent-section-"]:nth-child(3n) svg { color: #9466df !important; }
+    [data-milon-page="AgentDashboard"] [id^="agent-section-"][aria-pressed="true"] {
+      color: #fff !important;
+      background: #df1948 !important;
+    }
+    [data-milon-page="AgentDashboard"] [id^="agent-section-"][aria-pressed="true"] svg { color: white !important; }
+    [data-milon-page="AgentDashboard"] .milon-v8-panel {
+      border-radius: 17px !important;
+      border-color: var(--tp-edge, #e4e4e7) !important;
+      background: var(--tp-paper, #fff) !important;
+      box-shadow: 0 3px 12px #11111303 !important;
+    }
+
+    @media (min-width: 1100px) {
+      .tp-admin-shell { padding-right: 238px !important; }
+      .tp-admin-rail {
+        position: fixed !important;
+        display: flex !important;
+        flex-direction: column !important;
+        inset: 0 0 0 auto !important;
+        width: 238px !important;
+        background: #111113 !important;
+        color: #dcdce0 !important;
+        z-index: 40 !important;
+        overflow: hidden !important;
+      }
+      .tp-admin-shell .xm-admin-brand .xm-admin-logo,
+      .tp-admin-shell .xm-admin-brand-divider { display: none !important; }
+      .tp-admin-shell .xm-admin-mast-inner { grid-template-columns: auto 1fr auto !important; }
+      [data-milon-page="AgentDashboard"]::before {
+        content: "" !important;
+        position: fixed !important;
+        inset: 0 0 0 auto !important;
+        width: 238px !important;
+        background: #111113 !important;
+        z-index: 35 !important;
+        pointer-events: none !important;
+      }
+      [data-milon-page="AgentDashboard"]::after {
+        content: "" !important;
+        position: fixed !important;
+        right: 36px !important;
+        top: 20px !important;
+        width: 166px !important;
+        height: 54px !important;
+        background: url("/milon-brand/v3/milon-logo-dark.png") center / contain no-repeat !important;
+        z-index: 36 !important;
+        pointer-events: none !important;
+      }
+      [data-milon-page="AgentDashboard"] [data-counter-page] > :is(header, main) {
+        margin-right: 238px !important;
+        margin-left: 0 !important;
+        max-width: none !important;
+        width: calc(100% - 238px) !important;
+      }
+      [data-milon-page="AgentDashboard"] [data-counter-page] > main { padding: 30px 36px 40px !important; }
+      [data-milon-page="AgentDashboard"] main > .counter-toolbar {
+        position: fixed !important;
+        top: 98px !important;
+        right: 15px !important;
+        bottom: 20px !important;
+        width: 208px !important;
+        z-index: 36 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        justify-content: flex-start !important;
+        overflow-y: auto !important;
+        height: auto !important;
+        box-shadow: none !important;
+      }
+      [data-milon-page="AgentDashboard"] [id^="agent-section-"] {
+        width: 100% !important;
+        justify-content: flex-start !important;
+        text-align: start !important;
+        color: #dcdce0 !important;
+        padding: 12px 14px !important;
+        min-height: 49px !important;
+      }
+      [data-milon-page="AgentDashboard"] [id^="agent-section-"]:not([aria-pressed="true"]):hover { background: #ffffff0c !important; }
+      [data-milon-page="AgentDashboard"] [id^="agent-section-"] svg { color: #89bdf5 !important; }
+      [data-milon-page="AgentDashboard"] [id^="agent-section-"]:nth-child(3n + 2) svg { color: #65cfb6 !important; }
+      [data-milon-page="AgentDashboard"] [id^="agent-section-"]:nth-child(3n) svg { color: #b99cf8 !important; }
+    }
+    @media (max-width: 1099px) {
+      .tp-admin-shell .xm-admin-mast-inner { padding-inline: 20px !important; gap: 12px !important; }
+      .tp-admin-shell .xm-admin-brand-caption,
+      .tp-admin-shell .xm-admin-brand-divider { display: none !important; }
+      .tp-admin-shell .xm-admin-brand .xm-admin-logo { width: 120px !important; height: 36px !important; }
+      .tp-admin-shell .xm-admin-content { padding: 24px 22px 32px !important; }
+    }
+    @media (max-width: 730px) {
+      .tp-admin-shell .xm-admin-mast-inner {
+        grid-template-columns: 1fr auto !important;
+        min-height: 58px !important;
+        padding: 6px 14px !important;
+        gap: 6px !important;
+      }
+      .tp-admin-shell .xm-admin-brand .xm-admin-logo { width: 108px !important; height: 36px !important; }
+      .tp-admin-shell .xm-admin-tools { gap: 2px !important; }
+      .tp-admin-shell .xm-admin-utilities-trigger span { display: none !important; }
+      .tp-admin-shell .xm-admin-tabs {
+        grid-column: 1 / -1 !important;
+        grid-row: 2 !important;
+        display: flex !important;
+        width: 100% !important;
+        padding: 4px !important;
+        border-radius: 11px !important;
+        background: var(--tp-soft, #fafafa) !important;
+        margin-bottom: 6px !important;
+      }
+      .tp-admin-shell .xm-admin-tabs a { flex: 1 !important; min-width: 0 !important; min-height: 38px !important; }
+      .tp-admin-shell .xm-admin-tabs a[aria-current] { background: #111113 !important; color: #fff !important; }
+      .tp-admin-shell .xm-admin-content { padding: 20px 14px 28px !important; }
+      .tp-admin-shell .xm-admin-backline { margin-block: -4px 14px !important; }
+      .tp-admin-utilities { max-width: calc(100vw - 24px) !important; max-height: calc(100dvh - 32px) !important; border-radius: 18px !important; }
+      [data-milon-page="AgentDashboard"] header > div { gap: 8px !important; padding-inline: 14px !important; flex-wrap: wrap !important; }
+      [data-milon-page="AgentDashboard"] header img[data-xm-brand] { width: 74px !important; height: 36px !important; }
+      [data-milon-page="AgentDashboard"] header p { font-size: 12px !important; }
+      [data-milon-page="AgentDashboard"] main { padding: 20px 14px !important; }
+      [data-milon-page="AgentDashboard"] main > .counter-toolbar {
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        scrollbar-width: thin !important;
+        scroll-padding-inline: 8px !important;
+        max-width: 100% !important;
+      }
+      [data-milon-page="AgentDashboard"] #agent-active-section > .space-y-4 > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+      [data-milon-page="AgentDashboard"] #agent-active-section > .space-y-4 > .grid .milon-v8-panel { padding: 14px !important; }
+      [data-milon-page="AgentDashboard"] #agent-active-section .milon-v8-number { font-size: 22px !important; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :is(.tp-admin-shell, .tp-admin-utilities, [data-milon-page="AgentDashboard"]) * { scroll-behavior: auto !important; transition-duration: 0s !important; }
+    }
+  }
+}

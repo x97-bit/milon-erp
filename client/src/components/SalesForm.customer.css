@@ -1,0 +1,214 @@
+/* Invoice controls only: do not restyle the cart, keypad or legacy directory. */
+.milon-pos .pos-customer-workflow {
+  display: flex;
+  flex-direction: column;
+  container: invoice-fields / inline-size;
+  gap: 20px;
+  overflow: visible;
+}
+.milon-pos .pos-customer-workflow > .pos-section-title { order: -3; margin: 0; }
+.milon-pos .pos-customer-workflow > .frow { margin: 0; align-items: start; gap: 20px 16px; }
+.milon-pos .pos-customer-workflow > .pos-primary-row {
+  order: -2;
+  grid-template-columns: minmax(0, 2.65fr) repeat(2, minmax(0, 1fr));
+}
+.milon-pos .pos-customer-workflow > .pos-secondary-row {
+  order: -1;
+  grid-template-columns: minmax(0, .85fr) minmax(170px, 1fr) minmax(0, 1.2fr) minmax(242px, 1.35fr);
+}
+.milon-pos .pos-primary-row > .f:nth-child(4) { grid-column: 1 / -1; }
+.milon-pos .pos-customer-workflow .f { gap: 8px; }
+.milon-pos .pos-customer-workflow .pos-customer-control { min-width: 0; max-width: 100%; }
+.milon-pos .pos-customer-control .xm-customer-heading { justify-content: flex-start; margin: 0 0 8px; min-block-size: 22px; }
+.milon-pos .pos-customer-control .xm-customer-hint { margin: 4px 0 0; font-size: .8125rem; }
+.milon-pos .pos-customer-control .xm-customer-picker { container: cashier-search / inline-size; }
+.milon-pos .pos-customer-control .xm-customer-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+}
+.milon-pos .pos-customer-control .xm-customer-control > :is(input, svg) { grid-area: 1 / 1; }
+.milon-pos .pos-customer-control .xm-customer-control > svg {
+  z-index: 1;
+  justify-self: start;
+  margin-inline-start: 14px;
+  pointer-events: none;
+  color: var(--pos-hint);
+}
+.milon-pos .pos-customer-control .xm-customer-control:has(input:focus) > svg { color: var(--pos-ring); }
+.milon-pos .pos-customer-control .xm-customer-control > button { width: auto; white-space: nowrap; gap: 6px; }
+.milon-pos .pos-customer-control .xm-customer-dropdown { margin-block-start: 4px; }
+.milon-pos .pos-customer-control .xm-customer-result-name { font-size: 16px; }
+.milon-pos .pos-customer-control .xm-customer-result-meta { font-size: 14px; }
+.milon-pos .pos-customer-control .xm-customer-add { min-height: 48px; font-size: 16px; }
+.milon-pos .pos-customer-control .xm-customer-picker kbd { border-radius: 5px; line-height: 14px; }
+
+.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"] {
+  --pos-edge: #d1d5db;
+  --pos-ring: #d92d20;
+  --pos-hint: #707782;
+  --pos-add-ink: #b51e31;
+}
+.dark :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) {
+  --pos-edge: #60636b;
+  --pos-ring: #ff6b78;
+  --pos-hint: #abb1bd;
+  --pos-add-ink: #ff929b;
+}
+
+/* The workspace's unlayered theme locks sizes and focus with !important.
+   Limit the override to the invoice fields and their own quick-add portal. */
+@layer pos-invoice-controls {
+  .pos-header.pos-customer-workflow :is(.f, .xm-customer-heading) > label,
+  .xm-customer-sheet[data-customer-scope="sale"] .xm-customer-sheet-body label:not(.xm-customer-checkbox) {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    line-height: 22px !important;
+    margin-block: 0 !important;
+  }
+  .xm-customer-sheet[data-customer-scope="sale"] .xm-customer-sheet-body label:not(.xm-customer-checkbox) {
+    margin-block: 20px 8px !important;
+  }
+  :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input:not([type="checkbox"]), select, textarea) {
+    box-sizing: border-box !important;
+    min-block-size: 48px !important;
+    font-size: 16px !important;
+    line-height: 1.5 !important;
+    border: 1px solid var(--pos-edge) !important;
+    border-radius: 10px !important;
+    padding: 8px 12px !important;
+  }
+  :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input:not([type="checkbox"]), select) {
+    block-size: 48px !important;
+  }
+  .pos-header.pos-customer-workflow select {
+    appearance: none !important;
+    padding-inline-end: 38px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%23707885' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+    background-size: 20px 20px !important;
+    background-repeat: no-repeat !important;
+    background-position: right 10px center !important;
+  }
+  .milon-pos[dir="rtl"] .pos-header.pos-customer-workflow select { background-position: left 10px center !important; }
+  .dark .pos-header.pos-customer-workflow input[type="date"] { color-scheme: dark !important; }
+  .pos-header.pos-customer-workflow input[type="date"]::-webkit-calendar-picker-indicator { inline-size: 20px; block-size: 20px; padding: 0; }
+  :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input, textarea)::placeholder {
+    color: var(--pos-hint) !important;
+    opacity: 1 !important;
+    font-weight: 400 !important;
+  }
+  :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--milon-danger, var(--pos-ring)) !important; }
+  :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input:not([type="checkbox"]), select, textarea):focus,
+  .pos-customer-workflow .xm-customer-control > button:focus-visible {
+    border-color: var(--pos-ring) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pos-ring) 14%, transparent) !important;
+    outline: 2px solid transparent !important;
+    outline-offset: 2px !important;
+  }
+  .pos-header.pos-customer-workflow .xm-customer-picker .xm-customer-control > :is(input, button) {
+    block-size: 52px !important;
+    min-block-size: 52px !important;
+    border-radius: 10px !important;
+    font-size: 16px !important;
+  }
+  /* dir=auto can change while typing a phone number; the icon stays on the UI's leading edge. */
+  .pos-customer-workflow .xm-customer-picker[dir="rtl"] .xm-customer-control > input { padding-right: 44px !important; }
+  .pos-customer-workflow .xm-customer-picker[dir="ltr"] .xm-customer-control > input { padding-left: 44px !important; }
+  .pos-customer-workflow .xm-customer-picker[dir="rtl"] input:placeholder-shown { direction: rtl; text-align: right; }
+  .pos-customer-workflow .xm-customer-picker[dir="ltr"] input:placeholder-shown { direction: ltr; text-align: left; }
+  .pos-customer-workflow .xm-customer-control > button {
+    color: var(--pos-add-ink) !important;
+    border: 1px solid color-mix(in srgb, var(--pos-ring) 45%, var(--pos-edge)) !important;
+    background: color-mix(in srgb, var(--pos-ring) 5%, var(--xm-panel)) !important;
+    padding-inline: 14px !important;
+    font-weight: 700 !important;
+  }
+  .pos-customer-workflow .xm-customer-control > button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--pos-ring) 10%, var(--xm-panel)) !important;
+    border-color: var(--pos-ring) !important;
+  }
+  .pos-customer-workflow .xm-customer-picker svg { inline-size: 20px !important; block-size: 20px !important; flex: none; }
+  @media (forced-colors: active) {
+    .pos-customer-workflow select { appearance: auto !important; background-image: none !important; padding-inline-end: 8px !important; }
+  }
+}
+/* Keep the existing 2px keyboard indicator, aligned with the field edge. */
+@layer xm-trellis-interactions {
+  @media (forced-colors: none) {
+    :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input:not([type="checkbox"]), select, textarea, .xm-customer-control > button):focus-visible {
+      --xm-trellis-ring: var(--pos-ring);
+      outline-offset: -2px !important;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.pos-header.pos-customer-workflow, .xm-customer-sheet[data-customer-scope="sale"]) :is(input, select, textarea, .xm-customer-control > button) {
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  }
+}
+@container cashier-search (max-width: 430px) {
+  .milon-pos .pos-customer-control .xm-customer-control { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .milon-pos .pos-customer-control .xm-customer-control > button { grid-column: 1; width: 100%; }
+}
+@container invoice-fields (max-width: 800px) {
+  .milon-pos .pos-customer-workflow > :is(.pos-primary-row, .pos-secondary-row) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .milon-pos .pos-customer-control { grid-column: 1 / -1; }
+}
+@container invoice-fields (max-width: 500px) {
+  .milon-pos .pos-customer-workflow > .pos-secondary-row { grid-template-columns: minmax(0, 1fr) minmax(174px, 1.3fr); }
+  .milon-pos .pos-customer-workflow > .pos-secondary-row .f:nth-child(n+3) { grid-column: 1/-1; }
+  .milon-pos .pos-customer-control .xm-customer-actions button { padding-inline: 8px; font-size: .8rem; }
+}
+@container invoice-fields (max-width: 315px) {
+  .milon-pos .pos-customer-workflow > :is(.pos-primary-row, .pos-secondary-row) { grid-template-columns: minmax(0, 1fr); }
+}
+.milon-pos .pos-guest-button{min-height:44px;min-width:44px;margin-top:4px}
+.milon-pos .pos-customer-control .xm-customer-card{border-radius:10px;gap:6px;padding:8px 12px}
+.milon-pos .pos-customer-control .xm-customer-card-facts{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px}
+.milon-pos .xm-customer-due{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.milon-pos .xm-customer-due[data-open=true]{color:var(--primary);font-weight:700}
+.milon-pos .pos-customer-control .xm-customer-actions{gap:6px}
+.milon-pos .pos-customer-control .xm-customer-actions button{padding:6px 10px;border-radius:8px;font-size:.9rem}
+.milon-pos-dialog .pos-balance-preview,.milon-pos .pos-balance-preview{border:1px solid var(--border);border-radius:10px;padding:12px;margin-block:12px}
+.pos-balance-preview p{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.pos-balance-preview p:last-child{font-weight:700;color:var(--primary)}
+.milon-pos .pos-guest-button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.xm-customer-drawer .xm-customer-drawer-header{direction:inherit;display:flex;justify-content:space-between}
+.xm-customer-drawer button:not([role=tab]),.xm-customer-sheet button,.xm-customer-picker .xm-customer-dropdown,.xm-customer-drawer .xm-customer-metrics,.xm-customer-drawer .xm-customer-invoice{border-radius:9px}
+@media(prefers-reduced-motion:reduce){.milon-pos .pos-customer-workflow *{transition:none}}
+
+/* UX-10: availability is part of customer identity, before name entry/payment. */
+.milon-pos .pos-invoice-customer { flex-wrap: wrap; }
+.milon-pos .pos-invoice-customer > label { white-space: normal; }
+.milon-pos .pos-customer-label { margin: 0; font-weight: 600; }
+.milon-pos .pos-customer-control .xm-customer-heading > label {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.milon-pos .pos-customer-availability {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.milon-pos .pos-customer-availability .hint {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.milon-pos .pos-customer-availability > .btn {
+  align-self: flex-start;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+}

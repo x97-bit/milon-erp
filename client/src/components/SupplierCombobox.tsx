@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Supplier Selection Combobox with Search
  * Searchable dropdown with supplier names, currency badges, and add new option
@@ -48,6 +49,7 @@ export function SupplierCombobox({
   disabled = false,
   className,
 }: SupplierComboboxProps) {
+  const uiCopy = useDisplayCopy();
   const [open, setOpen] = useState(false);
 
   const selectedSupplier = suppliers.find((s) => s.id === value);
@@ -61,7 +63,7 @@ export function SupplierCombobox({
           aria-expanded={open}
           disabled={disabled}
           className={cn(
-            "w-full justify-between bg-background border-border/60 text-foreground rounded-lg h-11 text-[13px] font-normal hover:bg-muted/50",
+            "w-full justify-between bg-background border-border/60 text-foreground rounded-lg h-11 text-[0.8125rem] font-normal hover:bg-muted/50",
             !value && "text-muted-foreground",
             className
           )}
@@ -73,7 +75,7 @@ export function SupplierCombobox({
               </div>
               <span className="truncate font-medium">{selectedSupplier.name}</span>
               <span className={cn(
-                "text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0",
+                "text-[0.75rem] px-1.5 py-0.5 rounded-full font-medium shrink-0",
                 selectedSupplier.preferredCurrency === "IQD"
                   ? "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
                   : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
@@ -89,11 +91,9 @@ export function SupplierCombobox({
       </PopoverTrigger>
       <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0 bg-card border-border/50" align="start">
         <Command className="bg-card" dir="rtl">
-          <CommandInput placeholder="ابحث عن مورد..." className="text-[13px] text-foreground" />
+          <CommandInput placeholder={uiCopy("ابحث عن مورد...")} className="text-[0.8125rem] text-foreground" />
           <CommandList>
-            <CommandEmpty className="text-muted-foreground text-[13px] py-4 text-center">
-              لا يوجد مورد مطابق
-            </CommandEmpty>
+            <CommandEmpty className="text-muted-foreground text-[0.8125rem] py-4 text-center">{uiCopy("لا يوجد مورد مطابق")}</CommandEmpty>
             <CommandGroup heading="الموردين">
               {suppliers.map((supplier) => (
                 <CommandItem
@@ -113,11 +113,11 @@ export function SupplierCombobox({
                   {/* Supplier Info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-foreground truncate">
+                      <span className="text-[0.8125rem] font-medium text-foreground truncate">
                         {supplier.name}
                       </span>
                       <span className={cn(
-                        "text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0",
+                        "text-[0.75rem] px-1.5 py-0.5 rounded-full font-medium shrink-0",
                         supplier.preferredCurrency === "IQD"
                           ? "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
                           : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
@@ -126,7 +126,7 @@ export function SupplierCombobox({
                       </span>
                     </div>
                     {supplier.phone && (
-                      <span className="text-[11px] text-muted-foreground mt-0.5 block">
+                      <span className="text-[0.75rem] text-muted-foreground mt-0.5 block">
                         {supplier.phone}
                       </span>
                     )}
@@ -156,7 +156,7 @@ export function SupplierCombobox({
                     <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
                       <UserPlus className="w-4 h-4 text-primary" />
                     </div>
-                    <span className="text-[13px] font-medium">إضافة مورد جديد</span>
+                    <span className="text-[0.8125rem] font-medium">{uiCopy("إضافة مورد جديد")}</span>
                   </CommandItem>
                 </CommandGroup>
               </>

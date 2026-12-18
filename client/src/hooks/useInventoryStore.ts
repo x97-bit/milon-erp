@@ -6,7 +6,7 @@
  * Now supports server-side pagination
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import { InventoryItem, NewInventoryItem } from "@/types/inventory";
 
@@ -16,11 +16,9 @@ export function useInventoryStore(options?: {
   search?: string;
   productType?: string;
   status?: string;
+  hideZero?: boolean;
 }) {
   const utils = trpc.useUtils();
-  
-  // Get current user ID from localStorage for multi-tenant filtering
-  const userId = sessionStorage.getItem("authOpenId") || "admin-openid-001";
   
   // Fetch inventory from database with pagination
   const queryInput = options ? {
@@ -29,9 +27,17 @@ export function useInventoryStore(options?: {
     search: options.search || undefined,
     productType: options.productType || undefined,
     status: options.status || undefined,
+    hideZero: options.hideZero,
+  } : undefined;
+  const summaryInput = options ? {
+    search: options.search || undefined,
+    productType: options.productType || undefined,
+    status: options.status || undefined,
+    hideZero: options.hideZero,
   } : undefined;
 
-  const { data: inventoryResponse, isLoading } = trpc.inventory.list.useQuery(queryInput);
+  const { data: inventoryResponse, isLoading, isFetching: listRefreshing, isError: listError, refetch: refetchList } = trpc.inventory.list.useQuery(queryInput);
+  const { data: summary, isLoading: isSummaryLoading, isFetching: summaryRefreshing, isError: summaryError, refetch: refetchSummary } = trpc.inventory.summary.useQuery(summaryInput);
   
   // Support both paginated and legacy response formats
   const inventoryData = inventoryResponse ? ('items' in inventoryResponse ? inventoryResponse.items : inventoryResponse) : null;
@@ -49,8 +55,9 @@ export function useInventoryStore(options?: {
       color: item.color || undefined,
       imei: item.imei || undefined,
       storage: item.storage || undefined,
-      quantity: item.quantity || 1,
-      minQuantity: item.minQuantity || 0,
+      quantity: item.quantity ?? 1,
+      reservedQuantity: item.reservedQuantity ?? 0,
+      minQuantity: item.minQuantity ?? 0,
       supplierId: item.supplierId || undefined,
       purchasePriceDinar: item.purchasePriceDinar || 0,
       purchasePriceUSD: Number(item.purchasePriceUSD) || 0,
@@ -59,7 +66,8 @@ export function useInventoryStore(options?: {
       totalCostDinar: item.totalCostDinar || 0,
       barcode: item.barcode || undefined,
       category: item.category || undefined,
-      status: item.status === "sold" ? "sold" as const : "in_stock" as const,
+      status: item.status === "sold" ? "sold" as const : item.status === "reserved" ? "reserved" as const : "in_stock" as const,
+      itemStatus: item.itemStatus || undefined,
       saleId: item.saleId || undefined,
       imageUrl: item.imageUrl || undefined,
       notes: item.notes || undefined,
@@ -68,89 +76,66 @@ export function useInventoryStore(options?: {
     }));
   }, [inventoryData]);
 
-  // Mutations with invalidation (optimistic updates are complex with pagination, use invalidation)
+  // Mutations invalidate the page and the server-authoritative filtered summary together.
+  const invalidateInventory = () => Promise.all([
+    utils.inventory.list.invalidate(),
+    utils.inventory.summary.invalidate(),
+  ]);
   const createMutation = trpc.inventory.create.useMutation({
-    onSuccess: () => utils.inventory.list.invalidate(),
+    onSuccess: invalidateInventory,
   });
   
   const createBulkMutation = trpc.inventory.createBulk.useMutation({
-    onSuccess: () => utils.inventory.list.invalidate(),
+    onSuccess: invalidateInventory,
   });
   
   const updateMutation = trpc.inventory.update.useMutation({
-    onSettled: () => {
-      utils.inventory.list.invalidate();
-    },
+    onSettled: invalidateInventory,
   });
   
   const updateWithSyncMutation = trpc.inventory.updateWithSync.useMutation({
     onSettled: () => {
-      utils.inventory.list.invalidate();
+      invalidateInventory();
       utils.sales.list.invalidate();
     },
   });
   
-  const deleteMutation = trpc.inventory.delete.useMutation({
-    onSettled: () => {
-      utils.inventory.list.invalidate();
-    },
-  });
-  
-  const markAsSoldMutation = trpc.inventory.markAsSold.useMutation({
-    onSettled: () => {
-      utils.inventory.list.invalidate();
-    },
-  });
+  const deleteMutation = trpc.inventory.delete.useMutation({ retry: false });
 
-  const addItem = useCallback((data: NewInventoryItem) => {
-    createMutation.mutate({
-      productType: data.productType || "phone",
-      name: data.name || data.model || "",
-      model: data.model,
-      color: data.color,
-      imei: data.imei,
-      storage: data.storage,
-      quantity: data.quantity || 1,
-      minQuantity: data.minQuantity || 0,
-      supplierId: data.supplierId,
-      purchasePriceDinar: data.purchasePriceDinar,
-      purchasePriceUSD: data.purchasePriceUSD,
-      salePriceDinar: data.salePriceDinar || 0,
-      salePriceUSD: data.salePriceUSD || 0,
-      barcode: data.barcode,
-      category: data.category,
-      imageUrl: data.imageUrl,
-      notes: data.notes,
-    });
-    return { id: "pending" } as InventoryItem;
-  }, [createMutation]);
+  const toCreateInput = useCallback((data: NewInventoryItem) => ({
+    productType: data.productType || "phone",
+    name: data.name || data.model || "",
+    model: data.model,
+    color: data.color,
+    imei: data.imei,
+    storage: data.storage,
+    quantity: data.quantity ?? 1,
+    minQuantity: data.minQuantity ?? 0,
+    supplierId: data.supplierId,
+    purchasePriceDinar: data.purchasePriceDinar,
+    purchasePriceUSD: data.purchasePriceUSD,
+    salePriceDinar: data.salePriceDinar || 0,
+    salePriceUSD: data.salePriceUSD || 0,
+    barcode: data.barcode,
+    category: data.category,
+    imageUrl: data.imageUrl,
+    notes: data.notes,
+  }), []);
 
-  const addItems = useCallback((items: NewInventoryItem[]) => {
-    createBulkMutation.mutate({
-      items: items.map(item => ({
-        productType: item.productType || "phone",
-        name: item.name || item.model || "",
-        model: item.model,
-        color: item.color,
-        imei: item.imei,
-        storage: item.storage,
-        quantity: item.quantity || 1,
-        minQuantity: item.minQuantity || 0,
-        supplierId: item.supplierId,
-        purchasePriceDinar: item.purchasePriceDinar,
-        purchasePriceUSD: item.purchasePriceUSD,
-        salePriceDinar: item.salePriceDinar || 0,
-        salePriceUSD: item.salePriceUSD || 0,
-        barcode: item.barcode,
-        category: item.category,
-        imageUrl: item.imageUrl,
-        notes: item.notes,
-      })),
-    });
-  }, [createBulkMutation]);
+  // Callers must await these promises before they announce success or clear user input.
+  const addItem = useCallback((data: NewInventoryItem) =>
+    createMutation.mutateAsync(toCreateInput(data)),
+  [createMutation, toCreateInput]);
 
-  const updateItem = useCallback((id: string, data: Partial<InventoryItem>) => {
-    updateMutation.mutate({
+  const addItems = useCallback((items: NewInventoryItem[]) =>
+    createBulkMutation.mutateAsync({ items: items.map(toCreateInput) }),
+  [createBulkMutation, toCreateInput]);
+
+  // Edits resolve only after the server accepts them, so the page can keep the
+  // form open and show the real reason on failure. Stock quantity is never sent:
+  // it changes only through a documented stock count or purchase.
+  const updateItem = useCallback((id: string, data: Partial<InventoryItem>) =>
+    updateMutation.mutateAsync({
       id,
       data: {
         name: data.name,
@@ -158,7 +143,6 @@ export function useInventoryStore(options?: {
         color: data.color,
         imei: data.imei,
         storage: data.storage,
-        quantity: data.quantity,
         minQuantity: data.minQuantity,
         supplierId: data.supplierId,
         productType: data.productType,
@@ -171,11 +155,11 @@ export function useInventoryStore(options?: {
         imageUrl: data.imageUrl,
         notes: data.notes,
       },
-    });
-  }, [updateMutation]);
+    }),
+  [updateMutation]);
 
-  const updateItemWithSync = useCallback((id: string, data: Partial<InventoryItem>) => {
-    updateWithSyncMutation.mutate({
+  const updateItemWithSync = useCallback((id: string, data: Partial<InventoryItem>) =>
+    updateWithSyncMutation.mutateAsync({
       id,
       data: {
         name: data.name,
@@ -183,7 +167,6 @@ export function useInventoryStore(options?: {
         color: data.color,
         imei: data.imei,
         storage: data.storage,
-        quantity: data.quantity,
         minQuantity: data.minQuantity,
         supplierId: data.supplierId,
         productType: data.productType,
@@ -194,16 +177,21 @@ export function useInventoryStore(options?: {
         imageUrl: data.imageUrl,
         notes: data.notes,
       },
-    });
-  }, [updateWithSyncMutation]);
+    }),
+  [updateWithSyncMutation]);
 
-  const deleteItem = useCallback((id: string) => {
-    deleteMutation.mutate(id);
-  }, [deleteMutation]);
-
-  const markAsSold = useCallback((id: string, saleId: string) => {
-    markAsSoldMutation.mutate({ id, saleId });
-  }, [markAsSoldMutation]);
+  const deleteItem = useCallback(async (id: string, expectedQuantity: number) => {
+    try { await deleteMutation.mutateAsync({ id, expectedQuantity }); }
+    catch (error) { void invalidateInventory().catch(() => {}); throw error; }
+    // Cache refresh cannot turn an acknowledged deletion into a failed mutation.
+    try {
+      await Promise.all([utils.inventory.list.invalidate(undefined, undefined, {throwOnError: true}),
+        utils.inventory.summary.invalidate(undefined, undefined, {throwOnError: true}),
+        utils.inventoryMovements.invalidate(), utils.lowStockAlerts.invalidate(),
+        utils.maintenance.invalidate(), utils.trash.invalidate()]);
+      return true;
+    } catch { return false; }
+  }, [deleteMutation, utils]);
 
   const markAsInStock = useCallback((id: string) => {
     updateMutation.mutate({
@@ -222,43 +210,39 @@ export function useInventoryStore(options?: {
     [inventory]
   );
 
-  // Computed values from current page
-  const inStockItems = useMemo(
-    () => inventory.filter((i) => i.status === "in_stock"),
-    [inventory]
-  );
-
-  const soldItems = useMemo(
-    () => inventory.filter((i) => i.status === "sold"),
-    [inventory]
-  );
-
-  const totalInStockValueDinar = useMemo(
-    () => inStockItems.reduce((sum, i) => sum + (i.salePriceDinar || 0), 0),
-    [inStockItems]
-  );
-
-  const totalInStockValueUSD = useMemo(
-    () => inStockItems.reduce((sum, i) => sum + (i.salePriceUSD || 0), 0),
-    [inStockItems]
-  );
+  // These values come from a server aggregate over the full filtered store inventory,
+  // never from the current pagination page.
+  const inventorySummary = summary ?? {
+    totalItems: 0,
+    inStockItems: 0,
+    soldItems: 0,
+    phones: 0,
+    accessories: 0,
+    spareParts: 0,
+    other: 0,
+    totalCostDinar: 0,
+    totalSaleValueDinar: 0,
+  };
 
   return {
     inventory,
     isLoading,
+    isSummaryLoading,
+    isRefreshing: listRefreshing || summaryRefreshing,
+    hasQueryError: listError || summaryError,
+    retryQueries: () => Promise.all([refetchList(), refetchSummary()]),
     pagination,
+    summary: inventorySummary,
+    isCreating: createMutation.isPending || createBulkMutation.isPending,
+    isUpdating: updateMutation.isPending || updateWithSyncMutation.isPending,
+    isDeleting: deleteMutation.isPending,
     addItem,
     addItems,
     updateItem,
     updateItemWithSync,
     deleteItem,
-    markAsSold,
     markAsInStock,
     getItemById,
     getItemByImei,
-    inStockItems,
-    soldItems,
-    totalInStockValueDinar,
-    totalInStockValueUSD,
   };
 }

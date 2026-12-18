@@ -15,6 +15,7 @@
  */
 import { Request, Response, NextFunction } from "express";
 import crypto from "crypto";
+import { sendApiRejection } from "./apiErrorResponse";
 
 const CSRF_COOKIE_NAME = "milon_csrf";
 const CSRF_HEADER_NAME = "x-csrf-token";
@@ -40,7 +41,14 @@ function getAllowedOrigins(): string[] {
   ];
   // In development, allow localhost
   if (process.env.NODE_ENV !== "production") {
-    origins.push("http://localhost:3000", "http://localhost:3001", "http://localhost:5173");
+    origins.push(
+      "http://localhost:3000",
+      "http://localhost:3001",
+      "http://localhost:5173",
+      "http://127.0.0.1:3000",
+      "http://127.0.0.1:3001",
+      "http://127.0.0.1:5173",
+    );
   }
   // Add APP_URL if configured
   if (process.env.APP_URL) {
@@ -81,7 +89,18 @@ function validateOrigin(req: Request): boolean {
 
   // Origin header present → validate it
   const allowed = getAllowedOrigins();
-  return allowed.some(o => origin === o);
+  if (allowed.some(o => origin === o)) return true;
+
+  // Managed preview hosts rotate. Accept HTTPS preview origins only in development.
+  if (process.env.NODE_ENV !== "production") {
+    try {
+      const previewOrigin = new URL(origin);
+      return previewOrigin.protocol === "https:" && previewOrigin.hostname.endsWith(".manus.computer");
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**
@@ -115,7 +134,7 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
   // ==================== ORIGIN VALIDATION (applies to ALL mutations including tRPC) ====================
   if (!validateOrigin(req)) {
     console.warn(`[CSRF] Origin validation failed: origin=${req.headers.origin}, referer=${req.headers.referer}, path=${req.path}`);
-    res.status(403).json({ error: "Origin validation failed" });
+    sendApiRejection(req, res, { status: 403, code: "FORBIDDEN", message: "Origin validation failed" });
     return;
   }
 
@@ -136,13 +155,19 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
       maxAge: 24 * 60 * 60 * 1000,
       path: "/",
     });
-    res.status(419).json({ error: "CSRF token missing. Please retry.", code: "CSRF_RETRY" });
+    // 419 stays the client's one-time retry signal; the body is tRPC-readable.
+    sendApiRejection(req, res, {
+      status: 419,
+      code: "FORBIDDEN",
+      message: "CSRF token missing. Please retry.",
+      legacyBody: { error: "CSRF token missing. Please retry.", code: "CSRF_RETRY" },
+    });
     return;
   }
 
   if (!headerToken || headerToken !== cookieToken) {
     console.warn(`[CSRF] Token mismatch: path=${req.path}, hasCookie=${!!cookieToken}, hasHeader=${!!headerToken}`);
-    res.status(403).json({ error: "CSRF token validation failed" });
+    sendApiRejection(req, res, { status: 403, code: "FORBIDDEN", message: "CSRF token validation failed" });
     return;
   }
 

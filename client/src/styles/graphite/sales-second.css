@@ -1,0 +1,119 @@
+@layer studio {
+  @media screen and (max-width:680px) {
+    .pure-store-shell .pearl-sales .counter-page-header {
+      gap:8px!important;
+      margin-block-end:8px!important;
+    }
+    .pure-store-shell .pearl-sales .counter-header-actions {
+      display:grid!important;
+      grid-template-columns:repeat(3,minmax(0,1fr))!important;
+      gap:8px!important;
+      width:100%!important;
+    }
+    .pure-store-shell .pearl-sales .counter-header-actions > :is(a,button) {
+      grid-column:auto!important;
+      min-width:44px!important;
+      min-height:64px!important;
+      height:auto!important;
+      padding:7px 4px!important;
+      display:flex!important;
+      flex-direction:column!important;
+      gap:4px!important;
+      font-size:12px!important;
+      line-height:1.5!important;
+      white-space:normal!important;
+      text-align:center!important;
+      border-radius:12px!important;
+    }
+    .pure-store-shell .pearl-sales .counter-header-actions > :last-child:nth-child(3) {
+      grid-column:auto!important;
+    }
+    .pure-store-shell .pearl-sales .counter-header-actions > :is(a,button) svg {
+      width:18px!important;
+      height:18px!important;
+      flex:none!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary {
+      margin-block:8px 12px!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-metric-scope {
+      margin-block:0 6px!important;
+      font-size:12px!important;
+      line-height:1.6!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-grid {
+      gap:0!important;
+      background:var(--tp-paper,#fff)!important;
+      border:1px solid var(--tp-edge,#e4e4e7)!important;
+      border-radius:14px!important;
+      overflow:visible!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-card {
+      min-height:68px!important;
+      padding:9px 10px!important;
+      gap:3px!important;
+      border:0!important;
+      border-radius:0!important;
+      box-shadow:none!important;
+      background:transparent!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-card:nth-child(n+3) {
+      border-block-start:1px solid var(--tp-edge,#e4e4e7)!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-card:nth-child(even) {
+      border-inline-start:1px solid var(--tp-edge,#e4e4e7)!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-card > div:first-child {
+      gap:5px!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-card > div:first-child > span:first-child {
+      width:20px!important;
+      height:20px!important;
+      flex:0 0 20px!important;
+      background:transparent!important;
+    }
+    .pure-store-shell .pearl-sales .sales-summary-card [data-metric-value] {
+      font-size:18px!important;
+      line-height:1.4!important;
+      margin:0!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-registry .counter-panel-body {
+      padding:10px!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-scope {
+      margin-block:7px 9px!important;
+      font-size:12px!important;
+      line-height:1.6!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-filters {
+      gap:8px!important;
+      margin-block:0 8px!important;
+    }
+    .pure-store-shell .pearl-sales :is(button,input,select,a[data-counter-button]) {
+      min-height:44px!important;
+      min-width:44px!important;
+    }
+    .pure-store-shell .pearl-sales :is(.pearl-sales-search input,.pearl-sales-type-filter) {
+      height:44px!important;
+      font-size:14px!important;
+      line-height:1.5!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-mobile-select-all {
+      min-height:44px!important;
+      margin-block:0 8px!important;
+      font-size:13px!important;
+      gap:8px!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-mobile-card {
+      padding-block:12px!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-mobile-header {
+      gap:8px!important;
+      align-items:center!important;
+    }
+    .pure-store-shell .pearl-sales .pearl-sales-icon-action {
+      width:44px!important;
+      height:44px!important;
+    }
+  }
+}

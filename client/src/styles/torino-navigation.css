@@ -1,0 +1,38 @@
+/* Torino navigation: physical placement is independent of reading direction.
+   The one shell-owned Back button keeps its own AR/EN direction and destination.
+   This file follows workspace-navigation.css; legacy gutters, targets, focus,
+   hidden/POS/launcher, reduced-motion, forced-colors and print contracts survive. */
+@media screen {
+  html body .counter-shell .xm-page-context-rail {
+    direction: ltr;
+    justify-content: flex-end;
+  }
+
+  /* Retire the sales-only anchor enhancement. Back must occupy the same stable
+     normal-flow row on every internal page, including loading/error states and
+     browsers with CSS anchor support. No absolute/fixed positioning or heading
+     measurement is needed, and the sales eyebrow regains its native layout. */
+  html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) {
+    display: flex;
+  }
+  html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) + .counter-workspace-main {
+    padding-block-start: 16px;
+  }
+  html body .counter-shell:has(.xm-page-context-rail:not([hidden])) [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow {
+    anchor-name: none;
+    display: block;
+    min-block-size: 0;
+  }
+  html body .counter-shell:has(.xm-page-context-rail:not([hidden])) [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow::before {
+    content: none;
+  }
+  html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) > .xm-page-return {
+    position: static;
+    position-anchor: auto;
+    inset: auto;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    z-index: auto;
+  }
+}

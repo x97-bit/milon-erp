@@ -29,14 +29,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveOfflineData: (data) => ipcRenderer.invoke('save-offline-data', data),
   loadOfflineData: () => ipcRenderer.invoke('load-offline-data'),
   
-  // File dialogs
-  showSaveDialog: (options) => ipcRenderer.invoke('show-save-dialog', options),
-  showOpenDialog: (options) => ipcRenderer.invoke('show-open-dialog', options),
-  
-  // File operations
-  saveFile: (filePath, data) => ipcRenderer.invoke('save-file', { filePath, data }),
-  readFile: (filePath) => ipcRenderer.invoke('read-file', filePath),
-  
   // Event listeners
   onShortcut: (callback) => {
     ipcRenderer.on('shortcut', (event, action) => callback(action));

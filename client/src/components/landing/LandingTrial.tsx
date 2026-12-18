@@ -1,72 +1,50 @@
-import { useState } from "react";
+import { useDisplayCopy } from "@/lib/displayCopy";
+import { ArrowLeft, Check, Clock3, CreditCard, ShieldCheck } from "lucide-react";
 import { Link } from "wouter";
-import { Check, Eye, EyeOff } from "lucide-react";
-import { toast } from "sonner";
+
+const benefits = [
+  { icon: Clock3, label: "3 خطوات قصيرة" },
+  { icon: CreditCard, label: "بدون بطاقة دفع" },
+  { icon: ShieldCheck, label: "دخول مباشر وآمن" },
+];
 
 export default function LandingTrial() {
-  const [formData, setFormData] = useState({ fullName: "", username: "", password: "", confirmPassword: "", storeName: "", phone: "", email: "", city: "" });
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.fullName || !formData.username || !formData.password || !formData.storeName || !formData.phone) { toast.error("يرجى ملء جميع الحقول المطلوبة"); return; }
-    if (formData.password !== formData.confirmPassword) { toast.error("كلمة المرور غير متطابقة"); return; }
-    if (formData.password.length < 6) { toast.error("كلمة المرور يجب أن تكون 6 أحرف على الأقل"); return; }
-    setIsSubmitting(true);
-    try {
-      const res = await fetch("/api/trpc/trial.register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ json: formData }) });
-      const data = await res.json();
-      if (data.result?.data?.json?.success) { setSubmitted(true); toast.success("تم إنشاء حسابك بنجاح!"); }
-      else { toast.error(data.error?.json?.message || "حدث خطأ، حاول مرة أخرى"); }
-    } catch { toast.error("حدث خطأ في الاتصال"); }
-    finally { setIsSubmitting(false); }
-  };
-
-  if (submitted) {
-    return (
-      <div className="py-20 md:py-28 bg-white">
-        <div className="max-w-[400px] mx-auto px-6 text-center">
-          <div className="w-12 h-12 rounded-full bg-black/[0.04] flex items-center justify-center mx-auto mb-4"><Check className="w-5 h-5 text-black" /></div>
-          <h3 className="text-[20px] font-semibold text-black mb-2">تم إنشاء حسابك بنجاح</h3>
-          <p className="text-[14px] text-black/45 mb-6">يمكنك الآن تسجيل الدخول</p>
-          <Link href="/login"><span className="inline-block bg-black text-white text-[14px] font-medium px-6 py-3 rounded-lg cursor-pointer">تسجيل الدخول</span></Link>
-        </div>
-      </div>
-    );
-  }
-
-  const inputCls = "w-full px-4 py-3 rounded-lg border border-black/10 text-[14px] text-black placeholder:text-black/30 focus:outline-none focus:border-black/25 transition-colors bg-white";
-
+  const uiCopy = useDisplayCopy();
   return (
-    <div className="py-20 md:py-28 bg-white">
-      <div className="max-w-[460px] mx-auto px-6">
-        <div className="text-center mb-8">
-          <h2 className="text-[24px] md:text-[28px] font-bold text-black tracking-tight mb-2">ابدأ تجربتك المجانية</h2>
-          <p className="text-[14px] text-black/45">14 يوم مجاناً — بدون بطاقة ائتمان</p>
-        </div>
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <input id="trial-fullname" name="fullName" type="text" placeholder="الاسم الكامل *" value={formData.fullName} onChange={(e) => setFormData({...formData, fullName: e.target.value})} className={inputCls} />
-          <input id="trial-username" name="username" type="text" placeholder="اسم المستخدم * (للدخول)" value={formData.username} onChange={(e) => setFormData({...formData, username: e.target.value})} className={inputCls} dir="ltr" />
-          <div className="grid grid-cols-2 gap-3">
-            <div className="relative">
-              <input id="trial-password" name="password" type={showPassword ? "text" : "password"} placeholder="كلمة المرور *" value={formData.password} onChange={(e) => setFormData({...formData, password: e.target.value})} className={inputCls} dir="ltr" />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/25">{showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
+    <div className="bg-[linear-gradient(180deg,#fbfaf8,#f6f1e9)] px-5 py-20 md:py-28">
+      <div className="mx-auto max-w-[1040px] overflow-hidden rounded-[34px] border border-[#112b4f]/[0.07] bg-white shadow-[0_28px_90px_rgba(17,43,79,0.10)]">
+        <div className="grid items-stretch lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="p-7 sm:p-10 lg:p-12">
+            <div className="mb-5 inline-flex items-center gap-2 text-xs font-black text-[#d96d16]">
+              <span className="h-2 w-2 rounded-full bg-[#e67e22]" aria-hidden="true" />{uiCopy("ابدأ دون انتظار موافقة")}</div>
+            <h2 className="max-w-[560px] text-[30px] font-black leading-[1.35] tracking-[-0.04em] text-[#112b4f] sm:text-[40px]">{uiCopy("أنشئ حسابك ومتجرك خلال دقائق")}</h2>
+            <p className="mt-4 max-w-[570px] text-sm font-medium leading-7 text-[#657386] sm:text-base">{uiCopy("فصلنا التسجيل إلى خطوات كبيرة وواضحة. اكتب معلوماتك، عرّف متجرك، ثم اختر البريد وكلمة المرور للدخول مباشرة.")}</p>
+
+            <div className="mt-7 grid gap-3 sm:grid-cols-3">
+              {benefits.map(({ icon: Icon, label }) => (
+                <div key={label} className="flex items-center gap-3 rounded-2xl bg-[#f8f5f0] p-4 text-sm font-extrabold text-[#112b4f]">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#d96d16] shadow-sm">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  {label}
+                </div>
+              ))}
             </div>
-            <input id="trial-confirm-password" name="confirmPassword" type={showPassword ? "text" : "password"} placeholder="تأكيد كلمة المرور *" value={formData.confirmPassword} onChange={(e) => setFormData({...formData, confirmPassword: e.target.value})} className={inputCls} dir="ltr" />
           </div>
-          <input id="trial-storename" name="storeName" type="text" placeholder="اسم المتجر *" value={formData.storeName} onChange={(e) => setFormData({...formData, storeName: e.target.value})} className={inputCls} />
-          <input id="trial-phone" name="phone" type="tel" placeholder="رقم الهاتف *" value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} className={inputCls} />
-          <div className="grid grid-cols-2 gap-3">
-            <input id="trial-email" name="email" type="email" placeholder="البريد الإلكتروني" value={formData.email} onChange={(e) => setFormData({...formData, email: e.target.value})} className={inputCls} />
-            <input id="trial-city" name="city" type="text" placeholder="المدينة" value={formData.city} onChange={(e) => setFormData({...formData, city: e.target.value})} className={inputCls} />
+
+          <div className="flex flex-col justify-center bg-[#112b4f] p-7 text-white sm:p-10 lg:p-12">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e67e22] shadow-[0_12px_28px_rgba(230,126,34,0.28)]">
+              <Check className="h-6 w-6" strokeWidth={2.4} />
+            </div>
+            <p className="mt-5 text-xs font-extrabold text-[#f2a560]">{uiCopy("3 أيام مجاناً (72 ساعة)")}</p>
+            <h3 className="mt-2 text-2xl font-black tracking-[-0.03em]">{uiCopy("جرّب Milon بكامل وضوحه")}</h3>
+            <p className="mt-3 text-sm font-medium leading-7 text-white/60">{uiCopy("لا نطلب معلومات دفع. حسابك يصبح جاهزاً فور اكتمال التسجيل.")}</p>
+            <Link href="/register" className="mt-7 inline-flex min-h-13 items-center justify-center gap-2 rounded-2xl bg-white px-6 py-3 text-sm font-extrabold text-[#112b4f] shadow-[0_14px_30px_rgba(0,0,0,0.14)] outline-none transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-[0_18px_38px_rgba(0,0,0,0.19)] focus-visible:ring-2 focus-visible:ring-[#f2a560] focus-visible:ring-offset-2 focus-visible:ring-offset-[#112b4f] active:scale-[0.98]">{uiCopy("ابدأ إنشاء الحساب")}<ArrowLeft className="h-4 w-4" />
+            </Link>
+            <p className="mt-4 text-center text-xs font-medium text-white/45">{uiCopy("لديك حساب؟ ")}<Link href="/login" className="font-extrabold text-white underline underline-offset-4">{uiCopy("سجّل دخول")}</Link>
+            </p>
           </div>
-          <button type="submit" disabled={isSubmitting} className="w-full bg-[#e67e22] text-white text-[14px] font-medium py-3 rounded-lg hover:bg-[#d35400] transition-colors disabled:opacity-50 mt-1">
-            {isSubmitting ? "جاري إنشاء الحساب..." : "إنشاء حساب مجاني"}
-          </button>
-          <p className="text-center text-[12px] text-black/30 mt-2">لديك حساب؟ <Link href="/login"><span className="text-black/60 underline cursor-pointer">سجّل دخول</span></Link></p>
-        </form>
+        </div>
       </div>
     </div>
   );

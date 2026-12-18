@@ -1,5 +1,16 @@
-import { useState, useEffect } from "react";
-import { RotateCcw, RefreshCw, Calendar, FileText, DollarSign, Clock, CheckCircle, AlertTriangle, Package, ArrowRight } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import {
+  RotateCcw,
+  RefreshCw,
+  Calendar,
+  FileText,
+  DollarSign,
+  Clock,
+  CheckCircle,
+  AlertTriangle,
+  Package,
+  ArrowRight,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +33,9 @@ import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import type { SalesEntry, SaleItem } from "@/types/sales";
+import { businessDate } from "@shared/businessDate";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { FinancialFormLayout } from "@/components/financial-forms/FinancialFormLayout";
 
 interface ReturnExchangeModalProps {
   isOpen: boolean;
@@ -30,6 +44,7 @@ interface ReturnExchangeModalProps {
   item: SaleItem | null;
   itemIndex: number;
   onSuccess?: () => void;
+  onBackToItems?: () => void;
 }
 
 export function ReturnExchangeModal({
@@ -39,11 +54,14 @@ export function ReturnExchangeModal({
   item,
   itemIndex,
   onSuccess,
+  onBackToItems,
 }: ReturnExchangeModalProps) {
+  const { text, isRtl } = useWorkspaceLanguage();
+  const submittingRef = useRef(false);
   const [mode, setMode] = useState<"return" | "exchange">("return");
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(businessDate());
   const [refundDinar, setRefundDinar] = useState(0);
   const [refundUSD, setRefundUSD] = useState(0);
   const [selectedInventoryId, setSelectedInventoryId] = useState<string>("");
@@ -54,12 +72,12 @@ export function ReturnExchangeModal({
   // Reset form when item changes
   useEffect(() => {
     if (item) {
-      setRefundDinar(item.priceDinar);
-      setRefundUSD(item.priceUSD);
+      setRefundDinar(0); // RET-01: 0 = automatic; the server refunds the net (post-discount) charge
+      setRefundUSD(0); // RET-02: USD refunds are not supported; the server rejects non-zero USD
       setReturnQuantity(1);
       setReason("");
       setNotes("");
-      setDate(new Date().toISOString().split("T")[0]);
+      setDate(businessDate());
       setSelectedInventoryId("");
       setPriceDiffDinar(0);
       setPriceDiffUSD(0);
@@ -68,56 +86,91 @@ export function ReturnExchangeModal({
   }, [item]);
 
   const utils = trpc.useUtils();
-  
-  const { data: inventoryData } = trpc.inventory.list.useQuery();
-  const availableInventory: any[] = inventoryData && 'items' in inventoryData ? (inventoryData as any).items : (inventoryData || []) as any[];
-  const availableItems = availableInventory.filter((inv: any) => inv.status === "in_stock");
+
+  const { data: inventoryData } = trpc.inventory.list.useQuery(undefined, { enabled: isOpen });
+  const availableInventory: any[] =
+    inventoryData && "items" in inventoryData
+      ? (inventoryData as any).items
+      : ((inventoryData || []) as any[]);
+  const availableItems = availableInventory.filter(
+    (inv: any) => inv.status === "in_stock"
+  );
 
   const createReturn = trpc.returns.create.useMutation({
     onSuccess: () => {
-      toast.success("تم تسجيل المرتجع بنجاح ✓");
+      submittingRef.current = false;
+      toast.success(
+        text("تم تسجيل المرتجع بنجاح", "Return recorded successfully")
+      );
       utils.sales.list.invalidate();
+      void utils.sales?.getById?.invalidate?.();
+      void utils.customerView?.invalidate?.();
+      void utils.accounting?.statements?.invalidate?.();
+      void utils.installments?.invalidate?.();
+      void utils.warranties?.invalidate?.();
       utils.returns.list.invalidate();
       utils.inventory.list.invalidate();
       onSuccess?.();
       onClose();
     },
-    onError: (error) => {
-      toast.error("فشل في تسجيل المرتجع: " + error.message);
+    onError: error => {
+      submittingRef.current = false;
+      toast.error(
+        text("فشل في تسجيل المرتجع: ", "Failed to record return: ") +
+          error.message
+      );
     },
   });
 
   const createExchange = trpc.exchanges.create.useMutation({
     onSuccess: () => {
-      toast.success("تم تسجيل التبديل بنجاح ✓");
+      submittingRef.current = false;
+      toast.success(
+        text("تم تسجيل التبديل بنجاح", "Exchange recorded successfully")
+      );
       utils.sales.list.invalidate();
+      void utils.sales?.getById?.invalidate?.();
+      void utils.customerView?.invalidate?.();
+      void utils.accounting?.statements?.invalidate?.();
+      void utils.installments?.invalidate?.();
+      void utils.warranties?.invalidate?.();
       utils.exchanges.list.invalidate();
       utils.inventory.list.invalidate();
       onSuccess?.();
       onClose();
     },
-    onError: (error) => {
-      toast.error("فشل في تسجيل التبديل: " + error.message);
+    onError: error => {
+      submittingRef.current = false;
+      toast.error(
+        text("فشل في تسجيل التبديل: ", "Failed to record exchange: ") +
+          error.message
+      );
     },
   });
 
   const handleSubmit = () => {
-    if (!sale || !item) return;
-    
+    if (!sale || !item || submittingRef.current || createReturn.isPending || createExchange.isPending) return;
+
     // CRITICAL: Use the actual database ID from the item
     const saleItemId = item.id;
-    
+
     if (!saleItemId) {
-      toast.error("خطأ: لا يمكن العثور على معرف المنتج. حاول مرة أخرى.");
+      toast.error(
+        text(
+          "خطأ: لا يمكن العثور على معرف المنتج. حاول مرة أخرى.",
+          "The item identifier could not be found. Try again."
+        )
+      );
       return;
     }
-    
+
     if (mode === "return") {
       if (!reason.trim()) {
-        toast.error("يرجى إدخال سبب الإرجاع");
+        toast.error(text("يرجى إدخال سبب الإرجاع", "Enter a return reason"));
         return;
       }
-      
+
+      submittingRef.current = true;
       createReturn.mutate({
         saleId: sale.id,
         saleItemId: saleItemId,
@@ -131,14 +184,24 @@ export function ReturnExchangeModal({
       });
     } else {
       if (!reason.trim()) {
-        toast.error("يرجى إدخال سبب التبديل");
+        toast.error(text("يرجى إدخال سبب التبديل", "Enter an exchange reason"));
         return;
       }
-      
+      if (!selectedInventoryId || selectedInventoryId === "none") {
+        toast.error(
+          text(
+            "اختر الصنف البديل من مخزون المتجر أولاً",
+            "Choose the replacement item from store inventory first"
+          )
+        );
+        return;
+      }
+
+      submittingRef.current = true;
       createExchange.mutate({
         saleId: sale.id,
         originalItemId: saleItemId,
-        newInventoryId: selectedInventoryId && selectedInventoryId !== "none" ? selectedInventoryId : undefined,
+        newInventoryId: selectedInventoryId,
         exchangeDate: date,
         reason,
         priceDifferenceDinar: priceDiffDinar,
@@ -157,49 +220,104 @@ export function ReturnExchangeModal({
   const maxQuantity = item.quantity || 1;
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+    <Dialog open={isOpen} onOpenChange={open => { if (!open && !isLoading && !submittingRef.current) (onBackToItems || onClose)(); }}>
+      <DialogContent
+        dir={isRtl ? "rtl" : "ltr"}
+        showCloseButton={!isLoading}
+        onEscapeKeyDown={event => { if (isLoading || submittingRef.current) event.preventDefault(); }}
+        onPointerDownOutside={event => { if (isLoading || submittingRef.current) event.preventDefault(); }}
+        className="xm-financial-dialog milon-v8-panel max-w-lg rounded-2xl"
+      >
+        <FinancialFormLayout header={
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-lg">
+          <DialogTitle tabIndex={-1} className="flex items-center gap-2 text-lg">
             {mode === "return" ? (
               <>
-                <div className="p-1.5 rounded-lg bg-red-100 dark:bg-red-900/30">
-                  <RotateCcw className="h-4 w-4 text-red-600 dark:text-red-400" />
+                <div className="p-1.5 rounded-lg milon-v8-status--danger">
+                  <RotateCcw className="h-4 w-4" />
                 </div>
-                إرجاع منتج
+                {text("إرجاع منتج", "Return product")}
               </>
             ) : (
               <>
-                <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/30">
-                  <RefreshCw className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <div className="p-1.5 rounded-lg milon-v8-status--warning">
+                  <RefreshCw className="h-4 w-4" />
                 </div>
-                تبديل منتج
+                {text("تبديل منتج", "Exchange product")}
               </>
             )}
           </DialogTitle>
           <DialogDescription className="text-muted-foreground text-sm">
-            فاتورة رقم: {sale.invoiceNumber || "—"}
+            {text("فاتورة رقم:", "Invoice number:")}{" "}
+            <bdi dir="ltr">{sale.invoiceNumber || "—"}</bdi>
           </DialogDescription>
         </DialogHeader>
-
-        <div className="space-y-5 pt-2">
+        } summary={mode === "return" ? (
+          <div>
+            <Label htmlFor="sale-refund-iqd" className="text-base font-medium">
+              {text("المبلغ المسترد", "Refund amount")} · <bdi dir="ltr">IQD</bdi>
+            </Label>
+            <Input
+              type="number"
+              id="sale-refund-iqd"
+              dir="ltr"
+              value={refundDinar || ""}
+              placeholder={text("تلقائي: صافي المبلغ المدفوع", "Automatic: net amount paid")}
+              aria-describedby={!refundDinar ? "sale-refund-rule" : undefined}
+              onChange={e => setRefundDinar(Number(e.target.value))}
+              className="h-12 text-base"
+            />
+            {!refundDinar && <p id="sale-refund-rule" className="text-sm text-muted-foreground">
+              {text("تلقائي: صافي المبلغ المدفوع", "Automatic: net amount paid")} · <bdi dir="ltr">IQD</bdi>
+            </p>}
+          </div>
+        ) : (
+          <p className="text-base">
+            {text("فرق السعر (موجب = العميل يدفع، سالب = نرجع للعميل)", "Price difference (positive = customer pays, negative = refund to customer)")}
+            {" "}<bdi dir="ltr">{priceDiffDinar.toLocaleString("en-US")} IQD</bdi>
+          </p>
+        )} actions={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => { if (!isLoading && !submittingRef.current) (onBackToItems || onClose)(); }}
+              disabled={isLoading}
+            >
+              {onBackToItems ? text("رجوع لاختيار بند", "Back to item selection") : text("إلغاء", "Cancel")}
+            </Button>
+            <Button
+              variant={mode === "return" ? "destructive" : "default"}
+              className="font-medium"
+              onClick={handleSubmit}
+              disabled={isLoading || !reason.trim()}
+            >
+              {isLoading ? text("جارٍ الحفظ…", "Saving…") : mode === "return" ? (
+                <><RotateCcw className="h-4 w-4 me-2" />{text("تأكيد الإرجاع", "Confirm return")}</>
+              ) : (
+                <><RefreshCw className="h-4 w-4 me-2" />{text("تأكيد التبديل", "Confirm exchange")}</>
+              )}
+            </Button>
+          </>
+        }>
           {/* Mode Selection */}
           <div className="grid grid-cols-2 gap-2">
             <Button
               variant={mode === "return" ? "default" : "outline"}
-              className={`h-10 ${mode === "return" ? "bg-red-600 hover:bg-red-700 text-white" : ""}`}
+              className="min-h-12"
+              aria-pressed={mode === "return"}
               onClick={() => setMode("return")}
             >
-              <RotateCcw className="h-4 w-4 mr-2" />
-              إرجاع
+              <RotateCcw className="h-4 w-4 me-2" />
+              {text("إرجاع", "Return")}
             </Button>
             <Button
               variant={mode === "exchange" ? "default" : "outline"}
-              className={`h-10 ${mode === "exchange" ? "bg-amber-600 hover:bg-amber-700 text-white" : ""}`}
+              className="min-h-12"
+              aria-pressed={mode === "exchange"}
               onClick={() => setMode("exchange")}
             >
-              <RefreshCw className="h-4 w-4 mr-2" />
-              تبديل
+              <RefreshCw className="h-4 w-4 me-2" />
+              {text("تبديل", "Exchange")}
             </Button>
           </div>
 
@@ -217,12 +335,12 @@ export function ReturnExchangeModal({
                   <div className="flex flex-wrap gap-2 mt-1">
                     {item.color && (
                       <span className="text-xs text-muted-foreground">
-                        اللون: {item.color}
+                        {text("اللون:", "Color:")} <bdi>{item.color}</bdi>
                       </span>
                     )}
                     {item.imei && (
                       <span className="text-xs text-muted-foreground">
-                        IMEI: {item.imei}
+                        IMEI: <bdi dir="ltr">{item.imei}</bdi>
                       </span>
                     )}
                     {item.storage && (
@@ -233,20 +351,24 @@ export function ReturnExchangeModal({
                   </div>
                   {isQuantityBased && (
                     <span className="text-xs text-muted-foreground mt-1 block">
-                      الكمية المباعة: {maxQuantity}
+                      {text("الكمية المباعة:", "Sold quantity:")}{" "}
+                      <bdi dir="ltr">{maxQuantity}</bdi>
                     </span>
                   )}
                 </div>
               </div>
               <div className="text-left">
                 {item.priceDinar > 0 && (
-                  <p className="text-sm font-semibold text-foreground">
-                    {item.priceDinar.toLocaleString()} IQD
+                  <p
+                    className="text-base font-semibold text-foreground"
+                    dir="ltr"
+                  >
+                    {item.priceDinar.toLocaleString("en-US")} IQD
                   </p>
                 )}
                 {item.priceUSD > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    ${item.priceUSD.toLocaleString()}
+                  <p className="text-base text-muted-foreground" dir="ltr">
+                    ${item.priceUSD.toLocaleString("en-US")}
                   </p>
                 )}
               </div>
@@ -256,26 +378,34 @@ export function ReturnExchangeModal({
           {/* Quantity selector for quantity-based items */}
           {isQuantityBased && mode === "return" && (
             <div className="space-y-2">
-              <Label className="text-sm font-medium">الكمية المراد إرجاعها</Label>
+              <Label
+                htmlFor="sale-return-quantity"
+                className="text-base font-medium"
+              >
+                {text("الكمية المراد إرجاعها", "Quantity to return")}
+              </Label>
               <div className="flex items-center gap-3">
                 <Input
                   type="number"
+                  id="sale-return-quantity"
+                  dir="ltr"
                   min={1}
                   max={maxQuantity}
                   value={returnQuantity}
-                  onChange={(e) => {
-                    const val = Math.min(Math.max(1, Number(e.target.value)), maxQuantity);
+                  onChange={e => {
+                    const val = Math.min(
+                      Math.max(1, Number(e.target.value)),
+                      maxQuantity
+                    );
                     setReturnQuantity(val);
-                    // Auto-adjust refund based on quantity ratio
-                    const unitPriceDinar = item.priceDinar / maxQuantity;
-                    const unitPriceUSD = item.priceUSD / maxQuantity;
-                    setRefundDinar(Math.round(unitPriceDinar * val));
-                    setRefundUSD(Math.round(unitPriceUSD * val));
+                    // Sale-item pricing is stored per unit, so the safe default follows the selected quantity.
+                    setRefundDinar(0);
+                    setRefundUSD(0);
                   }}
-                  className="w-24"
+                  className="h-12 w-24 text-base"
                 />
                 <span className="text-sm text-muted-foreground">
-                  من أصل {maxQuantity}
+                  {text("من أصل", "out of")} <bdi dir="ltr">{maxQuantity}</bdi>
                 </span>
               </div>
             </div>
@@ -283,28 +413,48 @@ export function ReturnExchangeModal({
 
           {/* Date */}
           <div className="space-y-2">
-            <Label className="flex items-center gap-2 text-sm font-medium">
+            <Label
+              htmlFor="sale-return-date"
+              className="flex items-center gap-2 text-base font-medium"
+            >
               <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-              تاريخ {mode === "return" ? "الإرجاع" : "التبديل"}
+              {mode === "return"
+                ? text("تاريخ الإرجاع", "Return date")
+                : text("تاريخ التبديل", "Exchange date")}
             </Label>
             <Input
+              id="sale-return-date"
+              dir="ltr"
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="h-9"
+              onChange={e => setDate(e.target.value)}
+              className="h-12 text-base"
             />
           </div>
 
           {/* Reason - Required */}
           <div className="space-y-2">
-            <Label className="flex items-center gap-2 text-sm font-medium">
+            <Label
+              htmlFor="sale-return-reason"
+              className="flex items-center gap-2 text-base font-medium"
+            >
               <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-              السبب <span className="text-red-500">*</span>
+              {text("السبب", "Reason")}{" "}
+              <span className="text-destructive">*</span>
             </Label>
             <Textarea
-              placeholder={mode === "return" ? "سبب إرجاع المنتج..." : "سبب التبديل..."}
+              id="sale-return-reason"
+              dir="auto"
+              placeholder={
+                mode === "return"
+                  ? text(
+                      "سبب إرجاع المنتج…",
+                      "Reason for returning the product…"
+                    )
+                  : text("سبب التبديل…", "Reason for exchange…")
+              }
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={e => setReason(e.target.value)}
               rows={2}
               className="resize-none"
             />
@@ -312,44 +462,36 @@ export function ReturnExchangeModal({
 
           {mode === "return" ? (
             <>
-              {/* Refund Amount */}
-              <div className="space-y-2">
-                <Label className="flex items-center gap-2 text-sm font-medium">
-                  <DollarSign className="h-3.5 w-3.5 text-muted-foreground" />
-                  المبلغ المسترد
-                </Label>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <span className="text-xs text-muted-foreground">دينار عراقي</span>
-                    <Input
-                      type="number"
-                      value={refundDinar}
-                      onChange={(e) => setRefundDinar(Number(e.target.value))}
-                      className="h-9"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <span className="text-xs text-muted-foreground">دولار أمريكي</span>
-                    <Input
-                      type="number"
-                      value={refundUSD}
-                      onChange={(e) => setRefundUSD(Number(e.target.value))}
-                      className="h-9"
-                    />
-                  </div>
-                </div>
-              </div>
-
               {/* Return info */}
-              <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+              <div className="milon-v8-status--success p-3 border border-[var(--milon-line)] rounded-xl">
                 <div className="flex items-start gap-2">
-                  <CheckCircle className="h-4 w-4 text-green-600 dark:text-green-400 mt-0.5 shrink-0" />
-                  <div className="text-sm text-green-700 dark:text-green-300">
-                    <p className="font-medium">عند تأكيد الإرجاع:</p>
-                    <ul className="mt-1 space-y-0.5 text-xs list-disc list-inside">
-                      <li>سيتم إرجاع المنتج للمخزون تلقائياً</li>
-                      <li>سيتم تحديث إجمالي الفاتورة</li>
-                      <li>سيظهر المنتج كـ "مرتجع" في الفاتورة</li>
+                  <CheckCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div className="text-base">
+                    <p className="font-medium">
+                      {text(
+                        "عند تأكيد الإرجاع:",
+                        "When the return is confirmed:"
+                      )}
+                    </p>
+                    <ul className="mt-1 space-y-1 text-base list-disc list-inside">
+                      <li>
+                        {text(
+                          "سيتم إرجاع المنتج للمخزون تلقائياً",
+                          "The product will be returned to inventory automatically"
+                        )}
+                      </li>
+                      <li>
+                        {text(
+                          "سيتم تحديث إجمالي الفاتورة",
+                          "The invoice total will be updated"
+                        )}
+                      </li>
+                      <li>
+                        {text(
+                          "سيظهر المنتج كـ «مرتجع» في الفاتورة",
+                          "The product will appear as ‘returned’ on the invoice"
+                        )}
+                      </li>
                     </ul>
                   </div>
                 </div>
@@ -358,30 +500,63 @@ export function ReturnExchangeModal({
           ) : (
             <>
               {/* Invoice number change notice */}
-              <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+              <div className="milon-v8-status--warning p-3 border border-[var(--milon-line)] rounded-xl">
                 <div className="flex items-start gap-2">
-                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-                  <p className="text-sm text-amber-700 dark:text-amber-300">
-                    عند التبديل، سيتغير رقم الفاتورة من <strong>SN</strong> إلى <strong>SE</strong>
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                  <p className="text-base">
+                    {text(
+                      "عند التبديل، سيتغير رقم الفاتورة من",
+                      "On exchange, the invoice prefix changes from"
+                    )}{" "}
+                    <strong>SN</strong> {text("إلى", "to")} <strong>SE</strong>
                   </p>
                 </div>
               </div>
 
               {/* Exchange Item Selection */}
               <div className="space-y-2">
-                <Label className="text-sm font-medium">الجهاز البديل من المخزون</Label>
-                <Select value={selectedInventoryId} onValueChange={setSelectedInventoryId}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="اختر جهاز من المخزون..." />
+                <Label
+                  htmlFor="sale-exchange-inventory"
+                  className="text-base font-medium"
+                >
+                  {text(
+                    "الجهاز البديل من المخزون",
+                    "Replacement device from inventory"
+                  )}
+                </Label>
+                <Select
+                  value={selectedInventoryId}
+                  onValueChange={setSelectedInventoryId}
+                >
+                  <SelectTrigger id="sale-exchange-inventory" className="h-12">
+                    <SelectValue
+                      placeholder={text(
+                        "اختر جهاز من المخزون…",
+                        "Choose a device from inventory…"
+                      )}
+                    />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">بدون جهاز بديل (إرجاع فقط)</SelectItem>
+                    <SelectItem value="none">
+                      {text(
+                        "بدون جهاز بديل (إرجاع فقط)",
+                        "No replacement device (return only)"
+                      )}
+                    </SelectItem>
                     {availableItems.map((inv: any) => (
                       <SelectItem key={inv.id} value={inv.id}>
                         <div className="flex items-center gap-2">
                           <span>{inv.model || inv.name}</span>
-                          {inv.color && <span className="text-muted-foreground">- {inv.color}</span>}
-                          {inv.imei && <span className="text-muted-foreground text-xs">({inv.imei})</span>}
+                          {inv.color && (
+                            <span className="text-muted-foreground">
+                              - {inv.color}
+                            </span>
+                          )}
+                          {inv.imei && (
+                            <span className="text-muted-foreground text-xs">
+                              ({inv.imei})
+                            </span>
+                          )}
                         </div>
                       </SelectItem>
                     ))}
@@ -393,42 +568,80 @@ export function ReturnExchangeModal({
               <div className="space-y-2">
                 <Label className="flex items-center gap-2 text-sm font-medium">
                   <DollarSign className="h-3.5 w-3.5 text-muted-foreground" />
-                  فرق السعر (موجب = العميل يدفع، سالب = نرجع للعميل)
+                  {text(
+                    "فرق السعر (موجب = العميل يدفع، سالب = نرجع للعميل)",
+                    "Price difference (positive = customer pays, negative = refund to customer)"
+                  )}
                 </Label>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <span className="text-xs text-muted-foreground">دينار عراقي</span>
+                    <Label
+                      htmlFor="sale-difference-iqd"
+                      className="text-base text-muted-foreground"
+                    >
+                      {text("دينار عراقي", "Iraqi dinar")}
+                    </Label>
                     <Input
                       type="number"
+                      id="sale-difference-iqd"
+                      dir="ltr"
                       value={priceDiffDinar}
-                      onChange={(e) => setPriceDiffDinar(Number(e.target.value))}
+                      onChange={e => setPriceDiffDinar(Number(e.target.value))}
                       placeholder="0"
-                      className="h-9"
+                      className="h-12 text-base"
                     />
                   </div>
                   <div className="space-y-1">
-                    <span className="text-xs text-muted-foreground">دولار أمريكي</span>
+                    <Label
+                      htmlFor="sale-difference-usd"
+                      className="text-base text-muted-foreground"
+                    >
+                      {text("دولار أمريكي", "US dollar")}
+                    </Label>
                     <Input
                       type="number"
+                      id="sale-difference-usd"
+                      dir="ltr"
                       value={priceDiffUSD}
-                      onChange={(e) => setPriceDiffUSD(Number(e.target.value))}
+                      disabled
+                      onChange={e => setPriceDiffUSD(Number(e.target.value))}
                       placeholder="0"
-                      className="h-9"
+                      className="h-12 text-base"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Exchange info */}
-              <div className="p-3 bg-blue-50 dark:bg-emerald-900/20 border border-primary/20 dark:border-blue-800 rounded-lg">
+              <div className="milon-v8-status--neutral p-3 border border-[var(--milon-line)] rounded-xl">
                 <div className="flex items-start gap-2">
-                  <ArrowRight className="h-4 w-4 text-blue-600 dark:text-primary mt-0.5 shrink-0" />
-                  <div className="text-sm text-primary dark:text-emerald-300">
-                    <p className="font-medium">عند تأكيد التبديل:</p>
-                    <ul className="mt-1 space-y-0.5 text-xs list-disc list-inside">
-                      <li>سيتم إرجاع المنتج الأصلي للمخزون</li>
-                      <li>سيتم بيع الجهاز البديل من المخزون</li>
-                      <li>سيتم تحديث الفاتورة بالجهاز الجديد</li>
+                  <ArrowRight className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div className="text-base">
+                    <p className="font-medium">
+                      {text(
+                        "عند تأكيد التبديل:",
+                        "When the exchange is confirmed:"
+                      )}
+                    </p>
+                    <ul className="mt-1 space-y-1 text-base list-disc list-inside">
+                      <li>
+                        {text(
+                          "سيتم إرجاع المنتج الأصلي للمخزون",
+                          "The original product will be returned to inventory"
+                        )}
+                      </li>
+                      <li>
+                        {text(
+                          "سيتم بيع الجهاز البديل من المخزون",
+                          "The replacement device will be sold from inventory"
+                        )}
+                      </li>
+                      <li>
+                        {text(
+                          "سيتم تحديث الفاتورة بالجهاز الجديد",
+                          "The invoice will be updated with the new device"
+                        )}
+                      </li>
                     </ul>
                   </div>
                 </div>
@@ -438,54 +651,23 @@ export function ReturnExchangeModal({
 
           {/* Notes */}
           <div className="space-y-2">
-            <Label className="text-sm font-medium">ملاحظات إضافية</Label>
+            <Label
+              htmlFor="sale-return-notes"
+              className="text-base font-medium"
+            >
+              {text("ملاحظات إضافية", "Additional notes")}
+            </Label>
             <Textarea
-              placeholder="ملاحظات اختيارية..."
+              id="sale-return-notes"
+              dir="auto"
+              placeholder={text("ملاحظات اختيارية…", "Optional notes…")}
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={e => setNotes(e.target.value)}
               rows={2}
               className="resize-none"
             />
           </div>
-
-          {/* Actions */}
-          <div className="flex gap-3 pt-3 border-t border-border">
-            <Button
-              variant="outline"
-              className="flex-1 h-10"
-              onClick={onClose}
-              disabled={isLoading}
-            >
-              إلغاء
-            </Button>
-            <Button
-              className={`flex-1 h-10 font-medium ${
-                mode === "return"
-                  ? "bg-red-600 hover:bg-red-700 text-white"
-                  : "bg-amber-600 hover:bg-amber-700 text-white"
-              }`}
-              onClick={handleSubmit}
-              disabled={isLoading || !reason.trim()}
-            >
-              {isLoading ? (
-                <span className="flex items-center gap-2">
-                  <span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  جاري الحفظ...
-                </span>
-              ) : mode === "return" ? (
-                <>
-                  <RotateCcw className="h-4 w-4 mr-2" />
-                  تأكيد الإرجاع
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                  تأكيد التبديل
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+        </FinancialFormLayout>
       </DialogContent>
     </Dialog>
   );

@@ -1,0 +1,124 @@
+@media screen {
+  @layer xm-torino-controls {
+    /* Navigation state is distinct from business actions. Do not recolour agent submit/delete buttons. */
+    html
+      body
+      #root
+      [data-counter-page="agent-dashboard"]
+      main
+      > .counter-toolbar
+      > button[aria-pressed="true"],
+    html
+      body
+      #root
+      [data-counter-page="agent-dashboard"]
+      main
+      > div
+      > .counter-toolbar
+      > button[aria-pressed="true"] {
+      background: #303134 !important;
+      color: #f4f0e8 !important;
+      border-color: #303134 !important;
+      box-shadow: inset 0 -2px var(--xm-torino-control-edge, #c56b36) !important;
+    }
+    html.dark
+      body
+      #root
+      [data-counter-page="agent-dashboard"]
+      main
+      > .counter-toolbar
+      > button[aria-pressed="true"],
+    html.dark
+      body
+      #root
+      [data-counter-page="agent-dashboard"]
+      main
+      > div
+      > .counter-toolbar
+      > button[aria-pressed="true"] {
+      background: #f1ece2 !important;
+      color: #292a2d !important;
+      border-color: #f1ece2 !important;
+    }
+    @media screen and (max-width: 767px) {
+      /* Bottom placement stays as-is. A separate strip at the bottom avoids painting
+     content under the dock; the header, route heading and return button don't get cloned. */
+      html:has(
+        .counter-shell.store-workspace[data-xm-dock-present="true"]
+          .xm-dock-stage[data-layout="bottom"]
+      ) {
+        --xm-safe-rail: calc(90px + env(safe-area-inset-bottom, 0px));
+        overflow-y: hidden !important;
+        background: var(--background);
+      }
+      html:has(
+          .counter-shell.store-workspace[data-xm-dock-present="true"]
+            .xm-dock-stage[data-layout="bottom"]
+        )
+        body {
+        block-size: calc(100vh - var(--xm-safe-rail));
+        block-size: calc(100dvh - var(--xm-safe-rail));
+        min-block-size: 0 !important;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        scroll-padding-block-end: 12px;
+      }
+      html
+        body
+        .counter-shell.store-workspace[data-xm-dock-present="true"]:has(
+          .xm-dock-stage[data-layout="bottom"]
+        )
+        #milon-workspace-content {
+        padding-block-end: 16px !important;
+      }
+      html
+        body
+        .counter-shell.store-workspace[data-xm-dock-present="true"]:has(
+          .xm-dock-stage[data-layout="bottom"]
+        )
+        :is(button, a, input, select, textarea, [tabindex]) {
+        scroll-margin-block-end: 12px;
+      }
+      /* Six destinations in three rows, not four. Keep every link, target and visible label. */
+      html
+        body
+        #milon-workspace-content
+        .hr-workspace
+        .hr-workspace-navigation {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px !important;
+      }
+      html
+        body
+        #milon-workspace-content
+        .hr-workspace
+        .hr-workspace-navigation
+        > .hr-workspace-navigation-link {
+        box-sizing: border-box;
+        inline-size: 100% !important;
+        min-inline-size: 0 !important;
+        min-block-size: 44px !important;
+        justify-content: flex-start;
+        padding-inline: 7px !important;
+        white-space: normal !important;
+      }
+      html
+        body
+        #milon-workspace-content
+        .hr-workspace
+        .hr-workspace-navigation-link
+        > span {
+        min-inline-size: 0;
+        white-space: normal;
+        line-height: 1.35;
+      }
+    }
+    /* Physical acknowledgement immediately on the tile, independent of a slow route or its animation budget. */
+    @media (prefers-reduced-motion: no-preference) {
+      html body a.launcher-tile:active {
+        filter: brightness(0.93);
+      }
+    }
+  }
+}

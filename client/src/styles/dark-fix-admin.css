@@ -1,0 +1,22 @@
+/* Measured against the compiled parent cascade (2026-12-02).
+ * SuperAdminLayout.tsx: footer copy in the sidebar and body-portalled drawer.
+ * SuperAdminManagement.tsx: expanded-list employee role badge only.
+ * Keep brand artwork, action/background hues, statuses, light and print intact.
+ */
+@media screen {
+  /* 60%-alpha muted copy falls below 4.5:1 on the final charcoal header. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-admin-sizing
+    :is(.milon-admin-shell > aside, .milon-admin-drawer)
+    > div.relative.shrink-0 > div.flex.items-center.justify-center.pt-2
+    > span[class~="text-muted-foreground/60"] {
+    color: var(--milon-muted);
+  }
+
+  /* Employee is a role, not a destructive state. Keep its existing red wash;
+   * use the existing dark red-family focus token instead of action-red text. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-admin-sizing
+    .milon-admin-shell [data-milon-page="SuperAdminManagement"]
+    .counter-status[class~="bg-primary/20"][class~="text-primary"] {
+    color: var(--milon-focus);
+  }
+}

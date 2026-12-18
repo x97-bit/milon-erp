@@ -1,0 +1,157 @@
+/* /dashboard only. Existing brand, drawer, locale and notification visuals stay
+   owned by their original styles; this file changes their grouping and spacing. */
+@media screen {
+  /* The old button inherited these existing launcher v3 boundary/focus tokens
+     from .counter-launcher-page. Carry them with it, without changing palette. */
+  .launcher-shell .workspace-launcher-header {
+    --launcher-v3-control: #858085;
+    --launcher-v3-focus: #ff6b78;
+  }
+  html:not(.dark) .launcher-shell .workspace-launcher-header {
+    --launcher-v3-control: #746b71;
+    --launcher-v3-focus: #b51e31;
+  }
+
+  /* Outrank the legacy identity stylesheet's !important mobile wrap rule without
+     touching the operational topbar, its measured Dock slot, or the POS shell. */
+  html body.milon-unified-screen.milon-counter-active .launcher-shell .workspace-launcher-header > .pearl-topbar-row {
+    --workspace-launcher-header-gutter: max(32px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-wrap: nowrap !important;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: 16px;
+    padding-inline: var(--workspace-launcher-header-gutter) !important;
+  }
+
+  .launcher-shell .workspace-launcher-header :is(.workspace-launcher-header-start, .workspace-launcher-header-end) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-inline-size: 0;
+    gap: 16px;
+  }
+  .launcher-shell .workspace-launcher-header .workspace-launcher-header-end {
+    margin-inline-start: auto;
+  }
+
+  /* The deferred bell's real header trigger is 28px + 8px padding per edge.
+     Reserve that exact 44px before its lazy chunk or unread counts arrive. */
+  .launcher-shell .workspace-launcher-header .counter-notification-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 44px;
+    inline-size: 44px;
+    block-size: 44px;
+  }
+  .launcher-shell .workspace-launcher-header [data-notification-anchor="header"] {
+    position: static;
+    inline-size: 44px;
+    block-size: 44px;
+  }
+  .launcher-shell .workspace-launcher-header [data-notification-trigger] {
+    box-sizing: border-box;
+    inline-size: 44px;
+    block-size: 44px;
+    justify-content: center;
+  }
+  .launcher-shell .workspace-launcher-header .xm-notice-badge {
+    inset-inline: auto;
+    inset-inline-end: -4px;
+  }
+
+  /* The complete row is the containing block at every width. Opening towards
+     inline-start from the utilities edge keeps the original 420px panel inside
+     the viewport in both locales, including 320px and safe-area handsets. */
+  .launcher-shell .workspace-launcher-header [data-notification-anchor="header"] > #milon-notification-panel.xm-notice-panel {
+    inset-inline: auto;
+    inset-inline-end: var(--workspace-launcher-header-gutter);
+    inset-block-start: 100%;
+    inline-size: min(420px, calc(100% - 2 * var(--workspace-launcher-header-gutter)));
+    max-inline-size: calc(100% - 2 * var(--workspace-launcher-header-gutter));
+    max-block-size: min(36rem, calc(100dvh - 100% - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    margin-block-start: 8px;
+  }
+
+  /* Exact existing launcher utility button: 44px target, 10px radius, existing
+     surface/line/ink and state tokens. Its old page-scoped CSS cannot follow it
+     into the header, so mirror only that original control's final appearance. */
+  .launcher-shell .workspace-launcher-header .launcher-utility-button.launcher-theme-toggle {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 44px;
+    inline-size: 44px;
+    min-inline-size: 44px;
+    block-size: 44px;
+    min-block-size: 44px;
+    padding: 0;
+    border: 1px solid var(--launcher-v3-control);
+    border-radius: 10px;
+    background: var(--milon-surface, var(--pearl-surface));
+    color: var(--milon-ink, var(--pearl-ink));
+    box-shadow: none;
+    font: inherit;
+    font-size: 17px;
+    line-height: 1.8;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .launcher-shell .workspace-launcher-header .launcher-utility-button.launcher-theme-toggle:hover {
+    background: var(--milon-hover, var(--pearl-hover));
+  }
+  .launcher-shell .workspace-launcher-header .launcher-utility-button.launcher-theme-toggle:active {
+    background: var(--milon-selected, var(--pearl-selected));
+  }
+  .launcher-shell .workspace-launcher-header .launcher-utility-button.launcher-theme-toggle:focus-visible {
+    outline: 2px solid var(--launcher-v3-focus);
+    outline-offset: 3px;
+  }
+
+  @media (max-width: 768px) {
+    html body.milon-unified-screen.milon-counter-active .launcher-shell .workspace-launcher-header > .pearl-topbar-row {
+      --workspace-launcher-header-gutter: max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+      column-gap: 8px;
+    }
+    .launcher-shell .workspace-launcher-header :is(.workspace-launcher-header-start, .workspace-launcher-header-end) {
+      gap: 8px;
+    }
+  }
+  @media (max-width: 480px) {
+    html body.milon-unified-screen.milon-counter-active .launcher-shell .workspace-launcher-header > .pearl-topbar-row {
+      column-gap: 1px;
+    }
+    .launcher-shell .workspace-launcher-header :is(.workspace-launcher-header-start, .workspace-launcher-header-end) {
+      gap: 1px;
+    }
+  }
+  @media (max-width: 440px) {
+    html body.milon-unified-screen.milon-counter-active .launcher-shell .workspace-launcher-header > .pearl-topbar-row {
+      column-gap: 0;
+    }
+    .launcher-shell .workspace-launcher-header :is(.workspace-launcher-header-start, .workspace-launcher-header-end) {
+      gap: 0;
+    }
+  }
+  @media (max-width: 389px) {
+    /* Keep every original 44px control and the unchanged 105px mobile logo.
+       Only below 390px does the drawer text yield space; its name/title remain. */
+    html body .launcher-shell .workspace-launcher-header .pearl-apps-trigger.xm-all-apps {
+      inline-size: 44px;
+      padding-inline: 0;
+    }
+    html body .launcher-shell .workspace-launcher-header .pearl-apps-trigger.xm-all-apps > span {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    /* 105px signature + four 44px controls fits a 320px viewport with the
+       existing 16px inline gutters, without shrinking UI. */
+  }
+}

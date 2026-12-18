@@ -1,13 +1,10 @@
-/*
- * DESIGN: Milon - Apple-Inspired Elegant Theme
- * Clean date range filter with refined styling
- */
-
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Calendar, RotateCcw } from "lucide-react";
-import { motion } from "framer-motion";
+import { businessDate } from "@shared/businessDate";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 
 interface DateRangeFilterProps {
   fromDate: string;
@@ -24,14 +21,16 @@ export function DateRangeFilter({
   onToDateChange,
   onClear,
 }: DateRangeFilterProps) {
+  const { text, isRtl } = useWorkspaceLanguage();
+  const id = useId();
   const isActive = fromDate !== "" || toDate !== "";
+  const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
 
   const setToday = () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = businessDate();
     onFromDateChange(today);
     onToDateChange(today);
   };
-
   const setThisWeek = () => {
     const today = new Date();
     const startOfWeek = new Date(today);
@@ -39,22 +38,23 @@ export function DateRangeFilter({
     onFromDateChange(startOfWeek.toISOString().split("T")[0]);
     onToDateChange(today.toISOString().split("T")[0]);
   };
-
   const setThisMonth = () => {
     const today = new Date();
     const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     onFromDateChange(startOfMonth.toISOString().split("T")[0]);
     onToDateChange(today.toISOString().split("T")[0]);
   };
-
   const setLastMonth = () => {
     const today = new Date();
-    const startOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const startOfLastMonth = new Date(
+      today.getFullYear(),
+      today.getMonth() - 1,
+      1
+    );
     const endOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
     onFromDateChange(startOfLastMonth.toISOString().split("T")[0]);
     onToDateChange(endOfLastMonth.toISOString().split("T")[0]);
   };
-
   const setThisYear = () => {
     const today = new Date();
     const startOfYear = new Date(today.getFullYear(), 0, 1);
@@ -63,96 +63,121 @@ export function DateRangeFilter({
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: -10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: [0.25, 0.1, 0.25, 1] }}
-      className="bg-card/80 backdrop-blur-sm border border-border/50 rounded-2xl p-5"
+    <div
+      className="milon-v8-panel rounded-xl p-4 sm:p-5"
+      dir={isRtl ? "rtl" : "ltr"}
     >
-      <div className="flex flex-col md:flex-row md:items-end gap-4">
-        {/* Date Inputs */}
-        <div className="flex flex-col sm:flex-row gap-4 flex-1">
-          <div className="space-y-1.5 flex-1">
-            <Label className="text-[12px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} />
-              From
+      <div className="flex flex-col gap-4 md:flex-row md:items-end">
+        <div className="flex min-w-0 flex-1 flex-col gap-4 sm:flex-row">
+          <div className="min-w-0 flex-1 space-y-2">
+            <Label
+              htmlFor={`${id}-from`}
+              className="flex items-center gap-2 text-base"
+            >
+              <Calendar className="h-4 w-4" aria-hidden="true" />
+              {text("من تاريخ", "From date")}
             </Label>
             <Input
+              id={`${id}-from`}
               type="date"
+              dir="ltr"
               value={fromDate}
-              onChange={(e) => onFromDateChange(e.target.value)}
-              className="h-11 bg-background border border-border/50 rounded-xl text-[15px] text-foreground focus:ring-2 focus:ring-primary/20 transition-all"
+              onChange={e => onFromDateChange(e.target.value)}
+              className="h-12 w-full min-w-0 text-base"
+              aria-invalid={invalidRange}
+              aria-describedby={invalidRange ? `${id}-error` : undefined}
             />
           </div>
-          <div className="space-y-1.5 flex-1">
-            <Label className="text-[12px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} />
-              To
+          <div className="min-w-0 flex-1 space-y-2">
+            <Label
+              htmlFor={`${id}-to`}
+              className="flex items-center gap-2 text-base"
+            >
+              <Calendar className="h-4 w-4" aria-hidden="true" />
+              {text("إلى تاريخ", "To date")}
             </Label>
             <Input
+              id={`${id}-to`}
               type="date"
+              dir="ltr"
               value={toDate}
-              onChange={(e) => onToDateChange(e.target.value)}
-              className="h-11 bg-background border border-border/50 rounded-xl text-[15px] text-foreground focus:ring-2 focus:ring-primary/20 transition-all"
+              onChange={e => onToDateChange(e.target.value)}
+              className="h-12 w-full min-w-0 text-base"
+              aria-invalid={invalidRange}
+              aria-describedby={invalidRange ? `${id}-error` : undefined}
             />
           </div>
         </div>
-
-        {/* Quick Presets */}
-        <div className="flex flex-wrap gap-1.5">
+        <div
+          className="milon-v8-toolbar flex flex-wrap gap-2"
+          role="group"
+          aria-label={text("اختصارات الفترة", "Date range presets")}
+        >
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={setToday}
-            className="h-9 px-3.5 text-[13px] font-medium rounded-xl text-primary bg-primary/8 hover:bg-primary/15 transition-colors"
+            className="min-h-11"
           >
-            Today
+            {text("اليوم", "Today")}
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={setThisWeek}
-            className="h-9 px-3.5 text-[13px] font-medium rounded-xl text-primary bg-primary/8 hover:bg-primary/15 transition-colors"
+            className="min-h-11"
           >
-            This Week
+            {text("هذا الأسبوع", "This week")}
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={setThisMonth}
-            className="h-9 px-3.5 text-[13px] font-medium rounded-xl text-primary bg-primary/8 hover:bg-primary/15 transition-colors"
+            className="min-h-11"
           >
-            This Month
+            {text("هذا الشهر", "This month")}
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={setLastMonth}
-            className="h-9 px-3.5 text-[13px] font-medium rounded-xl text-primary bg-primary/8 hover:bg-primary/15 transition-colors"
+            className="min-h-11"
           >
-            Last Month
+            {text("الشهر الماضي", "Last month")}
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={setThisYear}
-            className="h-9 px-3.5 text-[13px] font-medium rounded-xl text-primary bg-primary/8 hover:bg-primary/15 transition-colors"
+            className="min-h-11"
           >
-            This Year
+            {text("هذه السنة", "This year")}
           </Button>
           {isActive && (
             <Button
               type="button"
               variant="ghost"
               onClick={onClear}
-              className="h-9 px-3.5 text-[13px] font-medium rounded-xl text-destructive bg-destructive/8 hover:bg-destructive/15 transition-colors"
+              className="min-h-11 gap-2"
             >
-              <RotateCcw className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.75} />
-              Clear
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              {text("مسح الفترة", "Clear range")}
             </Button>
           )}
         </div>
       </div>
-    </motion.div>
+      {invalidRange && (
+        <p
+          id={`${id}-error`}
+          role="alert"
+          className="milon-v8-status--danger mt-3 text-base"
+        >
+          {text(
+            "تاريخ النهاية يجب ألا يسبق تاريخ البداية. راجع الفترة لعرض النتائج.",
+            "The end date cannot precede the start date. Review the range to display results."
+          )}
+        </p>
+      )}
+    </div>
   );
 }

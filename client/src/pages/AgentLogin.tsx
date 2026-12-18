@@ -1,8 +1,9 @@
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
  * Agent Login Page
- * Clean, professional login for agents/resellers
- * Uses ThemeContext for smooth dark/light transitions (same as main Login page)
+ * Presentation uses the shared MILON screen tokens; authentication stays unchanged.
  */
+import "@/styles/public-secondary.css";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Lock, User, Eye, EyeOff, Sun, Moon } from "lucide-react";
@@ -10,17 +11,22 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { motion } from "framer-motion";
+import { BrandLogo } from "@/components/branding/BrandLogo";
+import { CounterPage, CounterPanel } from "@/components/counter/CounterPage";
+import { PublicLocaleProvider, usePublicLocale } from "@/components/public/PublicLocale";
 import { useTheme } from "@/contexts/ThemeContext";
-import { BrandLogo } from "@/components/BrandLogo";
 
-export default function AgentLogin() {
+function AgentLoginContent() {
+  const uiCopy = useDisplayCopy();
+  const displayLocale = useDisplayLocale();
+  const { language, text } = usePublicLocale();
   const [, setLocation] = useLocation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [missingFields, setMissingFields] = useState({ username: false, password: false });
 
   const { theme, setTemporaryTheme, restoreTheme } = useTheme();
   const isDark = theme === 'dark';
@@ -50,168 +56,192 @@ export default function AgentLogin() {
         // SECURITY: Token is stored in an HttpOnly cookie by the server, not in web storage
         localStorage.setItem("agent-logged-in", "true");
         localStorage.setItem("agent-info", JSON.stringify(data.agent));
-        toast.success(`مرحباً ${data.agent.name}`);
+        toast.success(text(uiCopy`مرحباً ${data.agent.name}`, `Welcome ${data.agent.name}`));
         setLocation("/agent/dashboard");
       }
     },
     onError: (error) => {
-      toast.error(error.message || "فشل تسجيل الدخول");
+      const message = error.message || text("فشل تسجيل الدخول", "Unable to sign in");
+      setLoginError(message);
+      toast.error(message);
       setIsLoading(false);
     },
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
+    const missing = { username: !username.trim(), password: !password.trim() };
+    setMissingFields(missing);
+    setLoginError(null);
     if (!username.trim() || !password.trim()) {
-      toast.error("يرجى إدخال اسم المستخدم وكلمة المرور");
+      toast.error(text("يرجى إدخال اسم المستخدم وكلمة المرور", "Enter your username and password"));
       return;
     }
     setIsLoading(true);
     loginMutation.mutate({ username: username.trim(), password });
   };
 
+  const errorMessage = missingFields.username || missingFields.password
+    ? text("يرجى إدخال اسم المستخدم وكلمة المرور", "Enter your username and password")
+    : loginError;
+  const errorId = errorMessage ? "agent-login-error" : undefined;
+
   return (
-    <div className="min-h-screen h-[100dvh] flex items-center justify-center relative overflow-hidden animate-gradient-bg p-4 sm:p-6">
-      {/* Animated background layers */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_hsl(var(--primary)/0.08)_0%,_transparent_50%)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_right,_hsl(var(--primary)/0.06)_0%,_transparent_40%)]" />
-
-      {/* Theme Toggle */}
-      <motion.button
-        initial={{ opacity: 0, scale: 0.8 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ delay: 0.3 }}
-        onClick={toggleLoginTheme}
-        className="absolute top-6 left-6 z-20 w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-300 bg-card/50 backdrop-blur-sm border border-border hover:bg-card text-muted-foreground hover:text-foreground"
-        title={isDark ? "الوضع الفاتح" : "الوضع الداكن"}
+    <div data-milon-page="AgentLogin" lang={displayLocale ?? language} dir={language === "ar" ? "rtl" : "ltr"}>
+      <CounterPage
+        page="agent-login"
+        className="milon-v8-page relative flex min-h-screen min-h-[100dvh] flex-col bg-[var(--milon-ground)] px-4 pb-[max(24px,env(safe-area-inset-bottom))] pt-[max(16px,env(safe-area-inset-top))] sm:px-6"
       >
-        {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-      </motion.button>
-
-      {/* Main Content */}
-      <div className="w-full max-w-[400px] relative z-10 px-2 sm:px-4">
-        {/* Logo Section */}
-        <div className="text-center mb-6 sm:mb-8">
-          <BrandLogo
-            alt="Milon - نظام إدارة شركات الموبايل"
-            className="mx-auto animate-logo-pulse w-[150px] sm:w-[180px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
-          />
+        <div className="mx-auto mb-4 flex w-full max-w-[440px] justify-end">
+          <button
+            type="button"
+            onClick={toggleLoginTheme}
+            className="counter-action-secondary inline-flex h-11 w-11 items-center justify-center rounded-xl p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)]"
+            title={isDark ? text("الوضع الفاتح", "Light mode") : text("الوضع الداكن", "Dark mode")}
+            aria-label={isDark ? text("تفعيل الوضع الفاتح", "Use light mode") : text("تفعيل الوضع الداكن", "Use dark mode")}
+          >
+            {isDark ? <Sun className="h-5 w-5" aria-hidden="true" /> : <Moon className="h-5 w-5" aria-hidden="true" />}
+          </button>
         </div>
 
-        {/* Login Card */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4 }}
-          className="clean-card p-5 sm:p-8"
-        >
-          {/* Title */}
-          <div className="text-center mb-5 sm:mb-7">
-            <h2 className="text-lg sm:text-xl font-semibold text-foreground">
-              بوابة الوكلاء
-            </h2>
-            <p className="text-sm text-muted-foreground mt-1">
-              تسجيل دخول المسوقين والوكلاء
-            </p>
-            <div className="mt-3 flex items-center justify-center gap-2">
-              <div className="w-8 h-[1px] bg-gradient-to-r from-transparent to-primary/40" />
-              <div className="w-1.5 h-1.5 rounded-full bg-primary/50" />
-              <div className="w-8 h-[1px] bg-gradient-to-l from-transparent to-primary/40" />
-            </div>
+        <main className="relative mx-auto my-auto w-full max-w-[440px]" aria-labelledby="agent-login-heading">
+          <div className="mb-5 border-b border-[var(--milon-line)] pb-5 text-center sm:mb-6 sm:pb-6">
+            <BrandLogo
+              tone={isDark ? "dark" : "light"}
+              alt={text("X-Milon - نظام إدارة شركات الموبايل", "X-Milon - mobile store management system")}
+              className="mx-auto h-auto w-[128px] sm:w-[152px]"
+            />
+            <p className="milon-v8-muted mt-3 text-base font-bold text-[var(--milon-muted)]">{text("بوابة الشركاء", "Partner portal")}</p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
-            {/* Username Field */}
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-2">
-                اسم المستخدم
-              </label>
-              <div className="relative">
-                <User
-                  className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
-                  strokeWidth={1.5}
-                />
-                <Input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  onFocus={() => setFocusedField("username")}
-                  onBlur={() => setFocusedField(null)}
-                  placeholder="أدخل اسم المستخدم"
-                  className={`h-12 sm:h-11 pr-10 pl-3 bg-background border text-base sm:text-sm text-foreground placeholder:text-muted-foreground/60 rounded-lg transition-all duration-200 ${
-                    focusedField === "username"
-                      ? "border-primary/50 ring-2 ring-primary/15"
-                      : "border-border hover:border-primary/30"
-                  }`}
-                  required
-                  dir="rtl"
-                />
-              </div>
-            </div>
-
-            {/* Password Field */}
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-2">
-                كلمة المرور
-              </label>
-              <div className="relative">
-                <Lock
-                  className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
-                  strokeWidth={1.5}
-                />
-                <Input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onFocus={() => setFocusedField("password")}
-                  onBlur={() => setFocusedField(null)}
-                  placeholder="أدخل كلمة المرور"
-                  className={`h-12 sm:h-11 pr-10 pl-10 bg-background border text-base sm:text-sm text-foreground placeholder:text-muted-foreground/60 rounded-lg transition-all duration-200 ${
-                    focusedField === "password"
-                      ? "border-primary/50 ring-2 ring-primary/15"
-                      : "border-border hover:border-primary/30"
-                  }`}
-                  required
-                  dir="rtl"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary transition-colors"
+          <CounterPanel className="milon-v8-panel rounded-xl">
+            <div className="border-b border-[var(--milon-line)] pb-4">
+              <div className="flex items-start gap-3">
+                <span
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--milon-line)] bg-[var(--milon-header)] text-[var(--milon-ink)]"
+                  aria-hidden="true"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+                  <Lock className="h-5 w-5" strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0">
+                  <h1 id="agent-login-heading" className="milon-v8-title text-2xl font-extrabold leading-8 text-[var(--milon-ink)] sm:text-[28px]">
+                    {text("دخول الوكيل", "Agent sign in")}
+                  </h1>
+                  <p id="agent-login-description" className="milon-v8-muted mt-1 text-base leading-7 text-[var(--milon-muted)]">
+                    {text("سجّل بيانات حسابك للوصول إلى لوحة الوكيل.", "Enter your account details to access the agent dashboard.")}
+                  </p>
+                </div>
               </div>
             </div>
 
-            {/* Submit Button */}
-            <Button
-              type="submit"
-              disabled={isLoading}
-              className="w-full h-12 sm:h-11 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white font-semibold rounded-lg shadow-lg shadow-emerald-500/25 transition-all"
-            >
-              {isLoading ? (
-                <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>جاري الدخول...</span>
+            <form onSubmit={handleSubmit} className="space-y-5 pt-5" aria-busy={isLoading} aria-describedby="agent-login-description">
+              <div>
+                <label htmlFor="agent-login-username" className="mb-2 block text-base font-bold text-[var(--milon-ink)]">
+                  {text("اسم المستخدم", "Username")}
+                </label>
+                <div className="relative">
+                  <User
+                    className="pointer-events-none absolute start-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--milon-muted)]"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="agent-login-username"
+                    name="username"
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={text("أدخل اسم المستخدم", "Enter your username")}
+                    className="h-12 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] ps-11 pe-3 text-base text-[var(--milon-ink)] placeholder:text-[var(--milon-muted)] focus-visible:border-[var(--milon-focus)] focus-visible:ring-[var(--milon-focus)] md:text-base"
+                    required
+                    readOnly={isLoading}
+                    aria-invalid={missingFields.username || undefined}
+                    aria-describedby={errorId}
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    dir={language === "ar" ? "rtl" : "ltr"}
+                  />
                 </div>
-              ) : (
-                "تسجيل الدخول"
-              )}
-            </Button>
-          </form>
+              </div>
 
-          {/* Footer */}
-          <div className="mt-6 text-center">
-            <a
-              href="/login"
-              className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-            >
-              العودة لتسجيل دخول المتجر
-            </a>
-          </div>
-        </motion.div>
-      </div>
+              <div>
+                <label htmlFor="agent-login-password" className="mb-2 block text-base font-bold text-[var(--milon-ink)]">
+                  {text("كلمة المرور", "Password")}
+                </label>
+                <div className="relative">
+                  <Lock
+                    className="pointer-events-none absolute start-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--milon-muted)]"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="agent-login-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={text("أدخل كلمة المرور", "Enter your password")}
+                    className="h-12 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] ps-11 pe-12 text-base text-[var(--milon-ink)] placeholder:text-[var(--milon-muted)] focus-visible:border-[var(--milon-focus)] focus-visible:ring-[var(--milon-focus)] md:text-base"
+                    required
+                    readOnly={isLoading}
+                    aria-invalid={missingFields.password || undefined}
+                    aria-describedby={errorId}
+                    autoComplete="current-password"
+                    dir={language === "ar" ? "rtl" : "ltr"}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute end-0 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--milon-muted)] transition-colors hover:text-[var(--milon-ink)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--milon-focus)] motion-reduce:transition-none"
+                    aria-label={showPassword ? text("إخفاء كلمة المرور", "Hide password") : text("إظهار كلمة المرور", "Show password")}
+                    aria-pressed={showPassword}
+                    aria-controls="agent-login-password"
+                  >
+                    {showPassword ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
+                  </button>
+                </div>
+              </div>
+
+              {errorMessage ? (
+                <p id="agent-login-error" role="alert" className="milon-v8-state milon-v8-status--danger break-words rounded-xl border border-[var(--milon-danger)] p-3 text-base leading-7 text-[var(--milon-danger)]" dir="auto">
+                  {errorMessage}
+                </p>
+              ) : null}
+
+              <Button
+                type="submit"
+                disabled={isLoading}
+                className="counter-action-primary h-12 w-full rounded-xl text-base font-extrabold"
+              >
+                {isLoading ? (
+                  <span className="flex items-center gap-2" role="status" aria-live="polite">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white motion-reduce:animate-none" aria-hidden="true" />
+                    <span>{text("جاري الدخول...", "Signing in...")}</span>
+                  </span>
+                ) : (
+                  text("تسجيل الدخول", "Sign in")
+                )}
+              </Button>
+            </form>
+
+            <div className="mt-5 border-t border-[var(--milon-line)] pt-4">
+              <a
+                href="/login"
+                className="counter-action-secondary inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2 text-center text-base font-bold"
+              >
+                {text("العودة لتسجيل دخول المتجر", "Back to store sign in")}
+              </a>
+            </div>
+          </CounterPanel>
+        </main>
+      </CounterPage>
     </div>
   );
+}
+
+export default function AgentLogin() {
+  return <PublicLocaleProvider><AgentLoginContent /></PublicLocaleProvider>;
 }

@@ -2,6 +2,12 @@ import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../drizzle/schema";
 import { getRedis } from "./infrastructure/redis";
+import { applyCustomerFinancialLegacyProjection } from "./customerFinancialSchema";
+import { assertCustomerDirectoryConfiguration } from "./customerProfileGate";
+
+// OFF must not emit undeployed columns in legacy default SELECT/INSERT queries.
+assertCustomerDirectoryConfiguration();
+applyCustomerFinancialLegacyProjection(schema);
 
 // Create optimized connection pool for high concurrency (1000+ stores)
 const pool = mysql.createPool({
@@ -57,6 +63,12 @@ class HybridCache {
     redisErrors: 0,
   };
   private startTime = Date.now();
+  // SEC-02: revocation records live apart from the evictable cache. They are never dropped by the
+  // 5000-entry FIFO, only by their own expiry, and a read that cannot reach Redis (when Redis is
+  // expected) throws instead of answering "not revoked".
+  private durable = new Map<string, CacheEntry<any>>();
+  private pendingDurable = new Map<string, { data: any; ttlMs: number; expiresAt: number }>();
+  private lastDurableFailureAt = 0;
   private redisAvailable = true;
 
   constructor() {
@@ -144,6 +156,72 @@ class HybridCache {
     this.metrics.sets++;
   }
 
+  // Redis counts as "expected" once it has answered a ping: from then on a failed read is an outage,
+  // not a single-process deployment. (A deployment that never reached Redis stays process-local; a
+  // shared persistent revocation table is the proper fix there and needs schema approval.)
+  private expectsRedis(): boolean {
+    return this.redisAvailable;
+  }
+
+  /** Store a record that must survive cache eviction and be visible to every worker. */
+  async setDurable<T>(key: string, data: T, ttlMs: number): Promise<void> {
+    const expiresAt = Date.now() + ttlMs;
+    this.durable.set(key, { data, expiresAt });
+    if (!this.expectsRedis()) return;
+    try {
+      const redis = getRedis();
+      await redis.setex(`cache:${key}`, Math.ceil(ttlMs / 1000), JSON.stringify(data));
+      this.pendingDurable.delete(key);
+    } catch (err) {
+      // Keep it locally and retry from the cleanup tick so other workers learn about it.
+      this.metrics.redisErrors++;
+      this.pendingDurable.set(key, { data, ttlMs, expiresAt });
+    }
+  }
+
+  /**
+   * Read a durable record. Returns null only when the record is known not to exist. When Redis is
+   * expected but cannot answer, throws an error with code REVOCATION_STORE_UNAVAILABLE so the caller
+   * can fail closed.
+   */
+  async getDurable<T>(key: string): Promise<T | null> {
+    const local = this.durable.get(key);
+    if (local) {
+      if (Date.now() <= local.expiresAt) return local.data as T;
+      this.durable.delete(key);
+    }
+    if (!this.expectsRedis()) return null;
+    const unavailable = () => Object.assign(new Error("Revocation store unavailable"), { code: "REVOCATION_STORE_UNAVAILABLE" });
+    // Do not make every request wait for the command timeout while Redis is down.
+    if (Date.now() - this.lastDurableFailureAt < 5000) throw unavailable();
+    try {
+      const redis = getRedis();
+      const cached = await redis.get(`cache:${key}`);
+      if (!cached) return null;
+      return JSON.parse(cached) as T;
+    } catch (err) {
+      this.metrics.redisErrors++;
+      this.lastDurableFailureAt = Date.now();
+      throw unavailable();
+    }
+  }
+
+  private async flushPendingDurable(): Promise<void> {
+    if (this.pendingDurable.size === 0 || !this.expectsRedis()) return;
+    const now = Date.now();
+    for (const [key, item] of Array.from(this.pendingDurable.entries())) {
+      if (now > item.expiresAt) { this.pendingDurable.delete(key); continue; }
+      try {
+        const redis = getRedis();
+        const remaining = Math.max(1, Math.ceil((item.expiresAt - now) / 1000));
+        await redis.setex(`cache:${key}`, remaining, JSON.stringify(item.data));
+        this.pendingDurable.delete(key);
+      } catch {
+        break; // Redis still down; try again on the next tick.
+      }
+    }
+  }
+
   async invalidate(pattern: string): Promise<void> {
     // Invalidate in Redis
     if (this.redisAvailable) {
@@ -198,8 +276,11 @@ class HybridCache {
       }
     });
     keysToDelete.forEach(key => this.localCache.delete(key));
+    this.durable.forEach((entry, key) => {
+      if (now > entry.expiresAt) this.durable.delete(key);
+    });
+    void this.flushPendingDurable();
   }
-
   getStats() {
     const totalRequests = this.metrics.hits + this.metrics.misses;
     const hitRate = totalRequests > 0 ? (this.metrics.hits / totalRequests) * 100 : 0;

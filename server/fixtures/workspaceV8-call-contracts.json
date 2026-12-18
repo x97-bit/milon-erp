@@ -1,0 +1,3014 @@
+{
+  "baseCommit": "83f6de6576edba0a8b22820886f2b3891b8feb22",
+  "contracts": {
+    "client/src/pages/About.tsx": [],
+    "client/src/pages/AccountStatements.tsx": [
+      {
+        "expression": "trpc.accounting.statements.customers.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.accounting.statements.customer.useQuery",
+        "argument": "{\n    customerName: selectedCustomer || \"\",\n    dateFrom: dateFrom || undefined,\n    dateTo: dateTo || undefined,\n}"
+      },
+      {
+        "expression": "trpc.suppliers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPurchases.listBySupplier.useQuery",
+        "argument": "{ supplierId: selectedId! }"
+      },
+      {
+        "expression": "trpc.supplierPayments.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.accounting.statements.supplier.useQuery",
+        "argument": "{\n    supplierId: selectedId || \"\",\n    dateFrom: dateFrom || undefined,\n    dateTo: dateTo || undefined,\n}"
+      },
+      {
+        "expression": "trpc.delivery.listCompanies.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.delivery.listTransactions.useQuery",
+        "argument": "{ companyId: selectedId! }"
+      },
+      {
+        "expression": "trpc.hr.employees.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.payroll.list.useQuery",
+        "argument": "{ month: now.getMonth() + 1, year: now.getFullYear(), status: \"all\" }"
+      },
+      {
+        "expression": "trpc.hr.advances.list.useQuery",
+        "argument": "{ status: \"all\" } as any"
+      },
+      {
+        "expression": "trpc.hr.rewardsPenalties.list.useQuery",
+        "argument": "undefined as any"
+      }
+    ],
+    "client/src/pages/Accounting.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"accounting\""
+      },
+      {
+        "expression": "trpc.accounting.overview.useQuery",
+        "argument": "{ period: overviewPeriod }"
+      },
+      {
+        "expression": "trpc.accounting.expenses.list.useQuery",
+        "argument": "{\n    startDate: customStartDate,\n    endDate: customEndDate,\n    limit: 100,\n}"
+      },
+      {
+        "expression": "trpc.accounting.reports.period.useQuery",
+        "argument": "{\n    startDate: customStartDate,\n    endDate: customEndDate,\n}"
+      },
+      {
+        "expression": "trpc.accounting.receivables.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.accounting.periods.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.accounting.reports.consolidated.useQuery",
+        "argument": "exportDateRange"
+      },
+      {
+        "expression": "trpc.accounting.expenses.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.accounting.expenses.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.accounting.expenses.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.accounting.periods.close.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.accounting.periods.reopen.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "deleteExpense.mutate",
+        "argument": "{ id }"
+      },
+      {
+        "expression": "closeAccountingPeriod.mutate",
+        "argument": "{\n    periodStart,\n    periodEnd,\n    closingNotes: closingNotes || undefined,\n}"
+      },
+      {
+        "expression": "reopenAccountingPeriod.mutate",
+        "argument": "{\n    id: item.id,\n    reason: reason.trim(),\n}"
+      },
+      {
+        "expression": "createExpense.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "updateExpense.mutate",
+        "argument": "{ id: editingExpense.id, ...data }"
+      }
+    ],
+    "client/src/components/accounting/ReceivablesTab.tsx": [],
+    "client/src/pages/Admin.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authRole\""
+      },
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authUser\""
+      },
+      {
+        "expression": "trpc.users.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.users.availableEmployeeProfiles.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.users.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.users.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.users.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.users.toggleActive.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.users.changePassword.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "changePasswordMutation.mutate",
+        "argument": "{\n    currentPassword: passwordData.currentPassword,\n    newPassword: passwordData.newPassword,\n}"
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "{\n    username,\n    password: formData.password,\n    displayName: formData.displayName || formData.username,\n    role: \"user\",\n    employeeId: formData.employeeId,\n    permissions: newEmployeePermissionsPayload(newEmployeePermissions),\n}"
+      },
+      {
+        "expression": "updateMutation.mutate",
+        "argument": "{\n    openId: editingUser.openId,\n    data: updateData,\n}"
+      },
+      {
+        "expression": "toggleActiveMutation.mutate",
+        "argument": "user.openId"
+      },
+      {
+        "expression": "deleteMutation.mutate",
+        "argument": "user.openId"
+      }
+    ],
+    "client/src/pages/AgentDashboard.tsx": [
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"agent-logged-in\""
+      },
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"agent-token\""
+      },
+      {
+        "expression": "trpc.agent.me.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "localStorage.removeItem",
+        "argument": "\"agent-token\""
+      },
+      {
+        "expression": "localStorage.removeItem",
+        "argument": "\"agent-logged-in\""
+      },
+      {
+        "expression": "localStorage.removeItem",
+        "argument": "\"agent-info\""
+      },
+      {
+        "expression": "trpc.agent.dashboard.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.agent.logout.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "localStorage.removeItem",
+        "argument": "\"agent-token\""
+      },
+      {
+        "expression": "localStorage.removeItem",
+        "argument": "\"agent-logged-in\""
+      },
+      {
+        "expression": "localStorage.removeItem",
+        "argument": "\"agent-info\""
+      },
+      {
+        "expression": "logoutMutation.mutate",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.agent.subscriptionQuote.useQuery",
+        "argument": "subscriptionQuoteInput"
+      },
+      {
+        "expression": "trpc.agent.createStore.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "form"
+      },
+      {
+        "expression": "trpc.agent.clients.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.agent.commissions.useQuery",
+        "argument": "{ status: filter }"
+      },
+      {
+        "expression": "trpc.agent.changePassword.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "changeMutation.mutate",
+        "argument": "{ currentPassword: form.currentPassword, newPassword: form.newPassword }"
+      },
+      {
+        "expression": "trpc.agent.getNotifications.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.agent.settlementHistory.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.agent.getNotifications.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.agent.markNotificationRead.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.agent.markAllNotificationsRead.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "markAllReadMutation.mutate",
+        "argument": ""
+      },
+      {
+        "expression": "markReadMutation.mutate",
+        "argument": "{ notificationId: notification.id }"
+      }
+    ],
+    "client/src/pages/AgentLogin.tsx": [
+      {
+        "expression": "localStorage.getItem",
+        "argument": "'agent-login-theme'"
+      },
+      {
+        "expression": "localStorage.setItem",
+        "argument": "'agent-login-theme'"
+      },
+      {
+        "expression": "trpc.agent.login.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "localStorage.setItem",
+        "argument": "\"agent-logged-in\""
+      },
+      {
+        "expression": "localStorage.setItem",
+        "argument": "\"agent-info\""
+      },
+      {
+        "expression": "loginMutation.mutate",
+        "argument": "{ username: username.trim(), password }"
+      }
+    ],
+    "client/src/pages/AttendanceEnroll.tsx": [
+      {
+        "expression": "trpc.attendance.enroll.info.useQuery",
+        "argument": "{ token }"
+      },
+      {
+        "expression": "trpc.attendance.enroll.begin.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.enroll.finish.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.enroll.faceChallenge.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.enroll.checkFace.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "faceChallenge.mutateAsync",
+        "argument": "{ token }"
+      },
+      {
+        "expression": "begin.mutateAsync",
+        "argument": "{ token, origin: webOrigin() }"
+      },
+      {
+        "expression": "checkFace.mutateAsync",
+        "argument": "{ token, photo: f.frontal, turned: f.challenge, livenessToken: liveness?.token ?? null }"
+      },
+      {
+        "expression": "finish.mutateAsync",
+        "argument": "{\n    token,\n    challengeId,\n    response: response as never,\n    biometricConsent: consent,\n    photo: faceRequired ? photo : null,\n    turned: faceRequired ? frames?.challenge ?? null : null,\n    livenessToken: liveness?.token ?? null,\n    label: deviceLabel(),\n}"
+      }
+    ],
+    "client/src/pages/AttendancePunch.tsx": [
+      {
+        "expression": "trpc.attendance.me.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.attendance.myMonth.useQuery",
+        "argument": "{ month }"
+      },
+      {
+        "expression": "trpc.attendance.punchBegin.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.faceChallenge.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.punch.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "begin.mutateAsync",
+        "argument": "{ origin: webOrigin() }"
+      },
+      {
+        "expression": "faceChallenge.mutateAsync",
+        "argument": ""
+      },
+      {
+        "expression": "punch.mutateAsync",
+        "argument": "{\n    challengeId,\n    response: response as never,\n    lat: fix.lat,\n    lng: fix.lng,\n    accuracyM: fix.accuracyM,\n    selfie: frames?.frontal ?? null,\n    challengeFrame: frames?.challenge ?? null,\n    livenessToken: liveness?.token ?? null,\n}"
+      }
+    ],
+    "client/src/pages/AuditLogViewer.tsx": [
+      {
+        "expression": "trpc.auditLog.getStats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.auditLog.getActions.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.auditLog.getResources.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.auditLog.getUsers.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.auditLog.list.useQuery",
+        "argument": "{\n    action: actionFilter || undefined,\n    resource: resourceFilter || undefined,\n    userId: userFilter || undefined,\n    startDate: startDate || undefined,\n    endDate: endDate || undefined,\n    search: searchQuery || undefined,\n    page,\n    limit: 30,\n}"
+      }
+    ],
+    "client/src/pages/Blog.tsx": [],
+    "client/src/pages/CashRegister.tsx": [
+      {
+        "expression": "trpc.cashRegister.activeSession.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.cashRegister.tillStatus.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.cashRegister.transactions.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.cashRegister.history.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.cashRegister.openSession.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.cashRegister.closeSession.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.cashRegister.deposit.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.cashRegister.withdraw.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "openMutation.mutate",
+        "argument": "{\n    openingBalanceIQD: openResult.iqd,\n    openingBalanceUSD: openResult.usd,\n    notes: cashCountNote(\"فتح\", openResult, openNotes),\n}"
+      },
+      {
+        "expression": "closeMutation.mutate",
+        "argument": "{\n    closingBalanceIQD: closeTotals.iqd,\n    closingBalanceUSD: closeTotals.usd,\n    notes: cashCountNote(\"إغلاق\", closeTotals, closeNotes),\n}"
+      },
+      {
+        "expression": "depositMutation.mutate",
+        "argument": "{\n    amountIQD: txnAmountIQD || 0,\n    amountUSD: txnAmountUSD || 0,\n    description: txnDesc.trim(),\n}"
+      },
+      {
+        "expression": "withdrawMutation.mutate",
+        "argument": "{\n    amountIQD: txnAmountIQD || 0,\n    amountUSD: txnAmountUSD || 0,\n    description: txnDesc.trim(),\n}"
+      }
+    ],
+    "client/src/components/cash/CashCountFields.tsx": [],
+    "client/src/pages/Debts.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"debts\""
+      },
+      {
+        "expression": "trpc.debts.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.debts.stats.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.debts.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.debts.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.debts.recordPayment.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updateMutation.mutate",
+        "argument": "{\n    id: editingDebt.id,\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    description: formData.description || undefined,\n    notes: formData.notes || null,\n}"
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "{\n    direction: formData.direction,\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    description: formData.description || undefined,\n    currency: formData.currency,\n    totalAmount: parseFloat(formData.totalAmount),\n    notes: formData.notes || undefined,\n}"
+      },
+      {
+        "expression": "recordPaymentMutation.mutate",
+        "argument": "{\n    debtId: selectedDebtId,\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod as \"cash\" | \"transfer\" | \"card\",\n    notes: paymentData.notes || undefined,\n}"
+      }
+    ],
+    "client/src/components/debts/DebtAccountAdditionDialog.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"debts\""
+      },
+      {
+        "expression": "trpc.debts.addTransaction.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "mutation.mutateAsync",
+        "argument": "{\n    debtId: account.id,\n    amount: value,\n    description: description.trim(),\n    transactionDate: date,\n    notes: notes.trim() || undefined,\n    requestId,\n}"
+      }
+    ],
+    "client/src/pages/Delivery.tsx": [
+      {
+        "expression": "trpc.delivery.listCompanies.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.delivery.stats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.delivery.createCompany.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.delivery.recordSettlement.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createCompany.mutateAsync",
+        "argument": "companyForm"
+      },
+      {
+        "expression": "recordSettlement.mutateAsync",
+        "argument": "{ companyId: selectedCompanyId, ...settlementForm }"
+      }
+    ],
+    "client/src/pages/HRManagement.tsx": [],
+    "client/src/components/attendance/StoreLocationPicker.tsx": [],
+    "client/src/components/hr/AttendanceSetupGuide.tsx": [],
+    "client/src/components/hr/HRShifts.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"hrShifts\""
+      },
+      {
+        "expression": "trpc.hr.shifts.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.hr.shifts.roster.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.hr.shifts.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.shifts.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.shifts.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.shifts.bulkAssign.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.shifts.assignToEmployee.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updateMutation.mutateAsync",
+        "argument": "rulesOnly\n    ? {\n        id: editingId,\n        allowedDelayMinutes: form.allowedDelayMinutes,\n        lateDeductionPerMinute: form.lateDeductionPerMinute,\n        earlyLeaveDeductionPerMinute: form.earlyLeaveDeductionPerMinute,\n        absentDeductionDays: form.absentDeductionDays,\n        overtimePricePerHour: form.overtimePricePerHour,\n    }\n    : { id: editingId, ...payload }"
+      },
+      {
+        "expression": "createMutation.mutateAsync",
+        "argument": "payload"
+      },
+      {
+        "expression": "bulkAssignMutation.mutateAsync",
+        "argument": "{\n    employeeIds: newlySelected,\n    shiftId: assignShiftId,\n}"
+      },
+      {
+        "expression": "assignToEmployeeMutation.mutateAsync",
+        "argument": "{\n    employeeId,\n    shiftId: null,\n}"
+      },
+      {
+        "expression": "deleteMutation.mutateAsync",
+        "argument": "{ id: deleteTarget.id }"
+      }
+    ],
+    "client/src/components/hr/MissingCheckoutCorrectionDialog.tsx": [
+      {
+        "expression": "trpc.attendance.admin.correctMissingCheckout.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "correction.mutateAsync",
+        "argument": "{\n    employeeId: target.employeeId,\n    date: target.date,\n    checkoutDate,\n    checkOutTime,\n    reason: safeReason,\n}"
+      }
+    ],
+    "client/src/components/hr/ShiftDeductionRules.tsx": [],
+    "client/src/components/hr/WeeklyShiftEditor.tsx": [],
+    "client/src/components/hr/workspace/HRAttendanceWorkspace.tsx": [
+      {
+        "expression": "trpc.hr.attendance.list.useQuery",
+        "argument": "{ date }"
+      },
+      {
+        "expression": "trpc.attendance.admin.punches.useQuery",
+        "argument": "{ from: date, to: date }"
+      }
+    ],
+    "client/src/components/hr/workspace/HREntitlementsWorkspace.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"hrAdvances\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrRewards\""
+      },
+      {
+        "expression": "trpc.hr.advances.list.useQuery",
+        "argument": "advanceInput"
+      },
+      {
+        "expression": "trpc.hr.rewardsPenalties.list.useQuery",
+        "argument": "rewardInput"
+      },
+      {
+        "expression": "trpc.hr.employees.list.useQuery",
+        "argument": "{ status: \"active\" }"
+      },
+      {
+        "expression": "trpc.hr.installments.listByAdvance.useQuery",
+        "argument": "installmentInput"
+      },
+      {
+        "expression": "trpc.hr.advances.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.advances.approve.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.advances.reject.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.installments.markPaid.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.rewardsPenalties.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.rewardsPenalties.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.rewardsPenalties.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createAdvance.mutate",
+        "argument": "{\n    employeeId: advanceForm.employeeId,\n    amount,\n    currency: advanceForm.currency,\n    requestDate: advanceForm.requestDate,\n    reason: advanceForm.reason.trim() || undefined,\n    numberOfInstallments,\n}"
+      },
+      {
+        "expression": "updateReward.mutate",
+        "argument": "{\n    id,\n    type: rewardForm.type,\n    amount,\n    reason: rewardForm.reason,\n    date: rewardForm.date,\n}"
+      },
+      {
+        "expression": "createReward.mutate",
+        "argument": "{\n    employeeId: rewardForm.employeeId,\n    type: rewardForm.type,\n    amount,\n    reason: rewardForm.reason,\n    date: rewardForm.date,\n}"
+      },
+      {
+        "expression": "approveAdvance.mutate",
+        "argument": "{ id }"
+      },
+      {
+        "expression": "rejectAdvance.mutate",
+        "argument": "{ id }"
+      },
+      {
+        "expression": "payInstallment.mutate",
+        "argument": "{ installmentId }"
+      },
+      {
+        "expression": "deleteReward.mutate",
+        "argument": "{ id }"
+      },
+      {
+        "expression": "deleteReward.mutate",
+        "argument": "{ id }"
+      }
+    ],
+    "client/src/components/hr/workspace/HRPayrollWorkspace.tsx": [
+      {
+        "expression": "trpc.hr.payroll.list.useQuery",
+        "argument": "{ month, year }"
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrPayroll\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrAttendance\""
+      },
+      {
+        "expression": "trpc.hr.payroll.employeeStatement.useQuery",
+        "argument": "{ employeeId: selectedPayroll?.employeeId || \"\", year }"
+      },
+      {
+        "expression": "trpc.hr.payroll.generate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.payroll.confirm.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.payroll.markPaid.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.payroll.voidPayment?.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "confirmMutation.mutateAsync",
+        "argument": "{ month, year }"
+      },
+      {
+        "expression": "generateMutation.mutateAsync",
+        "argument": "{ ...draftReviewPeriod, refreshPolicy: \"recalculate_drafts\" }"
+      },
+      {
+        "expression": "markPaidMutation.mutate",
+        "argument": "{\n    ids: [selectedPayroll.id],\n    paymentMethod,\n    paymentReference: paymentMethod === \"bank_transfer\" ? paymentReference.trim() : undefined,\n}"
+      },
+      {
+        "expression": "voidPaymentMutation.mutate",
+        "argument": "{ id: selectedPayroll.id, reason: reversalReason.trim(), reversalDate }"
+      },
+      {
+        "expression": "generateMutation.mutate",
+        "argument": "{ month, year }"
+      },
+      {
+        "expression": "generateMutation.mutate",
+        "argument": "{ month, year }"
+      }
+    ],
+    "client/src/components/hr/workspace/HRPeopleWorkspace.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"hrEmployees\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrPayroll\""
+      },
+      {
+        "expression": "trpc.hr.employees.list.useQuery",
+        "argument": "{ status: statusFilter }"
+      },
+      {
+        "expression": "trpc.hr.employees.getById.useQuery",
+        "argument": "{ id: selectedEmployeeId || \"\" }"
+      },
+      {
+        "expression": "trpc.hr.departments.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.hr.employees.performance.useQuery",
+        "argument": "appliedPerformancePeriod"
+      },
+      {
+        "expression": "trpc.hr.employees.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.employees.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.employees.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.departments.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.departments.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.departments.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createEmployee.mutate",
+        "argument": "createEmployeePayload() as any"
+      },
+      {
+        "expression": "updateEmployee.mutate",
+        "argument": "payload as any"
+      },
+      {
+        "expression": "updateDepartment.mutate",
+        "argument": "{\n    id: editingDepartmentId,\n    name: departmentDraft.name.trim(),\n    description: departmentDraft.description || undefined,\n}"
+      },
+      {
+        "expression": "createDepartment.mutate",
+        "argument": "{\n    name: departmentDraft.name.trim(),\n    description: departmentDraft.description || undefined,\n}"
+      },
+      {
+        "expression": "archiveEmployee.mutate",
+        "argument": "{ id: archiveEmployeeId }"
+      },
+      {
+        "expression": "archiveDepartment.mutate",
+        "argument": "{ id: archiveDepartmentId }"
+      }
+    ],
+    "client/src/components/hr/workspace/HRScheduleWorkspace.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"hrShifts\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrAttendance\""
+      },
+      {
+        "expression": "trpc.attendance.admin.overview.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.attendance.admin.referencePhoto.useQuery",
+        "argument": "{ employeeId: referencePhotoFor?.id ?? \"\" }"
+      },
+      {
+        "expression": "trpc.attendance.admin.saveSettings.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.admin.createEnrollment.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.admin.revokeDevice.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.attendance.admin.deleteReference.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "saveSettings.mutateAsync",
+        "argument": "payload"
+      },
+      {
+        "expression": "createEnrollment.mutateAsync",
+        "argument": "{\n    employeeId: employee.id,\n}"
+      },
+      {
+        "expression": "revokeDevice.mutateAsync",
+        "argument": "{ employeeId: revokeFor.id }"
+      },
+      {
+        "expression": "deleteReference.mutateAsync",
+        "argument": "{ employeeId: target.id }"
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrEmployees\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"users\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrEmployees\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"users\""
+      }
+    ],
+    "client/src/components/hr/workspace/HRTimeOffWorkspace.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"hrLeaves\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrHolidays\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"hrEmployees\""
+      },
+      {
+        "expression": "trpc.hr.leaves.list.useQuery",
+        "argument": "{ status: statusFilter }"
+      },
+      {
+        "expression": "trpc.hr.holidays.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.hr.employees.list.useQuery",
+        "argument": "{ status: \"active\" }"
+      },
+      {
+        "expression": "trpc.hr.leaveTypes.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.hr.leaves.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.leaves.approve.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.leaves.reject.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.holidays.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.holidays.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.hr.holidays.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createLeaveMutation.mutate",
+        "argument": "{\n    employeeId: leaveForm.employeeId,\n    leaveTypeId: leaveForm.leaveTypeId,\n    startDate: leaveForm.startDate,\n    endDate: leaveForm.endDate,\n    totalDays: leaveForm.totalDays,\n    reason: leaveForm.reason.trim() || undefined,\n}"
+      },
+      {
+        "expression": "approveLeaveMutation.mutate",
+        "argument": "input"
+      },
+      {
+        "expression": "rejectLeaveMutation.mutate",
+        "argument": "input"
+      },
+      {
+        "expression": "updateHolidayMutation.mutate",
+        "argument": "{ id: holidayEditingId, ...input }"
+      },
+      {
+        "expression": "createHolidayMutation.mutate",
+        "argument": "input"
+      },
+      {
+        "expression": "deleteHolidayMutation.mutate",
+        "argument": "{\n    id: holidayPendingDeletion.id,\n}"
+      }
+    ],
+    "client/src/pages/Home.tsx": [
+      {
+        "expression": "trpc.loyalty.wheel.spin.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.sales.voidArchive.useQuery",
+        "argument": "archiveInput"
+      },
+      {
+        "expression": "spinMutation.mutateAsync",
+        "argument": "{\n    invoiceId: spinWheelData.invoiceId,\n}"
+      }
+    ],
+    "client/src/components/DateRangeFilter.tsx": [],
+    "client/src/components/EditSalesForm.tsx": [],
+    "client/src/components/ItemEditModal.tsx": [],
+    "client/src/components/MobileSaleCard.tsx": [],
+    "client/src/components/ReturnExchangeModal.tsx": [
+      {
+        "expression": "trpc.inventory.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.returns.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.exchanges.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createReturn.mutate",
+        "argument": "{\n    saleId: sale.id,\n    saleItemId: saleItemId,\n    returnDate: date,\n    reason,\n    refundAmountDinar: refundDinar,\n    refundAmountUSD: refundUSD,\n    quantity: returnQuantity,\n    notes,\n    status: \"completed\",\n}"
+      },
+      {
+        "expression": "createExchange.mutate",
+        "argument": "{\n    saleId: sale.id,\n    originalItemId: saleItemId,\n    newInventoryId: selectedInventoryId,\n    exchangeDate: date,\n    reason,\n    priceDifferenceDinar: priceDiffDinar,\n    priceDifferenceUSD: priceDiffUSD,\n    notes,\n    status: \"completed\",\n}"
+      }
+    ],
+    "client/src/components/SaleVoidDialog.tsx": [],
+    "client/src/components/SalesTable.tsx": [],
+    "client/src/components/VoidedSalesArchive.tsx": [],
+    "client/src/components/sales/SalesSummaryCards.tsx": [],
+    "client/src/pages/Installments.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"installments\""
+      },
+      {
+        "expression": "trpc.installments.list.useQuery",
+        "argument": "{\n    status: statusFilter === \"all\" ? \"all\" : statusFilter as any,\n    search: searchQuery || undefined,\n}"
+      },
+      {
+        "expression": "trpc.installments.stats.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.installments.getById.useQuery",
+        "argument": "{ id: selectedInstallmentId }"
+      },
+      {
+        "expression": "trpc.installments.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.installments.addPayment.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.installments.updateStatus.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "{\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    itemDescription: formData.itemDescription,\n    currency: formData.currency,\n    totalPrice,\n    downPayment,\n    numberOfMonths: parseInt(formData.numberOfMonths),\n    startDate: formData.startDate,\n    notes: formData.notes || undefined,\n}"
+      },
+      {
+        "expression": "addPaymentMutation.mutate",
+        "argument": "{\n    installmentId: selectedInstallmentId,\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod,\n    notes: paymentData.notes || undefined,\n}"
+      },
+      {
+        "expression": "updateStatusMutation.mutate",
+        "argument": "{ id, status: \"overdue\" }"
+      }
+    ],
+    "client/src/pages/Inventory.tsx": [
+      {
+        "expression": "trpc.supplierPurchases.sendToMaintenance.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "sendToMaintenance.mutateAsync",
+        "argument": "{\n    purchaseId,\n    maintenanceDate: businessDate(),\n    description: description || undefined,\n}"
+      },
+      {
+        "expression": "trpc.lowStockAlerts.count.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.lowStockAlerts.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.inventory.stockCount.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "stockCountMutation.mutate",
+        "argument": "{\n    id: stockCountItem.id,\n    physicalQuantity: Math.max(0, Math.trunc(Number(physicalQuantity) || 0)),\n    countDate: businessDate(),\n    notes: stockCountNotes || undefined,\n}"
+      }
+    ],
+    "client/src/components/BarcodeScanInput.tsx": [],
+    "client/src/components/inventory/InventoryRowActions.tsx": [],
+    "client/src/pages/InventoryMovements.tsx": [
+      {
+        "expression": "trpc.inventoryMovements.list.useQuery",
+        "argument": "{\n    limit: 100,\n    movementType: typeFilter !== \"all\" ? typeFilter : undefined,\n    dateFrom: dateFrom || undefined,\n    dateTo: dateTo || undefined,\n}"
+      },
+      {
+        "expression": "trpc.inventoryMovements.stats.useQuery",
+        "argument": "undefined"
+      }
+    ],
+    "client/src/pages/Journal.tsx": [
+      {
+        "expression": "trpc.cashRegister.journal.useQuery",
+        "argument": "queryInput"
+      }
+    ],
+    "client/src/pages/Landing.tsx": [],
+    "client/src/pages/Login.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "SESSION_ENDED_REASON_KEY"
+      },
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"rememberMe\""
+      },
+      {
+        "expression": "sessionStorage.removeItem",
+        "argument": "SESSION_ENDED_REASON_KEY"
+      },
+      {
+        "expression": "trpc.users.login.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"isAuthenticated\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authUser\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authRole\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authDisplayName\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authStoreName\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authOpenId\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authLogoUrl\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authTime\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"currentStoreId\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"currentStoreName\""
+      },
+      {
+        "expression": "localStorage.setItem",
+        "argument": "\"rememberMe\""
+      },
+      {
+        "expression": "loginMutation.mutate",
+        "argument": "{ username, password, rememberMe }"
+      }
+    ],
+    "client/src/pages/Loyalty.tsx": [
+      {
+        "expression": "trpc.loyalty.settings.get.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.stats.overview.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.customers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.customers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.wheel.prizes.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.wheel.addPrize.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.wheel.updatePrize.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.wheel.deletePrize.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "deletePrizeMutation.mutate",
+        "argument": "{ id: prize.id }"
+      },
+      {
+        "expression": "addPrizeMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "updatePrizeMutation.mutate",
+        "argument": "{ id: editingPrize.id, ...data }"
+      },
+      {
+        "expression": "trpc.loyalty.raffles.generateLink.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "generateLinkMutation.mutate",
+        "argument": "{ raffleId }"
+      },
+      {
+        "expression": "generateLinkMutation.mutate",
+        "argument": "{ raffleId }"
+      },
+      {
+        "expression": "trpc.loyalty.raffles.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.stats.overview.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.raffles.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.raffles.draw.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createRaffleMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "drawWinnerMutation.mutateAsync",
+        "argument": "{ raffleId: drawingRaffle.id }"
+      },
+      {
+        "expression": "trpc.loyalty.predictions.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.predictions.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.predictions.close.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.predictions.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "deleteMutation.mutate",
+        "argument": "{ id: contest.id }"
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "closeMutation.mutate",
+        "argument": "{ contestId: closeContest.id, correctOption }"
+      },
+      {
+        "expression": "trpc.loyalty.predictions.getEntries.useQuery",
+        "argument": "{ contestId }"
+      },
+      {
+        "expression": "trpc.loyalty.settings.get.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.settings.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updateMutation.mutate",
+        "argument": "{\n    pointsPer1000Iqd: form.pointsPer1000Iqd,\n    pointsFor1000Discount: form.pointsFor1000Discount,\n    maxDiscountPct: parseFloat(form.maxDiscountPct),\n    minInvoiceForSpin: form.minInvoiceForSpin,\n    raffleBudgetPct: parseFloat(form.raffleBudgetPct),\n    maxLoyaltyCostPct: parseFloat(form.maxLoyaltyCostPct),\n    isActive: form.isActive,\n    gameEnabled: form.gameEnabled,\n    gameDisabledMessage: form.gameDisabledMessage,\n    spinLimitPerDay: form.spinLimitPerDay,\n}"
+      },
+      {
+        "expression": "trpc.loyalty.settings.getGameLink.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.settings.generateGameLink.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.loyalty.settings.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "generateLinkMutation.mutate",
+        "argument": ""
+      },
+      {
+        "expression": "stopLinkMutation.mutate",
+        "argument": "{ gameEnabled: false }"
+      },
+      {
+        "expression": "generateLinkMutation.mutate",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.inventory.listAvailable.useQuery",
+        "argument": ""
+      }
+    ],
+    "client/src/components/InventoryProductPicker.tsx": [
+      {
+        "expression": "trpc.loyalty.wheel.inventoryForPrizes.useQuery",
+        "argument": "undefined"
+      }
+    ],
+    "client/src/components/RaffleDrawGame.tsx": [],
+    "client/src/pages/Maintenance.tsx": [
+      {
+        "expression": "window.localStorage.getItem",
+        "argument": "\"milon-maintenance-workspace\""
+      },
+      {
+        "expression": "window.localStorage.setItem",
+        "argument": "\"milon-maintenance-workspace\""
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceAnalyticsPanel.tsx": [
+      {
+        "expression": "trpc.maintenanceAnalytics.dashboard.useQuery",
+        "argument": "range"
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceEnterprisePanel.tsx": [
+      {
+        "expression": "trpc.maintenanceEnterprise.overview.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.adminOverview.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.hr.employees.list.useQuery",
+        "argument": "{ status: \"active\" }"
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.branchCandidates.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.externalMaintenance.list.useQuery",
+        "argument": "{ page: 1, limit: 200 }"
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.createAppointment.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.transitionAppointment.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.convertAppointment.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.createBusinessAccount.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.createAgreementVersion.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.activateAgreement.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.createWorkflowVersion.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.activateWorkflow.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.previewTransfer.useQuery",
+        "argument": "{ maintenanceId: selectedRepair || \"_\", destinationStoreId: selectedDestination || \"_\" }"
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.createTransferPackage.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEnterprise.transitionTransfer.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createAppointment.mutate",
+        "argument": "{ customerName: appointment.customerName, customerPhone: appointment.customerPhone, deviceModel: appointment.deviceModel, issueSummary: appointment.issueSummary, scheduledStartAt: new Date(appointment.scheduledStartAt), durationMinutes: Number(appointment.durationMinutes), assignedTechnicianEmployeeId: appointment.assignedTechnicianEmployeeId === \"none\" ? undefined : appointment.assignedTechnicianEmployeeId, businessAccountId: appointment.businessAccountId === \"none\" ? undefined : appointment.businessAccountId, serviceAgreementId: appointment.serviceAgreementId === \"none\" ? undefined : appointment.serviceAgreementId, workflowTemplateId: appointment.workflowTemplateId === \"none\" ? undefined : appointment.workflowTemplateId, notes: appointment.notes || undefined }"
+      },
+      {
+        "expression": "convertAppointment.mutate",
+        "argument": "{ appointmentId: convertAppointmentId, deviceColor: intake.deviceColor || undefined, deviceImei: intake.deviceImei || undefined, intakeScreenCondition: intake.intakeScreenCondition as any, intakeBodyCondition: intake.intakeBodyCondition as any, intakePowersOn: intake.intakePowersOn, intakeLiquidDamage: intake.intakeLiquidDamage, intakeAccessories: [], intakeNotes: intake.intakeNotes || undefined, privacyAcknowledged: true, backupConfirmed: intake.backupConfirmed, simRemovedConfirmed: intake.simRemovedConfirmed, repairModeConfirmed: intake.repairModeConfirmed, deviceLockRemovedConfirmed: intake.deviceLockRemovedConfirmed }"
+      },
+      {
+        "expression": "transitionAppointment.mutate",
+        "argument": "{ id: item.id, action: item.status === \"scheduled\" ? \"confirm\" : \"check_in\" }"
+      },
+      {
+        "expression": "transitionAppointment.mutate",
+        "argument": "{ id: item.id, action: \"cancel\", reason: actionReason }"
+      },
+      {
+        "expression": "createBusiness.mutate",
+        "argument": "{ ...business, billingCycle: business.billingCycle as any, creditLimitDinar: Number(business.creditLimitDinar), contactEmail: business.contactEmail || undefined, billingAddress: business.billingAddress || undefined, taxNumber: business.taxNumber || undefined }"
+      },
+      {
+        "expression": "createAgreement.mutate",
+        "argument": "{ businessAccountId: selectedBusiness, title: agreement.title, effectiveFrom: agreement.effectiveFrom, effectiveUntil: agreement.effectiveUntil || undefined, responseHours: Number(agreement.responseHours), diagnosisHours: Number(agreement.diagnosisHours), repairHours: Number(agreement.repairHours), pickupHours: Number(agreement.pickupHours), defaultPriority: agreement.defaultPriority as any, laborDiscountBps: Math.round(Number(agreement.laborDiscountPercent) * 100), partsDiscountBps: Math.round(Number(agreement.partsDiscountPercent) * 100), billingTermsDays: Number(agreement.billingTermsDays), terms: agreement.terms || undefined }"
+      },
+      {
+        "expression": "activateAgreement.mutate",
+        "argument": "{ id: x.id }"
+      },
+      {
+        "expression": "createWorkflow.mutate",
+        "argument": "{ seriesId: workflow.seriesId || undefined, name: workflow.name, deviceCategory: workflow.deviceCategory, faultCategory: workflow.faultCategory, intakeChecklist: workflow.intakeChecklist.split(\"\\n\"), diagnosisChecklist: workflow.diagnosisChecklist.split(\"\\n\"), repairChecklist: workflow.repairChecklist.split(\"\\n\"), qaChecklist: workflow.qaChecklist.split(\"\\n\"), expectedLaborMinutes: Number(workflow.expectedLaborMinutes) }"
+      },
+      {
+        "expression": "activateWorkflow.mutate",
+        "argument": "{ id: x.id }"
+      },
+      {
+        "expression": "createTransfer.mutate",
+        "argument": "{ maintenanceId: selectedRepair, destinationStoreId: selectedDestination }"
+      },
+      {
+        "expression": "transitionTransfer.mutate",
+        "argument": "{ id: x.id, action: x.status === \"ready\" ? \"dispatch\" : \"acknowledge\", reference: transferReference }"
+      }
+    ],
+    "client/src/pages/MigrateData.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"isAuthenticated\""
+      },
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authOpenId\""
+      },
+      {
+        "expression": "trpc.sales.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.suppliers.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.inventory.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"milon-sales\""
+      },
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"milon-inventory\""
+      },
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"milon-suppliers\""
+      },
+      {
+        "expression": "createSupplierMutation.mutateAsync",
+        "argument": "{\n    name: supplier.name,\n    phone: supplier.phone,\n    email: supplier.email,\n    address: supplier.address,\n    notes: supplier.notes,\n}"
+      },
+      {
+        "expression": "createInventoryMutation.mutateAsync",
+        "argument": "{\n    name: item.model || \"Phone\",\n    productType: \"phone\",\n    model: item.model,\n    color: item.color,\n    imei: item.imei,\n    storage: item.storage,\n    purchasePriceDinar: item.purchasePriceDinar || 0,\n    purchasePriceUSD: item.purchasePriceUSD || 0,\n    notes: item.notes,\n}"
+      },
+      {
+        "expression": "createSaleMutation.mutateAsync",
+        "argument": "{\n    sellerName: sale.sellerName,\n    customerName: sale.customerName,\n    customerPhone: sale.customerPhone,\n    saleDate: sale.saleDate || businessDate(),\n    warrantyPeriod: sale.warrantyPeriod || \"20days\",\n    warrantyNotes: sale.warrantyNotes,\n    items,\n}"
+      }
+    ],
+    "client/src/pages/NewSale.tsx": [],
+    "client/src/components/SalesForm.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authDisplayName\""
+      },
+      {
+        "expression": "localStorage.getItem",
+        "argument": "\"authDisplayName\""
+      },
+      {
+        "expression": "trpc.inventory.listAvailable.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.delivery.listCompanies.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.delivery.createCompany.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"sales\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"inventory\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"cashRegister\""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"debts\""
+      },
+      {
+        "expression": "createCompanyMutation.mutate",
+        "argument": "{ name: quickCompanyName.trim() }"
+      },
+      {
+        "expression": "canView",
+        "argument": "\"inventory\""
+      }
+    ],
+    "client/src/components/sales/SaleStockBalance.tsx": [],
+    "client/src/components/sales/SalesTillBar.tsx": [
+      {
+        "expression": "trpc.cashRegister.salesGate.useQuery",
+        "argument": "undefined"
+      }
+    ],
+    "client/src/components/sales/pos/PosDebtAccountPicker.tsx": [
+      {
+        "expression": "canView",
+        "argument": "\"debts\""
+      },
+      {
+        "expression": "trpc.debts.accountOptions.useQuery",
+        "argument": "{\n    ...(hasSearch ? { search: debouncedSearch } : {}),\n    direction,\n    currency,\n}"
+      }
+    ],
+    "client/src/components/sales/pos/PosDialog.tsx": [],
+    "client/src/components/sales/pos/PosLineEditor.tsx": [],
+    "client/src/components/sales/pos/PosPresentation.tsx": [],
+    "client/src/components/sales/pos/PosProductPicker.tsx": [],
+    "client/src/components/sales/pos/PosThumb.tsx": [],
+    "client/src/pages/NotFound.tsx": [],
+    "client/src/pages/Play.tsx": [
+      {
+        "expression": "trpc.game.getMyPrediction.useQuery",
+        "argument": "{ token, contestId: contest.id, phone }"
+      },
+      {
+        "expression": "trpc.game.submitPrediction.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "submitMutation.mutate",
+        "argument": "{ token, contestId: contest.id, phone, selectedOption: selected }"
+      },
+      {
+        "expression": "trpc.game.checkStatus.useQuery",
+        "argument": "{ token }"
+      },
+      {
+        "expression": "trpc.game.getWheelPrizes.useQuery",
+        "argument": "{ token }"
+      },
+      {
+        "expression": "trpc.game.getActiveRaffles.useQuery",
+        "argument": "{ token, phone: phone.trim() }"
+      },
+      {
+        "expression": "trpc.game.getActivePredictions.useQuery",
+        "argument": "{ token }"
+      },
+      {
+        "expression": "trpc.game.getRemainingSpins.useQuery",
+        "argument": "{ token, phone: phone.trim() }"
+      },
+      {
+        "expression": "trpc.game.verifyCustomer.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.game.spin.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "verifyMutation.mutate",
+        "argument": "{ token, phone: phone.trim() }"
+      },
+      {
+        "expression": "spinMutation.mutate",
+        "argument": "{ token, phone: phone.trim() }"
+      }
+    ],
+    "client/src/pages/Privacy.tsx": [],
+    "client/src/pages/Profile.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authUser\""
+      },
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authTime\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authTime\""
+      },
+      {
+        "expression": "trpc.users.changePassword.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "changePassword.mutateAsync",
+        "argument": "{ currentPassword, newPassword }"
+      }
+    ],
+    "client/src/pages/ProfitReport.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authStoreName\""
+      },
+      {
+        "expression": "trpc.sales.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.returns.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.inventory.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPurchases.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.suppliers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.profitStats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.sales.profitStats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.installments.stats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.accounting.reports.daily.useQuery",
+        "argument": "{ date: dailyReportDate }"
+      },
+      {
+        "expression": "trpc.accounting.reports.period.useQuery",
+        "argument": "{\n    startDate: periodStartDate,\n    endDate: periodEndDate,\n}"
+      },
+      {
+        "expression": "trpc.accounting.expenses.summary.useQuery",
+        "argument": "{\n    startDate: periodStartDate,\n    endDate: periodEndDate,\n}"
+      },
+      {
+        "expression": "trpc.debts.stats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.sales.productTurnover.useQuery",
+        "argument": "filterFrom || filterTo ? { dateFrom: filterFrom || undefined, dateTo: filterTo || undefined } : undefined"
+      },
+      {
+        "expression": "canView",
+        "argument": "\"inventory\""
+      },
+      {
+        "expression": "trpc.debts.stats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.sales.productTurnover.useQuery",
+        "argument": "dateFrom || dateTo ? { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined } : undefined"
+      },
+      {
+        "expression": "trpc.externalMaintenance.monthlyProfitReport.useQuery",
+        "argument": "{ month: selectedMonth || undefined }"
+      },
+      {
+        "expression": "trpc.accounting.profitAndLoss.useQuery",
+        "argument": "dateFrom && dateTo ? { dateFrom, dateTo } : undefined"
+      },
+      {
+        "expression": "trpc.accounting.cashFlow.useQuery",
+        "argument": "dateFrom && dateTo ? { dateFrom, dateTo } : undefined"
+      },
+      {
+        "expression": "trpc.accounting.receivables.useQuery",
+        "argument": ""
+      }
+    ],
+    "client/src/pages/Referral.tsx": [],
+    "client/src/pages/Register.tsx": [
+      {
+        "expression": "trpc.trial.register.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"isAuthenticated\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authUser\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authRole\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authDisplayName\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authStoreName\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authOpenId\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authLogoUrl\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"authTime\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"currentStoreId\""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "\"currentStoreName\""
+      },
+      {
+        "expression": "localStorage.setItem",
+        "argument": "\"rememberMe\""
+      },
+      {
+        "expression": "registerMutation.mutate",
+        "argument": "{\n    fullName: formData.fullName.trim(),\n    storeName: formData.storeName.trim(),\n    phone: formData.phone,\n    city: formData.city.trim() || undefined,\n    email: formData.email.trim().toLowerCase(),\n    password: formData.password,\n    confirmPassword: formData.confirmPassword,\n    ref: referralCode,\n}"
+      }
+    ],
+    "client/src/pages/RepairTracking.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "SESSION_KEY"
+      },
+      {
+        "expression": "trpc.maintenancePortal.view.useQuery",
+        "argument": "{ token }"
+      },
+      {
+        "expression": "sessionStorage.removeItem",
+        "argument": "SESSION_KEY"
+      },
+      {
+        "expression": "trpc.maintenancePortal.verify.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "SESSION_KEY"
+      },
+      {
+        "expression": "trpc.maintenancePortal.decideEstimate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "sessionStorage.removeItem",
+        "argument": "SESSION_KEY"
+      },
+      {
+        "expression": "verify.mutate",
+        "argument": "{ repairId: repairId.trim(), phoneSuffix }"
+      },
+      {
+        "expression": "decide.mutate",
+        "argument": "{ token, estimateId: view.data.estimate!.id, decision: \"approved\" }"
+      },
+      {
+        "expression": "decide.mutate",
+        "argument": "{ token, estimateId: view.data.estimate!.id, decision: \"rejected\", rejectionReason: rejectionReason.trim() }"
+      }
+    ],
+    "client/src/pages/Settings.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authRole\""
+      },
+      {
+        "expression": "trpc.users.changePassword.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "changePasswordMutation.mutate",
+        "argument": "{\n    currentPassword: passwordData.currentPassword,\n    newPassword: passwordData.newPassword,\n}"
+      }
+    ],
+    "client/src/components/ImageCropModal.tsx": [],
+    "client/src/components/NotificationPreferences.tsx": [
+      {
+        "expression": "trpc.storeNotifications.getPreferences.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.storeNotifications.updatePreferences.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updatePrefsMutation.mutate",
+        "argument": "prefs as any"
+      }
+    ],
+    "client/src/pages/StoreAppLauncher.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authDisplayName\""
+      },
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authStoreName\""
+      },
+      {
+        "expression": "canView",
+        "argument": "item.permission"
+      }
+    ],
+    "client/src/components/TrialBanner.tsx": [
+      {
+        "expression": "trpc.users.trialStatus.useQuery",
+        "argument": "undefined"
+      }
+    ],
+    "client/src/pages/SuperAdminAgents.tsx": [
+      {
+        "expression": "trpc.superAdmin.listAgents.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.agentStats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.createAgent.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.updateAgent.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.toggleAgent.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.settleCommission.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "toggleMutation.mutate",
+        "argument": "{ agentId: agent.id }"
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "updateMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "settleMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "trpc.superAdmin.agentDetails.useQuery",
+        "argument": "{ agentId: agent.id }"
+      }
+    ],
+    "client/src/pages/SuperAdminAuditLog.tsx": [
+      {
+        "expression": "trpc.superAdmin.getAuditLog.useQuery",
+        "argument": "{\n    action: actionFilter || undefined,\n    startDate: startDate || undefined,\n    endDate: endDate || undefined,\n    page,\n    limit: PAGE_SIZE,\n}"
+      }
+    ],
+    "client/src/pages/SuperAdminBackups.tsx": [
+      {
+        "expression": "trpc.superAdmin.backupMonitoring.useQuery",
+        "argument": "undefined"
+      }
+    ],
+    "client/src/pages/SuperAdminManagement.tsx": [
+      {
+        "expression": "trpc.superAdmin.listStores.useQuery",
+        "argument": "{\n    search: search || undefined,\n    status: statusFilter === \"all\" ? undefined : statusFilter,\n    limit: 100,\n}"
+      },
+      {
+        "expression": "trpc.superAdmin.listSubscriptions.useQuery",
+        "argument": "{ limit: 200 }"
+      },
+      {
+        "expression": "trpc.superAdmin.listSubscriptionPlans.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.updateStore.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.deleteStore.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.bulkDeleteStores.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.updateStoreStatus.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.createUser.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.updateUser.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.deactivateUser.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.deleteUser.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.resetPassword.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.toggleUserStatus.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.createSubscription.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.freezeSubscription.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.unfreezeSubscription.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.deleteSubscription.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.adjustSubscriptionDuration.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.setSubscriptionEndDate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "utils.client.superAdmin.createStore.mutate",
+        "argument": "{\n    name: storeFormData.name, slug: storeFormData.slug, ownerUsername: normalizedOwnerUsername, ownerPassword,\n    phone: storeFormData.phone || undefined, email: storeFormData.email || undefined,\n    address: storeFormData.address || undefined, city: storeFormData.city || undefined,\n    country: storeFormData.country || undefined, currency: storeFormData.currency || undefined,\n    secondaryCurrency: storeFormData.secondaryCurrency || undefined,\n    exchangeRate: storeFormData.exchangeRate || undefined, taxNumber: storeFormData.taxNumber || undefined,\n}"
+      },
+      {
+        "expression": "updateStore.mutate",
+        "argument": "{\n    storeId: editingStore.id, name: storeFormData.name || undefined, slug: storeFormData.slug || undefined,\n    phone: storeFormData.phone || undefined, email: storeFormData.email || undefined,\n    address: storeFormData.address || undefined, city: storeFormData.city || undefined,\n    country: storeFormData.country || undefined, currency: storeFormData.currency || undefined,\n    secondaryCurrency: storeFormData.secondaryCurrency || undefined,\n    exchangeRate: storeFormData.exchangeRate || undefined, taxNumber: storeFormData.taxNumber || undefined,\n}"
+      },
+      {
+        "expression": "createUser.mutate",
+        "argument": "{\n    username: userFormData.username, password: userFormData.password,\n    displayName: userFormData.displayName || undefined, role: userFormData.role,\n    storeId: userFormData.storeId, email: userFormData.email || undefined, isActive: userFormData.isActive,\n}"
+      },
+      {
+        "expression": "updateUser.mutate",
+        "argument": "{\n    userId: editingUser.openId,\n    username: userFormData.username || undefined, displayName: userFormData.displayName || undefined,\n    role: userFormData.role, storeId: userFormData.storeId || undefined,\n    email: userFormData.email || undefined, isActive: userFormData.isActive,\n}"
+      },
+      {
+        "expression": "resetPassword.mutate",
+        "argument": "{ userId: resetPasswordUser.openId, newPassword }"
+      },
+      {
+        "expression": "createSub.mutate",
+        "argument": "{\n    storeId: newSubStoreId, plan: \"basic\", months: 12,\n    notes: \"اشتراك سنوي وفق الخطة المعتمدة\",\n}"
+      },
+      {
+        "expression": "setEndDate.mutate",
+        "argument": "{ id: durationDialog.subId, endDate: new Date(durationDate).toISOString(), reason: durationReason || undefined }"
+      },
+      {
+        "expression": "adjustDuration.mutate",
+        "argument": "{ id: durationDialog.subId, days: durationAction === \"reduce\" ? -days : days, reason: durationReason || undefined }"
+      },
+      {
+        "expression": "toggleStoreStatus.mutate",
+        "argument": "{ storeId: store.id, isActive: !store.isActive }"
+      },
+      {
+        "expression": "unfreezeSub.mutate",
+        "argument": "{ id }"
+      },
+      {
+        "expression": "toggleUserStatus.mutate",
+        "argument": "{ userId, isActive }"
+      },
+      {
+        "expression": "deleteStore.mutate",
+        "argument": "{ storeId: deleteConfirmId, hardDelete: false }"
+      },
+      {
+        "expression": "deleteStore.mutate",
+        "argument": "{ storeId: deleteConfirmId, hardDelete: true }"
+      },
+      {
+        "expression": "bulkDeleteStores.mutate",
+        "argument": "{ storeIds: selectedStoreIds, hardDelete: false }"
+      },
+      {
+        "expression": "bulkDeleteStores.mutate",
+        "argument": "{ storeIds: selectedStoreIds, hardDelete: true }"
+      },
+      {
+        "expression": "deactivateUser.mutate",
+        "argument": "{ userId: deleteConfirmUser.openId }"
+      },
+      {
+        "expression": "permanentDeleteUser.mutate",
+        "argument": "{ userId: deleteConfirmUser.openId, confirmDelete: true }"
+      },
+      {
+        "expression": "freezeSub.mutate",
+        "argument": "{ id: freezeDialog.id, reason: freezeReason || undefined }"
+      },
+      {
+        "expression": "trpc.superAdmin.getStoreDetails.useQuery",
+        "argument": "{ storeId: store.id }"
+      }
+    ],
+    "client/src/components/RoleSelector.tsx": [],
+    "client/src/components/StoreCombobox.tsx": [],
+    "client/src/pages/SuperAdminMonitoring.tsx": [],
+    "client/src/pages/SuperAdminOverview.tsx": [
+      {
+        "expression": "trpc.superAdmin.salesTrend.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.overview.useQuery",
+        "argument": ""
+      }
+    ],
+    "client/src/pages/SuperAdminSubscriptionPlans.tsx": [
+      {
+        "expression": "trpc.superAdmin.listSubscriptionPlans.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.proposeSubscriptionPlanUpdate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.approveSubscriptionPlan.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.superAdmin.retireSubscriptionPlan.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "proposeMutation.mutate",
+        "argument": "{\n    planId: editingPlan.id, name: form.name.trim(), annualAmountIQD: numericValues[0], maxUsers: numericValues[1],\n    maxProducts: numericValues[2], maxMonthlySales: numericValues[3], storageQuotaMB: numericValues[4], reason: form.reason.trim(),\n}"
+      },
+      {
+        "expression": "retireMutation.mutate",
+        "argument": "{ planId: reasonAction.planId, reason }"
+      },
+      {
+        "expression": "approveMutation.mutate",
+        "argument": "{ revisionId: reasonAction.revisionId, reason }"
+      }
+    ],
+    "client/src/pages/SuperAdminSupport.tsx": [
+      {
+        "expression": "trpc.support.adminList.useQuery",
+        "argument": "{ status: statusFilter === \"all\" ? \"all\" : statusFilter, search: searchQuery || undefined }"
+      },
+      {
+        "expression": "trpc.support.adminGetById.useQuery",
+        "argument": "{ id: selectedTicketId! }"
+      },
+      {
+        "expression": "trpc.support.adminReply.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.adminUpdateStatus.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.adminUpdatePriority.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.adminMarkRead.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "replyMutation.mutate",
+        "argument": "{\n    ticketId: selectedTicketId,\n    message: replyMessage.trim(),\n}"
+      },
+      {
+        "expression": "priorityMutation.mutate",
+        "argument": "{ ticketId: selectedTicketId!, priority: v as TicketPriority }"
+      },
+      {
+        "expression": "statusMutation.mutate",
+        "argument": "{ ticketId: selectedTicketId!, status: v as TicketStatus }"
+      },
+      {
+        "expression": "adminMarkReadMutation.mutate",
+        "argument": "{ ticketId: ticket.id }"
+      }
+    ],
+    "client/src/pages/SuperAdminUsage.tsx": [
+      {
+        "expression": "trpc.superAdmin.getUsageStats.useQuery",
+        "argument": "{}"
+      }
+    ],
+    "client/src/pages/SupplierAccountStatement.tsx": [
+      {
+        "expression": "trpc.suppliers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPayments.accountStatement.useQuery",
+        "argument": "{\n    supplierId: selectedSupplierId,\n    dateFrom: dateFrom || undefined,\n    dateTo: dateTo || undefined,\n}"
+      }
+    ],
+    "client/src/pages/SupplierPurchases.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "\"authOpenId\""
+      },
+      {
+        "expression": "trpc.supplierPurchases.list.useQuery",
+        "argument": "{\n    page: purchasePage,\n    limit: purchasePageLimit,\n    search: searchQuery || undefined,\n}"
+      },
+      {
+        "expression": "trpc.suppliers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPayments.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.technicians.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.suppliers.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.suppliers.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.suppliers.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPayments.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createPayment.mutate",
+        "argument": "{\n    supplierId: paymentSupplierId,\n    amountOriginal: paymentFormData.amountOriginal,\n    paymentCurrency: currency as \"USD\" | \"IQD\",\n    paymentDate: paymentFormData.paymentDate,\n    paymentMethod: paymentFormData.paymentMethod,\n    reference: paymentFormData.paymentMethod === \"bank_transfer\"\n        ? paymentFormData.reference.trim()\n        : undefined,\n    notes: paymentFormData.notes,\n}"
+      },
+      {
+        "expression": "trpc.supplierPurchases.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPurchases.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPurchases.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.supplierPurchases.sendToMaintenance.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updateSupplier.mutate",
+        "argument": "{ id: editingSupplier.id, data: supplierFormData }"
+      },
+      {
+        "expression": "createSupplier.mutate",
+        "argument": "supplierFormData"
+      },
+      {
+        "expression": "createPurchase.mutateAsync",
+        "argument": "{\n    supplierId: formData.supplierId,\n    purchaseDate: formData.purchaseDate,\n    name: productName,\n    productType: \"phone\",\n    model: formData.model,\n    color: item.color,\n    imei: item.imei,\n    storage: formData.storage,\n    quantity: 1,\n    purchaseCurrency: formData.purchaseCurrency,\n    priceOriginal: formData.priceOriginal,\n    salePriceDinar: formData.salePriceDinar || undefined,\n    imageUrl: formData.imageUrl || undefined,\n    notes: formData.notes,\n    destination: formData.destination,\n}"
+      },
+      {
+        "expression": "createPurchase.mutate",
+        "argument": "{\n    supplierId: formData.supplierId,\n    purchaseDate: formData.purchaseDate,\n    name: productName,\n    productType: \"phone\",\n    model: formData.model,\n    color: formData.color,\n    imei: formData.imei,\n    storage: formData.storage,\n    quantity: 1,\n    purchaseCurrency: formData.purchaseCurrency,\n    priceOriginal: formData.priceOriginal,\n    salePriceDinar: formData.salePriceDinar || undefined,\n    imageUrl: formData.imageUrl || undefined,\n    notes: formData.notes,\n    destination: formData.destination,\n}"
+      },
+      {
+        "expression": "createPurchase.mutate",
+        "argument": "{\n    supplierId: formData.supplierId,\n    purchaseDate: formData.purchaseDate,\n    name: productName,\n    productType: formData.productType,\n    model: \"\",\n    color: formData.color || \"\",\n    imei: \"\",\n    storage: \"\",\n    quantity: formData.quantity,\n    purchaseCurrency: formData.purchaseCurrency,\n    priceOriginal: formData.priceOriginal,\n    salePriceDinar: formData.salePriceDinar || undefined,\n    imageUrl: formData.imageUrl || undefined,\n    notes: formData.notes,\n    destination: formData.destination,\n}"
+      },
+      {
+        "expression": "sendToMaintenance.mutate",
+        "argument": "{\n    purchaseId: sendToMaintenanceId,\n    maintenanceDate: maintenanceForm.maintenanceDate,\n    description: maintenanceForm.description,\n    technicianEmployeeId: maintenanceForm.technicianEmployeeId || undefined,\n    priority: maintenanceForm.priority,\n}"
+      },
+      {
+        "expression": "deletePurchase.mutate",
+        "argument": "deleteId"
+      },
+      {
+        "expression": "updatePurchase.mutate",
+        "argument": "{\n    id: editingPurchase.id,\n    data: {\n        priceOriginal: editPriceForm.priceOriginal,\n        purchaseCurrency: editPriceForm.purchaseCurrency,\n        salePriceDinar: editPriceForm.salePriceDinar,\n    },\n}"
+      }
+    ],
+    "client/src/components/purchases/PurchaseRowActions.tsx": [],
+    "client/src/pages/Suppliers.tsx": [],
+    "client/src/pages/Support.tsx": [
+      {
+        "expression": "trpc.support.list.useQuery",
+        "argument": "{ status: statusFilter === \"all\" ? \"all\" : statusFilter, search: searchQuery || undefined }"
+      },
+      {
+        "expression": "trpc.support.getById.useQuery",
+        "argument": "{ id: selectedTicketId! }"
+      },
+      {
+        "expression": "trpc.support.markRead.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.reply.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.close.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.support.reopen.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "createMutation.mutate",
+        "argument": "{\n    subject: subject.trim(),\n    category,\n    priority,\n    message: message.trim(),\n    attachments: attachments.length > 0 ? attachments : undefined,\n}"
+      },
+      {
+        "expression": "replyMutation.mutate",
+        "argument": "{\n    ticketId: selectedTicketId,\n    message: replyMessage.trim(),\n    attachments: replyAttachments.length > 0 ? replyAttachments : undefined,\n}"
+      },
+      {
+        "expression": "closeMutation.mutate",
+        "argument": "{ ticketId: selectedTicketId }"
+      },
+      {
+        "expression": "reopenMutation.mutate",
+        "argument": "{ ticketId: selectedTicketId }"
+      },
+      {
+        "expression": "markReadMutation.mutate",
+        "argument": "{ ticketId: ticket.id }"
+      }
+    ],
+    "client/src/pages/Terms.tsx": [],
+    "client/src/pages/Trash.tsx": [
+      {
+        "expression": "trpc.trash.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.trash.stats.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.trash.restore.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.trash.permanentDelete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.trash.emptyAll.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "restoreMutation.mutate",
+        "argument": "{ trashId, userId: \"\" }"
+      },
+      {
+        "expression": "permanentDeleteMutation.mutate",
+        "argument": "trashId"
+      },
+      {
+        "expression": "emptyAllMutation.mutate",
+        "argument": "undefined as any"
+      }
+    ],
+    "client/src/pages/Warranties.tsx": [
+      {
+        "expression": "trpc.warranties.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.stats.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.expiringSoon.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.listClaims.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.costReport.useQuery",
+        "argument": "{ months: 12 }"
+      },
+      {
+        "expression": "trpc.warranties.problematicDevices.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.replacementInventoryOptions.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.warranties.extend.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.void.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.createClaim.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.updateClaim.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.resolveClaim.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.warranties.syncMaintenanceStatus.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updateClaimMutation.mutate",
+        "argument": "{\n    id: claim.id,\n    status: \"in_progress\",\n}"
+      },
+      {
+        "expression": "syncMaintenanceMutation.mutate",
+        "argument": "{ claimId: claim.id }"
+      },
+      {
+        "expression": "updateClaimMutation.mutate",
+        "argument": "{\n    id: claim.id,\n    decision: \"approved\",\n}"
+      },
+      {
+        "expression": "updateClaimMutation.mutate",
+        "argument": "{\n    id: claim.id,\n    decision: \"rejected\",\n    status: \"closed\",\n    decisionReason: \"خارج نطاق الضمان\",\n}"
+      },
+      {
+        "expression": "resolveClaimMutation.mutate",
+        "argument": "{\n    id: resolutionTarget.id,\n    resolution: resolutionForm.resolution,\n    resolutionNotes: resolutionForm.resolutionNotes,\n    resolutionEvidence: resolutionForm.resolutionEvidence,\n    ...(resolutionForm.resolution === \"replaced\" ? { inventoryId: resolutionForm.inventoryId } : { refundAmount: resolutionForm.refundAmount, refundPaymentMethod: resolutionForm.refundPaymentMethod, refundReference: resolutionForm.refundReference || undefined }),\n}"
+      },
+      {
+        "expression": "extendMutation.mutate",
+        "argument": "{\n    warrantyId: selectedWarranty.id,\n    additionalDays: extendDays,\n    reason: extendReason.trim(),\n}"
+      },
+      {
+        "expression": "voidWarrantyMutation.mutate",
+        "argument": "{ id: selectedWarranty.id, reason: voidReason.trim() }"
+      },
+      {
+        "expression": "createClaimMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "createWarrantyMutation.mutate",
+        "argument": "data"
+      },
+      {
+        "expression": "trpc.sales.list.useQuery",
+        "argument": ""
+      }
+    ],
+    "client/src/components/WarrantyCard.tsx": [],
+    "client/src/pages/WarrantyVerify.tsx": [],
+    "client/src/pages/ExternalMaintenanceTab.tsx": [
+      {
+        "expression": "trpc.externalMaintenance.list.useQuery",
+        "argument": "{\n    page,\n    limit: 50,\n    search: debouncedSearch || undefined,\n    status: statusFilter === \"all\" ? undefined : statusFilter,\n}"
+      },
+      {
+        "expression": "trpc.externalMaintenance.partInventoryOptions.useQuery",
+        "argument": "{\n    search: debouncedPartSearch || undefined,\n    selectedId: form.partSource === \"inventory\" && form.inventoryId\n        ? form.inventoryId\n        : undefined,\n}"
+      },
+      {
+        "expression": "trpc.externalMaintenance.simpleReceive.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.simpleUpdate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.simpleStart.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.simpleComplete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.simpleCancel.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.deliver.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "canView",
+        "argument": "\"debts\""
+      },
+      {
+        "expression": "update.mutateAsync",
+        "argument": "{\n    id: editingId,\n    ...fields,\n    expectedCompletionDate: form.expectedCompletionDate || null,\n    ...(permissions.maintenancePrice\n        ? { pricing: buildSimpleRepairPricing(form) }\n        : {}),\n}"
+      },
+      {
+        "expression": "receive.mutateAsync",
+        "argument": "{\n    clientRequestId: requestId,\n    ...fields,\n    expectedCompletionDate: form.expectedCompletionDate || undefined,\n    privacyAcknowledged: true,\n    pricing: permissions.maintenancePrice\n        ? buildSimpleRepairPricing(form)\n        : {\n            partSource: \"none\",\n            quantity: 1,\n            partCharge: 0,\n            laborCharge: 0,\n            actualPartCost: null,\n            actualLaborCost: 0,\n        },\n}"
+      },
+      {
+        "expression": "start.mutateAsync",
+        "argument": "{ id: record.id }"
+      },
+      {
+        "expression": "complete.mutateAsync",
+        "argument": "{ id: target.record.id }"
+      },
+      {
+        "expression": "deliver.mutateAsync",
+        "argument": "{\n    id: target.record.id,\n    paymentMethod,\n    existingDebtId: paymentMethod === \"credit\" && existingDebtId\n        ? existingDebtId\n        : undefined,\n}"
+      },
+      {
+        "expression": "cancel.mutateAsync",
+        "argument": "{\n    id: target.record.id,\n    reason: reason.trim(),\n}"
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceCustomerAccountWorkspace.tsx": [
+      {
+        "expression": "previewSettlement.mutateAsync",
+        "argument": "{\n    customerKey: account.customerKey,\n    selectionMode: draft.selectionMode,\n    maintenanceIds: draft.selectionMode === \"selected\" ? readyIds : [],\n    paymentMethod: method,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+      },
+      {
+        "expression": "previewDebt.mutateAsync",
+        "argument": "{\n    customerKey: account.customerKey,\n    selectionMode: draft.selectionMode,\n    paymentMethod: method,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n    targets: draft.selectionMode === \"selected\"\n        ? [\n            ...creditIds.map(maintenanceId => ({\n                target: \"repair\" as const,\n                maintenanceId,\n            })),\n            ...aggregateDebtIds.map(debtId => ({\n                target: \"debt_account\" as const,\n                debtId,\n            })),\n        ]\n        : [],\n}"
+      },
+      {
+        "expression": "executeSettlement.mutateAsync",
+        "argument": "{\n    requestId: preview.requestId,\n    previewRevision: preview.previewRevision,\n    plan: preview.plan,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+      },
+      {
+        "expression": "executeDebt.mutateAsync",
+        "argument": "{\n    requestId: preview.requestId,\n    previewRevision: preview.previewRevision,\n    plan: preview.plan,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+      }
+    ],
+    "client/src/components/maintenance/SimpleMaintenanceForm.tsx": [],
+    "client/src/components/maintenance/SimpleMaintenanceStockPicker.tsx": [],
+    "client/src/pages/InternalMaintenanceTab.tsx": [
+      {
+        "expression": "trpc.maintenance.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.technicians.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.suppliers.list.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.inventory.listAvailable.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.maintenance.complete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.assignTechnician.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.setPriority.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.pauseWork.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.resumeWork.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.addPart.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.removePart.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "startMaintenance.mutate",
+        "argument": "{ id, data: { status: \"in_progress\" } }"
+      },
+      {
+        "expression": "completeMaintenance.mutate",
+        "argument": "{\n    maintenanceId: returnId,\n    laborCostDinar: returnForm.laborCost,\n}"
+      },
+      {
+        "expression": "updateMaintenance.mutateAsync",
+        "argument": "{\n    id: selectedItem.id,\n    data: {\n        description: editForm.description,\n        costDinar: editForm.costDinar,\n        notes: editForm.notes,\n        ...(selectedItem.status === \"pending\" && editForm.status === \"in_progress\" ? { status: \"in_progress\" as const } : {}),\n    },\n}"
+      },
+      {
+        "expression": "assignTechnicianMutation.mutateAsync",
+        "argument": "{ id: selectedItem.id, technicianEmployeeId: editForm.technicianEmployeeId, reason: \"تحديث تكليف الفني من شاشة الصيانة الداخلية\" }"
+      },
+      {
+        "expression": "setPriorityMutation.mutateAsync",
+        "argument": "{ id: selectedItem.id, priority: editForm.priority, reason: \"تحديث أولوية الطابور من شاشة الصيانة الداخلية\" }"
+      },
+      {
+        "expression": "pauseWorkMutation.mutateAsync",
+        "argument": "{ id: item.id, reason }"
+      },
+      {
+        "expression": "resumeWorkMutation.mutateAsync",
+        "argument": "{ id: item.id, reason: \"استئناف العمل من طابور الصيانة الداخلية\" }"
+      },
+      {
+        "expression": "pauseWorkMutation.mutateAsync",
+        "argument": "{ id: selectedItem.id, reason }"
+      },
+      {
+        "expression": "resumeWorkMutation.mutateAsync",
+        "argument": "{ id: selectedItem.id, reason: \"استئناف العمل من شاشة الصيانة الداخلية\" }"
+      },
+      {
+        "expression": "removePartMutation.mutate",
+        "argument": "{ partId: part.id }"
+      },
+      {
+        "expression": "addPartMutation.mutate",
+        "argument": "{\n    maintenanceId: showPartsModal,\n    inventoryId: selectedPartId,\n    quantity: partQuantity,\n}"
+      }
+    ],
+    "client/src/pages/LegacyExternalMaintenanceTab.tsx": [
+      {
+        "expression": "trpc.externalMaintenance.list.useQuery",
+        "argument": "{\n    page: extPage,\n    limit: extPageLimit,\n    search: searchQuery || undefined,\n    status: statusFilter !== \"all\" ? statusFilter : undefined,\n    workflow: \"legacy\",\n}"
+      },
+      {
+        "expression": "trpc.externalMaintenance.queueSummary.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenance.technicians.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.profitStats.useQuery",
+        "argument": "statsMonth ? { month: statsMonth } : undefined"
+      },
+      {
+        "expression": "trpc.externalMaintenance.photos.useQuery",
+        "argument": "{ id: inspectionId || \"\" }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.photoUrl.useQuery",
+        "argument": "{ photoId: previewPhotoId || \"\" }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.estimateList.useQuery",
+        "argument": "{ id: completeId || \"\" }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.create.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.uploadIntakePhoto.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.update.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.assignTechnician.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.setPriority.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.pauseWork.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.resumeWork.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.complete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.deliver.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.deliverAll.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.delete.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "uploadIntakePhotoMutation.mutateAsync",
+        "argument": "{ id: maintenanceId, contentType: file.type as \"image/jpeg\" | \"image/png\" | \"image/webp\", base64: await readImageAsBase64(file) }"
+      },
+      {
+        "expression": "updateMutation.mutateAsync",
+        "argument": "{ id: editingId, data: {\n        customerName: formData.customerName,\n        customerPhone: formData.customerPhone,\n        deviceModel: formData.deviceModel,\n        deviceColor: formData.deviceColor,\n        deviceImei: formData.deviceImei,\n        issueDescription: formData.issueDescription,\n        expectedCompletionDate: formData.expectedCompletionDate || null,\n        notes: formData.notes,\n    } }"
+      },
+      {
+        "expression": "assignTechnicianMutation.mutateAsync",
+        "argument": "{ id: editingId, technicianEmployeeId: formData.technicianEmployeeId, reason: \"تحديث تكليف الفني من شاشة الصيانة\" }"
+      },
+      {
+        "expression": "setPriorityMutation.mutateAsync",
+        "argument": "{ id: editingId, priority: formData.priority, reason: \"تحديث أولوية الطابور من شاشة الصيانة\" }"
+      },
+      {
+        "expression": "createMutation.mutateAsync",
+        "argument": "{\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone,\n    receivedDate: formData.receivedDate,\n    expectedCompletionDate: formData.expectedCompletionDate || undefined,\n    technicianEmployeeId: formData.technicianEmployeeId || undefined,\n    priority: formData.priority,\n    deviceModel: device.deviceModel,\n    deviceColor: device.deviceColor,\n    deviceImei: device.deviceImei,\n    issueDescription: device.issueDescription,\n    notes: device.notes,\n    ...intakePayload(device),\n}"
+      },
+      {
+        "expression": "createMutation.mutateAsync",
+        "argument": "{\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone,\n    deviceModel: formData.deviceModel,\n    deviceColor: formData.deviceColor,\n    deviceImei: formData.deviceImei,\n    issueDescription: formData.issueDescription,\n    receivedDate: formData.receivedDate,\n    expectedCompletionDate: formData.expectedCompletionDate || undefined,\n    technicianEmployeeId: formData.technicianEmployeeId || undefined,\n    priority: formData.priority,\n    notes: formData.notes,\n    ...intakePayload(formData),\n}"
+      },
+      {
+        "expression": "completeMutation.mutate",
+        "argument": "{\n    id: completeId,\n    ...completeForm,\n}"
+      },
+      {
+        "expression": "pauseWorkMutation.mutateAsync",
+        "argument": "{ id: device.id, reason }"
+      },
+      {
+        "expression": "resumeWorkMutation.mutateAsync",
+        "argument": "{ id: device.id, reason: \"استئناف العمل من شاشة صيانة الزبائن\" }"
+      },
+      {
+        "expression": "updateMutation.mutate",
+        "argument": "{ id: device.id, data: { status: 'in_progress' } }"
+      },
+      {
+        "expression": "updateMutation.mutate",
+        "argument": "{ id: item.id, data: { status: \"in_progress\" } }"
+      },
+      {
+        "expression": "deleteMutation.mutate",
+        "argument": "{ id: deleteId, reason: cancellationReason.trim() }"
+      },
+      {
+        "expression": "deliverMutation.mutate",
+        "argument": "{ id: deliverSingleConfirm.id, paymentMethod: deliverPaymentMethod }"
+      },
+      {
+        "expression": "deliverAllMutation.mutate",
+        "argument": "{ ids: deliverAllConfirm.ids, paymentMethod: deliverPaymentMethod }"
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceChoiceControls.tsx": [],
+    "client/src/components/maintenance/MaintenanceDiagnosisEstimatePanel.tsx": [
+      {
+        "expression": "trpc.externalMaintenance.diagnosisList.useQuery",
+        "argument": "{ id: maintenanceId }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.estimateList.useQuery",
+        "argument": "{ id: maintenanceId }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.documentBundle.useQuery",
+        "argument": "{ id: maintenanceId }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.estimateInventoryOptions.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.externalMaintenance.recordDiagnosis.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.createEstimate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.sendEstimate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.decideEstimate.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "recordDiagnosis.mutateAsync",
+        "argument": "{ id: maintenanceId, ...diagnosisPayload }"
+      },
+      {
+        "expression": "createEstimate.mutateAsync",
+        "argument": "{\n    id: maintenanceId,\n    diagnosisId: latestDiagnosis.id,\n    scopeSummary: draft.scopeSummary.trim(),\n    items: draft.items.map((item) => ({\n        itemType: item.itemType,\n        inventoryId: item.itemType === \"part\" && item.inventoryId ? item.inventoryId : undefined,\n        description: item.description.trim(),\n        quantity: item.quantity,\n        unitPrice: item.unitPrice,\n    })),\n    discountAmount: draft.discountAmount,\n    validUntil: draft.validUntil,\n    expectedDurationDays: draft.expectedDurationDays,\n}"
+      },
+      {
+        "expression": "sendEstimate.mutateAsync",
+        "argument": "{ id: maintenanceId, estimateId: estimate.id }"
+      },
+      {
+        "expression": "decideEstimate.mutateAsync",
+        "argument": "{\n    id: maintenanceId,\n    estimateId: sent.id,\n    decision: decisionForm.decision!,\n    customerName: decisionForm.customerName.trim(),\n    evidence: composeDecisionEvidence(decisionForm),\n    rejectionReason: decisionForm.decision === \"rejected\" ? composeRejectionReason(decisionForm) : undefined,\n}"
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceEngagementPanel.tsx": [
+      {
+        "expression": "trpc.maintenanceEngagement.communicationList.useQuery",
+        "argument": "{ maintenanceId: target?.id || \"\" }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.estimateList.useQuery",
+        "argument": "{ id: target?.id || \"\" }"
+      },
+      {
+        "expression": "trpc.maintenanceEngagement.prepareCommunication.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEngagement.confirmCommunication.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "prepare.mutate",
+        "argument": "{ maintenanceId: target.id, channel, eventType, estimateId: eventType === \"estimate\" ? currentEstimate?.id : undefined, retryOfCommunicationId }"
+      },
+      {
+        "expression": "confirm.mutate",
+        "argument": "{ communicationId: prepared.communicationId, outcome: \"sent\" }"
+      },
+      {
+        "expression": "confirm.mutate",
+        "argument": "{ communicationId: prepared.communicationId, outcome: \"failed\", failureMessage: failureMessage.trim() }"
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceIntakeChecklist.tsx": [],
+    "client/src/components/maintenance/MaintenancePartsQaPanel.tsx": [
+      {
+        "expression": "trpc.externalMaintenance.partRequestList.useQuery",
+        "argument": "{ id: repairId }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.qaList.useQuery",
+        "argument": "{ id: repairId }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.documentBundle.useQuery",
+        "argument": "{ id: repairId }"
+      },
+      {
+        "expression": "trpc.externalMaintenance.partInventoryOptions.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.suppliers.list.useQuery",
+        "argument": "undefined"
+      },
+      {
+        "expression": "trpc.externalMaintenance.createSpecialPartRequest.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.updatePartRequest.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.recordPartDeposit.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.refundPartDeposit.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.externalMaintenance.submitQa.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "updateRequest.mutate",
+        "argument": "{ id: repairId, requestId: request.id, status, supplierId: draft.supplierId || undefined, supplierReference: draft.supplierReference || undefined, expectedDate: draft.expectedDate || undefined, actualUnitCost: draft.actualUnitCost || undefined, inventoryId: draft.inventoryId || undefined, reason: draft.reason || undefined }"
+      },
+      {
+        "expression": "recordDeposit.mutate",
+        "argument": "{ id: repairId, requestId: request.id, amount: depositForm.amount, paymentMethod: depositForm.paymentMethod, reference: depositForm.reference || undefined }"
+      },
+      {
+        "expression": "refundDeposit.mutate",
+        "argument": "{ id: repairId, requestId: request.id, paymentMethod: refundForm.paymentMethod, reference: refundForm.reference || undefined }"
+      },
+      {
+        "expression": "createRequest.mutate",
+        "argument": "{ id: repairId, description: requestForm.description, quantity: requestForm.quantity, supplierId: requestForm.supplierId || undefined, supplierReference: requestForm.supplierReference || undefined, expectedDate: requestForm.expectedDate || undefined }"
+      },
+      {
+        "expression": "submitQa.mutate",
+        "argument": "{ id: repairId, checklist: qaChecklist, notes: qaNotes || undefined, failureReason: qaFailureReason || undefined, overrideReason: qaOverrideReason || undefined }"
+      }
+    ],
+    "client/src/components/maintenance/MaintenanceSlaPanel.tsx": [
+      {
+        "expression": "trpc.maintenanceEngagement.slaPolicy.useQuery",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEngagement.slaAlerts.useQuery",
+        "argument": "{ status: \"active\" }"
+      },
+      {
+        "expression": "trpc.maintenanceEngagement.scanStoreSlaNow.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEngagement.updateSlaPolicy.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "trpc.maintenanceEngagement.resolveSlaAlert.useMutation",
+        "argument": ""
+      },
+      {
+        "expression": "scan.mutate",
+        "argument": ""
+      },
+      {
+        "expression": "resolve.mutate",
+        "argument": "{ alertId: alert.id }"
+      },
+      {
+        "expression": "update.mutate",
+        "argument": "form"
+      }
+    ],
+    "client/src/pages/SubscriptionBlocked.tsx": [],
+    "client/src/App.tsx": [],
+    "client/src/components/AppLayout.tsx": [
+      {
+        "expression": "sessionStorage.getItem",
+        "argument": "STORE_HISTORY_KEY"
+      },
+      {
+        "expression": "sessionStorage.setItem",
+        "argument": "STORE_HISTORY_KEY"
+      },
+      {
+        "expression": "canView",
+        "argument": "item.permission"
+      },
+      {
+        "expression": "canView",
+        "argument": "item.permission"
+      }
+    ],
+    "client/src/components/SuperAdminLayout.tsx": [
+      {
+        "expression": "trpc.support.adminUnreadCount.useQuery",
+        "argument": "undefined"
+      }
+    ],
+    "client/src/components/counter/CounterPage.tsx": [],
+    "client/src/components/counter/CounterStoreNavigation.tsx": [],
+    "client/src/components/public/PublicShell.tsx": [],
+    "client/src/components/public/PublicLocale.tsx": [
+      {
+        "expression": "window.localStorage.getItem",
+        "argument": "PUBLIC_LANGUAGE_KEY"
+      },
+      {
+        "expression": "window.localStorage.setItem",
+        "argument": "PUBLIC_LANGUAGE_KEY"
+      }
+    ],
+    "client/src/components/ui/button.tsx": [],
+    "client/src/components/ui/input.tsx": [],
+    "client/src/components/ui/textarea.tsx": [],
+    "client/src/components/ui/select.tsx": [],
+    "client/src/components/ui/table.tsx": [],
+    "client/src/components/ui/dialog.tsx": [],
+    "client/src/components/ui/alert-dialog.tsx": [],
+    "client/src/components/ui/sonner.tsx": [],
+    "client/src/components/ModalPortal.tsx": [],
+    "client/src/components/WorkspaceMetric.tsx": []
+  }
+}

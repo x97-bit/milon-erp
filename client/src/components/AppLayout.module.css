@@ -1,0 +1,19 @@
+@media screen {
+  /* The dialog, not either nav, owns the viewport. Each child gets a real,
+     non-overlapping flex region, including at text zoom and on short screens. */
+  .appsDrawer.appsDrawer {
+    box-sizing: border-box;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    min-height: 0;
+    overflow: hidden;
+    margin: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+  }
+
+  /* Warranties owns a bounded scrollport above the dock. Do not also add the
+     legacy document-bottom spacer, which would scroll that scrollport away. */
+  :global(.counter-shell[data-xm-dock-present="true"]):has(:global(.xm-dock-stage[data-layout="bottom"])) .workspaceMain:has([data-warranty-scroll-region]) {
+    padding-bottom: 12px !important;
+  }
+}

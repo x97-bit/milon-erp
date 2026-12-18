@@ -4,6 +4,7 @@ import path from "path";
 export default defineConfig({
   test: {
     include: ["server/**/*.test.ts"],
+    exclude: ["server/**/*.integration.ts"],
     globals: true,
   },
   resolve: {

@@ -1,3 +1,9 @@
+/**
+ * EXAMPLE-ONLY SUITE (TST-01): this file never imports the production module it is named after.
+ * It documents intended behaviour with test-local helpers/constants, so a regression in the real
+ * router, middleware or SQL would NOT fail it. Do not cite it as coverage for tenant isolation,
+ * returns, debts, delivery or subscriptions. Real coverage: *.caller.test.ts and *.mysql.test.ts.
+ */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 /**
@@ -20,7 +26,7 @@ vi.mock("./db", () => ({
   },
 }));
 
-describe("Returns System Logic", () => {
+describe("[example-only] Returns System Logic", () => {
   describe("Return Item ID Validation", () => {
     it("should reject returns without a valid saleItemId", () => {
       // The critical fix: ensure we never use synthetic IDs like `${saleId}-${index}`

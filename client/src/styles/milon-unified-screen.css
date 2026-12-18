@@ -1,0 +1,370 @@
+/* MILON v8 — approved WHITE / Slate presentation. No print, routes or theme authority.
+ * Explicit scope specificity is intentional: route CSS is lazy-loaded after App.
+ * Do not remap Tailwind color palettes, all spans, money, or semantic statuses.
+ */
+@media screen {
+  body.milon-unified-screen.milon-counter-active {
+    --milon-ground: #FFFFFF;
+    --milon-surface: #FFFFFF;
+    --milon-header: #FFFFFF;
+    --milon-ink: #27313D;
+    --milon-muted: #657080;
+    --milon-line: #E3E8EF;
+    --milon-action: #265EDD;
+    --milon-action-ink: #FFFFFF;
+    --milon-focus: #265EDD;
+    --milon-hover: #F6F8FC;
+    --milon-selected: #EEF3FC;
+    --milon-success: #277B50;
+    --milon-danger: #B9434C;
+    --milon-warning: #865E1E;
+    --milon-shadow: 0 3px 12px rgb(39 49 61 / .045);
+    --milon-shadow-hover: 0 5px 16px rgb(39 49 61 / .07);
+    background: var(--milon-ground);
+    color: var(--milon-ink);
+    color-scheme: light;
+  }
+  html.dark body.milon-unified-screen.milon-counter-active {
+    --milon-ground: #1D222A;
+    --milon-surface: #272D37;
+    --milon-header: #232933;
+    --milon-ink: #EEF1F6;
+    --milon-muted: #ABB6C4;
+    --milon-line: #424B58;
+    --milon-focus: #91ADF5;
+    --milon-hover: #303743;
+    --milon-selected: #303D57;
+    --milon-success: #88C5A1;
+    --milon-danger: #E6A0A7;
+    --milon-warning: #DBBD86;
+    --milon-shadow: 0 3px 12px rgb(0 0 0 / .12);
+    --milon-shadow-hover: 0 5px 16px rgb(0 0 0 / .18);
+    color-scheme: dark;
+  }
+
+  /* Body aliases serve Portals; the explicit roots override local token resets.
+     Fonts and rem/root scale remain in their existing owners. */
+  :is(body.milon-unified-screen.milon-unified-screen.milon-counter-active,
+      body.milon-unified-screen.milon-unified-screen.milon-counter-active :is(
+        .counter-page, .counter-system, .pearl-scope, .store-workspace,
+        .workspace-v7, .milon-public, .secondary-site,
+        .milon-pos, .milon-pos-dialog,
+        .pearl-sales, .pearl-sales-invoice-dialog, .pearl-sales-export-menu, .pearl-sales-item-dialog,
+        .pearl-inventory, .pearl-inventory-movements, .pearl-inventory-modal, .pearl-inventory-menu,
+        .pearl05, .pearl-maintenance, .pearl-maintenance-external, .pearl-maintenance-dialog,
+        .pearl-customer-workspace, .pearl-receipt-dialog,
+        .pearl-cash-workspace, .pearl-cash-dialog, .pearl-cash-count,
+        .pearl-08-finance, .pearl-08-dialog, .pearl-08-account-picker, .pearl-09,
+        .pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace,
+        .pearl-branch-admin, .pearl-branch-staff, .pearl-branch-dialog,
+        .pearl-branch-role-selector, .pearl-branch-editor,
+        .launcher-page, .milon-admin-drawer)) {
+    --background: var(--milon-ground); --foreground: var(--milon-ink);
+    --card: var(--milon-surface); --card-foreground: var(--milon-ink);
+    --popover: var(--milon-surface); --popover-foreground: var(--milon-ink);
+    --primary: var(--milon-action); --primary-foreground: var(--milon-action-ink);
+    --secondary: var(--milon-hover); --secondary-foreground: var(--milon-ink);
+    --muted: var(--milon-hover); --muted-foreground: var(--milon-muted);
+    --accent: var(--milon-selected); --accent-foreground: var(--milon-ink);
+    --border: var(--milon-line); --input: var(--milon-line); --ring: var(--milon-focus);
+    /* Solid destructive controls retain white text in both themes. */
+    --destructive: #B9434C; --destructive-foreground: #FFFFFF;
+    --success: #277B50; --success-foreground: #FFFFFF;
+    --warning: #865E1E; --warning-foreground: #FFFFFF;
+    --info: var(--milon-action); --info-foreground: var(--milon-action-ink);
+    --sidebar: var(--milon-header); --sidebar-foreground: var(--milon-ink); --sidebar-border: var(--milon-line);
+    --counter-window: var(--milon-ground); --counter-panel: var(--milon-surface); --counter-bar: var(--milon-header);
+    --counter-text: var(--milon-ink); --counter-muted: var(--milon-muted);
+    --counter-line: var(--milon-line); --counter-grid: var(--milon-line);
+    --counter-navy: var(--milon-focus); --counter-orange: var(--milon-warning);
+    --counter-success: var(--milon-success); --counter-danger: var(--milon-danger);
+    --counter-selected: var(--milon-selected); --counter-hover: var(--milon-hover);
+    --pearl-ground: var(--milon-ground); --pearl-surface: var(--milon-surface);
+    --pearl-ink: var(--milon-ink); --pearl-muted: var(--milon-muted); --pearl-line: var(--milon-line);
+    --pearl-success: var(--milon-success); --pearl-danger: var(--milon-danger); --pearl-warning: var(--milon-warning);
+    --pearl-selected: var(--milon-selected); --pearl-hover: var(--milon-hover);
+    --win: var(--milon-ground); --bar: var(--milon-header); --panel: var(--milon-surface); --field: var(--milon-surface);
+    --line: var(--milon-line); --grid: var(--milon-line); --alt: var(--milon-hover);
+    --text: var(--milon-ink); --text2: var(--milon-muted); --navy: var(--milon-action);
+    --red: var(--milon-danger); --green: var(--milon-success);
+    --sel: var(--milon-selected); --hover: var(--milon-hover); --press: var(--milon-selected);
+    --dis-bg: var(--milon-hover); --dis-text: var(--milon-muted);
+    --danger-bg: color-mix(in srgb, var(--milon-danger) 9%, var(--milon-surface));
+    --invalid-bg: color-mix(in srgb, var(--milon-danger) 6%, var(--milon-surface));
+    --public-canvas: var(--milon-ground); --public-surface: var(--milon-surface);
+    --public-ink: var(--milon-ink); --public-muted: var(--milon-muted);
+    --public-action: var(--milon-action); --public-on-action: var(--milon-action-ink);
+    --public-action-hover: color-mix(in srgb, var(--milon-action) 92%, var(--milon-ink));
+    --public-accent: var(--milon-focus); --public-focus: var(--milon-focus);
+    --public-line-soft: var(--milon-line); --public-control-border: var(--milon-muted);
+    --secondary-line: var(--milon-line); --secondary-soft: var(--milon-hover);
+    --branch-ground: var(--milon-ground); --branch-surface: var(--milon-surface); --branch-line: var(--milon-line);
+    --branch-ink: var(--milon-ink); --branch-muted: var(--milon-muted);
+    --branch-success: var(--milon-success); --branch-danger: var(--milon-danger); --branch-warning: var(--milon-warning);
+    --p05-ground: var(--milon-ground); --p05-surface: var(--milon-surface); --p05-line: var(--milon-line);
+    --p05-ink: var(--milon-ink); --p05-muted: var(--milon-muted);
+    --p05-success: var(--milon-success); --p05-danger: var(--milon-danger); --p05-warning: var(--milon-warning);
+    --p08-ground: var(--milon-ground); --p08-surface: var(--milon-surface); --p08-line: var(--milon-line);
+    --p08-ink: var(--milon-ink); --p08-muted: var(--milon-muted);
+    --p08-success: var(--milon-success); --p08-danger: var(--milon-danger); --p08-warning: var(--milon-warning);
+    --pearl-08-ground: var(--milon-ground); --pearl-08-surface: var(--milon-surface); --pearl-08-line: var(--milon-line);
+    --pearl-08-ink: var(--milon-ink); --pearl-08-muted: var(--milon-muted);
+    --pearl-08-success: var(--milon-success); --pearl-08-danger: var(--milon-danger); --pearl-08-warning: var(--milon-warning);
+    --p09-ground: var(--milon-ground); --p09-surface: var(--milon-surface); --p09-line: var(--milon-line);
+    --p09-ink: var(--milon-ink); --p09-muted: var(--milon-muted);
+    --p09-success: var(--milon-success); --p09-danger: var(--milon-danger); --p09-warning: var(--milon-warning);
+    --maintenance-ground: var(--milon-ground); --maintenance-surface: var(--milon-surface); --maintenance-line: var(--milon-line);
+    --maintenance-ink: var(--milon-ink); --maintenance-muted: var(--milon-muted); --maintenance-action: var(--milon-action);
+    --maintenance-success: var(--milon-success); --maintenance-danger: var(--milon-danger); --maintenance-warning: var(--milon-warning);
+    --sales-ground: var(--milon-ground); --sales-surface: var(--milon-surface); --sales-line: var(--milon-line);
+    --sales-ink: var(--milon-ink); --sales-muted: var(--milon-muted);
+    --sales-success: var(--milon-success); --sales-danger: var(--milon-danger); --sales-warning: var(--milon-warning);
+    --inventory-ground: var(--milon-ground); --inventory-surface: var(--milon-surface); --inventory-line: var(--milon-line);
+    --inventory-ink: var(--milon-ink); --inventory-muted: var(--milon-muted);
+    --inventory-success: var(--milon-success); --inventory-danger: var(--milon-danger); --inventory-warning: var(--milon-warning);
+    --pearl-cash-ground: var(--milon-ground); --pearl-cash-surface: var(--milon-surface); --pearl-cash-line: var(--milon-line);
+    --pearl-cash-ink: var(--milon-ink); --pearl-cash-muted: var(--milon-muted);
+    --pearl-cash-success: var(--milon-success); --pearl-cash-danger: var(--milon-danger); --pearl-cash-warning: var(--milon-warning);
+    --pearl-hr-ground: var(--milon-ground); --pearl-hr-surface: var(--milon-surface); --pearl-hr-line: var(--milon-line);
+    --pearl-hr-ink: var(--milon-ink); --pearl-hr-muted: var(--milon-muted);
+    --pearl-hr-success: var(--milon-success); --pearl-hr-danger: var(--milon-danger); --pearl-hr-warning: var(--milon-warning);
+    --pearl-hr-success-soft: color-mix(in srgb, var(--milon-success) 8%, var(--milon-surface));
+    --pearl-hr-danger-soft: color-mix(in srgb, var(--milon-danger) 8%, var(--milon-surface));
+    --pearl-hr-warning-soft: color-mix(in srgb, var(--milon-warning) 8%, var(--milon-surface));
+    --hr-workspace-surface: var(--milon-surface); --hr-workspace-ink: var(--milon-ink);
+    --launcher-ink: var(--milon-ink); --launcher-muted: var(--milon-muted); --launcher-focus: var(--milon-focus);
+    --launcher-primary: var(--milon-action); --launcher-on-primary: var(--milon-action-ink);
+    --launcher-success: var(--milon-success); --launcher-danger: var(--milon-danger); --launcher-warning: var(--milon-warning);
+    --v7-ground: var(--milon-ground); --v7-surface: var(--milon-surface); --v7-header: var(--milon-header);
+    --v7-ink: var(--milon-ink); --v7-muted: var(--milon-muted); --v7-line: var(--milon-line);
+    --v7-action: var(--milon-action); --v7-focus: var(--milon-focus); --v7-hover: var(--milon-hover); --v7-selected: var(--milon-selected);
+    --v7-success: var(--milon-success); --v7-danger: var(--milon-danger); --v7-warning: var(--milon-warning);
+  }
+
+  /* POS uses --warning for text, unlike shared solid warning controls. */
+  body.milon-unified-screen.milon-counter-active :is(.milon-pos, .milon-pos-dialog) { --warning: var(--milon-warning); }
+
+  /* Shared CSS API. Modifiers color text only; a state box opts into a wash.
+     Numbers never infer profit/loss or switch the direction of a whole table. */
+  body.milon-unified-screen.milon-counter-active .milon-v8-page { min-inline-size: 0; inline-size: 100%; max-inline-size: 100%; color: var(--milon-ink); font-size: 16px; line-height: 1.65; }
+  /* Only shared wrappers shrink; independent POS/calendar/document geometry stays local. */
+  body.milon-unified-screen.milon-counter-active :is(.counter-page, .counter-page-header, .counter-heading-group, .counter-heading-copy, .counter-header-actions, .counter-panel, .counter-panel-heading, .counter-panel-actions, .counter-panel-body, .counter-toolbar, .counter-summary, .milon-v8-panel, .milon-v8-toolbar, .milon-v8-state):not(.milon-pos, .milon-pos *, .milon-pos-dialog, .milon-pos-dialog *, [data-slot="calendar"], [data-slot="calendar"] *) { min-width: 0; max-inline-size: 100%; }
+  body.milon-unified-screen.milon-counter-active :is(.counter-table-wrap, [data-counter-table-scroll], [data-slot="table-container"]):not(.milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *) { min-width: 0; max-inline-size: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+  body.milon-unified-screen.milon-counter-active :is(.milon-v8-title, .counter-page-title) { font-size: clamp(26px, 2.3vw, 32px); line-height: 1.45; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; color: var(--milon-ink); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-section-title { font-size: 19px; line-height: 1.5; font-weight: 600; text-wrap: pretty; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-panel { min-inline-size: 0; border-radius: 12px; border-color: var(--milon-line); background: var(--milon-surface); box-shadow: var(--milon-shadow); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-toolbar { min-inline-size: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; border-radius: 12px; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-muted { color: var(--milon-muted); font-size: 16px; line-height: 1.7; text-wrap: pretty; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-number { font-variant-numeric: tabular-nums; unicode-bidi: isolate; overflow-wrap: anywhere; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-scroll { min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; scrollbar-color: var(--milon-muted) transparent; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-state { min-inline-size: 0; padding: 16px; border: 1px solid var(--milon-line); border-radius: 12px; background: var(--milon-surface); font-size: 16px; line-height: 1.7; text-wrap: pretty; overflow-wrap: anywhere; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-status--success { color: var(--milon-success); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-status--danger { color: var(--milon-danger); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-status--warning { color: var(--milon-warning); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-status--neutral { color: var(--milon-muted); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-state.milon-v8-status--success { border-color: var(--milon-success); background: color-mix(in srgb, var(--milon-success) 6%, var(--milon-surface)); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-state.milon-v8-status--danger { border-color: var(--milon-danger); background: color-mix(in srgb, var(--milon-danger) 6%, var(--milon-surface)); }
+  body.milon-unified-screen.milon-counter-active .milon-v8-state.milon-v8-status--warning { border-color: var(--milon-warning); background: color-mix(in srgb, var(--milon-warning) 6%, var(--milon-surface)); }
+
+  /* Geometry exceptions: POS and calendar are already independently sized. */
+  body.milon-unified-screen.milon-counter-active :is([data-slot="button"], [data-counter-button]):not(.milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *) { min-height: 44px; border-radius: 10px; font-size: 16px; line-height: 1.5; box-shadow: none; }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="button"], [data-counter-button])[data-size^="icon"]:not([data-slot="calendar"] *, .milon-pos *, .milon-pos-dialog *) { min-width: 44px; width: 44px; height: 44px; }
+  body.milon-unified-screen.milon-counter-active :is([data-variant="default"], .counter-action-primary):not(.launcher-tile, .milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *) { min-height: 48px; }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):not([data-slot="calendar"] *, .milon-pos *, .milon-pos-dialog *) { border-radius: 10px; font-size: 16px; background: var(--milon-surface); color: var(--milon-ink); border-color: var(--milon-muted); }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="input"]:not([type="checkbox"], [type="radio"]), [data-slot="select-trigger"]):not([data-slot="calendar"] *, .milon-pos *, .milon-pos-dialog *) { min-height: 48px; }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible:not([aria-invalid="true"]) { border-color: var(--milon-focus); }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], input, select, textarea)[aria-invalid="true"] { border-color: var(--milon-danger); background-color: var(--invalid-bg); }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], input, select, textarea)[aria-invalid="true"]:focus-visible { outline-color: var(--milon-danger); }
+  body.milon-unified-screen.milon-counter-active :is(a, button, input, textarea, select, [tabindex], [role="menuitem"]):focus-visible { outline: 2px solid var(--milon-focus); outline-offset: 3px; }
+  body.milon-unified-screen.milon-counter-active [data-counter-table-scroll]:focus-visible { outline-offset: -2px; }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="button"], [data-counter-button]):disabled { cursor: not-allowed; opacity: .58; transform: none; }
+  body.milon-unified-screen.milon-counter-active .counter-action-primary { background: var(--milon-action) !important; color: var(--milon-action-ink) !important; border-color: var(--milon-action) !important; border-radius: 10px !important; }
+  body.milon-unified-screen.milon-counter-active .counter-action-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--milon-action) 92%, var(--milon-ink)) !important; }
+  body.milon-unified-screen.milon-counter-active .counter-action-secondary { color: var(--milon-ink) !important; background: var(--milon-surface) !important; border-color: var(--milon-muted) !important; border-radius: 10px !important; }
+  body.milon-unified-screen.milon-counter-active .counter-action-secondary:hover:not(:disabled) { background: var(--milon-hover) !important; }
+  body.milon-unified-screen.milon-counter-active :is(.pearl-sales-primary, .pearl05-primary) { background: var(--milon-action); color: var(--milon-action-ink); }
+  body.milon-unified-screen.milon-counter-active :is(.pearl-sales-danger-action, .pearl05-danger-solid) { background: #B9434C; color: #FFFFFF; }
+  body.milon-unified-screen.milon-counter-active .workspace-metric [data-metric-value] { color: var(--milon-ink); font-size: clamp(26px, 2vw, 32px); font-weight: 600; }
+  body.milon-unified-screen.milon-counter-active .workspace-metric[data-metric-tone="alert"] [data-metric-value] { color: var(--milon-danger); }
+  body.milon-unified-screen.milon-counter-active .workspace-metric > div > span { border-radius: 10px; }
+  body.milon-unified-screen.milon-counter-active .workspace-metric[data-metric-tone="navy"] > div > span { background: var(--milon-hover); color: var(--milon-focus); }
+  body.milon-unified-screen.milon-counter-active .workspace-metric[data-metric-tone="neutral"] > div > span { background: var(--milon-hover); color: var(--milon-muted); }
+  body.milon-unified-screen.milon-counter-active .workspace-metric[data-metric-tone="green"] > div > span { background: color-mix(in srgb, var(--milon-success) 8%, var(--milon-surface)); color: var(--milon-success); }
+  body.milon-unified-screen.milon-counter-active .workspace-metric[data-metric-tone="orange"] > div > span { background: color-mix(in srgb, var(--milon-warning) 8%, var(--milon-surface)); color: var(--milon-warning); }
+  body.milon-unified-screen.milon-counter-active .workspace-metric[data-metric-tone="alert"] > div > span { background: color-mix(in srgb, var(--milon-danger) 8%, var(--milon-surface)); color: var(--milon-danger); }
+  body.milon-unified-screen.milon-counter-active .workspace-metric:hover { border-color: var(--milon-line); box-shadow: var(--milon-shadow-hover); }
+  body.milon-unified-screen.milon-counter-active [data-slot="select-item"] { min-height: 44px; font-size: 16px; padding-inline-start: 12px; padding-inline-end: 32px; }
+  body.milon-unified-screen.milon-counter-active [data-slot="select-item"] > span.absolute { right: auto; left: auto; inset-inline-end: 8px; }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"]) { border-radius: 12px; background: var(--milon-surface); color: var(--milon-ink); border-color: var(--milon-line); }
+
+  /* Plain operational tables only. Existing status rows/explicit utilities keep
+     their semantic background; selected and voided remain independent states. */
+  body.milon-unified-screen.milon-counter-active table:not(.milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *) { font-size: 16px; line-height: 1.6; }
+  body.milon-unified-screen.milon-counter-active table:not(.milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *) > thead > tr > th { background: var(--milon-header); color: var(--milon-muted); font-size: 15px; }
+  body.milon-unified-screen.milon-counter-active [data-counter-table] > tbody > tr:not([data-row-status], [aria-selected="true"], [data-state="selected"], [class*="bg-"]):nth-child(even) { background: transparent; }
+  body.milon-unified-screen.milon-counter-active [data-counter-table] > tbody > tr:hover:not([data-row-status], [aria-selected="true"], [data-state="selected"], [class*="bg-"]) { background: var(--milon-hover); }
+  body.milon-unified-screen.milon-counter-active [data-counter-table] > tbody > tr[data-state="selected"] { background: var(--milon-selected); }
+
+  /* Preserve semantic hover rows that older generic table rules would flatten. */
+  body.milon-unified-screen.milon-counter-active [data-counter-table] > tbody > tr[class*="bg-red"]:hover:not([data-state="selected"], [data-row-status="voided"]) { background: color-mix(in srgb, var(--milon-danger) 8%, var(--milon-surface)); }
+  body.milon-unified-screen.milon-counter-active [data-counter-table] > tbody > tr[class*="bg-amber"]:hover:not([data-state="selected"], [data-row-status="voided"]) { background: color-mix(in srgb, var(--milon-warning) 8%, var(--milon-surface)); }
+
+  /* Safe dialog frame by default; body/footer split is opt-in via the API.
+     Legacy dialogs keep whole-content scroll instead of losing access to fields. */
+  body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(.milon-pos-dialog, .milon-pos-dialog *) {
+    /* Centred at 50%, so use the larger physical inset on BOTH sides, not their sum.
+       min() unions the viewport limit with the caller's existing cap; it cannot widen it.
+       No width, margin, positioning or transform override is needed. */
+    --milon-dialog-local-cap: calc(100% - 2rem);
+    --milon-dialog-safe-cap: calc(100vw - 2 * max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)));
+    min-width: 0;
+    max-inline-size: min(var(--milon-dialog-local-cap), var(--milon-dialog-safe-cap));
+    border-radius: 16px; background: var(--milon-surface); color: var(--milon-ink); border-color: var(--milon-line);
+    max-height: calc(100dvh - 2 * max(24px, env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px)));
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  @media (min-width: 641px) and (max-width: 1024px) {
+    body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(.milon-pos-dialog, .milon-pos-dialog *) { --milon-dialog-safe-cap: min(85vw, calc(100vw - 2 * max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)))); }
+  }
+  /* Tailwind's max-w utilities are layered; this unlayered guard must retain their
+     actual values instead of replacing a compact dialog with a viewport-wide one.
+     Exact class tokens below are the existing shared dialog size vocabulary only. */
+  @media (min-width: 640px) {
+    body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(.milon-pos-dialog, .milon-pos-dialog *) { --milon-dialog-local-cap: 32rem; }
+  }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(.milon-pos-dialog, .milon-pos-dialog *) {
+    &[class~="max-w-sm"] { --milon-dialog-local-cap: 24rem; }
+    &[class~="max-w-md"] { --milon-dialog-local-cap: 28rem; }
+    &[class~="max-w-lg"] { --milon-dialog-local-cap: 32rem; }
+    &[class~="max-w-xl"] { --milon-dialog-local-cap: 36rem; }
+    &[class~="max-w-2xl"] { --milon-dialog-local-cap: 42rem; }
+    &[class~="max-w-4xl"] { --milon-dialog-local-cap: 56rem; }
+    &[class~="max-w-6xl"] { --milon-dialog-local-cap: 72rem; }
+    &[class~="max-w-[500px]"] { --milon-dialog-local-cap: 500px; }
+    &[class~="max-w-[900px]"] { --milon-dialog-local-cap: 900px; }
+    &[class~="max-w-[1200px]"] { --milon-dialog-local-cap: 1200px; }
+    &[class~="max-w-none"] { --milon-dialog-local-cap: 100vw; }
+    @media (min-width: 640px) {
+      &[class~="sm:max-w-md"] { --milon-dialog-local-cap: 28rem; }
+      &[class~="sm:max-w-lg"] { --milon-dialog-local-cap: 32rem; }
+      &[class~="sm:max-w-xl"] { --milon-dialog-local-cap: 36rem; }
+      &[class~="sm:max-w-2xl"] { --milon-dialog-local-cap: 42rem; }
+      &[class~="sm:max-w-3xl"] { --milon-dialog-local-cap: 48rem; }
+      &[class~="sm:max-w-4xl"] { --milon-dialog-local-cap: 56rem; }
+      &[class~="sm:max-w-5xl"] { --milon-dialog-local-cap: 64rem; }
+      &[class~="sm:max-w-6xl"] { --milon-dialog-local-cap: 72rem; }
+      &[class~="sm:max-w-none"] { --milon-dialog-local-cap: 100vw; }
+    }
+    /* Unlayered local shells with their own established caps retain precedence. */
+    &.workspace-v7-dialog, &.workspace-v7.pearl-receipt-dialog { --milon-dialog-local-cap: min(720px, calc(100vw - 32px)); }
+    &.pearl-sales-invoice-dialog { --milon-dialog-local-cap: 1260px; }
+    &.pearl-cash-dialog { --milon-dialog-local-cap: 42rem; }
+    &.pearl-cash-result-dialog { --milon-dialog-local-cap: 36rem; }
+    &.milon-internal-completion { --milon-dialog-local-cap: 560px; }
+    &.pearl-branch-dialog { --milon-dialog-local-cap: min(1100px, calc(100vw - 32px)); }
+    &[data-dialog-size="workspace"] { --milon-dialog-local-cap: min(1800px, calc(100vw - 2rem)); }
+    @media (max-width: 640px) {
+      &.workspace-v7-dialog, &.workspace-v7.pearl-receipt-dialog, &.pearl-branch-dialog { --milon-dialog-local-cap: calc(100vw - 16px); }
+      &[data-dialog-size="workspace"] { --milon-dialog-local-cap: 100vw; }
+    }
+  }
+  body.milon-unified-screen.milon-counter-active [data-slot="dialog-content"]:has(.milon-v8-dialog-body) { display: flex; flex-direction: column; }
+  body.milon-unified-screen.milon-counter-active [data-slot="dialog-content"] > form:has(.milon-v8-dialog-body) { display: flex; flex-direction: column; min-height: 0; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-dialog-body { min-block-size: 0; min-inline-size: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 16px; }
+  body.milon-unified-screen.milon-counter-active .milon-v8-dialog-footer { flex: 0 0 auto; position: sticky; inset-block-end: 0; z-index: 1; background: var(--milon-surface); padding-block-end: max(16px, env(safe-area-inset-bottom, 0px)); }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]) { flex: none; text-align: start; }
+  body.milon-unified-screen.milon-counter-active [data-slot="dialog-content"] > [data-slot="dialog-close"] { min-width: 44px; min-height: 44px; }
+  body.milon-unified-screen.milon-counter-active [data-slot="dialog-content"]:has(> [data-slot="dialog-close"]) > [data-slot="dialog-header"] { padding-inline-end: 36px; }
+  body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-description"], [data-slot="alert-dialog-description"]) { font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; }
+  /* Flexible dialog chrome on every screen. The content box stays the single bounded
+     scroller above; only its chrome is pinned, so long legacy dialogs never lose the
+     title, the close control or the confirm actions. No size, position, transform,
+     handler or markup change. Cover shadows paint the dialog's own padding so
+     scrolled fields never show through above the header or below the actions. */
+  body.milon-unified-screen.milon-counter-active :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(.milon-pos-dialog, .milon-pos-dialog *) {
+    /* The implicit grid track grows to the widest min-content (wide tables, date
+       inputs) and pushes the close control and fields off narrow phones. */
+    grid-template-columns: minmax(0, 1fr);
+    & > :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):not(.sr-only, .milon-v8-dialog-body),
+    & > form > :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):not(.sr-only, .milon-v8-dialog-body) {
+      position: sticky; inset-block-start: 0; z-index: 10; min-inline-size: 0;
+      box-shadow: 0 -24px 0 0 var(--milon-surface);
+    }
+    & > :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):not(.sr-only, .milon-v8-dialog-body, [class*="bg-"]),
+    & > form > :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):not(.sr-only, .milon-v8-dialog-body, [class*="bg-"]) { background-color: var(--milon-surface); }
+    & :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]):not(.milon-v8-dialog-body *, .sr-only) {
+      position: sticky; inset-block-end: 0; z-index: 10; min-inline-size: 0;
+      box-shadow: 0 24px 0 0 var(--milon-surface);
+    }
+    & :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]):not(.milon-v8-dialog-body *, .sr-only, [class*="bg-"]) { background-color: var(--milon-surface); }
+    & :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]):not(.milon-v8-dialog-body *, .sr-only, [class*="border-t"], [class*="pt-"], [class*="py-"], [class*=" p-"], [class^="p-"]) {
+      padding-block-start: 12px;
+      box-shadow: 0 24px 0 0 var(--milon-surface), 0 -1px 0 0 var(--milon-line);
+    }
+    & :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) > * { min-inline-size: 0; }
+    & > [data-slot="dialog-close"] { z-index: 11; opacity: 1; color: var(--milon-muted); background-color: var(--milon-surface); }
+    & > [data-slot="dialog-close"]:hover { color: var(--milon-ink); background-color: var(--milon-hover); }
+    /* Legacy whole-content scrollers: the close control joins the header row and
+       stays pinned (grid: same cell as the first child; flex: first in order with a
+       zero net box). Shells that own their header/close placement keep theirs. */
+    &:not(.workspace-v7-dialog, .pearl-cash-count-dialog, .pearl-branch-dialog) > [data-slot="dialog-close"] {
+      position: sticky; inset: auto; inset-block-start: -8px;
+      grid-row: 1; grid-column: 1; order: -1; justify-self: end; align-self: start;
+      margin-block: -8px -36px; margin-inline: auto -8px;
+    }
+    &:not(.workspace-v7-dialog, .pearl-cash-count-dialog, .pearl-branch-dialog)[class~="p-0"] > [data-slot="dialog-close"] {
+      inset-block-start: 12px; margin-block: 12px -56px; margin-inline: auto 12px;
+    }
+    &[class~="flex"]:not([class~="gap-0"], .workspace-v7-dialog, .pearl-cash-count-dialog, .pearl-branch-dialog) > [data-slot="dialog-close"] { margin-block-end: calc(-36px - 1rem); }
+    &[class~="flex"][class~="p-0"]:not([class~="gap-0"], .workspace-v7-dialog, .pearl-cash-count-dialog, .pearl-branch-dialog) > [data-slot="dialog-close"] { margin-block-end: calc(-56px - 1rem); }
+    &:not(.workspace-v7-dialog, .pearl-cash-count-dialog, .pearl-branch-dialog):has(> [data-slot="dialog-close"]) > :first-child { grid-row: 1; grid-column: 1; }
+    /* A fieldset body sized by flex does not scroll in Chromium; a grid row does,
+       and it keeps the fieldset's height inside the form instead of the frame. */
+    & > form:has(> fieldset.milon-v8-dialog-body:first-child) { display: grid; grid-template-rows: minmax(0, 1fr); grid-auto-rows: auto; min-height: 0; }
+    &:has(> :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):first-child + fieldset.milon-v8-dialog-body) { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; }
+    /* Inner scrollers own their absolutely positioned descendants (e.g. sr-only
+       legends), so those never stretch the outer frame into empty scroll space. */
+    & .milon-v8-dialog-body { position: relative; }
+    /* A banded header wrapper (header inside a tinted strip) stays pinned too. */
+    & > :first-child:not([data-slot], .sr-only, .milon-v8-dialog-body):has(> :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):only-child) {
+      position: sticky; inset-block-start: 0; z-index: 10; min-inline-size: 0;
+    }
+    & > :first-child:not([data-slot], .sr-only, .milon-v8-dialog-body, [class*="bg-"]):has(> :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]):only-child) { background-color: var(--milon-surface); }
+  }
+
+  /* Shell corrections keep existing navigation and physical safe-area edges. */
+  body.milon-unified-screen.milon-counter-active .pearl-topbar-row { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); }
+  body.milon-unified-screen.milon-counter-active .pearl-subnav { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); }
+  body.milon-unified-screen.milon-counter-active .counter-store-drawer { padding-bottom: 0; }
+  body.milon-unified-screen.milon-counter-active .counter-workspace-main:not(.counter-launcher-main) { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); padding-bottom: max(40px, env(safe-area-inset-bottom, 0px)); }
+  body.milon-unified-screen.milon-counter-active .counter-nav-item .counter-nav-icon-frame { background: var(--milon-hover); border-radius: 10px; }
+  body.milon-unified-screen.milon-counter-active .counter-nav-item.is-active { background: var(--milon-selected); color: var(--milon-ink); border-color: transparent; }
+  body.milon-unified-screen.milon-counter-active .milon-admin-shell > aside { padding-top: env(safe-area-inset-top, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); border-left: 0; border-inline-end: 1px solid var(--milon-line); }
+  body.milon-unified-screen.milon-counter-active .milon-admin-drawer { right: auto; left: auto; inset-inline-start: 0; padding-top: env(safe-area-inset-top, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); border-left: 0; border-inline-end: 1px solid var(--milon-line); }
+  body.milon-unified-screen.milon-counter-active :is(.milon-admin-shell > aside, .milon-admin-drawer) > div:last-child { padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
+  body.milon-unified-screen.milon-counter-active :is(.milon-admin-shell > aside, .milon-admin-drawer) a[aria-current="page"] { background: var(--milon-selected); color: var(--milon-ink); border-color: var(--milon-line); }
+  body.milon-unified-screen.milon-counter-active :is(.milon-admin-shell > aside, .milon-admin-drawer) nav a { border-radius: 10px; }
+  body.milon-unified-screen.milon-counter-active :is(.milon-admin-shell > aside, .milon-admin-drawer) nav a > span.absolute { right: auto; left: auto; inset-inline-start: 0; }
+  body.milon-unified-screen.milon-counter-active .milon-admin-locale { min-height: 44px; color: var(--milon-muted); }
+  body.milon-unified-screen.milon-counter-active .milon-admin-locale:hover { background: var(--milon-hover); }
+  body.milon-unified-screen.milon-counter-active .milon-admin-topbar { padding-top: calc(10px + env(safe-area-inset-top, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  body.milon-unified-screen.milon-counter-active .milon-admin-content { padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); padding-bottom: max(32px, env(safe-area-inset-bottom, 0px)); }
+  body.milon-unified-screen.milon-counter-active .milon-public { color-scheme: light; background: var(--milon-ground); }
+  html.dark body.milon-unified-screen.milon-counter-active .milon-public { color-scheme: dark; }
+  body.milon-unified-screen.milon-counter-active .milon-public .public-header { background: var(--milon-header); }
+  body.milon-unified-screen.milon-counter-active .milon-public .login-field label { font-size: 16px; }
+  body.milon-unified-screen.milon-counter-active .milon-public .legal-description { max-inline-size: 660px; margin-block-start: 14px; color: var(--milon-muted); font-size: 16px; line-height: 1.9; text-wrap: pretty; }
+  body.milon-unified-screen.milon-counter-active .milon-public .legal-nav a { display: flex; align-items: center; min-block-size: 44px; font-size: 16px; }
+  body.milon-unified-screen.milon-counter-active .milon-public .login-session-notice { color: var(--milon-warning); background: color-mix(in srgb, var(--milon-warning) 6%, var(--milon-surface)); }
+  body.milon-unified-screen.milon-counter-active [data-sonner-toast] { font-size: 16px; line-height: 1.6; }
+
+  @media (max-width: 768px) {
+    body.milon-unified-screen.milon-counter-active :is(.pearl-topbar-row, .pearl-subnav) { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+    body.milon-unified-screen.milon-counter-active .counter-workspace-main:not(.counter-launcher-main) { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-bottom: max(28px, env(safe-area-inset-bottom, 0px)); }
+    body.milon-unified-screen.milon-counter-active .milon-admin-content { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body.milon-unified-screen.milon-counter-active :is(a, button, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="select-content"]) { transition: none !important; animation-duration: .01ms; }
+    body.milon-unified-screen.milon-counter-active :is(.milon-v8-scroll, .milon-v8-dialog-body) { scroll-behavior: auto; }
+  }
+}

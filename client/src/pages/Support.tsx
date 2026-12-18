@@ -1,10 +1,11 @@
-/**
- * Support Tickets Page - Store Owner View
- * Allows store owners to create, view, and reply to support tickets
- */
-import { useState, useMemo, useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
+/** Support tickets: presentation and ticket-local drafts; server contracts remain unchanged. */
+import { useState, useRef, useEffect, type ReactNode, type ElementType } from "react";
+import { useLocation, useSearch } from "wouter";
+import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
+import { validServiceRecordId } from "@/components/maintenance/ServiceNavigation";
 import { trpc } from "@/lib/trpc";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,7 +17,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
 import { toast } from "sonner";
+import {
+  imageUploadMessage,
+  MAX_UPLOAD_FILE_BYTES,
+  uploadImage,
+} from "@/lib/uploadImage";
 import {
   LifeBuoy,
   Plus,
@@ -35,101 +47,232 @@ import {
 
 type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
 type TicketPriority = "low" | "normal" | "high" | "urgent";
+type ReplyDraft = { message: string; attachments: string[] };
 
-const STATUS_CONFIG: Record<TicketStatus, { label: string; color: string; icon: React.ElementType }> = {
-  open: { label: "مفتوحة", color: "bg-blue-500/10 text-blue-600 border-blue-200", icon: AlertCircle },
-  in_progress: { label: "قيد المعالجة", color: "bg-amber-500/10 text-amber-600 border-amber-200", icon: Clock },
-  resolved: { label: "تم الحل", color: "bg-green-500/10 text-green-600 border-green-200", icon: CheckCircle2 },
-  closed: { label: "مغلقة", color: "bg-gray-500/10 text-gray-500 border-gray-200", icon: CheckCircle2 },
+const STATUS_CONFIG: Record<
+  TicketStatus,
+  { ar: string; en: string; color: string; icon: ElementType }
+> = {
+  open: {
+    ar: "مفتوحة",
+    en: "Open",
+    color: "milon-v8-status--neutral",
+    icon: AlertCircle,
+  },
+  in_progress: {
+    ar: "قيد المعالجة",
+    en: "In progress",
+    color: "milon-v8-status--warning",
+    icon: Clock,
+  },
+  resolved: {
+    ar: "تم الحل",
+    en: "Resolved",
+    color: "milon-v8-status--success",
+    icon: CheckCircle2,
+  },
+  closed: {
+    ar: "مغلقة",
+    en: "Closed",
+    color: "milon-v8-status--neutral",
+    icon: CheckCircle2,
+  },
 };
-
-const PRIORITY_CONFIG: Record<TicketPriority, { label: string; color: string }> = {
-  low: { label: "منخفضة", color: "bg-gray-100 text-gray-600" },
-  normal: { label: "عادية", color: "bg-blue-100 text-blue-600" },
-  high: { label: "عالية", color: "bg-orange-100 text-orange-600" },
-  urgent: { label: "عاجلة", color: "bg-red-100 text-red-600" },
+const PRIORITY_CONFIG: Record<
+  TicketPriority,
+  { ar: string; en: string; color: string }
+> = {
+  low: { ar: "منخفضة", en: "Low", color: "milon-v8-status--neutral" },
+  normal: { ar: "عادية", en: "Normal", color: "milon-v8-status--neutral" },
+  high: { ar: "عالية", en: "High", color: "milon-v8-status--warning" },
+  urgent: { ar: "عاجلة", en: "Urgent", color: "milon-v8-status--danger" },
 };
-
 const CATEGORY_OPTIONS = [
-  { value: "technical", label: "مشكلة تقنية" },
-  { value: "billing", label: "الفواتير والاشتراك" },
-  { value: "feature_request", label: "طلب ميزة جديدة" },
-  { value: "general", label: "استفسار عام" },
+  { value: "technical", ar: "مشكلة تقنية", en: "Technical issue" },
+  {
+    value: "billing",
+    ar: "الفواتير والاشتراك",
+    en: "Billing and subscription",
+  },
+  { value: "feature_request", ar: "طلب ميزة جديدة", en: "Feature request" },
+  { value: "general", ar: "استفسار عام", en: "General enquiry" },
 ];
 
+// CounterPage does not forward arbitrary DOM props; keep its API intact.
+function SupportPage({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  const displayLocale = useDisplayLocale();
+  const { language, isRtl } = useWorkspaceLanguage();
+  return (
+    <div
+      data-milon-page="Support"
+      tabIndex={-1}
+      lang={displayLocale ?? language}
+      dir={isRtl ? "rtl" : "ltr"}
+      className="milon-v8-page min-w-0"
+    >
+      <CounterPage page="support" className={className}>
+        {children}
+      </CounterPage>
+    </div>
+  );
+}
+
 export default function Support() {
-  const [view, setView] = useState<"list" | "detail" | "create">("list");
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const uiCopy = useDisplayCopy();
+  const { language, isRtl, text, locale: dateLanguage } = useWorkspaceLanguage();
+  const dateLocale = dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB";
+  const [, navigate] = useLocation();
+  const query = useSearch();
+  const params = new URLSearchParams(query);
+  const ticketParam = params.get("ticket");
+  const selectedTicketId = validServiceRecordId(ticketParam) ? ticketParam : null;
+  const view = ticketParam !== null ? "detail" : params.get("view") === "create" ? "create" : "list";
+  const returnTarget = useRef<string | null>(null);
+  const previousView = useRef(view);
+  const setView = (next: "list" | "create") => {
+    navigate(next === "create" ? "/support?view=create" : "/support", next === "list" ? { replace: true } : undefined);
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | TicketStatus>("all");
-
-  // Create form state
   const [subject, setSubject] = useState("");
-  const [category, setCategory] = useState<"technical" | "billing" | "feature_request" | "general">("technical");
+  const [category, setCategory] = useState<
+    "technical" | "billing" | "feature_request" | "general"
+  >("technical");
   const [priority, setPriority] = useState<TicketPriority>("normal");
   const [message, setMessage] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const uploadingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Reply state
-  const [replyMessage, setReplyMessage] = useState("");
-  const [replyAttachments, setReplyAttachments] = useState<string[]>([]);
   const replyFileInputRef = useRef<HTMLInputElement>(null);
-
-  // Queries
-  const { data: ticketsData, isLoading: loadingTickets, error: listError } = trpc.support.list.useQuery(
-    { status: statusFilter === "all" ? "all" : statusFilter, search: searchQuery || undefined },
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, ReplyDraft>>(
+    {}
   );
-  const { data: ticketDetail, isLoading: loadingDetail, error: detailError } = trpc.support.getById.useQuery(
-    { id: selectedTicketId! },
+  const replyDraft = selectedTicketId
+    ? replyDrafts[selectedTicketId]
+    : undefined;
+  const replyMessage = replyDraft?.message ?? "";
+  const replyAttachments = replyDraft?.attachments ?? [];
+  const dirty = Boolean(subject.trim() || message.trim() || attachments.length || Object.values(replyDrafts).some(draft => draft.message.trim() || draft.attachments.length));
+  useWorkspaceLeaveGuard(dirty, text("لديك مسودة دعم غير مرسلة. مغادرة الصفحة؟", "You have an unsent support draft. Leave this page?"));
+
+  function updateReplyDraft(
+    ticketId: string,
+    update: (draft: ReplyDraft) => ReplyDraft
+  ) {
+    setReplyDrafts(prev => ({
+      ...prev,
+      [ticketId]: update(prev[ticketId] ?? { message: "", attachments: [] }),
+    }));
+  }
+
+  const {
+    data: ticketsData,
+    isLoading: loadingTickets,
+    error: listError,
+    refetch: refetchTickets,
+    isFetching: fetchingTickets,
+  } = trpc.support.list.useQuery({
+    status: statusFilter === "all" ? "all" : statusFilter,
+    search: searchQuery || undefined,
+  });
+  const {
+    data: ticketDetail,
+    isLoading: loadingDetail,
+    error: detailError,
+    refetch: refetchDetail,
+    isFetching: fetchingDetail,
+  } = trpc.support.getById.useQuery(
+    { id: selectedTicketId || "" },
     { enabled: !!selectedTicketId && view === "detail" }
   );
-
+  useEffect(() => {
+    const page = document.querySelector<HTMLElement>('[data-milon-page="Support"]');
+    if (!page) return;
+    if (view === "list" && previousView.current !== "list") {
+      const target = Array.from(page.querySelectorAll<HTMLElement>("[data-support-return]")).find(node => node.dataset.supportReturn === returnTarget.current);
+      (target || page.querySelector<HTMLElement>('[data-support-return="create"]') || page).focus();
+    } else if (view !== "list" && (previousView.current !== view || !loadingDetail)) {
+      const heading = page.querySelector<HTMLElement>("h1");
+      if (heading) heading.tabIndex = -1;
+      (heading || page).focus();
+    }
+    previousView.current = view;
+  }, [view, selectedTicketId, loadingDetail, loadingTickets]);
   const utils = trpc.useUtils();
-
-  // Mark as read when viewing ticket detail
   const markReadMutation = trpc.support.markRead.useMutation({
     onSuccess: () => utils.support.unreadCount.invalidate(),
   });
-
-  // Mutations
   const createMutation = trpc.support.create.useMutation({
     onSuccess: () => {
-      toast.success("تم إنشاء التذكرة بنجاح");
+      toast.success(text("تم إنشاء التذكرة بنجاح", "Support ticket created"));
       utils.support.list.invalidate();
       resetCreateForm();
       setView("list");
     },
-    onError: (err) => toast.error(err.message || "حدث خطأ"),
+    onError: err =>
+      toast.error(err.message || text("حدث خطأ", "Something went wrong")),
   });
-
   const replyMutation = trpc.support.reply.useMutation({
-    onSuccess: () => {
-      toast.success("تم إرسال الرد");
-      utils.support.getById.invalidate({ id: selectedTicketId! });
+    onSuccess: (_result, variables) => {
+      toast.success(text("تم إرسال الرد", "Reply sent"));
+      utils.support.getById.invalidate({ id: variables.ticketId });
       utils.support.list.invalidate();
-      setReplyMessage("");
-      setReplyAttachments([]);
+      // Only the submitted ticket is cleared; another ticket's draft is untouched.
+      setReplyDrafts(prev => {
+        const next = { ...prev };
+        delete next[variables.ticketId];
+        return next;
+      });
     },
-    onError: (err) => toast.error(err.message || "حدث خطأ"),
+    onError: err =>
+      toast.error(err.message || text("حدث خطأ", "Something went wrong")),
   });
-
   const closeMutation = trpc.support.close.useMutation({
-    onSuccess: () => {
-      toast.success("تم إغلاق التذكرة");
-      utils.support.getById.invalidate({ id: selectedTicketId! });
+    onSuccess: (_result, variables) => {
+      toast.success(text("تم إغلاق التذكرة", "Ticket closed"));
+      utils.support.getById.invalidate({ id: variables.ticketId });
       utils.support.list.invalidate();
     },
+    onError: err =>
+      toast.error(
+        err.message || text("تعذر إغلاق التذكرة", "Could not close the ticket")
+      ),
   });
-
   const reopenMutation = trpc.support.reopen.useMutation({
-    onSuccess: () => {
-      toast.success("تم إعادة فتح التذكرة");
-      utils.support.getById.invalidate({ id: selectedTicketId! });
+    onSuccess: (_result, variables) => {
+      toast.success(text("تم إعادة فتح التذكرة", "Ticket reopened"));
+      utils.support.getById.invalidate({ id: variables.ticketId });
       utils.support.list.invalidate();
     },
+    onError: err =>
+      toast.error(
+        err.message ||
+          text("تعذر إعادة فتح التذكرة", "Could not reopen the ticket")
+      ),
   });
+  const createBusy = createMutation.isPending;
+  const replyBusy = replyMutation.isPending || closeMutation.isPending;
+  const backArrow = `h-5 w-5 ${isRtl ? "" : "rotate-180"}`;
+  const uploadHint = text(
+    "صور JPG أو PNG أو WEBP أو GIF، بحد أقصى 3.5 ميجابايت للصورة.",
+    "JPG, PNG, WEBP or GIF images, up to 3.5 MB per image."
+  );
+  const uploadStatus = uploading ? (
+    <p role="status" className="milon-v8-muted flex items-center gap-2 text-sm">
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      {text(
+        "جارٍ رفع الصور؛ انتظر اكتمال الرفع قبل الإرسال.",
+        "Uploading images; wait for the upload to finish before sending."
+      )}
+    </p>
+  ) : null;
 
   function resetCreateForm() {
     setSubject("");
@@ -138,47 +281,66 @@ export default function Support() {
     setMessage("");
     setAttachments([]);
   }
-
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>, target: "create" | "reply") {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
+  async function handleFileUpload(
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: "create" | "reply"
+  ) {
+    const input = e.currentTarget;
+    const files = input.files;
+    const ticketId = selectedTicketId;
+    if (
+      !files?.length ||
+      uploadingRef.current ||
+      (target === "create" ? createBusy : replyBusy || !ticketId)
+    )
+      return;
+    uploadingRef.current = true;
     setUploading(true);
     try {
       for (const file of Array.from(files)) {
-        if (file.size > 5 * 1024 * 1024) {
-          toast.error("حجم الملف يجب أن لا يتجاوز 5 ميجابايت");
+        if (file.size > MAX_UPLOAD_FILE_BYTES) {
+          toast.error(
+            text(
+              "حجم الملف يجب أن لا يتجاوز 3.5 ميجابايت",
+              "The file must not exceed 3.5 MB"
+            )
+          );
           continue;
         }
-        const formData = new FormData();
-        formData.append("file", file);
-        const res = await fetch("/api/upload-image", {
-          method: "POST",
-          body: formData,
-          credentials: "include",
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (target === "create") {
-            setAttachments((prev) => [...prev, data.url]);
-          } else {
-            setReplyAttachments((prev) => [...prev, data.url]);
-          }
-        } else {
-          toast.error("فشل رفع الملف");
+        try {
+          const data = await uploadImage(file, file.name);
+          if (target === "create") setAttachments(prev => [...prev, data.url]);
+          else if (ticketId)
+            updateReplyDraft(ticketId, draft => ({
+              ...draft,
+              attachments: [...draft.attachments, data.url],
+            }));
+        } catch (error) {
+          toast.error(
+            text(
+              imageUploadMessage(error),
+              "Could not upload the image. Check the file type, size and connection, then try again."
+            )
+          );
         }
       }
     } catch {
-      toast.error("حدث خطأ أثناء رفع الملف");
+      toast.error(text("حدث خطأ أثناء رفع الملف", "Could not upload the file"));
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
-      e.target.value = "";
+      input.value = "";
     }
   }
-
   function handleCreate() {
+    if (uploadingRef.current || createBusy) return;
     if (!subject.trim() || !message.trim()) {
-      toast.error("يرجى ملء الموضوع والرسالة");
+      toast.error(
+        text(
+          "يرجى ملء الموضوع والرسالة",
+          "Please fill in the subject and message"
+        )
+      );
       return;
     }
     createMutation.mutate({
@@ -189,428 +351,845 @@ export default function Support() {
       attachments: attachments.length > 0 ? attachments : undefined,
     });
   }
-
   function handleReply() {
-    if (!replyMessage.trim() || !selectedTicketId) return;
+    if (
+      uploadingRef.current ||
+      replyBusy ||
+      !replyMessage.trim() ||
+      !selectedTicketId
+    )
+      return;
     replyMutation.mutate({
       ticketId: selectedTicketId,
       message: replyMessage.trim(),
       attachments: replyAttachments.length > 0 ? replyAttachments : undefined,
     });
   }
-
   const tickets = ticketsData || [];
+  const hasFilters = searchQuery.length > 0 || statusFilter !== "all";
+  const categoryLabel = (value: string) => {
+    const option = CATEGORY_OPTIONS.find(c => c.value === value);
+    return option ? text(option.ar, option.en) : value;
+  };
 
-  // ==================== VIEWS ====================
-
-  // Create Ticket View
-  if (view === "create") {
+  if (view === "create")
     return (
-      <div className="p-6 max-w-2xl mx-auto">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-6"
-        >
-          {/* Header */}
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" onClick={() => setView("list")} className="rounded-xl">
-              <ArrowRight className="w-5 h-5" />
+      <SupportPage className="mx-auto max-w-4xl space-y-4">
+        <CounterPageHeader
+          className="[&_.counter-heading-icon]:text-[#3A8A84]"
+          eyebrow={text("الدعم الفني", "Support")}
+          icon={LifeBuoy}
+          title={text("تذكرة دعم جديدة", "New support ticket")}
+          subtitle={text(
+            "سجّل تفاصيل المشكلة ليتابعها فريق الدعم بدقة.",
+            "Describe the issue so the support team can follow up accurately."
+          )}
+          actions={
+            <Button
+              variant="outline"
+              onClick={() => setView("list")}
+              disabled={createBusy || uploading}
+              className="counter-action-secondary min-h-11 gap-2"
+            >
+              <ArrowRight className={backArrow} aria-hidden="true" />
+              {text("العودة إلى التذاكر", "Back to tickets")}
             </Button>
-            <h1 className="text-xl font-bold text-foreground">تذكرة دعم جديدة</h1>
-          </div>
-
-          {/* Form */}
-          <div className="bg-card rounded-2xl border border-border p-6 space-y-5 shadow-sm">
+          }
+        />
+        <CounterPanel
+          title={text("تفاصيل التذكرة", "Ticket details")}
+          className="milon-v8-panel"
+        >
+          <div className="space-y-5" aria-busy={createBusy}>
             <div>
-              <label className="text-sm font-medium text-foreground mb-1.5 block">الموضوع</label>
+              <label
+                htmlFor="support-subject"
+                className="mb-2 block text-base font-bold text-[var(--milon-ink)]"
+              >
+                {text("الموضوع", "Subject")}
+              </label>
               <Input
+                id="support-subject"
+                dir="auto"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="اكتب موضوع التذكرة..."
-                className="rounded-xl"
+                onChange={e => setSubject(e.target.value)}
+                disabled={createBusy}
+                placeholder={text(
+                  "اكتب موضوع التذكرة...",
+                  "Enter the ticket subject..."
+                )}
+                className="min-h-12 text-base"
               />
             </div>
-
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="text-sm font-medium text-foreground mb-1.5 block">التصنيف</label>
-                <Select value={category} onValueChange={(v) => setCategory(v as "technical" | "billing" | "feature_request" | "general")}>
-                  <SelectTrigger className="rounded-xl">
+                <label
+                  htmlFor="support-category"
+                  className="mb-2 block text-base font-bold text-[var(--milon-ink)]"
+                >
+                  {text("التصنيف", "Category")}
+                </label>
+                <Select
+                  value={category}
+                  disabled={createBusy}
+                  onValueChange={v => setCategory(v as typeof category)}
+                >
+                  <SelectTrigger
+                    id="support-category"
+                    className="min-h-12 w-full text-base"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    {CATEGORY_OPTIONS.map(opt => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {text(opt.ar, opt.en)}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <label className="text-sm font-medium text-foreground mb-1.5 block">الأولوية</label>
-                <Select value={priority} onValueChange={(v) => setPriority(v as TicketPriority)}>
-                  <SelectTrigger className="rounded-xl">
+                <label
+                  htmlFor="support-priority"
+                  className="mb-2 block text-base font-bold text-[var(--milon-ink)]"
+                >
+                  {text("الأولوية", "Priority")}
+                </label>
+                <Select
+                  value={priority}
+                  disabled={createBusy}
+                  onValueChange={v => setPriority(v as TicketPriority)}
+                >
+                  <SelectTrigger
+                    id="support-priority"
+                    className="min-h-12 w-full text-base"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="low">منخفضة</SelectItem>
-                    <SelectItem value="normal">عادية</SelectItem>
-                    <SelectItem value="high">عالية</SelectItem>
-                    <SelectItem value="urgent">عاجلة</SelectItem>
+                    {Object.entries(PRIORITY_CONFIG).map(([value, conf]) => (
+                      <SelectItem key={value} value={value}>
+                        {text(conf.ar, conf.en)}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
             </div>
-
             <div>
-              <label className="text-sm font-medium text-foreground mb-1.5 block">الرسالة</label>
+              <label
+                htmlFor="support-message"
+                className="mb-2 block text-base font-bold text-[var(--milon-ink)]"
+              >
+                {text("الرسالة", "Message")}
+              </label>
               <Textarea
+                id="support-message"
+                dir="auto"
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="اشرح مشكلتك بالتفصيل..."
+                onChange={e => setMessage(e.target.value)}
+                disabled={createBusy}
+                placeholder={text(
+                  "اشرح مشكلتك بالتفصيل...",
+                  "Describe your issue in detail..."
+                )}
                 rows={5}
-                className="rounded-xl resize-none"
+                className="resize-none text-base"
               />
             </div>
-
-            {/* Attachments */}
-            <div>
-              <label className="text-sm font-medium text-foreground mb-1.5 block">المرفقات</label>
-              <div className="flex flex-wrap gap-2 mb-2">
-                {attachments.map((url, i) => (
-                  <div key={i} className="relative group">
-                    <img src={url} alt="" className="w-16 h-16 rounded-lg object-cover border border-border" />
-                    <button
-                      onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+            <div className="border-t border-[var(--milon-line)] pt-4">
+              <p className="mb-2 text-base font-bold text-[var(--milon-ink)]">
+                {text("المرفقات", "Attachments")}
+              </p>
+              <p
+                id="support-create-upload-hint"
+                className="milon-v8-muted mb-3 text-sm"
+              >
+                {uploadHint}
+              </p>
+              {attachments.length > 0 && (
+                <div className="mb-3 flex flex-wrap gap-3">
+                  {attachments.map((url, i) => (
+                    <div key={i} className="flex items-center gap-1">
+                      <img
+                        src={url}
+                        alt={text(uiCopy`المرفق ${i + 1}`, `Attachment ${i + 1}`)}
+                        className="h-16 w-16 rounded-lg border border-[var(--milon-line)] object-cover"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        disabled={createBusy || uploading}
+                        onClick={() =>
+                          setAttachments(prev =>
+                            prev.filter((_, idx) => idx !== i)
+                          )
+                        }
+                        aria-label={text(
+                          uiCopy`حذف المرفق ${i + 1}`,
+                          `Remove attachment ${i + 1}`
+                        )}
+                        className="min-h-11 min-w-11 text-[var(--milon-danger)]"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
                 multiple
                 className="hidden"
-                onChange={(e) => handleFileUpload(e, "create")}
+                disabled={createBusy || uploading}
+                onChange={e => handleFileUpload(e, "create")}
               />
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="rounded-xl"
+                disabled={uploading || createBusy}
+                aria-describedby="support-create-upload-hint"
+                className="counter-action-secondary min-h-11 gap-2"
               >
-                {uploading ? <Loader2 className="w-4 h-4 animate-spin ml-1.5" /> : <Paperclip className="w-4 h-4 ml-1.5" />}
-                إرفاق صورة
+                {uploading ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Paperclip className="h-4 w-4" aria-hidden="true" />
+                )}
+                {text("إرفاق صورة", "Attach an image")}
+              </Button>
+              <div className="mt-2">{uploadStatus}</div>
+            </div>
+            {createMutation.error && (
+              <p
+                role="alert"
+                className="milon-v8-status--danger rounded-lg border p-3"
+              >
+                {createMutation.error.message ||
+                  text(
+                    "تعذر إرسال التذكرة؛ المسودة محفوظة هنا.",
+                    "Could not send the ticket; your draft remains here."
+                  )}
+              </p>
+            )}
+            <div className="flex justify-end border-t border-[var(--milon-line)] pt-4">
+              <Button
+                onClick={handleCreate}
+                disabled={
+                  createBusy || uploading || !subject.trim() || !message.trim()
+                }
+                className="counter-action-primary min-h-12 w-full gap-2 sm:w-auto sm:min-w-52"
+              >
+                {createBusy ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                )}
+                {createBusy
+                  ? text("جارٍ إرسال التذكرة", "Sending ticket")
+                  : text("إرسال التذكرة", "Send ticket")}
               </Button>
             </div>
-
-            <Button
-              onClick={handleCreate}
-              disabled={createMutation.isPending || !subject.trim() || !message.trim()}
-              className="w-full rounded-xl h-11 bg-primary hover:bg-primary/90"
-            >
-              {createMutation.isPending ? (
-                <Loader2 className="w-4 h-4 animate-spin ml-2" />
-              ) : (
-                <Send className="w-4 h-4 ml-2" />
-              )}
-              إرسال التذكرة
-            </Button>
           </div>
-        </motion.div>
-      </div>
+        </CounterPanel>
+      </SupportPage>
     );
-  }
 
-  // Ticket Detail View
-  if (view === "detail" && selectedTicketId) {
-    const ticket = ticketDetail;
-    if (loadingDetail) {
+  if (view === "detail") {
+    const ticket = ticketDetail?.id === selectedTicketId ? ticketDetail : null;
+    if (loadingDetail)
       return (
-        <div className="flex items-center justify-center min-h-[400px]">
-          <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        </div>
+        <SupportPage className="mx-auto max-w-5xl">
+          <Button variant="outline" className="counter-action-secondary min-h-11" onClick={() => setView("list")}>{text("العودة إلى التذاكر", "Back to tickets")}</Button>
+          <CounterPanel className="milon-v8-panel">
+            <div
+              className="flex min-h-56 items-center justify-center gap-3"
+              role="status"
+            >
+              <Loader2
+                className="h-7 w-7 animate-spin text-[var(--milon-action)]"
+                aria-hidden="true"
+              />
+              {text("جارٍ تحميل التذكرة", "Loading ticket")}
+            </div>
+          </CounterPanel>
+        </SupportPage>
       );
-    }
-    if (!ticket) {
+    if (detailError || !ticket)
       return (
-        <div className="p-6 text-center text-muted-foreground">
-          <p>التذكرة غير موجودة</p>
-          <Button variant="ghost" onClick={() => setView("list")} className="mt-4">العودة</Button>
-        </div>
+        <SupportPage className="mx-auto max-w-5xl">
+          <CounterPanel
+            title={text("التذكرة", "Ticket")}
+            className="milon-v8-panel"
+          >
+            <div className="milon-v8-state py-10 text-center">
+              <p
+                role={detailError ? "alert" : "status"}
+                className="font-bold text-[var(--milon-ink)]"
+              >
+                {detailError
+                  ? text("تعذر تحميل التذكرة", "Could not load the ticket")
+                  : text("التذكرة غير موجودة", "Ticket not found")}
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-3">
+                {detailError && (
+                  <Button
+                    variant="outline"
+                    disabled={fetchingDetail}
+                    onClick={() => void refetchDetail()}
+                    className="counter-action-secondary min-h-11"
+                  >
+                    {text("إعادة المحاولة", "Retry")}
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() => setView("list")}
+                  className="counter-action-secondary min-h-11"
+                >
+                  {text("العودة إلى التذاكر", "Back to tickets")}
+                </Button>
+              </div>
+            </div>
+          </CounterPanel>
+        </SupportPage>
       );
-    }
-
     const statusConf = STATUS_CONFIG[ticket.status as TicketStatus];
     const priorityConf = PRIORITY_CONFIG[ticket.priority as TicketPriority];
     const isClosed = ticket.status === "closed" || ticket.status === "resolved";
-
+    const actionError =
+      (closeMutation.variables?.ticketId === selectedTicketId
+        ? closeMutation.error
+        : null) ||
+      (reopenMutation.variables?.ticketId === selectedTicketId
+        ? reopenMutation.error
+        : null);
     return (
-      <div className="p-6 max-w-3xl mx-auto">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-5"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Button variant="ghost" size="icon" onClick={() => { setView("list"); setSelectedTicketId(null); }} className="rounded-xl">
-                <ArrowRight className="w-5 h-5" />
+      <SupportPage className="mx-auto max-w-5xl space-y-4">
+        <CounterPageHeader
+          eyebrow={categoryLabel(ticket.category)}
+          title={
+            <span dir="auto" className="[overflow-wrap:anywhere]">
+              {ticket.subject}
+            </span>
+          }
+          subtitle={
+            <span className="counter-num">
+              {new Date(ticket.createdAt).toLocaleDateString(dateLocale)}
+            </span>
+          }
+          actions={
+            <>
+              <Badge className={`counter-status border ${priorityConf.color}`}>
+                {text(priorityConf.ar, priorityConf.en)}
+              </Badge>
+              <Badge className={`counter-status border ${statusConf.color}`}>
+                {text(statusConf.ar, statusConf.en)}
+              </Badge>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => {
+                  setView("list");
+                }}
+                className="counter-action-secondary min-h-11 min-w-11"
+                aria-label={text("العودة إلى التذاكر", "Back to tickets")}
+              >
+                <ArrowRight className={backArrow} aria-hidden="true" />
               </Button>
-              <div>
-                <h1 className="text-lg font-bold text-foreground">{ticket.subject}</h1>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  {new Date(ticket.createdAt).toLocaleDateString("ar-IQ")} - {CATEGORY_OPTIONS.find(c => c.value === ticket.category)?.label}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge className={`${priorityConf.color} border-0 text-xs`}>{priorityConf.label}</Badge>
-              <Badge className={`${statusConf.color} border text-xs`}>{statusConf.label}</Badge>
-            </div>
-          </div>
-
-          {/* Messages */}
-          <div className="bg-card rounded-2xl border border-border overflow-hidden shadow-sm">
-            <div className="divide-y divide-border">
-              {ticket.replies?.map((reply: any) => (
-                <div key={reply.id} className={`p-4 ${reply.senderRole === "admin" ? "bg-primary/5" : ""}`}>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-                        reply.senderRole === "admin" ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"
-                      }`}>
-                        {reply.senderRole === "admin" ? "د" : "أ"}
-                      </div>
-                      <span className="text-sm font-medium text-foreground">
-                        {reply.senderRole === "admin" ? "فريق الدعم" : reply.senderName || "أنت"}
-                      </span>
+            </>
+          }
+        />
+        <CounterPanel
+          title={text("المراسلات", "Conversation")}
+          className="milon-v8-panel"
+        >
+          <div className="divide-y divide-[var(--milon-line)] rounded-xl border border-[var(--milon-line)]">
+            {ticket.replies?.map((reply: any) => (
+              <div
+                key={reply.id}
+                className={`p-4 ${reply.senderRole === "admin" ? "bg-[var(--milon-header)]" : "bg-[var(--milon-surface)]"}`}
+              >
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div
+                      aria-hidden="true"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--milon-line)] bg-[var(--milon-hover)] text-xs font-extrabold text-[var(--milon-ink)]"
+                    >
+                      {reply.senderRole === "admin"
+                        ? text("د", "S")
+                        : text("أ", "Y")}
                     </div>
-                    <span className="text-xs text-muted-foreground">
-                      {new Date(reply.createdAt).toLocaleDateString("ar-IQ")} {new Date(reply.createdAt).toLocaleTimeString("ar-IQ", { hour: "2-digit", minute: "2-digit" })}
+                    <span
+                      dir="auto"
+                      className="text-base font-bold text-[var(--milon-ink)] [overflow-wrap:anywhere]"
+                    >
+                      {reply.senderRole === "admin"
+                        ? text("فريق الدعم", "Support team")
+                        : reply.senderName || text("أنت", "You")}
                     </span>
                   </div>
-                  <p className="text-sm text-foreground/80 whitespace-pre-wrap leading-relaxed">{reply.message}</p>
-                  {reply.attachments && reply.attachments.length > 0 && (
-                    <div className="flex flex-wrap gap-2 mt-3">
-                      {reply.attachments.map((url: string, i: number) => (
-                        <a key={i} href={url} target="_blank" rel="noopener noreferrer">
-                          <img src={url} alt="" className="w-20 h-20 rounded-lg object-cover border border-border hover:opacity-80 transition-opacity" />
-                        </a>
-                      ))}
-                    </div>
-                  )}
+                  <span className="counter-num milon-v8-muted text-sm">
+                    {new Date(reply.createdAt).toLocaleDateString(dateLocale)}{" "}
+                    {new Date(reply.createdAt).toLocaleTimeString(dateLocale, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
                 </div>
-              ))}
-            </div>
-
-            {/* Reply Box */}
-            {!isClosed ? (
-              <div className="p-4 border-t border-border bg-muted/30">
-                <div className="flex gap-2">
-                  <div className="flex-1 relative">
-                    <Textarea
-                      value={replyMessage}
-                      onChange={(e) => setReplyMessage(e.target.value)}
-                      placeholder="اكتب ردك..."
-                      rows={2}
-                      className="rounded-xl resize-none pr-10"
-                    />
-                    <input
-                      ref={replyFileInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => handleFileUpload(e, "reply")}
-                    />
-                    <button
-                      onClick={() => replyFileInputRef.current?.click()}
-                      className="absolute left-3 bottom-3 text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      <ImageIcon className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <Button
-                    onClick={handleReply}
-                    disabled={replyMutation.isPending || !replyMessage.trim()}
-                    size="icon"
-                    className="rounded-xl h-auto self-end"
-                  >
-                    {replyMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  </Button>
-                </div>
-                {replyAttachments.length > 0 && (
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {replyAttachments.map((url, i) => (
-                      <div key={i} className="relative group">
-                        <img src={url} alt="" className="w-12 h-12 rounded-lg object-cover border border-border" />
-                        <button
-                          onClick={() => setReplyAttachments((prev) => prev.filter((_, idx) => idx !== i))}
-                          className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-[10px]"
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      </div>
+                <p
+                  dir="auto"
+                  className="whitespace-pre-wrap text-base leading-7 text-[var(--milon-ink)] [overflow-wrap:anywhere]"
+                >
+                  {reply.message}
+                </p>
+                {reply.attachments && reply.attachments.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    {reply.attachments.map((url: string, i: number) => (
+                      <a
+                        key={i}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={text(
+                          uiCopy`فتح المرفق ${i + 1} في نافذة جديدة`,
+                          `Open attachment ${i + 1} in a new window`
+                        )}
+                        className="block rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)]"
+                      >
+                        <img
+                          src={url}
+                          alt=""
+                          className="h-20 w-20 rounded-lg border border-[var(--milon-line)] object-cover transition-opacity hover:opacity-80"
+                        />
+                      </a>
                     ))}
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="p-4 border-t border-border bg-muted/30 text-center">
-                <p className="text-sm text-muted-foreground mb-2">هذه التذكرة مغلقة</p>
+            ))}
+          </div>
+        </CounterPanel>
+        {!isClosed ? (
+          <CounterPanel
+            title={text("إضافة رد", "Add a reply")}
+            className="milon-v8-panel"
+          >
+            <div className="space-y-3" aria-busy={replyBusy}>
+              <label
+                htmlFor="support-reply"
+                className="block text-base font-bold text-[var(--milon-ink)]"
+              >
+                {text("الرد", "Reply")}
+              </label>
+              <Textarea
+                id="support-reply"
+                dir="auto"
+                value={replyMessage}
+                onChange={e => {
+                  const value = e.target.value;
+                  updateReplyDraft(ticket.id, draft => ({
+                    ...draft,
+                    message: value,
+                  }));
+                }}
+                disabled={replyBusy}
+                placeholder={text("اكتب ردك...", "Write your reply...")}
+                rows={3}
+                className="resize-none text-base"
+              />
+              <p
+                id="support-reply-upload-hint"
+                className="milon-v8-muted text-sm"
+              >
+                {uploadHint}
+              </p>
+              <input
+                ref={replyFileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                disabled={uploading || replyBusy}
+                onChange={e => handleFileUpload(e, "reply")}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => replyFileInputRef.current?.click()}
+                disabled={uploading || replyBusy}
+                aria-describedby="support-reply-upload-hint"
+                className="counter-action-secondary min-h-11 gap-2"
+              >
+                {uploading ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                )}
+                {text("إرفاق صورة بالرد", "Attach an image to the reply")}
+              </Button>
+              {uploadStatus}
+              {replyAttachments.length > 0 && (
+                <div className="flex flex-wrap gap-3">
+                  {replyAttachments.map((url, i) => (
+                    <div key={i} className="flex items-center gap-1">
+                      <img
+                        src={url}
+                        alt={text(uiCopy`المرفق ${i + 1}`, `Attachment ${i + 1}`)}
+                        className="h-16 w-16 rounded-lg border border-[var(--milon-line)] object-cover"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        disabled={uploading || replyBusy}
+                        onClick={() =>
+                          updateReplyDraft(ticket.id, draft => ({
+                            ...draft,
+                            attachments: draft.attachments.filter(
+                              (_, idx) => idx !== i
+                            ),
+                          }))
+                        }
+                        aria-label={text(
+                          uiCopy`حذف المرفق ${i + 1}`,
+                          `Remove attachment ${i + 1}`
+                        )}
+                        className="min-h-11 min-w-11 text-[var(--milon-danger)]"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {replyMutation.error &&
+                replyMutation.variables?.ticketId === selectedTicketId && (
+                  <p
+                    role="alert"
+                    className="milon-v8-status--danger rounded-lg border p-3"
+                  >
+                    {replyMutation.error.message ||
+                      text(
+                        "تعذر إرسال الرد؛ المسودة محفوظة هنا.",
+                        "Could not send the reply; your draft remains here."
+                      )}
+                  </p>
+                )}
+              {actionError && (
+                <p
+                  role="alert"
+                  className="milon-v8-status--danger rounded-lg border p-3"
+                >
+                  {actionError.message ||
+                    text(
+                      "تعذر تحديث حالة التذكرة",
+                      "Could not update ticket status"
+                    )}
+                </p>
+              )}
+              <div className="flex flex-col-reverse justify-between gap-3 border-t border-[var(--milon-line)] pt-4 sm:flex-row sm:items-center">
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => reopenMutation.mutate({ ticketId: selectedTicketId })}
-                  disabled={reopenMutation.isPending}
-                  className="rounded-xl"
+                  onClick={() =>
+                    closeMutation.mutate({ ticketId: ticket.id })
+                  }
+                  disabled={replyBusy || uploading}
+                  className="counter-action-secondary min-h-11"
                 >
-                  إعادة فتح التذكرة
+                  {closeMutation.isPending
+                    ? text("جارٍ إغلاق التذكرة", "Closing ticket")
+                    : text("إغلاق التذكرة", "Close ticket")}
+                </Button>
+                <Button
+                  onClick={handleReply}
+                  disabled={replyBusy || uploading || !replyMessage.trim()}
+                  className="counter-action-primary min-h-12 gap-2"
+                >
+                  {replyMutation.isPending ? (
+                    <Loader2
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {replyMutation.isPending
+                    ? text("جارٍ إرسال الرد", "Sending reply")
+                    : text("إرسال الرد", "Send reply")}
                 </Button>
               </div>
+            </div>
+          </CounterPanel>
+        ) : (
+          <CounterPanel
+            title={text("حالة التذكرة", "Ticket status")}
+            className="milon-v8-panel"
+          >
+            {actionError && (
+              <p
+                role="alert"
+                className="milon-v8-status--danger mb-3 rounded-lg border p-3"
+              >
+                {actionError.message ||
+                  text(
+                    "تعذر تحديث حالة التذكرة",
+                    "Could not update ticket status"
+                  )}
+              </p>
             )}
-          </div>
-
-          {/* Close button */}
-          {!isClosed && (
-            <div className="text-center">
+            <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+              <p className="milon-v8-muted text-base">
+                {ticket.status === "resolved"
+                  ? text(
+                      "تم حل هذه التذكرة؛ أعد فتحها للمتابعة.",
+                      "This ticket is resolved; reopen it to continue."
+                    )
+                  : text(
+                      "هذه التذكرة مغلقة ولا يمكن إضافة رد جديد.",
+                      "This ticket is closed and cannot receive new replies."
+                    )}
+              </p>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => closeMutation.mutate({ ticketId: selectedTicketId })}
-                disabled={closeMutation.isPending}
-                className="rounded-xl text-muted-foreground"
+                onClick={() =>
+                  reopenMutation.mutate({ ticketId: ticket.id })
+                }
+                disabled={reopenMutation.isPending}
+                className="counter-action-secondary min-h-11"
               >
-                إغلاق التذكرة
+                {reopenMutation.isPending
+                  ? text("جارٍ إعادة الفتح", "Reopening ticket")
+                  : text("إعادة فتح التذكرة", "Reopen ticket")}
               </Button>
             </div>
-          )}
-        </motion.div>
-      </div>
+          </CounterPanel>
+        )}
+      </SupportPage>
     );
   }
 
-  // Ticket List View (default)
   return (
-    <div className="p-6">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="space-y-5"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center">
-              <LifeBuoy className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-foreground">الدعم الفني</h1>
-              <p className="text-xs text-muted-foreground">إدارة تذاكر الدعم والمساعدة</p>
-            </div>
-          </div>
-          <Button onClick={() => setView("create")} className="rounded-xl gap-1.5">
-            <Plus className="w-4 h-4" />
-            تذكرة جديدة
+    <SupportPage className="space-y-4">
+      <CounterPageHeader
+        className="[&_.counter-heading-icon]:text-[#3A8A84]"
+        eyebrow={text("مركز المساعدة", "Help centre")}
+        icon={LifeBuoy}
+        title={text("الدعم الفني", "Support")}
+        subtitle={text(
+          "إدارة تذاكر الدعم والمساعدة",
+          "Manage support tickets and get help"
+        )}
+        actions={
+          <Button
+            data-support-return="create"
+            onClick={() => { returnTarget.current = "create"; setView("create"); }}
+            className="counter-action-primary min-h-12 gap-2"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {text("تذكرة جديدة", "New ticket")}
           </Button>
+        }
+      />
+      <CounterToolbar
+        label={text("أدوات تصفية تذاكر الدعم", "Support ticket filters")}
+        className="milon-v8-toolbar"
+      >
+        <div className="relative min-w-0 w-full flex-1 sm:max-w-md">
+          <Search
+            className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--milon-muted)]"
+            aria-hidden="true"
+          />
+          <Input
+            id="support-search"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder={text("بحث في التذاكر...", "Search tickets...")}
+            aria-label={text("البحث في تذاكر الدعم", "Search support tickets")}
+            className="min-h-12 ps-9 text-base"
+          />
         </div>
-
-        {/* Filters */}
-        <div className="flex gap-3 flex-wrap">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="بحث في التذاكر..."
-              className="rounded-xl pr-9"
-            />
-          </div>
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
-            <SelectTrigger className="w-[140px] rounded-xl">
-              <SelectValue placeholder="الحالة" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">الكل</SelectItem>
-              <SelectItem value="open">مفتوحة</SelectItem>
-              <SelectItem value="in_progress">قيد المعالجة</SelectItem>
-              <SelectItem value="resolved">تم الحل</SelectItem>
-              <SelectItem value="closed">مغلقة</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Tickets List */}
+        <Select
+          value={statusFilter}
+          onValueChange={v => setStatusFilter(v as "all" | TicketStatus)}
+        >
+          <SelectTrigger
+            aria-label={text(
+              "تصفية حسب حالة التذكرة",
+              "Filter by ticket status"
+            )}
+            className="min-h-12 w-full text-base sm:w-[180px]"
+          >
+            <SelectValue placeholder={text("الحالة", "Status")} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{text("الكل", "All")}</SelectItem>
+            {Object.entries(STATUS_CONFIG).map(([value, conf]) => (
+              <SelectItem key={value} value={value}>
+                {text(conf.ar, conf.en)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </CounterToolbar>
+      <CounterPanel
+        title={text("التذاكر", "Tickets")}
+        className="milon-v8-panel"
+      >
         {loadingTickets ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-primary" />
+          <div
+            className="flex min-h-64 items-center justify-center gap-3"
+            role="status"
+          >
+            <Loader2
+              className="h-7 w-7 animate-spin text-[var(--milon-action)]"
+              aria-hidden="true"
+            />
+            {text("جارٍ تحميل التذاكر", "Loading tickets")}
+          </div>
+        ) : listError ? (
+          <div className="milon-v8-state py-12 text-center">
+            <p role="alert" className="font-bold text-[var(--milon-ink)]">
+              {text("تعذر تحميل التذاكر", "Could not load tickets")}
+            </p>
+            <p className="milon-v8-muted mt-1 text-base">
+              {text(
+                "أعد المحاولة لتحميل القائمة دون تغيير المرشحات.",
+                "Retry loading the list without changing your filters."
+              )}
+            </p>
+            <Button
+              variant="outline"
+              disabled={fetchingTickets}
+              onClick={() => void refetchTickets()}
+              className="counter-action-secondary mt-4 min-h-11"
+            >
+              {text("إعادة المحاولة", "Retry")}
+            </Button>
           </div>
         ) : tickets.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="w-16 h-16 rounded-2xl bg-muted/50 flex items-center justify-center mx-auto mb-4">
-              <MessageSquare className="w-8 h-8 text-muted-foreground/50" />
+          <div className="milon-v8-state py-14 text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] text-[var(--milon-muted)]">
+              <MessageSquare className="h-7 w-7" aria-hidden="true" />
             </div>
-            <p className="text-muted-foreground font-medium">لا توجد تذاكر</p>
-            <p className="text-sm text-muted-foreground/70 mt-1">أنشئ تذكرة جديدة للحصول على المساعدة</p>
+            <p className="font-bold text-[var(--milon-ink)]">
+              {hasFilters
+                ? text("لا توجد تذاكر مطابقة", "No matching tickets")
+                : text("لا توجد تذاكر", "No tickets yet")}
+            </p>
+            <p className="milon-v8-muted mt-1 text-base">
+              {hasFilters
+                ? text(
+                    "جرّب تغيير البحث أو الحالة لعرض التذاكر.",
+                    "Try changing the search or status filter."
+                  )
+                : text(
+                    "أنشئ تذكرة جديدة للحصول على المساعدة",
+                    "Create a new ticket to get help"
+                  )}
+            </p>
+            {hasFilters && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSearchQuery("");
+                  setStatusFilter("all");
+                }}
+                className="counter-action-secondary mt-4 min-h-11"
+              >
+                {text("مسح المرشحات", "Clear filters")}
+              </Button>
+            )}
           </div>
         ) : (
-          <div className="space-y-2">
-            <AnimatePresence>
-              {tickets.map((ticket: any, index: number) => {
-                const statusConf = STATUS_CONFIG[ticket.status as TicketStatus];
-                const priorityConf = PRIORITY_CONFIG[ticket.priority as TicketPriority];
-                const StatusIcon = statusConf.icon;
-                return (
-                  <motion.button
-                    key={ticket.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                    onClick={() => { setSelectedTicketId(ticket.id); setView("detail"); markReadMutation.mutate({ ticketId: ticket.id }); }}
-                    className="w-full text-right bg-card hover:bg-accent/50 rounded-xl border border-border p-4 transition-all duration-200 hover:shadow-sm group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${statusConf.color}`}>
-                          <StatusIcon className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-foreground truncate">{ticket.subject}</p>
-                          <div className="flex items-center gap-2 mt-0.5">
-                            <span className="text-xs text-muted-foreground">
-                              {new Date(ticket.createdAt).toLocaleDateString("ar-IQ")}
-                            </span>
-                            <span className="text-xs text-muted-foreground">•</span>
-                            <span className="text-xs text-muted-foreground">
-                              {CATEGORY_OPTIONS.find(c => c.value === ticket.category)?.label}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <Badge className={`${priorityConf.color} border-0 text-[10px] px-1.5`}>{priorityConf.label}</Badge>
-                        {ticket.replyCount > 1 && (
-                          <span className="text-xs text-muted-foreground flex items-center gap-0.5">
-                            <MessageSquare className="w-3 h-3" />
-                            {ticket.replyCount}
-                          </span>
-                        )}
+          <div className="divide-y divide-[var(--milon-line)] rounded-xl border border-[var(--milon-line)]">
+            {tickets.map((ticket: any) => {
+              const statusConf = STATUS_CONFIG[ticket.status as TicketStatus];
+              const priorityConf =
+                PRIORITY_CONFIG[ticket.priority as TicketPriority];
+              const StatusIcon = statusConf.icon;
+              return (
+                <button
+                  key={ticket.id}
+                  type="button"
+                  data-support-return={ticket.id}
+                  onClick={() => {
+                    returnTarget.current = ticket.id;
+                    navigate(`/support?ticket=${encodeURIComponent(ticket.id)}`);
+                    markReadMutation.mutate({ ticketId: ticket.id });
+                  }}
+                  className="group flex w-full flex-col items-start justify-between gap-3 bg-[var(--milon-surface)] p-4 text-start transition-colors hover:bg-[var(--milon-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--milon-focus)] sm:flex-row sm:items-center sm:gap-4"
+                >
+                  <div className="flex min-w-0 w-full flex-1 items-start gap-3">
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${statusConf.color}`}
+                    >
+                      <StatusIcon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        dir="auto"
+                        className="text-base font-bold text-[var(--milon-ink)] [overflow-wrap:anywhere]"
+                      >
+                        {ticket.subject}
+                      </p>
+                      <div className="milon-v8-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                        <span className="counter-num">
+                          {new Date(ticket.createdAt).toLocaleDateString(
+                            dateLocale
+                          )}
+                        </span>
+                        <span aria-hidden="true">•</span>
+                        <span>{categoryLabel(ticket.category)}</span>
                       </div>
                     </div>
-                  </motion.button>
-                );
-              })}
-            </AnimatePresence>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                    <Badge
+                      className={`counter-status border ${statusConf.color}`}
+                    >
+                      {text(statusConf.ar, statusConf.en)}
+                    </Badge>
+                    <Badge
+                      className={`counter-status border ${priorityConf.color}`}
+                    >
+                      {text(priorityConf.ar, priorityConf.en)}
+                    </Badge>
+                    {ticket.replyCount > 1 && (
+                      <span
+                        className="counter-num milon-v8-muted flex items-center gap-1 text-sm"
+                        aria-label={text(
+                          uiCopy`عدد الرسائل: ${ticket.replyCount}`,
+                          `Messages: ${ticket.replyCount}`
+                        )}
+                      >
+                        <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                        {ticket.replyCount}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
-      </motion.div>
-    </div>
+      </CounterPanel>
+    </SupportPage>
   );
 }

@@ -1,16 +1,11 @@
-/*
- * DESIGN: Milon - Apple-Inspired Elegant Theme
- * Settings page for customizing business info on invoices
- */
-
-import { useState, useRef, useEffect } from "react";
+import { useDisplayCopy } from "@/lib/displayCopy";
+/* Invoice settings presentation; routes, validation and persistence payloads stay unchanged. */
+import { useState, useRef, useEffect, type FormEvent } from "react";
 import { ImageCropModal } from "@/components/ImageCropModal";
-import { motion } from "framer-motion";
 import {
   Building2,
   Phone,
   Mail,
-  Globe,
   MapPin,
   Image,
   Save,
@@ -25,56 +20,142 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useBusinessSettings, BusinessSettings } from "@/hooks/useBusinessSettings";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  useBusinessSettings,
+  type BusinessSettings,
+} from "@/hooks/useBusinessSettings";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { isSystemLogoUrl } from "@shared/brand";
+import { imageUploadMessage, uploadImage } from "@/lib/uploadImage";
 import { NotificationPreferences } from "@/components/NotificationPreferences";
-import { BRAND_LOGO_URL } from "@shared/brand";
+import { StoreStaffPermissionsPanel } from "@/components/StoreStaffPermissionsPanel";
+import { MIN_PASSWORD_LENGTH } from "@shared/passwordPolicy";
+import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
 
 export default function Settings() {
-  const { settings, saveSettings, resetSettings, isLoaded, isSaving } = useBusinessSettings();
+  const uiCopy = useDisplayCopy();
+  const { text, isRtl } = useWorkspaceLanguage();
+  const { settings, saveSettings, isLoaded, isSaving, isError: invoiceReadError, isFetching: invoiceFetching, refetch: retryInvoiceRead } = useBusinessSettings();
   const [formData, setFormData] = useState<BusinessSettings>(settings);
   const [logoPreview, setLogoPreview] = useState<string>(settings.logoUrl);
   const [hasChanges, setHasChanges] = useState(false);
+  const [notificationDirty, setNotificationDirty] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isInvoicePending, setIsInvoicePending] = useState(false);
+  const [invoiceError, setInvoiceError] = useState("");
+  const [showResetDialog, setShowResetDialog] = useState(false);
   const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
   const [showCropModal, setShowCropModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Password change state
+  const resetTriggerRef = useRef<HTMLButtonElement>(null);
+  const invoiceRequestRef = useRef(false);
   const [passwordData, setPasswordData] = useState({
     currentPassword: "",
     newPassword: "",
     confirmPassword: "",
   });
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordErrorField, setPasswordErrorField] = useState<keyof typeof passwordData | null>(null);
+  const currentPasswordRef = useRef<HTMLInputElement>(null);
+  const newPasswordRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement>(null);
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const isStoreOwner = sessionStorage.getItem("authRole") === "store_admin";
+  const invoiceBusy = isSaving || isUploadingLogo || isInvoicePending;
+  const invoiceDisabled = !isLoaded || invoiceBusy;
+  const fieldClass =
+    "h-12 rounded-xl border-[var(--milon-line)] bg-[var(--milon-surface)] text-base text-[var(--milon-ink)] shadow-none";
+  const labelClass = "text-base font-bold text-[var(--milon-ink)]";
+  useWorkspaceLeaveGuard(
+    hasChanges || notificationDirty || showCropModal || Object.values(passwordData).some(Boolean),
+    text("لديك تعديلات غير محفوظة في الإعدادات. هل تريد مغادرة الصفحة وإسقاطها؟", "You have unsaved settings changes. Leave this page and discard them?")
+  );
 
+  const reportPasswordError = (message: string, field: keyof typeof passwordData | null = null) => {
+    setPasswordError(message);
+    setPasswordErrorField(field);
+    const refs = { currentPassword: currentPasswordRef, newPassword: newPasswordRef, confirmPassword: confirmPasswordRef };
+    if (field) refs[field].current?.focus();
+    toast.error(message);
+  };
   const changePasswordMutation = trpc.users.changePassword.useMutation({
-    onSuccess: (data) => {
+    onSuccess: data => {
       if (data.success) {
-        toast.success("تم تغيير كلمة المرور بنجاح");
-        setPasswordData({ currentPassword: "", newPassword: "", confirmPassword: "" });
-      } else {
-        toast.error(data.message || "فشل تغيير كلمة المرور");
-      }
+        toast.success(
+          text("تم تغيير كلمة المرور بنجاح", "Password changed successfully")
+        );
+        setPasswordError("");
+        setPasswordErrorField(null);
+        setPasswordData({
+          currentPassword: "",
+          newPassword: "",
+          confirmPassword: "",
+        });
+      } else
+        reportPasswordError(
+          data.message ||
+            text("فشل تغيير كلمة المرور", "Could not change password")
+        );
     },
-    onError: () => {
-      toast.error("حدث خطأ أثناء تغيير كلمة المرور");
-    },
+    onError: () =>
+      reportPasswordError(
+        text(
+          "حدث خطأ أثناء تغيير كلمة المرور",
+          "An error occurred while changing the password"
+        )
+      ),
   });
-
-  const handleChangePassword = () => {
-    if (!passwordData.currentPassword || !passwordData.newPassword || !passwordData.confirmPassword) {
-      toast.error("يرجى ملء جميع الحقول");
+  const handleChangePassword = (event: FormEvent) => {
+    event.preventDefault();
+    if (changePasswordMutation.isPending) return;
+    setPasswordError("");
+    setPasswordErrorField(null);
+    if (
+      !passwordData.currentPassword ||
+      !passwordData.newPassword ||
+      !passwordData.confirmPassword
+    ) {
+      reportPasswordError(
+        text("يرجى ملء جميع الحقول", "Please fill in all fields"),
+        !passwordData.currentPassword ? "currentPassword" : !passwordData.newPassword ? "newPassword" : "confirmPassword"
+      );
       return;
     }
     if (passwordData.newPassword !== passwordData.confirmPassword) {
-      toast.error("كلمة المرور الجديدة غير متطابقة");
+      reportPasswordError(
+        text(
+          "كلمة المرور الجديدة غير متطابقة",
+          "The new passwords do not match"
+        ),
+        "confirmPassword"
+      );
       return;
     }
-    if (passwordData.newPassword.length < 4) {
-      toast.error("كلمة المرور يجب أن تكون 4 أحرف على الأقل");
+    if (passwordData.newPassword.length < MIN_PASSWORD_LENGTH) {
+      reportPasswordError(
+        text(
+          uiCopy`كلمة المرور يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل`,
+          `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
+        ),
+        "newPassword"
+      );
       return;
     }
     changePasswordMutation.mutate({
@@ -83,251 +164,348 @@ export default function Settings() {
     });
   };
 
-  // Update form when settings load
   useEffect(() => {
-    if (isLoaded) {
+    // A background reading must not replace an unsaved invoice draft.
+    if (
+      isLoaded &&
+      !hasChanges &&
+      !invoiceRequestRef.current &&
+      !isUploadingLogo
+    ) {
       setFormData(settings);
       setLogoPreview(settings.logoUrl);
     }
   }, [isLoaded, settings]);
 
   const handleChange = (field: keyof BusinessSettings, value: string) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+    setFormData(prev => ({ ...prev, [field]: value }));
     setHasChanges(true);
   };
-
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    // Validate file type
     if (!file.type.startsWith("image/")) {
-      toast.error("يرجى اختيار ملف صورة فقط");
+      toast.error(
+        text("يرجى اختيار ملف صورة فقط", "Please select an image file")
+      );
       return;
     }
-
-    // No file size limit - the crop modal will auto-compress to under 2MB
-
-    // Read file and open crop modal
     const reader = new FileReader();
     reader.onload = () => {
       setCropImageSrc(reader.result as string);
       setShowCropModal(true);
     };
     reader.readAsDataURL(file);
-
-    // Reset input so same file can be re-selected
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
-
   const handleCropComplete = async (croppedBlob: Blob) => {
     setIsUploadingLogo(true);
+    setInvoiceError("");
     try {
-      // Convert blob to base64
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = reader.result as string;
-          const base64Data = result.split(",")[1];
-          resolve(base64Data);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(croppedBlob);
-      });
-
-      // Determine file extension based on blob type
-      const isJpeg = croppedBlob.type === "image/jpeg";
-      const ext = isJpeg ? "jpg" : "png";
-      const mime = isJpeg ? "image/jpeg" : "image/png";
-
-      // Upload to server (S3 storage)
-      const response = await fetch("/api/upload-image", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          base64,
-          filename: `store-logo-${Date.now()}.${ext}`,
-          contentType: mime,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error("Upload failed");
-      }
-
-      const { url } = await response.json();
-      
-      // Update preview and form data with the S3 URL
+      const ext = croppedBlob.type === "image/jpeg" ? "jpg" : "png";
+      const { url } = await uploadImage(
+        croppedBlob,
+        `store-logo-${Date.now()}.${ext}`
+      );
       setLogoPreview(url);
       const updatedFormData = { ...formData, logoUrl: url };
       setFormData(updatedFormData);
-      setShowCropModal(false);
-      setCropImageSrc(null);
-      
-      // Auto-save to database immediately after upload
       const success = await saveSettings(updatedFormData);
       if (success) {
-        toast.success("تم رفع وحفظ الشعار بنجاح");
+        toast.success(
+          text(
+            "تم رفع وحفظ الشعار وبيانات الفاتورة بنجاح",
+            "Logo and invoice details uploaded and saved"
+          )
+        );
         setHasChanges(false);
       } else {
-        toast.error("تم رفع الشعار لكن فشل الحفظ، اضغط حفظ التغييرات");
+        const message = text(
+          "تم رفع الشعار لكن فشل الحفظ. بقيت المسودة؛ اضغط حفظ بيانات الفاتورة.",
+          "Logo uploaded, but saving failed. Your draft is retained; select Save invoice details."
+        );
+        toast.error(message);
+        setInvoiceError(message);
         setHasChanges(true);
       }
+      setShowCropModal(false);
+      setCropImageSrc(null);
     } catch (error) {
       console.error("Logo upload error:", error);
-      toast.error("فشل رفع الشعار، يرجى المحاولة مرة أخرى");
+      const message = imageUploadMessage(error);
+      toast.error(message);
+      setInvoiceError(message);
     } finally {
       setIsUploadingLogo(false);
     }
   };
-
   const handleCropCancel = () => {
     setShowCropModal(false);
     setCropImageSrc(null);
   };
-
   const handleRemoveLogo = () => {
-    setLogoPreview(BRAND_LOGO_URL);
-    setFormData((prev) => ({ ...prev, logoUrl: BRAND_LOGO_URL }));
+    setLogoPreview("");
+    setFormData(prev => ({ ...prev, logoUrl: "" }));
     setHasChanges(true);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
-
   const handleSave = async () => {
-    const success = await saveSettings(formData);
-    if (success) {
-      toast.success("تم حفظ الإعدادات بنجاح");
-      setHasChanges(false);
-    } else {
-      toast.error("فشل في حفظ الإعدادات");
+    if (invoiceRequestRef.current || invoiceDisabled) return;
+    invoiceRequestRef.current = true;
+    setIsInvoicePending(true);
+    setInvoiceError("");
+    try {
+      const success = await saveSettings(formData);
+      if (success) {
+        toast.success(
+          text("تم حفظ بيانات الفاتورة بنجاح", "Invoice details saved")
+        );
+        setHasChanges(false);
+      } else {
+        const message = text(
+          "تعذّر حفظ بيانات الفاتورة. بقيت المسودة دون تغيير.",
+          "Could not save invoice details. Your draft is unchanged."
+        );
+        setInvoiceError(message);
+        toast.error(message);
+      }
+    } finally {
+      invoiceRequestRef.current = false;
+      setIsInvoicePending(false);
     }
   };
-
   const handleReset = async () => {
-    await resetSettings();
-    setFormData({
-      storeNameArabic: "متجر ميلون",
-      storeNameEnglish: "Milon Store",
-      businessName: "Milon",
+    if (invoiceRequestRef.current || invoiceDisabled) return;
+    // Same defaults and saveSettings payload mapping as the existing reset hook,
+    // but use its boolean save result so rejection cannot clear the draft.
+    const defaults: BusinessSettings = {
+      storeNameArabic: "",
+      storeNameEnglish: "",
+      businessName: "",
       tagline: "Track your phone sales",
       address: "",
       phone: "",
       email: "",
       website: "",
-      logoUrl: BRAND_LOGO_URL,
+      logoUrl: "",
       storeNumber: "",
-    });
-    setLogoPreview(BRAND_LOGO_URL);
-    setHasChanges(false);
-    toast.success("تم إعادة تعيين الإعدادات");
+    };
+    invoiceRequestRef.current = true;
+    setIsInvoicePending(true);
+    setInvoiceError("");
+    try {
+      const success = await saveSettings(defaults);
+      if (success) {
+        setFormData(defaults);
+        setLogoPreview("");
+        setHasChanges(false);
+        setShowResetDialog(false);
+        toast.success(
+          text("تم إعادة تعيين بيانات الفاتورة", "Invoice details reset")
+        );
+      } else {
+        const message = text(
+          "تعذّرت إعادة التعيين. بيانات الفاتورة ومسودتك لم تتغير.",
+          "Reset failed. Your invoice details and draft are unchanged."
+        );
+        setInvoiceError(message);
+        toast.error(message);
+      }
+    } finally {
+      invoiceRequestRef.current = false;
+      setIsInvoicePending(false);
+    }
   };
 
   return (
-    <>
-    <>
-      {/* Page Header */}
-      <div className="page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="page-title">الإعدادات</h1>
-          <p className="page-subtitle">تخصيص بيانات الفاتورة والمتجر</p>
+    <div data-milon-page="Settings" dir={isRtl ? "rtl" : "ltr"}>
+      <CounterPage
+        page="settings"
+        className="counter-settings-page milon-v8-page"
+      >
+        <CounterPageHeader
+          eyebrow={text("إدارة المتجر", "Store management")}
+          title={text("الإعدادات", "Settings")}
+          subtitle={
+            isStoreOwner
+              ? text(
+                  "بيانات المتجر، الحسابات والصلاحيات",
+                  "Store details, accounts and permissions"
+                )
+              : text(
+                  "تخصيص بيانات الفاتورة والمتجر",
+                  "Customize store and invoice details"
+                )
+          }
+          icon={Building2}
+          actions={
+            <>
+              <Button
+                ref={resetTriggerRef}
+                variant="outline"
+                onClick={() => {
+                  setInvoiceError("");
+                  setShowResetDialog(true);
+                }}
+                disabled={invoiceDisabled}
+                className="counter-action-secondary min-h-12"
+              >
+                <RotateCcw className="w-4 h-4 me-2" aria-hidden="true" />
+                {text("إعادة تعيين بيانات الفاتورة", "Reset invoice details")}
+              </Button>
+              <Button
+                onClick={handleSave}
+                disabled={!hasChanges || invoiceDisabled}
+                className="counter-action-primary min-h-12"
+              >
+                <Save className="w-4 h-4 me-2" aria-hidden="true" />
+                {invoiceBusy
+                  ? text("جارٍ الحفظ...", "Saving...")
+                  : text("حفظ بيانات الفاتورة", "Save invoice details")}
+              </Button>
+            </>
+          }
+        />
+        <div className="milon-v8-state mb-4" role="status" aria-live="polite">
+          {invoiceReadError
+            ? isLoaded
+              ? text("تعذّر تحديث بيانات الفاتورة. المعروض آخر قراءة ناجحة؛ مسودتك لم تتغير.", "Could not refresh invoice details. Showing the last successful read; your draft is unchanged.")
+              : text("تعذّر تحميل بيانات الفاتورة. التحرير والحفظ وإعادة التعيين مقفلة حتى تنجح القراءة.", "Could not load invoice details. Editing, saving and resetting are locked until the read succeeds.")
+            : !isLoaded
+            ? text(
+                "جارٍ تحميل بيانات الفاتورة...",
+                "Loading invoice details..."
+              )
+            : invoiceBusy
+              ? text(
+                  "جارٍ حفظ بيانات الفاتورة؛ يرجى الانتظار.",
+                  "Saving invoice details; please wait."
+                )
+              : hasChanges
+                ? text(
+                    "بيانات الفاتورة: مسودة غير محفوظة. الإشعارات والصلاحيات تُحفظ بإجراءات مستقلة.",
+                    "Invoice details: unsaved draft. Notifications and permissions have separate save actions."
+                  )
+                : text(
+                    "حفظ بيانات الفاتورة لا يشمل الإشعارات أو صلاحيات الموظفين.",
+                    "Saving invoice details does not save notifications or staff permissions."
+                  )}
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            onClick={handleReset}
-            size="sm"
-            disabled={isSaving}
-          >
-            <RotateCcw className="w-4 h-4 ml-1.5" />
-            إعادة تعيين
+        {invoiceReadError && (
+          <Button variant="outline" className="mb-4 min-h-12" disabled={invoiceFetching} onClick={() => void retryInvoiceRead()}>
+            {invoiceFetching ? text("جارٍ إعادة قراءة الفاتورة...", "Reloading invoice details...") : text("إعادة تحميل بيانات الفاتورة", "Reload invoice details")}
           </Button>
-          <Button
-            onClick={handleSave}
-            disabled={!hasChanges || isSaving}
-            className="btn-primary"
+        )}
+        {invoiceError && (
+          <p
+            role="alert"
+            className="milon-v8-state milon-v8-status--danger mb-4"
           >
-            <Save className="w-4 h-4 ml-1.5" />
-            {isSaving ? "جاري الحفظ..." : "حفظ التغييرات"}
-          </Button>
-        </div>
-      </div>
-
-      <div>
-        <div className="max-w-3xl mx-auto">
-          {/* Store Names Section - Arabic & English */}
-          <div className="unified-card p-5 mb-4">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 bg-sky-400/10 rounded-xl flex items-center justify-center">
-                <Languages className="w-5 h-5 text-sky-400" strokeWidth={1.75} />
-              </div>
-              <div>
-                <h2 className="text-[15px] font-semibold text-foreground">اسم المتجر في الفاتورة</h2>
-                <p className="text-[13px] text-muted-foreground">سيظهر الاسمان في رأس الفاتورة</p>
-              </div>
+            {invoiceError}
+          </p>
+        )}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {isStoreOwner && (
+            <div className="xl:col-span-12 min-w-0">
+              <StoreStaffPermissionsPanel />
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="storeNameArabic" className="text-[13px] font-medium text-foreground">
-                  اسم المتجر (عربي) 🇮🇶
+          )}
+          <CounterPanel
+            title={text("اسم المتجر في الفاتورة", "Store name on invoices")}
+            className="xl:col-span-7 milon-v8-panel"
+          >
+            <CounterToolbar
+              label={text("شرح اسم المتجر", "About store names")}
+              className="mb-4 text-base milon-v8-muted"
+            >
+              <Languages className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <span>
+                {text(
+                  "سيظهر الاسمان في رأس الفاتورة ويُحدَّثان عند حفظ بيانات الفاتورة.",
+                  "Both names appear in the invoice header and update when invoice details are saved."
+                )}
+              </span>
+            </CounterToolbar>
+            <fieldset
+              disabled={invoiceDisabled}
+              className="grid grid-cols-1 md:grid-cols-2 gap-4"
+              aria-label={text("اسم المتجر", "Store names")}
+            >
+              <div className="space-y-2">
+                <Label htmlFor="storeNameArabic" className={labelClass}>
+                  {text("اسم المتجر (عربي)", "Store name (Arabic)")}
                 </Label>
                 <Input
                   id="storeNameArabic"
                   value={formData.storeNameArabic}
-                  onChange={(e) => handleChange("storeNameArabic", e.target.value)}
-                  placeholder="مثال: متجر ميلون"
+                  onChange={e =>
+                    handleChange("storeNameArabic", e.target.value)
+                  }
+                  placeholder={text("اسم متجرك بالعربية", "Your store name in Arabic")}
                   dir="rtl"
-                  className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:bg-secondary focus:ring-2 focus:ring-primary/30 transition-all"
+                  className={fieldClass}
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="storeNameEnglish" className="text-[13px] font-medium text-foreground">
-                  اسم المتجر (إنجليزي) 🇬🇧
+              <div className="space-y-2">
+                <Label htmlFor="storeNameEnglish" className={labelClass}>
+                  {text("اسم المتجر (إنجليزي)", "Store name (English)")}
                 </Label>
                 <Input
                   id="storeNameEnglish"
                   value={formData.storeNameEnglish}
-                  onChange={(e) => handleChange("storeNameEnglish", e.target.value)}
-                  placeholder="Example: Milon Store"
+                  onChange={e =>
+                    handleChange("storeNameEnglish", e.target.value)
+                  }
+                  placeholder="Your store name"
                   dir="ltr"
-                  className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:bg-secondary focus:ring-2 focus:ring-primary/30 transition-all"
+                  className={fieldClass}
                 />
               </div>
-            </div>
-          </div>
-
-          {/* Business Logo Section */}
-          <div className="unified-card p-5 mb-4">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 bg-primary/50/10 rounded-xl flex items-center justify-center">
-                <Image className="w-5 h-5 text-purple-500" strokeWidth={1.75} />
-              </div>
-              <div>
-                <h2 className="text-[15px] font-semibold text-foreground">شعار المتجر</h2>
-                <p className="text-[13px] text-muted-foreground">سيظهر الشعار في الفاتورة</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-6">
-              <div className="w-28 h-28 bg-white rounded-2xl border-2 border-dashed border-border flex items-center justify-center overflow-hidden">
-                {logoPreview ? (
+            </fieldset>
+          </CounterPanel>
+          <CounterPanel
+            title={text("شعار المتجر", "Store logo")}
+            className="xl:col-span-5 milon-v8-panel"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="w-28 h-28 shrink-0 border border-dashed border-[var(--milon-line)] rounded-xl bg-[var(--milon-surface)] flex items-center justify-center overflow-hidden">
+                {logoPreview && !isSystemLogoUrl(logoPreview) ? (
                   <img
                     src={logoPreview}
-                    alt="شعار المتجر"
-                    className="w-full h-full object-contain"
+                    alt={text("شعار المتجر", "Store logo")}
+                    className="w-full h-full object-contain p-2"
                   />
                 ) : (
-                  <div className="text-center">
-                    <Image className="w-7 h-7 text-muted-foreground mx-auto mb-1.5" strokeWidth={1.5} />
-                    <span className="text-[11px] text-muted-foreground">لا يوجد شعار</span>
+                  <div className="text-center px-3">
+                    <Image
+                      className="w-7 h-7 milon-v8-muted mx-auto mb-2"
+                      aria-hidden="true"
+                    />
+                    <span className="text-base milon-v8-muted">
+                      {text("لا يوجد شعار", "No logo")}
+                    </span>
                   </div>
                 )}
               </div>
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
+                <p className="text-base font-bold">
+                  {text("صورة الفاتورة", "Invoice image")}
+                </p>
+                <p className="mt-1 text-base milon-v8-muted">
+                  {text(
+                    "يُفضل: صورة مربعة، PNG أو JPG • يتم الضغط تلقائياً",
+                    "Recommended: square PNG or JPG • automatically compressed"
+                  )}
+                </p>
+                <p
+                  id="logo-save-help"
+                  className="mt-2 text-base milon-v8-muted"
+                >
+                  {text(
+                    "تأكيد الشعار يرفع الصورة ويحفظ بيانات الفاتورة الحالية أيضاً، بما فيها مسودتك. إزالة الشعار تعديل يحتاج حفظاً.",
+                    "Confirming the logo uploads the image and also saves the current invoice details, including your draft. Removing the logo requires saving."
+                  )}
+                </p>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -335,263 +513,442 @@ export default function Settings() {
                   onChange={handleFileSelect}
                   className="hidden"
                   id="logo-upload"
+                  aria-label={text("اختيار شعار المتجر", "Choose store logo")}
                 />
-                <div className="flex gap-3">
+                <div className="flex flex-wrap gap-2 mt-4">
                   <Button
-                    variant="ghost"
+                    variant="outline"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={isUploadingLogo}
-                    className="h-10 px-4 text-[15px] font-medium text-primary bg-primary/8 hover:bg-primary/15 rounded-xl transition-colors"
+                    disabled={invoiceDisabled}
+                    aria-describedby="logo-save-help"
+                    className="counter-action-secondary min-h-12"
                   >
                     {isUploadingLogo ? (
-                      <>
-                        <Loader2 className="w-4 h-4 ml-2 animate-spin" />
-                        جاري الرفع...
-                      </>
+                      <Loader2
+                        className="w-4 h-4 me-2 animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
                     ) : (
-                      "رفع شعار"
+                      <Image className="w-4 h-4 me-2" aria-hidden="true" />
                     )}
+                    {isUploadingLogo
+                      ? text("جارٍ الرفع...", "Uploading...")
+                      : text("رفع شعار", "Upload logo")}
                   </Button>
-                  {logoPreview && logoPreview !== BRAND_LOGO_URL && (
+                  {logoPreview && !isSystemLogoUrl(logoPreview) && (
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       onClick={handleRemoveLogo}
-                      className="h-10 px-4 text-[15px] font-medium text-destructive hover:bg-destructive/10 rounded-xl transition-colors"
+                      disabled={invoiceDisabled}
+                      className="min-h-12 rounded-xl border-[var(--milon-danger)] text-[var(--milon-danger)]"
                     >
-                      إزالة
+                      {text("إزالة", "Remove")}
                     </Button>
                   )}
                 </div>
-                <p className="text-[12px] text-muted-foreground mt-2">
-                  يُفضل: صورة مربعة، PNG أو JPG • يتم الضغط تلقائياً
-                </p>
               </div>
             </div>
-          </div>
-
-          {/* Contact Details Section */}
-          <div className="unified-card p-5 mb-4">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
-                <Phone className="w-5 h-5 text-primary" strokeWidth={1.75} />
-              </div>
-              <div>
-                <h2 className="text-[15px] font-semibold text-foreground">معلومات الاتصال</h2>
-                <p className="text-[13px] text-muted-foreground">ستظهر في الفاتورة</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="phone" className="text-[13px] font-medium text-foreground">
-                  رقم الهاتف
+          </CounterPanel>
+          <CounterPanel
+            title={text("معلومات الاتصال", "Contact details")}
+            className="xl:col-span-7 milon-v8-panel"
+          >
+            <CounterToolbar
+              label={text("شرح معلومات الاتصال", "About contact details")}
+              className="mb-4 text-base milon-v8-muted"
+            >
+              <Phone className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <span>
+                {text(
+                  "تظهر هذه المعلومات في الفاتورة عند إدخالها.",
+                  "These details appear on invoices when provided."
+                )}
+              </span>
+            </CounterToolbar>
+            <fieldset
+              disabled={invoiceDisabled}
+              className="grid grid-cols-1 md:grid-cols-2 gap-4"
+              aria-label={text("معلومات الاتصال", "Contact details")}
+            >
+              <div className="space-y-2">
+                <Label htmlFor="phone" className={labelClass}>
+                  {text("رقم الهاتف", "Phone number")}
                 </Label>
                 <div className="relative">
-                  <Phone className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Phone
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 milon-v8-muted"
+                    aria-hidden="true"
+                  />
                   <Input
                     id="phone"
                     value={formData.phone}
-                    onChange={(e) => handleChange("phone", e.target.value)}
+                    onChange={e => handleChange("phone", e.target.value)}
                     placeholder="07xxxxxxxxx"
                     dir="ltr"
-                    className="h-11 pr-10 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:bg-secondary focus:ring-2 focus:ring-primary/30 transition-all"
+                    className={`${fieldClass} pl-10`}
                   />
                 </div>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-[13px] font-medium text-foreground">
-                  البريد الإلكتروني
+              <div className="space-y-2">
+                <Label htmlFor="email" className={labelClass}>
+                  {text("البريد الإلكتروني", "Email address")}
                 </Label>
                 <div className="relative">
-                  <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Mail
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 milon-v8-muted"
+                    aria-hidden="true"
+                  />
                   <Input
                     id="email"
                     type="email"
                     value={formData.email}
-                    onChange={(e) => handleChange("email", e.target.value)}
+                    onChange={e => handleChange("email", e.target.value)}
                     placeholder="example@email.com"
                     dir="ltr"
-                    className="h-11 pr-10 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:bg-secondary focus:ring-2 focus:ring-primary/30 transition-all"
+                    className={`${fieldClass} pl-10`}
                   />
                 </div>
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="address" className="text-[13px] font-medium text-foreground">
-                  العنوان
+              <div className="space-y-2">
+                <Label htmlFor="address" className={labelClass}>
+                  {text("العنوان", "Address")}
                 </Label>
                 <div className="relative">
-                  <MapPin className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <MapPin
+                    className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 milon-v8-muted"
+                    aria-hidden="true"
+                  />
                   <Input
                     id="address"
                     value={formData.address}
-                    onChange={(e) => handleChange("address", e.target.value)}
-                    placeholder="عنوان المتجر"
-                    className="h-11 pr-10 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:bg-secondary focus:ring-2 focus:ring-primary/30 transition-all"
+                    onChange={e => handleChange("address", e.target.value)}
+                    placeholder={text("عنوان المتجر", "Store address")}
+                    className={`${fieldClass} ps-10`}
                   />
                 </div>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="storeNumber" className="text-[13px] font-medium text-foreground">
-                  رقم المحل
+              <div className="space-y-2">
+                <Label htmlFor="storeNumber" className={labelClass}>
+                  {text("رقم المحل", "Store number")}
                 </Label>
                 <div className="relative">
-                  <Hash className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Hash
+                    className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 milon-v8-muted"
+                    aria-hidden="true"
+                  />
                   <Input
                     id="storeNumber"
                     value={formData.storeNumber}
-                    onChange={(e) => handleChange("storeNumber", e.target.value)}
-                    placeholder="مثال: 123"
+                    onChange={e => handleChange("storeNumber", e.target.value)}
+                    placeholder={text("مثال: 123", "Example: 123")}
                     dir="ltr"
-                    className="h-11 pr-10 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:bg-secondary focus:ring-2 focus:ring-primary/30 transition-all"
+                    className={`${fieldClass} pl-10`}
                   />
                 </div>
               </div>
-            </div>
-          </div>
-
-          {/* Preview Section */}
-          <div className="unified-card p-5 mb-4 bg-gradient-to-br from-card to-secondary"
+            </fieldset>
+          </CounterPanel>
+          <CounterPanel
+            title={text("معاينة رأس الفاتورة", "Invoice header preview")}
+            className="xl:col-span-5 milon-v8-panel"
           >
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 bg-accent rounded-xl flex items-center justify-center">
-                <Building2 className="w-5 h-5 text-white" strokeWidth={1.75} />
-              </div>
-              <div>
-                <h2 className="text-[15px] font-semibold text-foreground">معاينة رأس الفاتورة</h2>
-                <p className="text-[13px] text-muted-foreground">هكذا سيظهر اسم متجرك في الفاتورة</p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-6 py-4">
-              {/* Logo Preview */}
-              {logoPreview && (
+            <div className="min-h-56 border border-[var(--milon-line)] bg-[var(--milon-surface)] rounded-xl flex flex-col sm:flex-row items-center justify-center gap-4 p-4 text-center">
+              {logoPreview && !isSystemLogoUrl(logoPreview) && (
                 <img
                   src={logoPreview}
-                  alt="شعار المتجر"
-                  className="w-20 h-20 rounded-xl bg-white p-2 object-contain"
+                  alt={text("شعار المتجر", "Store logo")}
+                  className="w-20 h-20 shrink-0 object-contain p-2"
                 />
               )}
-              
-              {/* Names Preview */}
-              <div className="text-center">
-                <p className="text-2xl font-bold text-foreground mb-1">
-                  {formData.storeNameArabic || "متجر ميلون"}
+              <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+                <p
+                  className="text-xl font-extrabold leading-relaxed"
+                  lang="ar"
+                  dir="rtl"
+                >
+                  {formData.storeNameArabic}
                 </p>
-                <p className="text-lg font-semibold text-foreground/80 tracking-wider uppercase">
-                  {formData.storeNameEnglish || "Milon Store"}
+                <p
+                  className="text-base font-bold milon-v8-muted"
+                  lang="en"
+                  dir="ltr"
+                >
+                  {formData.storeNameEnglish}
                 </p>
                 {formData.phone && (
-                  <p className="text-sm text-muted-foreground mt-2 direction-ltr">
-                    📞 {formData.phone}
+                  <p className="mt-3 text-base milon-v8-muted">
+                    <Phone className="inline w-4 h-4 me-2" aria-hidden="true" />
+                    <bdi dir="ltr">{formData.phone}</bdi>
                   </p>
                 )}
               </div>
             </div>
-          </div>
-
-          {/* Password Change Section */}
-          <div className="unified-card p-5 mb-4">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 bg-amber-400/10 rounded-xl flex items-center justify-center">
-                <Lock className="w-5 h-5 text-amber-400" strokeWidth={1.75} />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">تغيير كلمة المرور</h3>
-                <p className="text-xs text-muted-foreground">تحديث كلمة مرور حسابك</p>
-              </div>
-            </div>
-
-            <div className="grid gap-4">
+          </CounterPanel>
+          <CounterPanel
+            title={text("حماية الحساب", "Account security")}
+            className="xl:col-span-5 milon-v8-panel"
+          >
+            <CounterToolbar
+              label={text(
+                "إرشادات تغيير كلمة المرور",
+                "Password change instructions"
+              )}
+              className="mb-4 text-base milon-v8-muted"
+            >
+              <Lock className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <span id="password-help">
+                {text(
+                  uiCopy`حدّث كلمة مرور حسابك. الحد الأدنى: ${MIN_PASSWORD_LENGTH} أحرف.`,
+                  `Update your account password. Minimum: ${MIN_PASSWORD_LENGTH} characters.`
+                )}
+              </span>
+            </CounterToolbar>
+            {passwordError && (
+              <p
+                id="password-error"
+                role="alert"
+                className="milon-v8-state milon-v8-status--danger mb-4"
+              >
+                {passwordError}
+              </p>
+            )}
+            <form onSubmit={handleChangePassword} noValidate aria-label={text("تغيير كلمة المرور", "Change password")}>
+            <fieldset
+              disabled={changePasswordMutation.isPending}
+              className="grid gap-4"
+              aria-label={text("تغيير كلمة المرور", "Change password")}
+              aria-busy={changePasswordMutation.isPending}
+            >
               <div className="space-y-2">
-                <Label className="text-muted-foreground text-xs">كلمة المرور الحالية</Label>
+                <Label htmlFor="current-password" className={labelClass}>
+                  {text("كلمة المرور الحالية", "Current password")}
+                </Label>
                 <div className="relative">
                   <Input
+                    id="current-password"
+                    ref={currentPasswordRef}
+                    required
+                    aria-invalid={passwordErrorField === "currentPassword"}
+                    autoComplete="current-password"
                     type={showCurrentPassword ? "text" : "password"}
                     value={passwordData.currentPassword}
-                    onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
-                    placeholder="أدخل كلمة المرور الحالية"
-                    className="bg-muted border-border text-foreground placeholder:text-muted-foreground rounded-xl pr-10"
+                    onChange={e =>
+                      setPasswordData({
+                        ...passwordData,
+                        currentPassword: e.target.value,
+                      })
+                    }
+                    placeholder={text(
+                      "أدخل كلمة المرور الحالية",
+                      "Enter current password"
+                    )}
+                    className={`${fieldClass} pr-12`}
                     dir="ltr"
+                    aria-describedby={
+                      passwordError
+                        ? "password-help password-error"
+                        : "password-help"
+                    }
                   />
                   <button
                     type="button"
                     onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    aria-label={
+                      showCurrentPassword
+                        ? text(
+                            "إخفاء كلمة المرور الحالية",
+                            "Hide current password"
+                          )
+                        : text(
+                            "إظهار كلمة المرور الحالية",
+                            "Show current password"
+                          )
+                    }
+                    aria-pressed={showCurrentPassword}
+                    className="absolute right-0 top-0 grid h-12 w-12 place-items-center rounded-xl milon-v8-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--milon-focus)]"
                   >
-                    {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {showCurrentPassword ? (
+                      <EyeOff className="w-5 h-5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-5 h-5" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
-
               <div className="space-y-2">
-                <Label className="text-muted-foreground text-xs">كلمة المرور الجديدة</Label>
+                <Label htmlFor="new-password" className={labelClass}>
+                  {text("كلمة المرور الجديدة", "New password")}
+                </Label>
                 <div className="relative">
                   <Input
+                    id="new-password"
+                    ref={newPasswordRef}
+                    required
+                    aria-invalid={passwordErrorField === "newPassword"}
+                    autoComplete="new-password"
                     type={showNewPassword ? "text" : "password"}
                     value={passwordData.newPassword}
-                    onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-                    placeholder="أدخل كلمة المرور الجديدة (4 أحرف على الأقل)"
-                    className="bg-muted border-border text-foreground placeholder:text-muted-foreground rounded-xl pr-10"
+                    onChange={e =>
+                      setPasswordData({
+                        ...passwordData,
+                        newPassword: e.target.value,
+                      })
+                    }
+                    placeholder={text(
+                      uiCopy`أدخل كلمة المرور الجديدة (${MIN_PASSWORD_LENGTH} أحرف على الأقل)`,
+                      `Enter new password (at least ${MIN_PASSWORD_LENGTH} characters)`
+                    )}
+                    className={`${fieldClass} pr-12`}
                     dir="ltr"
+                    aria-describedby={
+                      passwordError
+                        ? "password-help password-error"
+                        : "password-help"
+                    }
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    aria-label={
+                      showNewPassword
+                        ? text("إخفاء كلمة المرور الجديدة", "Hide new password")
+                        : text("إظهار كلمة المرور الجديدة", "Show new password")
+                    }
+                    aria-pressed={showNewPassword}
+                    className="absolute right-0 top-0 grid h-12 w-12 place-items-center rounded-xl milon-v8-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--milon-focus)]"
                   >
-                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {showNewPassword ? (
+                      <EyeOff className="w-5 h-5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-5 h-5" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
-
               <div className="space-y-2">
-                <Label className="text-muted-foreground text-xs">تأكيد كلمة المرور الجديدة</Label>
+                <Label htmlFor="confirm-password" className={labelClass}>
+                  {text("تأكيد كلمة المرور الجديدة", "Confirm new password")}
+                </Label>
                 <Input
+                  id="confirm-password"
+                  ref={confirmPasswordRef}
+                  required
+                  aria-invalid={passwordErrorField === "confirmPassword"}
+                  autoComplete="new-password"
                   type="password"
                   value={passwordData.confirmPassword}
-                  onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
-                  placeholder="أعد إدخال كلمة المرور الجديدة"
-                  className="bg-muted border-border text-foreground placeholder:text-muted-foreground rounded-xl"
+                  onChange={e =>
+                    setPasswordData({
+                      ...passwordData,
+                      confirmPassword: e.target.value,
+                    })
+                  }
+                  placeholder={text(
+                    "أعد إدخال كلمة المرور الجديدة",
+                    "Re-enter new password"
+                  )}
+                  className={fieldClass}
                   dir="ltr"
+                  aria-describedby={
+                    passwordError
+                      ? "password-help password-error"
+                      : "password-help"
+                  }
                 />
               </div>
-
               <Button
-                onClick={handleChangePassword}
-                disabled={changePasswordMutation.isPending || !passwordData.currentPassword || !passwordData.newPassword || !passwordData.confirmPassword}
-                className="w-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl"
+                type="submit"
+                disabled={changePasswordMutation.isPending}
+                className="counter-action-primary w-full min-h-12"
               >
                 {changePasswordMutation.isPending ? (
-                  <><Loader2 className="w-4 h-4 ml-2 animate-spin" />جاري التغيير...</>
+                  <Loader2
+                    className="w-4 h-4 me-2 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <><Lock className="w-4 h-4 ml-2" />تغيير كلمة المرور</>
+                  <Lock className="w-4 h-4 me-2" aria-hidden="true" />
                 )}
+                {changePasswordMutation.isPending
+                  ? text("جارٍ التغيير...", "Changing...")
+                  : text("تغيير كلمة المرور", "Change password")}
               </Button>
-            </div>
-          </div>
-
+            </fieldset>
+            </form>
+          </CounterPanel>
+          <CounterPanel
+            title={text("إعدادات الإشعارات", "Notification preferences")}
+            className="xl:col-span-7 milon-v8-panel"
+          >
+            <NotificationPreferences onDirtyChange={setNotificationDirty} />
+          </CounterPanel>
         </div>
-
-        {/* Notification Preferences Section */}
-        <div className="bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl rounded-2xl p-6 shadow-[0_2px_20px_rgba(0,0,0,0.04)] border border-gray-200/50 dark:border-gray-700/50">
-          <NotificationPreferences />
-        </div>
-
-      </div>
-    </>
-
-    {/* Image Crop Modal */}
-    {showCropModal && cropImageSrc && (
-      <ImageCropModal
-        imageSrc={cropImageSrc}
-        onCropComplete={handleCropComplete}
-        onCancel={handleCropCancel}
-        isUploading={isUploadingLogo}
-      />
-    )}
-    </>
+      </CounterPage>
+      <Dialog
+        open={showResetDialog}
+        onOpenChange={open => {
+          if (!invoiceBusy) setShowResetDialog(open);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          dir={isRtl ? "rtl" : "ltr"}
+          onEscapeKeyDown={e => {
+            if (invoiceBusy) e.preventDefault();
+          }}
+          onInteractOutside={e => {
+            if (invoiceBusy) e.preventDefault();
+          }}
+          onCloseAutoFocus={e => {
+            e.preventDefault();
+            resetTriggerRef.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {text("إعادة تعيين بيانات الفاتورة؟", "Reset invoice details?")}
+            </DialogTitle>
+            <DialogDescription>
+              {text(
+                "سيُحفظ اسم المتجر والشعار الافتراضيان وتُمسح معلومات الاتصال ورقم المحل، بدلاً من بيانات الفاتورة الحالية ومسودتها. لا تتغير كلمة المرور أو الإشعارات أو صلاحيات الموظفين.",
+                "The default store names and logo will be saved, and contact details and store number cleared, replacing the current invoice details and draft. Password, notifications and staff permissions are not changed."
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {invoiceError && (
+            <p role="alert" className="milon-v8-state milon-v8-status--danger">
+              {invoiceError}
+            </p>
+          )}
+          <DialogFooter className="milon-v8-dialog-footer">
+            <Button
+              variant="outline"
+              onClick={() => setShowResetDialog(false)}
+              disabled={invoiceBusy}
+              className="min-h-12"
+            >
+              {text("إلغاء", "Cancel")}
+            </Button>
+            <Button
+              onClick={handleReset}
+              disabled={invoiceDisabled}
+              className="counter-action-primary min-h-12"
+            >
+              {invoiceBusy
+                ? text("جارٍ إعادة التعيين...", "Resetting...")
+                : text("تأكيد إعادة تعيين الفاتورة", "Confirm invoice reset")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {showCropModal && cropImageSrc && (
+        <ImageCropModal
+          imageSrc={cropImageSrc}
+          onCropComplete={handleCropComplete}
+          onCancel={handleCropCancel}
+          isUploading={isUploadingLogo}
+        />
+      )}
+    </div>
   );
 }

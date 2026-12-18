@@ -1,0 +1,52 @@
+@layer pureFinish {
+@media screen {
+  .pure-topbar .pure-header-brand img {clip-path:none!important;clip:auto!important;content:normal!important;position:static!important;max-width:100%!important;object-fit:contain!important}
+  .pure-topbar:is(.pearl-topbar)::after,.pure-topbar:is(.pearl-topbar)::before {display:none!important}
+  .milon-public :is(.public-feature,.secondary-feature,.public-benefit){background:var(--public-surface,#fff)!important;border:1px solid var(--public-line-soft,#e4e4e7)!important;border-radius:15px!important;box-shadow:none!important}
+  .milon-public .public-feature h3 {color:var(--public-ink,#19191b)!important}
+  .pure-store-shell .xm-page-context-rail:not([hidden]) {padding-block-start:8px!important;min-block-size:0!important}
+  .pure-store-shell .xm-page-context-rail:not([hidden]) + main {padding-block-start:6px!important}
+  .tp-debt-page > .space-y-4 {display:flex!important;flex-direction:column!important;gap:12px!important}
+  .tp-debt-page > .space-y-4 > * {margin-block:0!important}
+  .tp-debt-page .tp-debt-summary {padding-block:7px!important}
+  .tp-debt-summary > div > p:nth-child(2) {font-size:clamp(18px,1.68vw,24px)!important;margin-block:3px!important;line-height:1.32!important}
+  [dir=rtl] :is(.tp-debt-summary,.pearl-08-account-money) :is(.counter-num,.milon-v8-number,bdi),html[dir=rtl] :is(.tp-debt-total,.tp-debt-remaining)>span {text-align:right!important}
+  .tp-debt-page .pearl-08-filter-region {padding-block:9px 5px!important}
+  .tp-debt-page .tp-debt-search {margin-block:0!important}
+  .tp-debt-page .pearl-08-filter-body {padding-block-start:7px!important}
+  .tp-debt-page [data-testid=debt-aging-report] {margin-block:6px 0!important;padding-block:0!important}
+  .tp-debt-register .counter-panel-heading {padding-block:9px!important}
+  .tp-debt-page .pearl-08-account-row {padding-block:12px!important}
+  .tp-debt-page .tp-debt-reference {margin-block:0!important}
+  .tp-debt-page .tp-debt-identity {gap:2px!important}
+  .tp-debt-page .tp-debt-sort button {min-block-size:40px!important}
+  .tp-debt-page .tp-debt-sort button[aria-pressed=true] {color:var(--tp-brand)!important;border-color:var(--tp-brand)!important}
+  .tp-debt-page .pearl-08-tabs>button::after,.tp-debt-page .pearl-08-tabs>button::before {display:none!important}
+}
+@media screen and (min-width:1320px){
+  .tp-debt-page .pearl-08-account-grid {grid-template-columns:minmax(260px,1fr) minmax(670px,1.8fr)!important;gap:8px 22px!important;align-items:center!important}
+  .tp-debt-page .tp-debt-identity {grid-row:1/3!important;grid-column:1!important;align-self:start!important}
+  .tp-debt-page .pearl-08-row-actions {grid-column:2!important;grid-row:2!important;gap:5px!important;padding-block-start:3px!important;border-block-start:0!important}
+  .tp-debt-page .pearl-08-row-actions > button {padding-inline:9px!important;font-size:12px!important;min-block-size:44px!important}
+  .tp-debt-page .pearl-08-account-money {grid-column:2!important;grid-row:1!important;gap:3px 14px!important}
+}
+@media screen and (max-width:767px){
+  .pure-store-shell .pure-header-brand{padding:0!important;min-width:0!important;max-width:88px!important}
+  .pure-store-shell .pure-topbar-row{gap:5px!important}
+  .tp-debt-page .tp-debt-summary {padding:0!important}
+  .tp-debt-page .tp-debt-summary > div {padding:10px 12px!important}
+  .tp-debt-page .tp-debt-summary > div > p:nth-child(2){font-size:clamp(16px,4.4vw,21px)!important}
+  .tp-debt-page .tp-debt-summary > div > p:first-child {font-size:12px!important}
+  .tp-debt-page .tp-debt-header {gap:9px!important}
+}
+@media screen and (min-width:380px) and (max-width:680px) {
+  .launcher-page .launcher-grid {grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:7px!important}
+  .launcher-page .launcher-grid .launcher-tile {padding:9px 2px!important;min-height:92px!important;gap:5px!important;border-radius:14px!important}
+  .launcher-page .launcher-tile :is(.launcher-icon-wrap,.launcher-3d-visual,.launcher-3d-image,.launcher-ios-image) {width:45px!important;height:45px!important;min-width:45px!important;min-height:45px!important}
+  .launcher-page .launcher-tile .launcher-tile-label {line-height:1.5!important;font-size:12px!important;white-space:normal!important;overflow-wrap:anywhere!important}
+}
+}
+
+@layer pureFinish {
+ @media screen and (max-width:379px){.pure-topbar .pure-header-brand{max-width:63px!important}.pure-topbar .pure-header-brand img {width:60px!important}}
+}

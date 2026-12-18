@@ -1,0 +1,619 @@
+/* Pearl Precision · maintenance only. No financial or print-template styles. */
+.pearl-maintenance,
+.pearl-maintenance-external,
+.pearl-maintenance-dialog {
+  --maintenance-ground: #f5f6f8;
+  --maintenance-surface: #ffffff;
+  --maintenance-line: #dce1e7;
+  --maintenance-ink: #18283e;
+  --maintenance-muted: #5d6a7a;
+  --maintenance-success: #25634a;
+  --maintenance-warning: #815800;
+  --maintenance-danger: #9c3542;
+  color: var(--maintenance-ink);
+  font-family: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  font-size: 17px;
+  line-height: 1.7;
+  text-align: start;
+  text-wrap: pretty;
+}
+.pearl-maintenance {
+  display: grid;
+  gap: 24px;
+  padding-block-end: max(32px, env(safe-area-inset-bottom));
+}
+.pearl-maintenance :is(.font-extrabold, .font-black),
+.pearl-maintenance-external :is(.font-extrabold, .font-black),
+.pearl-maintenance-dialog :is(.font-extrabold, .font-black) {
+  font-weight: 600;
+}
+.pearl-maintenance :is(button, input, [role="combobox"]),
+.pearl-maintenance-external :is(button, input, [role="combobox"]),
+.pearl-maintenance-dialog :is(button, input, [role="combobox"]) {
+  min-block-size: 44px;
+}
+.pearl-maintenance
+  :is(button, input, textarea, [role="combobox"]):focus-visible,
+.pearl-maintenance-external
+  :is(button, input, textarea, [role="combobox"]):focus-visible,
+.pearl-maintenance-dialog
+  :is(button, input, textarea, [role="combobox"]):focus-visible {
+  outline: 2px solid var(--maintenance-ink);
+  outline-offset: 3px;
+}
+.pearl-maintenance :is(button, input):disabled,
+.pearl-maintenance-dialog :is(button, input):disabled {
+  cursor: not-allowed;
+}
+.pearl-maintenance-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: var(--maintenance-muted);
+  font-size: 15px;
+}
+.pearl-maintenance-stages li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pearl-maintenance-stages .counter-num {
+  color: var(--maintenance-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.pearl-maintenance-tabs.counter-toolbar {
+  padding: 0;
+  border: 0;
+  border-block-end: 1px solid var(--maintenance-line);
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+.pearl-maintenance-tabs [role="tablist"] {
+  flex-wrap: wrap;
+}
+.pearl-maintenance-tabs [role="tab"] {
+  gap: 8px;
+  border-radius: 0;
+  border-block-end: 2px solid transparent;
+  color: var(--maintenance-muted);
+  font-size: 17px;
+  font-weight: 600;
+}
+.pearl-maintenance-tabs [role="tab"][data-state="active"] {
+  color: var(--maintenance-ink);
+  background: transparent;
+  border-block-end-color: var(--maintenance-ink);
+  box-shadow: none;
+}
+.pearl-maintenance-advanced {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-block-start: 1px solid var(--maintenance-line);
+  border-radius: 0;
+}
+.pearl-maintenance-advanced summary,
+.pearl-maintenance-optional summary {
+  min-block-size: 44px;
+  padding-block: 8px;
+}
+.pearl-maintenance-loading {
+  padding-block: 24px;
+  color: var(--maintenance-muted);
+}
+.pearl-customer-workspace {
+  min-inline-size: 0;
+}
+.pearl-customer-workspace > div:first-child {
+  padding-block-end: 8px;
+}
+.pearl-customer-account {
+  background: var(--maintenance-surface, #ffffff);
+  border: 1px solid var(--maintenance-line, #dce1e7);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.pearl-account-toggle {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  inline-size: 100%;
+  min-block-size: 80px;
+  padding: 20px 24px;
+  text-align: start;
+  transition: background-color 140ms ease;
+}
+.pearl-account-toggle:hover {
+  background: var(--maintenance-ground, #f5f6f8);
+}
+.pearl-account-toggle[aria-expanded="true"] {
+  border-block-end: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-account-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  padding: 8px 24px 20px;
+}
+.pearl-account-totals > div {
+  padding: 12px 16px;
+  background: transparent;
+  min-inline-size: 0;
+}
+.pearl-account-totals > div + div {
+  border-inline-start: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-account-totals p {
+  font-size: 15px;
+  color: var(--maintenance-muted, #5d6a7a);
+}
+.pearl-account-totals strong {
+  display: block;
+  margin-block-start: 4px;
+  font-size: clamp(18px, 1.8vw, 24px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pearl-account-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
+  border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-account-devices {
+  padding: 20px 24px;
+  min-inline-size: 0;
+}
+.pearl-device-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-block-end: 16px;
+}
+.pearl-device-list-heading h3,
+.pearl-account-actions > h3 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.pearl-account-actions {
+  padding: 20px;
+  border-inline-start: 1px solid var(--maintenance-line, #dce1e7);
+  min-inline-size: 0;
+  align-self: stretch;
+}
+.pearl-account-actions > div,
+.pearl-account-actions > p {
+  margin-block-start: 16px;
+}
+.pearl-account-actions > div:first-of-type {
+  display: grid;
+  gap: 8px;
+}
+.pearl-account-actions button {
+  inline-size: 100%;
+  block-size: auto;
+  white-space: normal;
+  padding-block: 10px;
+  line-height: 1.6;
+}
+.pearl-account-actions > .grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.pearl-task-note {
+  color: var(--maintenance-muted, #5d6a7a);
+  line-height: 1.8;
+  font-size: 15px;
+}
+.pearl-receipt-actions {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-device-row {
+  padding-block: 16px;
+  border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-device-row:first-child {
+  border-block-start: 0;
+  padding-block-start: 0;
+}
+.pearl-device-reference {
+  color: var(--maintenance-muted, #5d6a7a);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  margin-block-start: 4px;
+}
+.pearl-device-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 12px;
+}
+.pearl-maintenance-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--maintenance-muted, #5d6a7a);
+  background: var(--maintenance-ground, #f5f6f8);
+}
+.pearl-maintenance-status[data-status="completed"],
+.pearl-maintenance-status[data-financial-state="settled"] {
+  color: var(--maintenance-success, #25634a);
+  background: color-mix(in srgb, #25634a 8%, #ffffff);
+}
+.pearl-maintenance-status[data-financial-state="ready_to_settle"],
+.pearl-maintenance-status[data-financial-state="credit_collectible_exact"],
+.pearl-maintenance-status[data-financial-state="credit_account_aggregate_only"],
+.pearl-maintenance-status[data-financial-state="needs_review"] {
+  color: var(--maintenance-warning, #815800);
+  background: color-mix(in srgb, #815800 8%, #ffffff);
+}
+.pearl-maintenance-status[data-status="cancelled"] {
+  color: var(--maintenance-danger, #9c3542);
+  background: color-mix(in srgb, #9c3542 8%, #ffffff);
+}
+.pearl-device-money {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 24px;
+  margin-block-start: 12px;
+  padding-block: 8px;
+  font-size: 15px;
+}
+.pearl-device-money strong {
+  display: block;
+  margin-block-start: 4px;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.pearl-device-review {
+  grid-column: 1 / -1;
+}
+.pearl-device-review:empty {
+  display: none;
+}
+.pearl-device-selections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+  padding-block-start: 8px;
+}
+.pearl-device-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.pearl-device-choice input,
+.pearl-maintenance-consent input,
+.pearl-receipt-dialog input[type="checkbox"] {
+  inline-size: 20px;
+  block-size: 20px;
+  min-block-size: 20px;
+  accent-color: var(--maintenance-ink, #18283e);
+  flex-shrink: 0;
+}
+.pearl-financial-choice {
+  font-weight: 600;
+}
+.pearl-invoice-choice {
+  color: var(--maintenance-muted, #5d6a7a);
+}
+.pearl-maintenance-notice {
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, #815800 24%, #dce1e7);
+  border-radius: 8px;
+  color: var(--maintenance-warning, #815800);
+  background: color-mix(in srgb, #815800 5%, #ffffff);
+  line-height: 1.8;
+}
+.pearl-maintenance-dialog {
+  border: 1px solid var(--maintenance-line);
+  border-radius: 16px;
+  background: var(--maintenance-surface);
+  max-block-size: calc(
+    100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px;
+}
+.pearl-maintenance-dialog [data-slot="dialog-title"],
+.pearl-maintenance-dialog [data-slot="alert-dialog-title"] {
+  font-size: 24px;
+  line-height: 1.6;
+  font-weight: 600;
+}
+.pearl-intake-dialog {
+  padding: 0;
+}
+.pearl-receipt-context {
+  padding-block: 16px;
+  border-block: 1px solid var(--maintenance-line);
+}
+.pearl-receipt-context p {
+  margin-block-start: 8px;
+  font-size: 15px;
+  color: var(--maintenance-muted);
+}
+.pearl-device-detail-state {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-block-end: 1px solid var(--maintenance-line);
+  padding-block-end: 16px;
+}
+.pearl-device-detail > p {
+  overflow-wrap: anywhere;
+}
+.pearl-maintenance-table {
+  text-align: start;
+}
+.pearl-maintenance-register-row {
+  background: var(--maintenance-surface);
+  border-block-start: 1px solid var(--maintenance-line);
+}
+.pearl-maintenance-form {
+  min-inline-size: 0;
+  overflow: hidden;
+  background: var(--maintenance-surface, #ffffff);
+  border: 1px solid var(--maintenance-line, #dce1e7);
+  border-radius: 16px;
+}
+.pearl-intake-dialog .pearl-maintenance-form {
+  border: 0;
+  border-radius: 0;
+}
+.pearl-maintenance-form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px;
+  border-block-end: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-maintenance-field {
+  border-radius: 8px;
+  text-align: start;
+}
+.pearl-maintenance-field[dir="ltr"] {
+  text-align: left;
+}
+.pearl-maintenance-form-footer {
+  border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+  background: var(--maintenance-surface, #ffffff);
+  padding-block-end: max(16px, env(safe-area-inset-bottom));
+}
+.pearl-intake-summary {
+  border-inline-start: 1px solid var(--maintenance-line, #dce1e7);
+  background: var(--maintenance-ground, #f5f6f8);
+  border-radius: 12px;
+}
+.pearl-maintenance-total {
+  border: 1px solid var(--maintenance-line, #dce1e7);
+  border-radius: 8px;
+  background: var(--maintenance-ground, #f5f6f8);
+}
+.pearl-maintenance-optional {
+  border-block: 1px solid var(--maintenance-line, #dce1e7);
+  background: transparent;
+}
+.pearl-maintenance-consent {
+  border: 1px solid var(--maintenance-line, #dce1e7);
+  border-radius: 8px;
+}
+.pearl-stock-picker-detail {
+  border: 1px solid var(--maintenance-line, #dce1e7);
+  border-radius: 12px;
+  background: var(--maintenance-ground, #f5f6f8);
+}
+.pearl-search-icon {
+  inset-inline-start: 12px;
+  inset-block-start: 15px;
+}
+.pearl-search-input {
+  padding-inline-start: 40px;
+}
+.pearl-money-input {
+  padding-inline-end: 48px;
+}
+.pearl-money-currency {
+  inset-inline-end: 12px;
+  inset-block-start: 12px;
+}
+.pearl-icon-gap {
+  margin-inline-end: 8px;
+}
+.pearl-icon-gap-sm {
+  margin-inline-end: 4px;
+}
+.pearl-maintenance-queue-header {
+  padding-block: 8px 16px;
+  border-block-end: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-maintenance-eyebrow {
+  color: var(--maintenance-muted, #5d6a7a);
+  font-size: 15px;
+  font-weight: 600;
+}
+.pearl-maintenance-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--maintenance-line, #dce1e7);
+  padding: 4px 10px;
+  background: var(--maintenance-ground, #f5f6f8);
+  color: var(--maintenance-muted, #5d6a7a);
+  font-size: 14px;
+}
+.pearl-maintenance-metric {
+  padding: 16px;
+  border-block-end: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-maintenance-metric-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 8px;
+  background: var(--maintenance-ground, #f5f6f8);
+}
+.pearl-maintenance-tone-neutral {
+  color: var(--maintenance-ink, #18283e);
+}
+.pearl-maintenance-tone-success {
+  color: var(--maintenance-success, #25634a);
+}
+.pearl-maintenance-tone-warning {
+  color: var(--maintenance-warning, #815800);
+}
+.pearl-maintenance-tone-danger {
+  color: var(--maintenance-danger, #9c3542);
+}
+.pearl-maintenance-list-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  min-block-size: 240px;
+  text-align: center;
+  border-block: 1px solid var(--maintenance-line, #dce1e7);
+}
+.pearl-maintenance-list-state[data-state="error"]
+  .pearl-maintenance-state-icon {
+  color: var(--maintenance-danger, #9c3542);
+}
+.pearl-maintenance-state-icon {
+  color: var(--maintenance-muted, #5d6a7a);
+}
+@media (max-width: 1100px) {
+  .pearl-account-task {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pearl-account-actions {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+  }
+  .pearl-account-actions > .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pearl-account-actions > div:first-of-type {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .pearl-account-actions > div:first-of-type button {
+    inline-size: auto;
+  }
+}
+@media (max-width: 1023px) {
+  .pearl-intake-summary {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--maintenance-line, #dce1e7);
+  }
+  .pearl-intake-summary > .mt-5 {
+    margin-block-start: 12px;
+  }
+}
+@media (max-width: 600px) {
+  .pearl-account-toggle {
+    padding: 16px;
+    gap: 12px;
+  }
+  .pearl-account-totals {
+    padding: 4px 8px 12px;
+  }
+  .pearl-account-totals > div {
+    padding: 8px;
+  }
+  .pearl-account-totals p {
+    font-size: 13px;
+  }
+  .pearl-account-totals strong {
+    font-size: 16px;
+  }
+  .pearl-account-devices,
+  .pearl-account-actions {
+    padding: 16px;
+  }
+  .pearl-account-actions > .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pearl-device-selections {
+    flex-direction: column;
+    gap: 0;
+  }
+  .pearl-device-statuses {
+    gap: 6px;
+  }
+  .pearl-maintenance-dialog {
+    inline-size: calc(100% - 16px);
+    max-inline-size: none;
+    padding: 20px 16px;
+    border-radius: 12px;
+  }
+  .pearl-intake-dialog {
+    padding: 0;
+  }
+  .pearl-maintenance-form-header {
+    padding: 16px;
+  }
+  .pearl-maintenance-form-grid {
+    padding: 16px;
+  }
+  .pearl-maintenance-form-footer button {
+    inline-size: 100%;
+    block-size: auto;
+    min-block-size: 48px;
+  }
+  .pearl-receipt-dialog .flex.justify-end {
+    flex-wrap: wrap;
+  }
+  .pearl-receipt-dialog .flex.justify-end > button {
+    flex: 1 1 140px;
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pearl-maintenance *,
+  .pearl-maintenance-dialog * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+.pearl-account-confirmed {
+  border-block: 1px solid var(--maintenance-line, #dce1e7);
+  padding-block: 12px;
+  font-size: 15px;
+}
+.pearl-invoice-scope {
+  font-size: 15px;
+  line-height: 1.8;
+}
+.pearl-maintenance-field,
+.pearl-maintenance-dialog [role="combobox"] {
+  font-size: 17px;
+}
+.pearl-maintenance-dialog [data-slot="dialog-close"] {
+  inline-size: 44px;
+  block-size: 44px;
+}

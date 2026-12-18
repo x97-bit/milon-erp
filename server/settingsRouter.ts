@@ -1,11 +1,13 @@
+import { lockStoreFinance } from "./storeFinanceLock";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { eq, desc, sql, and, gte, lte, count } from "drizzle-orm";
+import { eq, desc, sql, and, gte, lte, count, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
-import { BRAND_LOGO_URL, resolveStoreLogoUrl } from "../shared/brand";
+import { businessDate, addBusinessDays } from "../shared/businessDate";
+import { STORE_ATTENDANCE_PAYROLL_POLICY_KEY } from "../shared/attendance/storePayrollPolicy";
 
 // ============ SETTINGS & MISC ROUTER ============
 
@@ -17,7 +19,10 @@ export const productCategoriesRouter = router({
   }),
 
   listByType: protectedProcedure.use(requirePermission("accessoriesView")).input(z.string()).query(async ({ input, ctx }) => {
-    return db.select().from(schema.productCategories).where(eq(schema.productCategories.type, input));
+    return db.select().from(schema.productCategories).where(and(
+      eq(schema.productCategories.type, input),
+      eq(schema.productCategories.storeId, ctx.user.storeId),
+    ));
   }),
 
   create: protectedProcedure.use(requirePermission("accessoriesManage")).input(z.object({
@@ -30,6 +35,7 @@ export const productCategoriesRouter = router({
     const id = nanoid();
     await db.insert(schema.productCategories).values({
       id,
+      storeId: ctx.user.storeId,
       name: input.name,
       nameAr: input.nameAr,
       type: input.type,
@@ -49,20 +55,38 @@ export const productCategoriesRouter = router({
       icon: z.string().optional(),
     }),
   })).mutation(async ({ input, ctx }) => {
-    await db.update(schema.productCategories).set(input.data).where(eq(schema.productCategories.id, input.id));
+    await db.update(schema.productCategories).set(input.data).where(and(
+      eq(schema.productCategories.id, input.id),
+      eq(schema.productCategories.storeId, ctx.user.storeId),
+    ));
     return { success: true };
   }),
 
   delete: protectedProcedure.use(requirePermission("accessoriesManage")).input(z.string()).mutation(async ({ input, ctx }) => {
-    await db.delete(schema.productCategories).where(eq(schema.productCategories.id, input));
+    await db.delete(schema.productCategories).where(and(
+      eq(schema.productCategories.id, input),
+      eq(schema.productCategories.storeId, ctx.user.storeId),
+    ));
     return { success: true };
   }),
 });
 
 
+// MySQL keys may compare case/accent-insensitively and ignore trailing spaces.
+// The persisted policy key remains exact; aliases are reserved, not valid policies.
+function isReservedAttendancePayrollPolicyKey(key: string): boolean {
+  return key.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase() === STORE_ATTENDANCE_PAYROLL_POLICY_KEY.toLowerCase();
+}
+
+function denyReservedPolicyWrite(): never {
+  throw new TRPCError({ code: 'FORBIDDEN', message: 'لا يمكن تعديل سياسة الحضور والرواتب عبر الإعدادات العامة' });
+}
+
 export const settingsListRouter = router({
   get: protectedProcedure.use(requirePermission("settingsAccess")).input(z.string()).query(async ({ input, ctx }) => {
+    if (isReservedAttendancePayrollPolicyKey(input)) return null;
     const [setting] = await db.select().from(schema.settings).where(and(eq(schema.settings.key, input), eq(schema.settings.storeId, ctx.user.storeId)));
+    if (setting && isReservedAttendancePayrollPolicyKey(setting.key)) return null;
     return setting?.value || null;
   }),
 
@@ -70,6 +94,7 @@ export const settingsListRouter = router({
     const allSettings = await db.select().from(schema.settings).where(eq(schema.settings.storeId, ctx.user.storeId));
     const result: Record<string, string> = {};
     for (const s of allSettings) {
+      if (isReservedAttendancePayrollPolicyKey(s.key)) continue;
       result[s.key] = s.value || '';
     }
     return result;
@@ -79,9 +104,9 @@ export const settingsListRouter = router({
     const keys = ['storeNameArabic', 'storeNameEnglish', 'storeLogoUrl', 'storePhone', 'storeEmail', 'storeAddress', 'storeTagline', 'storeNumber'];
     const settings = await db.select().from(schema.settings).where(eq(schema.settings.storeId, ctx.user.storeId));
     const result: Record<string, string> = {
-      storeNameArabic: 'متجر ميلون',
-      storeNameEnglish: 'Milon Store',
-      storeLogoUrl: BRAND_LOGO_URL,
+      storeNameArabic: '',
+      storeNameEnglish: '',
+      storeLogoUrl: '',
       storePhone: '',
       storeEmail: '',
       storeAddress: '',
@@ -93,8 +118,6 @@ export const settingsListRouter = router({
         result[s.key] = s.value || '';
       }
     }
-    // Uploaded store logos are kept; empty or retired system logos resolve to the official logo.
-    result.storeLogoUrl = resolveStoreLogoUrl(result.storeLogoUrl);
     return result;
   }),
 
@@ -102,8 +125,10 @@ export const settingsListRouter = router({
     key: z.string().max(100),
     value: z.string().max(2000),
   })).mutation(async ({ input, ctx }) => {
+    if (isReservedAttendancePayrollPolicyKey(input.key)) denyReservedPolicyWrite();
     const storeId = ctx.user.storeId;
     const [existing] = await db.select().from(schema.settings).where(and(eq(schema.settings.key, input.key), eq(schema.settings.storeId, storeId)));
+    if (existing && isReservedAttendancePayrollPolicyKey(existing.key)) denyReservedPolicyWrite();
     
     if (existing) {
       await db.update(schema.settings).set({ value: input.value }).where(and(eq(schema.settings.key, input.key), eq(schema.settings.storeId, storeId)));
@@ -121,15 +146,26 @@ export const settingsListRouter = router({
 
   getMultiple: protectedProcedure.use(requirePermission("settingsAccess")).input(z.object({ keys: z.array(z.string().max(100)).max(50) })).query(async ({ input, ctx }) => {
     const settings = await db.select().from(schema.settings).where(eq(schema.settings.storeId, ctx.user.storeId));
-    return settings.filter(s => input.keys.includes(s.key)).map(s => ({ key: s.key, value: s.value || '' }));
+    return settings.filter(s => !isReservedAttendancePayrollPolicyKey(s.key) && input.keys.includes(s.key)).map(s => ({ key: s.key, value: s.value || '' }));
   }),
 
   setMultiple: protectedProcedure.use(requirePermission("settingsAccess")).input(z.record(z.string().max(100), z.string().max(2000))).mutation(async ({ input, ctx }) => {
+    // Reject the entire mixed batch before reading or writing any ordinary key.
+    if (Object.keys(input).some(isReservedAttendancePayrollPolicyKey)) denyReservedPolicyWrite();
     const storeId = ctx.user.storeId;
     // Limit number of keys to prevent abuse
     const entries = Object.entries(input);
     if (entries.length > 50) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'عدد الإعدادات كبير جداً (الحد الأقصى 50)' });
+    }
+    // Database preflight also catches any additional collation alias returned
+    // as the real reserved row. Do this for the whole batch, never mid-write.
+    if (entries.length > 0) {
+      const existingKeys = await db.select({ key: schema.settings.key }).from(schema.settings).where(and(
+        eq(schema.settings.storeId, storeId),
+        inArray(schema.settings.key, entries.map(([key]) => key)),
+      ));
+      if (existingKeys.some(s => isReservedAttendancePayrollPolicyKey(s.key))) denyReservedPolicyWrite();
     }
     for (const [key, value] of entries) {
       const [existing] = await db.select().from(schema.settings).where(and(eq(schema.settings.key, key), eq(schema.settings.storeId, storeId)));
@@ -189,29 +225,29 @@ export const inventoryMovementsRouter = router({
     movementDate: z.string(),
   })).mutation(async ({ input, ctx }) => {
     const id = nanoid();
-    await db.insert(schema.inventoryMovements).values({
-      id,
-      storeId: ctx.user.storeId,
-      inventoryItemId: input.inventoryItemId,
-      movementType: input.movementType,
-      quantity: input.quantity,
-      productName: input.productName,
-      productType: input.productType,
-      imei: input.imei,
-      source: input.source,
-      destination: input.destination,
-      referenceType: input.referenceType,
-      referenceId: input.referenceId,
-      performedBy: ctx.user.name || ctx.user.userId,
-      notes: input.notes,
-      movementDate: input.movementDate,
+    const storeId = ctx.user.storeId;
+    return db.transaction(async tx => {
+      // Serialize manual movements with cancellation. Only purchase creation can post a receipt.
+      if (input.inventoryItemId || input.referenceId) await lockStoreFinance(storeId, tx);
+      if (input.referenceType === "purchase" || input.source === "purchase") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "سجّل إيصال المورد من المشتريات فقط" });
+      }
+      if (input.inventoryItemId != null) {
+        const [item] = await tx.select({ id: schema.inventory.id }).from(schema.inventory).where(and(
+          eq(schema.inventory.storeId, storeId), eq(schema.inventory.id, input.inventoryItemId),
+        )).limit(1).for("update");
+        if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "الصنف غير موجود في متجرك؛ حدّث المخزون" });
+      }
+      await tx.insert(schema.inventoryMovements).values({
+        ...input, id, storeId, performedBy: ctx.user.name || ctx.user.userId,
+      });
+      return { id, success: true };
     });
-    return { id, success: true };
   }),
 
   stats: protectedProcedure.use(requirePermission("inventoryView")).query(async ({ ctx }) => {
-    const today = new Date().toISOString().split("T")[0];
-    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+    const today = businessDate();
+    const weekAgo = addBusinessDays(today, -7);
     
     const [totalIn] = await db.select({ count: count() }).from(schema.inventoryMovements)
       .where(and(

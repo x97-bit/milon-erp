@@ -1,0 +1,18 @@
+@media screen {
+  /* A bottom spacer alone permits controls to sit beneath fixed navigation.
+     Clip the actual scrollport above that navigation instead. The shell's
+     clearance includes the dock's peak size and the device safe-area inset. */
+  :global(.counter-shell[data-xm-dock-present="true"]):has(:global(.xm-dock-stage[data-layout="bottom"])) .page {
+    box-sizing: border-box;
+    min-height: 0;
+    max-height: max(0px, calc(var(--xm-warranty-viewport-height, 100dvh) - var(--xm-warranty-top, 0px) - var(--xm-dock-clearance, 128px) - 12px));
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 12px;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    padding-block-end: 16px;
+    border-block-end: 1px solid var(--pearl-line, var(--counter-line));
+  }
+}

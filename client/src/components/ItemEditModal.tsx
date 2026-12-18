@@ -1,9 +1,6 @@
-/*
- * DESIGN: Milon - Apple-Inspired Elegant Theme
- * Modal for editing individual items within a sale
- */
-
-import { useState, useEffect } from "react";
+/* Item description editor: posted prices and the existing save payload remain unchanged. */
+import { useState, useEffect, useRef } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,28 +9,40 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import type { SaleItem } from "@/types/sales";
-import { motion } from "framer-motion";
-import { Package, X } from "lucide-react";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { Package, X, Loader2 } from "lucide-react";
 
 interface ItemEditModalProps {
   isOpen: boolean;
   onClose: () => void;
   item: SaleItem | null;
-  onSave: (itemData: Partial<SaleItem>) => void;
+  /** Resolves after the server accepts the edit; a rejection keeps the dialog open. */
+  onSave: (itemData: Partial<SaleItem>) => void | Promise<void>;
 }
 
-export function ItemEditModal({ isOpen, onClose, item, onSave }: ItemEditModalProps) {
+export function ItemEditModal({
+  isOpen,
+  onClose,
+  item,
+  onSave,
+}: ItemEditModalProps) {
+  const { permissions } = usePermissions();
+  const { text, isRtl } = useWorkspaceLanguage();
+  const canEditSaleItems = permissions.salesEdit;
   const [formData, setFormData] = useState<Partial<SaleItem>>({
     model: "",
     color: "",
     imei: "",
     priceDinar: 0,
   });
-
-  // Update form when item changes
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const inFlight = useRef(false);
   useEffect(() => {
     if (item) {
       setFormData({
@@ -42,130 +51,198 @@ export function ItemEditModal({ isOpen, onClose, item, onSave }: ItemEditModalPr
         imei: item.imei,
         priceDinar: item.priceDinar,
       });
+      setSaveError("");
     }
   }, [item]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSave(formData);
-    onClose();
+  const close = () => {
+    if (!inFlight.current) onClose();
   };
-
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (inFlight.current || !canEditSaleItems) return;
+    inFlight.current = true;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSave(formData);
+      onClose();
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : text(
+              "تعذر حفظ تعديل البند. بقيت المدخلات كما هي.",
+              "The item edit could not be saved. Your values are preserved."
+            );
+      setSaveError(message);
+      toast.error(message);
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
   const handleChange = (field: keyof SaleItem, value: string | number) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+    setFormData(prev => ({ ...prev, [field]: value }));
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="bg-card border border-border rounded-lg shadow-lg max-w-md max-h-[85vh] overflow-y-auto p-0">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.2 }}
-        >
-          {/* Header */}
-          <div className="px-6 pt-6 pb-4 border-b border-border">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center">
-                  <Package className="w-5 h-5 text-primary" strokeWidth={1.75} />
-                </div>
-                <div>
-                  <DialogTitle className="text-[17px] font-semibold text-foreground">
-                    تعديل الجهاز
-                  </DialogTitle>
-                  <p className="text-[13px] text-muted-foreground">تحديث بيانات الجهاز</p>
-                </div>
+    <Dialog
+      open={isOpen && canEditSaleItems}
+      onOpenChange={open => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent
+        className="milon-v8-panel flex max-h-[calc(100dvh-2rem)] max-w-md flex-col overflow-hidden rounded-2xl p-0"
+        dir={isRtl ? "rtl" : "ltr"}
+        showCloseButton={false}
+        onEscapeKeyDown={event => {
+          if (inFlight.current) event.preventDefault();
+        }}
+        onPointerDownOutside={event => {
+          if (inFlight.current) event.preventDefault();
+        }}
+      >
+        <DialogHeader className="border-b border-[var(--milon-line)] px-5 py-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <Package
+                className="mt-1 h-5 w-5 shrink-0 text-[var(--milon-action)]"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <DialogTitle className="milon-v8-section-title">
+                  {text("تعديل الجهاز", "Edit device")}
+                </DialogTitle>
+                <DialogDescription className="mt-1 break-words">
+                  {text("تحديث بيانات الجهاز", "Update device details")} ·{" "}
+                  <bdi>{item?.name || item?.model || "—"}</bdi>
+                </DialogDescription>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={onClose}
-                className="h-8 w-8 rounded-full hover:bg-background text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </Button>
             </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={close}
+              disabled={saving}
+              className="h-11 w-11 shrink-0"
+              aria-label={text("إغلاق", "Close")}
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </Button>
           </div>
-
-          {/* Form */}
-          <form onSubmit={handleSubmit}>
-            <div className="px-6 py-5 space-y-4">
-              {/* Model */}
-              <div className="space-y-2">
-                <Label className="text-[13px] font-medium text-foreground">
-                  الموديل
-                </Label>
-                <Input
-                  value={formData.model || ""}
-                  onChange={(e) => handleChange("model", e.target.value)}
-                  placeholder="مثال: iPhone 15 Pro Max"
-                  className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-[#0071e3]"
-                />
-              </div>
-
-              {/* Color */}
-              <div className="space-y-2">
-                <Label className="text-[13px] font-medium text-foreground">
-                  اللون
-                </Label>
-                <Input
-                  value={formData.color || ""}
-                  onChange={(e) => handleChange("color", e.target.value)}
-                  placeholder="مثال: أسود، أبيض، ذهبي"
-                  className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-[#0071e3]"
-                />
-              </div>
-
-              {/* IMEI */}
-              <div className="space-y-2">
-                <Label className="text-[13px] font-medium text-foreground">
-                  رقم IMEI
-                </Label>
-                <Input
-                  value={formData.imei || ""}
-                  onChange={(e) => handleChange("imei", e.target.value)}
-                  placeholder="رقم IMEI مكون من 15 رقم"
-                  className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-[#0071e3] font-mono"
-                />
-              </div>
-
-              {/* Price */}
-              <div className="space-y-2">
-                <Label className="text-[13px] font-medium text-foreground">
-                  سعر البيع (دينار)
-                </Label>
-                <Input
-                  type="number"
-                  value={formData.priceDinar || ""}
-                  onChange={(e) => handleChange("priceDinar", Number(e.target.value))}
-                  placeholder="0"
-                  className="h-11 bg-background border-0 rounded-xl text-[15px] text-amber-500 placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-[#0071e3]"
-                />
-              </div>
+        </DialogHeader>
+        <form
+          onSubmit={handleSubmit}
+          aria-busy={saving}
+          className="flex min-h-0 flex-col"
+        >
+          <div className="milon-v8-dialog-body min-h-0 space-y-4 overflow-y-auto px-5 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="sale-item-model">
+                {text("الموديل", "Model")}
+              </Label>
+              <Input
+                id="sale-item-model"
+                value={formData.model || ""}
+                disabled={saving}
+                dir="auto"
+                onChange={e => handleChange("model", e.target.value)}
+                placeholder={text(
+                  "مثال: iPhone 15 Pro Max",
+                  "Example: iPhone 15 Pro Max"
+                )}
+                className="h-12 text-base"
+              />
             </div>
-
-            {/* Footer */}
-            <DialogFooter className="px-6 py-4 border-t border-border bg-muted">
-              <div className="flex gap-3 w-full">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={onClose}
-                  className="flex-1 h-11 bg-background hover:bg-muted text-foreground border-0 rounded-xl text-[15px] font-medium"
-                >
-                  إلغاء
-                </Button>
-                <Button
-                  type="submit"
-                  className="flex-1 h-11 bg-primary hover:bg-primary text-white border-0 rounded-xl text-[15px] font-medium"
-                >
-                  حفظ التغييرات
-                </Button>
-              </div>
-            </DialogFooter>
-          </form>
-        </motion.div>
+            <div className="space-y-2">
+              <Label htmlFor="sale-item-color">{text("اللون", "Color")}</Label>
+              <Input
+                id="sale-item-color"
+                value={formData.color || ""}
+                disabled={saving}
+                dir="auto"
+                onChange={e => handleChange("color", e.target.value)}
+                placeholder={text(
+                  "مثال: أسود، أبيض، ذهبي",
+                  "Example: black, white, gold"
+                )}
+                className="h-12 text-base"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="sale-item-imei">
+                {text("رقم IMEI", "IMEI number")}
+              </Label>
+              <Input
+                id="sale-item-imei"
+                value={formData.imei || ""}
+                disabled={saving}
+                dir="ltr"
+                onChange={e => handleChange("imei", e.target.value)}
+                placeholder={text(
+                  "رقم IMEI مكون من 15 رقم",
+                  "15-digit IMEI number"
+                )}
+                className="h-12 text-base"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="sale-item-price">
+                {text("سعر البيع (دينار)", "Sale price (IQD)")}
+              </Label>
+              <Input
+                id="sale-item-price"
+                type="number"
+                dir="ltr"
+                value={formData.priceDinar || ""}
+                readOnly
+                aria-describedby="sale-item-price-hint"
+                placeholder="0"
+                className="h-12 text-base"
+              />
+              <p id="sale-item-price-hint" className="milon-v8-muted text-base">
+                {text(
+                  "سعر الفاتورة المعتمدة ثابت. لتغييره استخدم المرتجع أو الاستبدال.",
+                  "The posted invoice price is fixed. Use a return or exchange to change it."
+                )}
+              </p>
+            </div>
+            {saveError && (
+              <p
+                id="sale-item-save-error"
+                role="alert"
+                className="milon-v8-status--danger break-words text-base"
+              >
+                {saveError}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="milon-v8-dialog-footer border-t border-[var(--milon-line)] px-5 py-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={close}
+              disabled={saving}
+              className="min-h-12"
+            >
+              {text("إلغاء", "Cancel")}
+            </Button>
+            <Button
+              type="submit"
+              disabled={saving || !canEditSaleItems}
+              className="min-h-12"
+            >
+              {saving && (
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              )}
+              {saving
+                ? text("جارٍ الحفظ…", "Saving…")
+                : text("حفظ التغييرات", "Save changes")}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

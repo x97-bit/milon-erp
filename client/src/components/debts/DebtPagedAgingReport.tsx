@@ -1,0 +1,48 @@
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { debtAgingCopy, debtAgingLabel } from "./DebtAgingReport";
+import { DEBT_AGING_BUCKETS, type DebtAgingBucket, type DebtAgingGroup, type DebtAgingTotals } from "./DebtAgingModel";
+
+interface FullDebtAgingReport {
+  total: DebtAgingGroup;
+  buckets: Record<DebtAgingBucket, DebtAgingGroup>;
+  unsupportedCurrencies: number;
+}
+function Amounts({ totals, paid = false }: { totals: DebtAgingTotals; paid?: boolean }) {
+  const iqd = paid ? totals.paidIQD : totals.remainingIQD;
+  const usd = paid ? totals.paidUSD : totals.remainingUSD;
+  return <span className="counter-num flex flex-col whitespace-nowrap"><bdi dir="ltr">{iqd.toLocaleString("en-US", { maximumFractionDigits: 2 })} IQD</bdi><bdi dir="ltr">{usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</bdi></span>;
+}
+
+/** Full filtered scope supplied by the backend, never totals of just the visible page. */
+export function DebtPagedAgingReport({ report, today, busy }: { report: FullDebtAgingReport; today: string; busy: boolean }) {
+  const { locale } = useWorkspaceLanguage();
+  const copy = (ar: string, en: string, ckb: string) => debtAgingCopy(locale, ar, en, ckb);
+  return <details className="border-t border-[var(--counter-grid)] pt-3" data-testid="debt-aging-report" aria-busy={busy}>
+    <summary className="min-h-11 cursor-pointer text-sm font-semibold text-[var(--milon-ink)]">
+      {copy("تقرير أعمار الديون · كل النتائج المطابقة", "Debt aging · all matching results", "ڕاپۆرتی تەمەنی قەرز · هەموو ئەنجامە گونجاوەکان")} <span className="counter-num">({report.total.count})</span>
+    </summary>
+    <p className="milon-v8-muted mb-3 text-xs">
+      {copy("حتى يوم بغداد", "As of Baghdad business date", "تا بەرواری کاری بەغدا")}: <bdi dir="ltr">{today}</bdi>. {copy("أرصدة حالية لكل الحسابات المطابقة، وليست أرصدة تاريخية أو مجاميع الصفحة فقط. المسدد هو المبلغ المسجل على الحساب وليس دفعات الفترة. الموعد الغائب أو غير الصحيح ضمن بلا موعد.", "Current balances of all matching accounts, not historical balances or page totals. Paid is the recorded account aggregate, not payments during the date range. Missing or invalid due dates are grouped as no due date.", "باڵانسی ئێستای هەموو هەژمارە گونجاوەکانە، نەک باڵانسی مێژوویی یان تەنها کۆی پەڕەکە. بڕی دراوەتەوە کۆی تۆمارکراوی هەژمارە، نەک پارەدانەکانی ماوەکە. بەرواری نەبوو یان نادروست لە بێ بەروار دادەنرێت.")}
+    </p>
+    <div className="overflow-x-auto"><table className="w-full text-start text-xs">
+      <caption className="sr-only">{copy("المتبقي والمسدد حسب الاتجاه والعملة", "Outstanding and paid by direction and currency", "ماوە و دراوەتەوە بەپێی ئاراستە و دراو")}</caption>
+      <thead><tr className="border-b border-[var(--counter-grid)]">
+        <th scope="col" className="p-2 text-start">{copy("الفئة / السجلات", "Bucket / accounts", "پۆل / هەژمارەکان")}</th>
+        <th scope="col" className="p-2 text-start">{copy("لنا · متبقي", "To us · outstanding", "بۆ ئێمە · ماوە")}</th>
+        <th scope="col" className="p-2 text-start">{copy("علينا · متبقي", "By us · outstanding", "لەسەر ئێمە · ماوە")}</th>
+        <th scope="col" className="p-2 text-start">{copy("لنا · محصّل مسجل", "To us · recorded paid", "بۆ ئێمە · دراوەتەوەی تۆمارکراو")}</th>
+        <th scope="col" className="p-2 text-start">{copy("علينا · مسدد مسجل", "By us · recorded paid", "لەسەر ئێمە · دراوەتەوەی تۆمارکراو")}</th>
+      </tr></thead>
+      <tbody>{[...DEBT_AGING_BUCKETS, "total" as const].map(key => {
+        const totals = key === "total" ? report.total : report.buckets[key];
+        return <tr key={key} data-aging-bucket={key} className={`border-b border-[var(--counter-grid)] ${key === "total" ? "font-semibold bg-[var(--milon-hover)]" : ""}`}>
+          <th scope="row" className="p-2 text-start">{key === "total" ? copy("مجموع النتائج", "Results total", "کۆی ئەنجامەکان") : debtAgingLabel(key, locale)} <span className="counter-num">({totals.count})</span></th>
+          <td className="p-2"><Amounts totals={totals.receivable} /></td><td className="p-2"><Amounts totals={totals.payable} /></td>
+          <td className="p-2"><Amounts totals={totals.receivable} paid /></td><td className="p-2"><Amounts totals={totals.payable} paid /></td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+    {report.total.count === 0 && <p role="status" className="milon-v8-muted mt-2 text-sm">{copy("لا توجد حسابات مطابقة للفلاتر", "No accounts match the filters", "هیچ هەژمارێک لەگەڵ پاڵاوتنەکان ناگونجێت")}</p>}
+    {report.unsupportedCurrencies > 0 && <p role="status" className="mt-2 text-xs">{copy("عملات غير مدعومة مستبعدة من المجاميع", "Unsupported currencies excluded from totals", "دراوی پشتگیری نەکراو لە کۆکان دەرکراوە")}: {report.unsupportedCurrencies}</p>}
+  </details>;
+}

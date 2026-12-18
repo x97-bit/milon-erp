@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { router, protectedProcedure } from "./trpc";
+import { router, protectedProcedure, type TRPCContext } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
 import { db, schema } from "./db";
 import {
@@ -8,7 +8,6 @@ import {
   saleItems,
   inventory,
   accessoriesSales,
-  accessoriesInventory,
   externalMaintenance,
   dailyFinancialSummary,
   settings,
@@ -16,15 +15,32 @@ import {
 } from "../drizzle/schema";
 import {
   supplierPayments,
+  supplierPurchases,
   debtPayments,
   installmentPayments,
   deliveryTransactions,
   debts,
   installments,
 } from "../drizzle/schema";
-import { eq, and, gte, lte, desc, sql, between, sum, count } from "drizzle-orm";
+import { eq, and, gte, lte, lt, desc, sql, between, sum, count, inArray } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 import { nanoid } from "nanoid";
-import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry, getLiveTillBalance, describeSalesTill, requireCashTransaction } from "./cashRegisterRouter";
+import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
+import { lockStoreFinance } from "./storeFinanceLock";
+import { buildCustomerStatement } from "./customerStatement";
+import { isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
+import { customerDirectoryEnabled } from "./customerProfileGate";
+import type { StatementIdentity } from "./customerStatementDirectory";
+import { buildSupplierStatement } from "./supplierStatement";
+import { loadDailyMoneyReport } from "./dailyMoneyReport";
+import { assertAccountingPeriodOwner } from "./accountingPeriodAuthorization";
+import { assembleConsolidatedAccountingExport, type ConsolidatedAccountingExport } from "./accountingExport";
+import { financialRange, FINANCIAL_PRESETS, validFinancialDate } from "../shared/financialRange";
+import { businessDate, businessDayStartUtc, businessDayEndUtcExclusive } from "../shared/businessDate";
+import { buildReceivablesReport, OPEN_RECEIVABLE_STATUSES } from "./receivablePolicy";
+import { loadAccountingItemBreakdown } from "./accountingItemCategoryQuery";
+import { returnOnPostedSale, saleItemNotExchangedOut, saleDiscountFactor, discountFactorFor, operatingCostsOutsideExpenses } from "./accountingFragments";
 
 // Expense categories for the mobile shop
 const EXPENSE_CATEGORIES = [
@@ -39,6 +55,34 @@ const EXPENSE_CATEGORIES = [
   "taxes", // ضرائب
   "other", // أخرى
 ] as const;
+
+type AuthenticatedAccountingContext = TRPCContext & { user: NonNullable<TRPCContext["user"]> };
+
+async function buildConsolidatedAccountingExport(
+  ctx: AuthenticatedAccountingContext,
+  startDate: string,
+  endDate: string,
+): Promise<ConsolidatedAccountingExport> {
+  const caller = accountingRouter.createCaller(ctx);
+  const [report, cashFlow, receivables, accountingPeriods, storeRows] = await Promise.all([
+    caller.reports.period({ startDate, endDate }),
+    caller.cashFlow({ dateFrom: startDate, dateTo: endDate }),
+    caller.receivables(),
+    caller.periods.list(),
+    db.select({ id: schema.stores.id, name: schema.stores.name }).from(schema.stores)
+      .where(eq(schema.stores.id, ctx.user.storeId)).limit(1),
+  ]);
+  return assembleConsolidatedAccountingExport({
+    generatedAt: new Date().toISOString(),
+    store: { id: ctx.user.storeId, name: storeRows[0]?.name || ctx.user.name || "المتجر" },
+    startDate,
+    endDate,
+    report,
+    cashFlowReport: { ...cashFlow, inflows: cashFlow.inflows, outflows: cashFlow.outflows },
+    receivablesReport: receivables as ConsolidatedAccountingExport["receivables"],
+    accountingPeriods,
+  });
+}
 
 export const accountingRouter = router({
   // ===== EXPENSES CRUD =====
@@ -96,16 +140,18 @@ export const accountingRouter = router({
           amountDinar: z.number().min(0),
           amountUSD: z.number().optional(),
           expenseDate: z.string(),
-          paymentMethod: z.string().optional(),
+          paymentMethod: z.enum(["cash", "transfer", "card"]).optional(),
           reference: z.string().optional(),
           isRecurring: z.boolean().optional(),
           recurringPeriod: z.string().optional(),
           notes: z.string().optional(),
         })
       )
-      .mutation(async ({ input, ctx }) => {
+      .mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+        await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: input.expenseDate, executor: tx });
         const id = nanoid();
-        await db.insert(expenses).values({
+        const paymentMethod = input.paymentMethod || "cash";
+        await tx.insert(expenses).values({
           id,
           storeId: ctx.user.storeId,
           userId: ctx.user.userId,
@@ -114,40 +160,43 @@ export const accountingRouter = router({
           amountDinar: input.amountDinar,
           amountUSD: input.amountUSD?.toString() || "0",
           expenseDate: input.expenseDate,
-          paymentMethod: input.paymentMethod || "cash",
+          paymentMethod,
           reference: input.reference,
           isRecurring: input.isRecurring || false,
           recurringPeriod: input.recurringPeriod,
           notes: input.notes,
         });
-        // Auto-register in cash register and journal
-        try {
-          await addCashTransaction({
-            storeId: ctx.user.storeId,
-            userId: ctx.user.userId,
-            transactionType: "expense",
-            direction: "out",
-            amountIQD: input.amountDinar,
-            amountUSD: input.amountUSD || 0,
-            description: `مصروف: ${input.description || input.category}`,
-            referenceType: "expense",
-            referenceId: id,
-          });
-          const catLabels: Record<string, string> = { rent: "إيجار", electricity: "كهرباء", internet: "إنترنت", salaries: "رواتب", supplies: "مستلزمات", marketing: "تسويق", maintenance_shop: "صيانة المحل", transport: "نقل", taxes: "ضرائب", other: "أخرى" };
-          await addJournalEntry({
-            storeId: ctx.user.storeId,
-            userId: ctx.user.userId,
-            entryType: "expense",
-            description: `مصروف ${catLabels[input.category] || input.category}: ${input.description || ""} — ${input.amountDinar.toLocaleString()} IQD`,
-            creditAmountIQD: input.amountDinar,
-            creditAmountUSD: input.amountUSD || 0,
-            referenceType: "expense",
-            referenceId: id,
-          });
-        } catch (e) { console.error('[Cash/Journal expense error]', e); }
-
-        return { id };
-      }),
+        // Only cash leaves the till. Transfers and card payments are paid from
+        // the bank and must not reduce the register balance.
+        const cashTransaction = paymentMethod === "cash" ? await requireCashTransaction({
+          storeId: ctx.user.storeId,
+          userId: ctx.user.userId,
+          transactionType: "expense",
+          direction: "out",
+          amountIQD: input.amountDinar,
+          amountUSD: input.amountUSD || 0,
+          description: `مصروف: ${input.description || input.category}`,
+          referenceType: "expense",
+          referenceId: id,
+          executor: tx,
+          closedMessage: "القاصة مغلقة: افتح جلسة القاصة لتسجيل مصروف نقدي، أو اختر الدفع بتحويل أو بطاقة",
+        }) : null;
+        const catLabels: Record<string, string> = { rent: "إيجار", electricity: "كهرباء", internet: "إنترنت", salaries: "رواتب", supplies: "مستلزمات", marketing: "تسويق", maintenance_shop: "صيانة المحل", transport: "نقل", taxes: "ضرائب", other: "أخرى" };
+        const paymentLabels: Record<string, string> = { cash: "نقداً", transfer: "تحويل", card: "بطاقة" };
+        const journalEntry = await addJournalEntry({
+          storeId: ctx.user.storeId,
+          userId: ctx.user.userId,
+          entryType: "expense",
+          description: `مصروف ${catLabels[input.category] || input.category}: ${input.description || ""} — ${input.amountDinar.toLocaleString("en-US")} IQD (${paymentLabels[paymentMethod]})`,
+          creditAmountIQD: input.amountDinar,
+          creditAmountUSD: input.amountUSD || 0,
+          referenceType: "expense",
+          referenceId: id,
+          entryDate: input.expenseDate,
+          executor: tx,
+        });
+        return { id, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
+      })),
 
     update: protectedProcedure.use(requirePermission("accountingManage"))
       .input(
@@ -165,31 +214,20 @@ export const accountingRouter = router({
           notes: z.string().optional(),
         })
       )
-      .mutation(async ({ input, ctx }) => {
-        const { id, ...updateData } = input;
-        const updateValues: any = {};
-        if (updateData.category !== undefined) updateValues.category = updateData.category;
-        if (updateData.description !== undefined) updateValues.description = updateData.description;
-        if (updateData.amountDinar !== undefined) updateValues.amountDinar = updateData.amountDinar;
-        if (updateData.amountUSD !== undefined) updateValues.amountUSD = updateData.amountUSD.toString();
-        if (updateData.expenseDate !== undefined) updateValues.expenseDate = updateData.expenseDate;
-        if (updateData.paymentMethod !== undefined) updateValues.paymentMethod = updateData.paymentMethod;
-        if (updateData.reference !== undefined) updateValues.reference = updateData.reference;
-        if (updateData.isRecurring !== undefined) updateValues.isRecurring = updateData.isRecurring;
-        if (updateData.recurringPeriod !== undefined) updateValues.recurringPeriod = updateData.recurringPeriod;
-        if (updateData.notes !== undefined) updateValues.notes = updateData.notes;
-
-        await db.update(expenses).set(updateValues)
-          .where(and(eq(expenses.id, id), eq(expenses.storeId, ctx.user.storeId)));
-        return { success: true };
+      .mutation(() => {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "لا يمكن تعديل المصروفات المرحلة حالياً؛ استخدم عملية تصحيح أو عكس معتمدة",
+        });
       }),
 
     delete: protectedProcedure.use(requirePermission("accountingManage"))
       .input(z.object({ id: z.string() }))
-      .mutation(async ({ input, ctx }) => {
-        await db.delete(expenses)
-          .where(and(eq(expenses.id, input.id), eq(expenses.storeId, ctx.user.storeId)));
-        return { success: true };
+      .mutation(() => {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "لا يمكن حذف المصروفات المرحلة حالياً؛ استخدم عملية تصحيح أو عكس معتمدة",
+        });
       }),
 
     categories: protectedProcedure.use(requirePermission("accountingView")).query(() => {
@@ -240,51 +278,25 @@ export const accountingRouter = router({
 
   // ===== FINANCIAL REPORTS =====
   reports: router({
+    // Comprehensive daily money report: every amount in, out or withdrawn on
+    // one Baghdad business day (till cash, non-cash money, obligations, checks).
+    dailyMoney: protectedProcedure.use(requirePermission("accountingView"))
+      .input(z.object({ date: z.string().max(10) }))
+      .query(async ({ input, ctx }) => {
+        const date = parseCanonicalBusinessDate(input.date);
+        return loadDailyMoneyReport({ storeId: ctx.user.storeId, date, storeName: ctx.user.name || "المتجر" });
+      }),
     // Daily report - real-time calculation
     daily: protectedProcedure.use(requirePermission("reportsView"))
-      .input(z.object({ date: z.string() }))
+      .input(z.object({ date: z.string().refine(validFinancialDate) }))
       .query(async ({ input, ctx }) => {
         const { date } = input;
 
-        // Phone sales revenue for the day
-        const phoneSalesResult = await db
-          .select({
-            totalDinar: sum(sales.totalPriceDinar),
-            totalUSD: sum(sales.totalPriceUSD),
-            count: count(),
-          })
-          .from(sales)
-          .where(and(eq(sales.storeId, ctx.user.storeId), eq(sales.saleDate, date)));
-
-        // Phone sales cost (purchase cost of sold items)
-        const phoneCostResult = await db
-          .select({
-            totalCost: sum(saleItems.purchaseCostDinar),
-          })
-          .from(saleItems)
-          .innerJoin(sales, eq(saleItems.saleId, sales.id))
-          .where(and(eq(sales.storeId, ctx.user.storeId), eq(sales.saleDate, date)));
-
-        // Accessories sales revenue
-        const accessoriesSalesResult = await db
-          .select({
-            totalRevenue: sum(accessoriesSales.totalPrice),
-            count: count(),
-          })
-          .from(accessoriesSales)
-          .where(and(eq(accessoriesSales.storeId, ctx.user.storeId), eq(accessoriesSales.saleDate, date)));
-
-        // Accessories cost
-        const accessoriesCostResult = await db
-          .select({
-            totalCost: sql<number>`SUM(${accessoriesSales.quantity} * (
-              SELECT ${accessoriesInventory.purchasePriceDinar} 
-              FROM ${accessoriesInventory} 
-              WHERE ${accessoriesInventory.id} = ${accessoriesSales.inventoryItemId}
-            ))`,
-          })
-          .from(accessoriesSales)
-          .where(and(eq(accessoriesSales.storeId, ctx.user.storeId), eq(accessoriesSales.saleDate, date)));
+        const itemBreakdown = await loadAccountingItemBreakdown({
+          invoices: and(eq(sales.storeId, ctx.user.storeId), eq(sales.status, "posted"), eq(sales.saleDate, date)),
+          returns: and(eq(returns.storeId, ctx.user.storeId), eq(returns.returnDate, date), eq(returns.status, "completed"), returnOnPostedSale()),
+          legacy: and(eq(accessoriesSales.storeId, ctx.user.storeId), eq(accessoriesSales.saleDate, date)),
+        });
 
         // External maintenance revenue
         const extMaintenanceResult = await db
@@ -294,16 +306,11 @@ export const accountingRouter = router({
             count: count(),
           })
           .from(externalMaintenance)
-          .where(and(eq(externalMaintenance.storeId, ctx.user.storeId), eq(externalMaintenance.completedDate, date)));
-
-        // Returns for the day
-        const returnsResult = await db
-          .select({
-            totalRefund: sum(returns.refundAmountDinar),
-            count: count(),
-          })
-          .from(returns)
-          .where(and(eq(returns.storeId, ctx.user.storeId), eq(returns.returnDate, date)));
+          .where(and(
+            eq(externalMaintenance.storeId, ctx.user.storeId),
+            inArray(externalMaintenance.status, ["completed", "delivered"]),
+            eq(externalMaintenance.completedDate, date),
+          ));
 
         // Expenses for the day
         const expensesResult = await db
@@ -313,28 +320,35 @@ export const accountingRouter = router({
           .from(expenses)
           .where(and(eq(expenses.storeId, ctx.user.storeId), eq(expenses.expenseDate, date)));
 
-        const phoneSalesRevenue = Number(phoneSalesResult[0]?.totalDinar) || 0;
-        const phoneSalesRevenueUSD = Number(phoneSalesResult[0]?.totalUSD) || 0;
-        const phoneSalesCount = Number(phoneSalesResult[0]?.count) || 0;
-        const phoneCost = Number(phoneCostResult[0]?.totalCost) || 0;
-        const accessoriesRevenue = Number(accessoriesSalesResult[0]?.totalRevenue) || 0;
-        const accessoriesCount = Number(accessoriesSalesResult[0]?.count) || 0;
-        const accessoriesCost = Number(accessoriesCostResult[0]?.totalCost) || 0;
+        const phoneSalesRevenue = itemBreakdown.categories.phones.revenue;
+        const phoneSalesRevenueUSD = itemBreakdown.totals.invoiceRevenueUSD;
+        const phoneSalesCount = itemBreakdown.categories.phones.invoiceCount;
+        const phoneCost = itemBreakdown.categories.phones.netCost;
+        const accessoriesRevenue = itemBreakdown.categories.accessories.revenue;
+        const accessoriesCount = itemBreakdown.categories.accessories.invoiceCount + itemBreakdown.categories.accessories.legacyCount;
+        const accessoriesCost = itemBreakdown.categories.accessories.netCost;
         const extMaintenanceRevenue = Number(extMaintenanceResult[0]?.totalRevenue) || 0;
         const extMaintenanceCost = Number(extMaintenanceResult[0]?.totalCost) || 0;
         const extMaintenanceCount = Number(extMaintenanceResult[0]?.count) || 0;
         const totalExpenses = Number(expensesResult[0]?.totalDinar) || 0;
-        const totalRefunds = Number(returnsResult[0]?.totalRefund) || 0;
-        const returnsCount = Number(returnsResult[0]?.count) || 0;
+        const totalRefunds = itemBreakdown.totals.refunds;
+        const returnsCount = itemBreakdown.totals.returnsCount;
 
-        const totalRevenue = phoneSalesRevenue + accessoriesRevenue + extMaintenanceRevenue - totalRefunds;
-        const totalCost = phoneCost + accessoriesCost + extMaintenanceCost;
+        const totalRevenue = itemBreakdown.totals.netRevenue + extMaintenanceRevenue;
+        const totalCost = itemBreakdown.totals.netCost + extMaintenanceCost;
         const grossProfit = totalRevenue - totalCost;
-        const netProfit = grossProfit - totalExpenses;
+        const operatingCosts = await operatingCostsOutsideExpenses(ctx.user.storeId, date, date);
+        const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
         return {
           date,
+          itemBreakdown,
           revenue: {
+            invoiceSales: itemBreakdown.totals.invoiceRevenue,
+            spareParts: itemBreakdown.categories.spareParts.revenue,
+            other: itemBreakdown.categories.other.revenue,
+            unknown: itemBreakdown.categories.unknown.revenue,
+            invoiceAdjustments: itemBreakdown.categories.invoiceAdjustments.revenue,
             phoneSales: phoneSalesRevenue,
             phoneSalesUSD: phoneSalesRevenueUSD,
             accessories: accessoriesRevenue,
@@ -344,10 +358,18 @@ export const accountingRouter = router({
           },
           costs: {
             phonePurchase: phoneCost,
+            spareParts: itemBreakdown.categories.spareParts.netCost,
+            other: itemBreakdown.categories.other.netCost,
+            unknown: itemBreakdown.categories.unknown.netCost,
+            returns: itemBreakdown.totals.returnedCost,
             accessories: accessoriesCost,
             externalMaintenance: extMaintenanceCost,
             expenses: totalExpenses,
-            total: totalCost + totalExpenses,
+            payroll: operatingCosts.payrollIQD,
+            payrollUSD: operatingCosts.payrollUSD,
+            warrantyRefunds: operatingCosts.warrantyRefunds,
+            warrantyReplacements: operatingCosts.warrantyReplacementCost,
+            total: totalCost + totalExpenses + operatingCosts.totalIQD,
           },
           profit: {
             gross: grossProfit,
@@ -355,6 +377,10 @@ export const accountingRouter = router({
             margin: totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : "0",
           },
           counts: {
+            invoices: itemBreakdown.totals.invoiceCount,
+            spareParts: itemBreakdown.categories.spareParts.invoiceCount,
+            other: itemBreakdown.categories.other.invoiceCount,
+            unknown: itemBreakdown.categories.unknown.invoiceCount,
             phoneSales: phoneSalesCount,
             accessories: accessoriesCount,
             externalMaintenance: extMaintenanceCount,
@@ -367,68 +393,18 @@ export const accountingRouter = router({
     period: protectedProcedure.use(requirePermission("reportsView"))
       .input(
         z.object({
-          startDate: z.string(),
-          endDate: z.string(),
-        })
+          startDate: z.string().refine(validFinancialDate),
+          endDate: z.string().refine(validFinancialDate),
+        }).refine(range => range.startDate <= range.endDate, { message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" })
       )
       .query(async ({ input, ctx }) => {
         const { startDate, endDate } = input;
 
-        // Phone sales
-        const phoneSalesResult = await db
-          .select({
-            totalDinar: sum(sales.totalPriceDinar),
-            totalUSD: sum(sales.totalPriceUSD),
-            count: count(),
-          })
-          .from(sales)
-          .where(
-            and(eq(sales.storeId, ctx.user.storeId), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate))
-          );
-
-        // Phone cost
-        const phoneCostResult = await db
-          .select({
-            totalCost: sum(saleItems.purchaseCostDinar),
-          })
-          .from(saleItems)
-          .innerJoin(sales, eq(saleItems.saleId, sales.id))
-          .where(
-            and(eq(sales.storeId, ctx.user.storeId), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate))
-          );
-
-        // Accessories
-        const accessoriesResult = await db
-          .select({
-            totalRevenue: sum(accessoriesSales.totalPrice),
-            count: count(),
-          })
-          .from(accessoriesSales)
-          .where(
-            and(
-              eq(accessoriesSales.storeId, ctx.user.storeId),
-              gte(accessoriesSales.saleDate, startDate),
-              lte(accessoriesSales.saleDate, endDate)
-            )
-          );
-
-        // Accessories cost
-        const accessoriesCostResult = await db
-          .select({
-            totalCost: sql<number>`SUM(${accessoriesSales.quantity} * (
-              SELECT ${accessoriesInventory.purchasePriceDinar} 
-              FROM ${accessoriesInventory} 
-              WHERE ${accessoriesInventory.id} = ${accessoriesSales.inventoryItemId}
-            ))`,
-          })
-          .from(accessoriesSales)
-          .where(
-            and(
-              eq(accessoriesSales.storeId, ctx.user.storeId),
-              gte(accessoriesSales.saleDate, startDate),
-              lte(accessoriesSales.saleDate, endDate)
-            )
-          );
+        const itemBreakdown = await loadAccountingItemBreakdown({
+          invoices: and(eq(sales.storeId, ctx.user.storeId), eq(sales.status, "posted"), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate)),
+          returns: and(eq(returns.storeId, ctx.user.storeId), gte(returns.returnDate, startDate), lte(returns.returnDate, endDate), eq(returns.status, "completed"), returnOnPostedSale()),
+          legacy: and(eq(accessoriesSales.storeId, ctx.user.storeId), gte(accessoriesSales.saleDate, startDate), lte(accessoriesSales.saleDate, endDate)),
+        });
 
         // External maintenance
         const extMaintenanceResult = await db
@@ -441,23 +417,9 @@ export const accountingRouter = router({
           .where(
             and(
               eq(externalMaintenance.storeId, ctx.user.storeId),
+              inArray(externalMaintenance.status, ["completed", "delivered"]),
               gte(externalMaintenance.completedDate, startDate),
               lte(externalMaintenance.completedDate, endDate)
-            )
-          );
-
-        // Returns
-        const returnsResult = await db
-          .select({
-            totalRefund: sum(returns.refundAmountDinar),
-            count: count(),
-          })
-          .from(returns)
-          .where(
-            and(
-              eq(returns.storeId, ctx.user.storeId),
-              gte(returns.returnDate, startDate),
-              lte(returns.returnDate, endDate)
             )
           );
 
@@ -502,33 +464,40 @@ export const accountingRouter = router({
           })
           .from(sales)
           .where(
-            and(eq(sales.storeId, ctx.user.storeId), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate))
+            and(eq(sales.storeId, ctx.user.storeId), eq(sales.status, "posted"), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate))
           )
           .groupBy(sales.saleDate)
           .orderBy(sales.saleDate);
 
-        const phoneSalesRevenue = Number(phoneSalesResult[0]?.totalDinar) || 0;
-        const phoneSalesRevenueUSD = Number(phoneSalesResult[0]?.totalUSD) || 0;
-        const phoneSalesCount = Number(phoneSalesResult[0]?.count) || 0;
-        const phoneCost = Number(phoneCostResult[0]?.totalCost) || 0;
-        const accessoriesRevenue = Number(accessoriesResult[0]?.totalRevenue) || 0;
-        const accessoriesCost = Number(accessoriesCostResult[0]?.totalCost) || 0;
-        const accessoriesCount = Number(accessoriesResult[0]?.count) || 0;
+        const phoneSalesRevenue = itemBreakdown.categories.phones.revenue;
+        const phoneSalesRevenueUSD = itemBreakdown.totals.invoiceRevenueUSD;
+        const phoneSalesCount = itemBreakdown.categories.phones.invoiceCount;
+        const phoneCost = itemBreakdown.categories.phones.netCost;
+        const accessoriesRevenue = itemBreakdown.categories.accessories.revenue;
+        const accessoriesCost = itemBreakdown.categories.accessories.netCost;
+        const accessoriesCount = itemBreakdown.categories.accessories.invoiceCount + itemBreakdown.categories.accessories.legacyCount;
         const extMaintenanceRevenue = Number(extMaintenanceResult[0]?.totalRevenue) || 0;
         const extMaintenanceCost = Number(extMaintenanceResult[0]?.totalCost) || 0;
         const extMaintenanceCount = Number(extMaintenanceResult[0]?.count) || 0;
         const totalExpenses = Number(expensesResult[0]?.totalDinar) || 0;
-        const totalRefunds = Number(returnsResult[0]?.totalRefund) || 0;
-        const returnsCount = Number(returnsResult[0]?.count) || 0;
+        const totalRefunds = itemBreakdown.totals.refunds;
+        const returnsCount = itemBreakdown.totals.returnsCount;
 
-        const totalRevenue = phoneSalesRevenue + accessoriesRevenue + extMaintenanceRevenue - totalRefunds;
-        const totalCost = phoneCost + accessoriesCost + extMaintenanceCost;
+        const totalRevenue = itemBreakdown.totals.netRevenue + extMaintenanceRevenue;
+        const totalCost = itemBreakdown.totals.netCost + extMaintenanceCost;
         const grossProfit = totalRevenue - totalCost;
-        const netProfit = grossProfit - totalExpenses;
+        const operatingCosts = await operatingCostsOutsideExpenses(ctx.user.storeId, startDate, endDate);
+        const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
         return {
           period: { startDate, endDate },
+          itemBreakdown,
           revenue: {
+            invoiceSales: itemBreakdown.totals.invoiceRevenue,
+            spareParts: itemBreakdown.categories.spareParts.revenue,
+            other: itemBreakdown.categories.other.revenue,
+            unknown: itemBreakdown.categories.unknown.revenue,
+            invoiceAdjustments: itemBreakdown.categories.invoiceAdjustments.revenue,
             phoneSales: phoneSalesRevenue,
             phoneSalesUSD: phoneSalesRevenueUSD,
             accessories: accessoriesRevenue,
@@ -538,10 +507,18 @@ export const accountingRouter = router({
           },
           costs: {
             phonePurchase: phoneCost,
+            spareParts: itemBreakdown.categories.spareParts.netCost,
+            other: itemBreakdown.categories.other.netCost,
+            unknown: itemBreakdown.categories.unknown.netCost,
+            returns: itemBreakdown.totals.returnedCost,
             accessories: accessoriesCost,
             externalMaintenance: extMaintenanceCost,
             expenses: totalExpenses,
-            total: totalCost + totalExpenses,
+            payroll: operatingCosts.payrollIQD,
+            payrollUSD: operatingCosts.payrollUSD,
+            warrantyRefunds: operatingCosts.warrantyRefunds,
+            warrantyReplacements: operatingCosts.warrantyReplacementCost,
+            total: totalCost + totalExpenses + operatingCosts.totalIQD,
           },
           profit: {
             gross: grossProfit,
@@ -549,6 +526,10 @@ export const accountingRouter = router({
             margin: totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : "0",
           },
           counts: {
+            invoices: itemBreakdown.totals.invoiceCount,
+            spareParts: itemBreakdown.categories.spareParts.invoiceCount,
+            other: itemBreakdown.categories.other.invoiceCount,
+            unknown: itemBreakdown.categories.unknown.invoiceCount,
             phoneSales: phoneSalesCount,
             accessories: accessoriesCount,
             externalMaintenance: extMaintenanceCount,
@@ -561,6 +542,18 @@ export const accountingRouter = router({
             count: Number(d.count) || 0,
           })),
         };
+      }),
+
+    consolidated: protectedProcedure.use(requirePermission("reportsView"))
+      .input(z.object({
+        startDate: z.string().refine(validFinancialDate),
+        endDate: z.string().refine(validFinancialDate),
+      }).strict())
+      .query(async ({ input, ctx }) => {
+        if (input.startDate > input.endDate) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "بداية فترة التقرير يجب أن تسبق نهايتها" });
+        }
+        return buildConsolidatedAccountingExport(ctx, input.startDate, input.endDate);
       }),
 
     // Top selling items
@@ -576,21 +569,22 @@ export const accountingRouter = router({
         const topPhones = await db
           .select({
             model: saleItems.model,
-            count: count(),
-            totalRevenue: sum(saleItems.priceDinar),
-            totalProfit: sql<number>`SUM(${saleItems.priceDinar} - ${saleItems.purchaseCostDinar})`,
+            count: sql<number>`SUM(${saleItems.quantity} - ${saleItems.returnedQuantity})`,
+            totalRevenue: sql<number>`ROUND(SUM(${saleItems.priceDinar} * ${saleDiscountFactor()} * (${saleItems.quantity} - ${saleItems.returnedQuantity})))`,
+            totalProfit: sql<number>`ROUND(SUM((${saleItems.priceDinar} * ${saleDiscountFactor()} - ${saleItems.purchaseCostDinar}) * (${saleItems.quantity} - ${saleItems.returnedQuantity})))`,
           })
           .from(saleItems)
           .innerJoin(sales, eq(saleItems.saleId, sales.id))
           .where(
             and(
               eq(sales.storeId, ctx.user.storeId),
+              eq(sales.status, "posted"),
               gte(sales.saleDate, input.startDate),
               lte(sales.saleDate, input.endDate)
             )
           )
           .groupBy(saleItems.model)
-          .orderBy(desc(count()))
+          .orderBy(desc(sql`SUM(${saleItems.quantity} - ${saleItems.returnedQuantity})`))
           .limit(input.limit);
 
         return {
@@ -615,14 +609,33 @@ export const accountingRouter = router({
             imei: saleItems.imei,
             sellingPrice: saleItems.priceDinar,
             purchaseCost: saleItems.purchaseCostDinar,
+            quantity: saleItems.quantity,
+            returnedQuantity: saleItems.returnedQuantity,
+            subtotalDinar: sales.subtotalDinar,
+            totalPriceDinar: sales.totalPriceDinar,
+            discountAmount: sales.discountAmount,
           })
           .from(saleItems)
-          .where(eq(saleItems.saleId, input.saleId));
+          .innerJoin(sales, eq(saleItems.saleId, sales.id))
+          .where(and(
+            eq(saleItems.saleId, input.saleId),
+            eq(sales.storeId, ctx.user.storeId),
+            eq(saleItems.storeId, ctx.user.storeId),
+            saleItemNotExchangedOut(),
+          ));
 
-        return items.map((item) => ({
-          ...item,
-          profit: (item.sellingPrice || 0) - (item.purchaseCost || 0),
-        }));
+        return items.map(({ subtotalDinar, totalPriceDinar, discountAmount, ...item }) => {
+          const remainingQuantity = Math.max(0, (item.quantity || 0) - (item.returnedQuantity || 0));
+          // The invoice discount is allocated to lines by list-price share so
+          // item profits add up to the invoice's real profit.
+          const netUnitPrice = (item.sellingPrice || 0) * discountFactorFor({ subtotalDinar, totalPriceDinar, discountAmount });
+          return {
+            ...item,
+            netSellingPrice: Math.round(netUnitPrice),
+            remainingQuantity,
+            profit: Math.round((netUnitPrice - (item.purchaseCost || 0)) * remainingQuantity),
+          };
+        });
       }),
   }),
 
@@ -630,72 +643,19 @@ export const accountingRouter = router({
   overview: protectedProcedure.use(requirePermission("reportsView"))
     .input(
       z.object({
-        period: z.enum(["today", "week", "month", "year"]).default("month"),
+        period: z.enum(FINANCIAL_PRESETS).default("month"),
+        // Cache partition only. A caller cannot override the server's business day.
+        asOf: z.string().refine(validFinancialDate).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
-      const now = new Date();
-      let startDate: string;
-      const endDate = now.toISOString().split("T")[0];
+      const { startDate, endDate } = financialRange(input.period, businessDate());
 
-      switch (input.period) {
-        case "today":
-          startDate = endDate;
-          break;
-        case "week":
-          const weekAgo = new Date(now);
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          startDate = weekAgo.toISOString().split("T")[0];
-          break;
-        case "month":
-          const monthAgo = new Date(now);
-          monthAgo.setMonth(monthAgo.getMonth() - 1);
-          startDate = monthAgo.toISOString().split("T")[0];
-          break;
-        case "year":
-          const yearAgo = new Date(now);
-          yearAgo.setFullYear(yearAgo.getFullYear() - 1);
-          startDate = yearAgo.toISOString().split("T")[0];
-          break;
-      }
-
-      // Total revenue
-      const salesResult = await db
-        .select({
-          totalDinar: sum(sales.totalPriceDinar),
-          totalUSD: sum(sales.totalPriceUSD),
-          count: count(),
-        })
-        .from(sales)
-        .where(
-          and(eq(sales.storeId, ctx.user.storeId), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate))
-        );
-
-      // Total cost
-      const costResult = await db
-        .select({
-          totalCost: sum(saleItems.purchaseCostDinar),
-        })
-        .from(saleItems)
-        .innerJoin(sales, eq(saleItems.saleId, sales.id))
-        .where(
-          and(eq(sales.storeId, ctx.user.storeId), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate))
-        );
-
-      // Accessories revenue
-      const accResult = await db
-        .select({
-          totalRevenue: sum(accessoriesSales.totalPrice),
-          count: count(),
-        })
-        .from(accessoriesSales)
-        .where(
-          and(
-            eq(accessoriesSales.storeId, ctx.user.storeId),
-            gte(accessoriesSales.saleDate, startDate),
-            lte(accessoriesSales.saleDate, endDate)
-          )
-        );
+      const itemBreakdown = await loadAccountingItemBreakdown({
+        invoices: and(eq(sales.storeId, ctx.user.storeId), eq(sales.status, "posted"), gte(sales.saleDate, startDate), lte(sales.saleDate, endDate)),
+        returns: and(eq(returns.storeId, ctx.user.storeId), gte(returns.returnDate, startDate), lte(returns.returnDate, endDate), eq(returns.status, "completed"), returnOnPostedSale()),
+        legacy: and(eq(accessoriesSales.storeId, ctx.user.storeId), gte(accessoriesSales.saleDate, startDate), lte(accessoriesSales.saleDate, endDate)),
+      });
 
       // External maintenance
       const extResult = await db
@@ -708,26 +668,9 @@ export const accountingRouter = router({
         .where(
           and(
             eq(externalMaintenance.storeId, ctx.user.storeId),
+            inArray(externalMaintenance.status, ["completed", "delivered"]),
             gte(externalMaintenance.completedDate, startDate),
             lte(externalMaintenance.completedDate, endDate)
-          )
-        );
-
-      // Accessories cost
-      const accCostResult = await db
-        .select({
-          totalCost: sql<number>`SUM(${accessoriesSales.quantity} * (
-            SELECT ${accessoriesInventory.purchasePriceDinar} 
-            FROM ${accessoriesInventory} 
-            WHERE ${accessoriesInventory.id} = ${accessoriesSales.inventoryItemId}
-          ))`,
-        })
-        .from(accessoriesSales)
-        .where(
-          and(
-            eq(accessoriesSales.storeId, ctx.user.storeId),
-            gte(accessoriesSales.saleDate, startDate),
-            lte(accessoriesSales.saleDate, endDate)
           )
         );
 
@@ -745,58 +688,56 @@ export const accountingRouter = router({
           )
         );
 
-      // Returns (refunds) - deduct from revenue
-      const returnsResult = await db
-        .select({
-          totalRefundDinar: sum(returns.refundAmountDinar),
-          totalRefundUSD: sum(returns.refundAmountUSD),
-          count: count(),
-        })
-        .from(returns)
-        .where(
-          and(
-            eq(returns.storeId, ctx.user.storeId),
-            gte(returns.returnDate, startDate),
-            lte(returns.returnDate, endDate)
-          )
-        );
-
-      const totalRefundsDinar = Number(returnsResult[0]?.totalRefundDinar) || 0;
-      const totalRefundsUSD = Number(returnsResult[0]?.totalRefundUSD) || 0;
-      const returnsCount = Number(returnsResult[0]?.count) || 0;
-
-      const phoneRevenue = Number(salesResult[0]?.totalDinar) || 0;
-      const phoneRevenueUSD = Number(salesResult[0]?.totalUSD) || 0;
-      const phoneCost = Number(costResult[0]?.totalCost) || 0;
-      const phoneSalesCount = Number(salesResult[0]?.count) || 0;
-      const accRevenue = Number(accResult[0]?.totalRevenue) || 0;
-      const accCost = Number(accCostResult[0]?.totalCost) || 0;
-      const accCount = Number(accResult[0]?.count) || 0;
+      const totalRefundsDinar = itemBreakdown.totals.refunds;
+      const totalRefundsUSD = itemBreakdown.totals.refundsUSD;
+      const returnsCount = itemBreakdown.totals.returnsCount;
+      const phoneRevenue = itemBreakdown.categories.phones.revenue;
+      const phoneRevenueUSD = itemBreakdown.totals.invoiceRevenueUSD;
+      const phoneCost = itemBreakdown.categories.phones.netCost;
+      const phoneSalesCount = itemBreakdown.categories.phones.invoiceCount;
+      const accRevenue = itemBreakdown.categories.accessories.revenue;
+      const accCost = itemBreakdown.categories.accessories.netCost;
+      const accCount = itemBreakdown.categories.accessories.invoiceCount + itemBreakdown.categories.accessories.legacyCount;
       const extRevenue = Number(extResult[0]?.totalRevenue) || 0;
       const extCost = Number(extResult[0]?.totalCost) || 0;
       const extCount = Number(extResult[0]?.count) || 0;
       const totalExpenses = Number(expResult[0]?.totalDinar) || 0;
 
-      const totalRevenue = phoneRevenue + accRevenue + extRevenue - totalRefundsDinar;
-      const totalCosts = phoneCost + accCost + extCost;
+      const totalRevenue = itemBreakdown.totals.netRevenue + extRevenue;
+      const totalCosts = itemBreakdown.totals.netCost + extCost;
       const grossProfit = totalRevenue - totalCosts;
-      const netProfit = grossProfit - totalExpenses;
+      const operatingCosts = await operatingCostsOutsideExpenses(ctx.user.storeId, startDate, endDate);
+      const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
       return {
         period: { startDate, endDate, type: input.period },
+        itemBreakdown,
         revenue: {
           total: totalRevenue,
+          invoiceSales: itemBreakdown.totals.invoiceRevenue,
+          spareParts: itemBreakdown.categories.spareParts.revenue,
+          other: itemBreakdown.categories.other.revenue,
+          unknown: itemBreakdown.categories.unknown.revenue,
+          invoiceAdjustments: itemBreakdown.categories.invoiceAdjustments.revenue,
           phones: phoneRevenue,
           phonesUSD: phoneRevenueUSD,
           accessories: accRevenue,
           externalMaintenance: extRevenue,
         },
         costs: {
-          total: totalCosts + totalExpenses,
+          total: totalCosts + totalExpenses + operatingCosts.totalIQD,
           purchases: phoneCost,
+          spareParts: itemBreakdown.categories.spareParts.netCost,
+          other: itemBreakdown.categories.other.netCost,
+          unknown: itemBreakdown.categories.unknown.netCost,
+          returns: itemBreakdown.totals.returnedCost,
           accessories: accCost,
           externalMaintenance: extCost,
           expenses: totalExpenses,
+          payroll: operatingCosts.payrollIQD,
+          payrollUSD: operatingCosts.payrollUSD,
+          warrantyRefunds: operatingCosts.warrantyRefunds,
+          warrantyReplacements: operatingCosts.warrantyReplacementCost,
         },
         profit: {
           gross: grossProfit,
@@ -809,6 +750,10 @@ export const accountingRouter = router({
           count: returnsCount,
         },
         counts: {
+          invoices: itemBreakdown.totals.invoiceCount,
+          spareParts: itemBreakdown.categories.spareParts.invoiceCount,
+          other: itemBreakdown.categories.other.invoiceCount,
+          unknown: itemBreakdown.categories.unknown.invoiceCount,
           phoneSales: phoneSalesCount,
           accessories: accCount,
           externalMaintenance: extCount,
@@ -824,51 +769,34 @@ export const accountingRouter = router({
   }).optional()).query(async ({ input, ctx }) => {
     const storeId = ctx.user.storeId;
     const dateFrom = input?.dateFrom || "2020-01-01";
-    const dateTo = input?.dateTo || new Date().toISOString().split("T")[0];
+    const dateTo = input?.dateTo || businessDate();
 
-    // Revenue: phone sales
-    const [salesRev] = await db.select({
-      total: sum(sales.totalPriceDinar),
-      count: count(),
-    }).from(sales).where(and(eq(sales.storeId, storeId), gte(sales.saleDate, dateFrom), lte(sales.saleDate, dateTo)));
-
-    // Revenue: accessories sales
-    const [accRev] = await db.select({
-      total: sum(accessoriesSales.totalPrice),
-      count: count(),
-    }).from(accessoriesSales).where(and(eq(accessoriesSales.storeId, storeId), gte(accessoriesSales.saleDate, dateFrom), lte(accessoriesSales.saleDate, dateTo)));
+    const itemBreakdown = await loadAccountingItemBreakdown({
+      invoices: and(eq(sales.storeId, storeId), eq(sales.status, "posted"), gte(sales.saleDate, dateFrom), lte(sales.saleDate, dateTo)),
+      returns: and(eq(returns.storeId, storeId), gte(returns.returnDate, dateFrom), lte(returns.returnDate, dateTo), eq(returns.status, "completed"), returnOnPostedSale()),
+      legacy: and(eq(accessoriesSales.storeId, storeId), gte(accessoriesSales.saleDate, dateFrom), lte(accessoriesSales.saleDate, dateTo)),
+    });
 
     // Revenue: external maintenance (use completedDate for consistency)
     const [maintRev] = await db.select({
       total: sum(externalMaintenance.chargeAmount),
       count: count(),
-    }).from(externalMaintenance).where(and(eq(externalMaintenance.storeId, storeId), gte(externalMaintenance.completedDate, dateFrom), lte(externalMaintenance.completedDate, dateTo)));
-
-    // Cost: COGS from sold items (consistent with overview)
-    const [phoneCOGS] = await db.select({
-      total: sum(saleItems.purchaseCostDinar),
-    }).from(saleItems).innerJoin(sales, eq(saleItems.saleId, sales.id))
-      .where(and(eq(sales.storeId, storeId), gte(sales.saleDate, dateFrom), lte(sales.saleDate, dateTo)));
-
-    // Cost: accessories COGS
-    const [accCOGS] = await db.select({
-      totalCost: sql<number>`SUM(${accessoriesSales.quantity} * (
-        SELECT ${accessoriesInventory.purchasePriceDinar} 
-        FROM ${accessoriesInventory} 
-        WHERE ${accessoriesInventory.id} = ${accessoriesSales.inventoryItemId}
-      ))`,
-    }).from(accessoriesSales).where(and(eq(accessoriesSales.storeId, storeId), gte(accessoriesSales.saleDate, dateFrom), lte(accessoriesSales.saleDate, dateTo)));
+    }).from(externalMaintenance).where(and(
+      eq(externalMaintenance.storeId, storeId),
+      inArray(externalMaintenance.status, ["completed", "delivered"]),
+      gte(externalMaintenance.completedDate, dateFrom),
+      lte(externalMaintenance.completedDate, dateTo),
+    ));
 
     // Cost: external maintenance
     const [maintCost] = await db.select({
       total: sql<number>`SUM(${externalMaintenance.partsCost} + ${externalMaintenance.laborCost})`,
-    }).from(externalMaintenance).where(and(eq(externalMaintenance.storeId, storeId), gte(externalMaintenance.completedDate, dateFrom), lte(externalMaintenance.completedDate, dateTo)));
-
-    // Returns (deduct from revenue)
-    const [returnsResult] = await db.select({
-      totalRefund: sum(returns.refundAmountDinar),
-      count: count(),
-    }).from(returns).where(and(eq(returns.storeId, storeId), gte(returns.returnDate, dateFrom), lte(returns.returnDate, dateTo)));
+    }).from(externalMaintenance).where(and(
+      eq(externalMaintenance.storeId, storeId),
+      inArray(externalMaintenance.status, ["completed", "delivered"]),
+      gte(externalMaintenance.completedDate, dateFrom),
+      lte(externalMaintenance.completedDate, dateTo),
+    ));
 
     // Expenses by category
     const expensesByCategory = await db.select({
@@ -877,27 +805,35 @@ export const accountingRouter = router({
     }).from(expenses).where(and(eq(expenses.storeId, storeId), gte(expenses.expenseDate, dateFrom), lte(expenses.expenseDate, dateTo)))
       .groupBy(expenses.category);
 
-    const salesRevenue = Number(salesRev?.total) || 0;
-    const accRevenue = Number(accRev?.total) || 0;
+    const salesRevenue = itemBreakdown.categories.phones.revenue;
+    const accRevenue = itemBreakdown.categories.accessories.revenue;
     const maintRevenue = Number(maintRev?.total) || 0;
-    const totalRefunds = Number(returnsResult?.totalRefund) || 0;
-    const returnsCount = Number(returnsResult?.count) || 0;
-    const phoneCost = Number(phoneCOGS?.total) || 0;
-    const accCost = Number(accCOGS?.totalCost) || 0;
+    const totalRefunds = itemBreakdown.totals.refunds;
+    const returnsCount = itemBreakdown.totals.returnsCount;
+    const phoneCost = itemBreakdown.categories.phones.netCost;
+    const accCost = itemBreakdown.categories.accessories.netCost;
     const maintCostVal = Number(maintCost?.total) || 0;
     const totalExpenses = expensesByCategory.reduce((s, e) => s + (Number(e.total) || 0), 0);
 
-    const totalRevenue = salesRevenue + accRevenue + maintRevenue - totalRefunds;
-    const totalCost = phoneCost + accCost + maintCostVal;
+    const totalRevenue = itemBreakdown.totals.netRevenue + maintRevenue;
+    const totalCost = itemBreakdown.totals.netCost + maintCostVal;
     const grossProfit = totalRevenue - totalCost;
-    const netProfit = grossProfit - totalExpenses;
+    const operatingCosts = await operatingCostsOutsideExpenses(storeId, dateFrom, dateTo);
+    const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
     return {
+      itemBreakdown,
       revenue: {
+        invoiceSales: itemBreakdown.totals.invoiceRevenue,
+        spareParts: itemBreakdown.categories.spareParts.revenue,
+        other: itemBreakdown.categories.other.revenue,
+        unknown: itemBreakdown.categories.unknown.revenue,
+        invoiceAdjustments: itemBreakdown.categories.invoiceAdjustments.revenue,
         sales: salesRevenue,
-        salesCount: Number(salesRev?.count) || 0,
+        salesCount: itemBreakdown.categories.phones.invoiceCount,
+        invoiceSalesCount: itemBreakdown.totals.invoiceCount,
         accessories: accRevenue,
-        accessoriesCount: Number(accRev?.count) || 0,
+        accessoriesCount: itemBreakdown.categories.accessories.invoiceCount + itemBreakdown.categories.accessories.legacyCount,
         maintenance: maintRevenue,
         maintenanceCount: Number(maintRev?.count) || 0,
         returns: totalRefunds,
@@ -905,6 +841,11 @@ export const accountingRouter = router({
         total: totalRevenue,
       },
       cost: {
+        // Category costs are already net of completed returned units.
+        spareParts: itemBreakdown.categories.spareParts.netCost,
+        other: itemBreakdown.categories.other.netCost,
+        unknown: itemBreakdown.categories.unknown.netCost,
+        returns: itemBreakdown.totals.returnedCost,
         phones: phoneCost,
         accessories: accCost,
         maintenance: maintCostVal,
@@ -912,6 +853,18 @@ export const accountingRouter = router({
       },
       grossProfit,
       expenses: { byCategory: expensesByCategory.map(e => ({ category: e.category, total: Number(e.total) || 0 })), total: totalExpenses },
+      // Operating costs recorded outside the expenses table (HR payroll paid,
+      // warranty refunds and replacement devices). USD payroll is reported
+      // separately and is not deducted from the IQD net profit.
+      operatingCosts: {
+        payroll: operatingCosts.payrollIQD,
+        payrollUSD: operatingCosts.payrollUSD,
+        payrollCount: operatingCosts.payrollCount,
+        warrantyRefunds: operatingCosts.warrantyRefunds,
+        warrantyReplacements: operatingCosts.warrantyReplacementCost,
+        warrantyCount: operatingCosts.warrantyCount,
+        total: operatingCosts.totalIQD,
+      },
       netProfit,
       period: { from: dateFrom, to: dateTo },
     };
@@ -923,139 +876,61 @@ export const accountingRouter = router({
     dateTo: z.string().optional(),
   }).optional()).query(async ({ input, ctx }) => {
     const storeId = ctx.user.storeId;
-    const dateFrom = input?.dateFrom || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
-    const dateTo = input?.dateTo || new Date().toISOString().split("T")[0];
+    const dateFrom = input?.dateFrom || financialRange("last30").startDate;
+    const dateTo = input?.dateTo || businessDate();
 
-    // Try journal entries first (populated when cash register is used)
-    const journalInflows = await db.select({
-      entryType: schema.journalEntries.entryType,
-      total: sql<number>`COALESCE(SUM(debit_amount_iqd), 0)`,
-      count: sql<number>`COUNT(*)`,
-    }).from(schema.journalEntries)
-      .where(and(eq(schema.journalEntries.storeId, storeId), gte(schema.journalEntries.entryDate, dateFrom), lte(schema.journalEntries.entryDate, dateTo), sql`debit_amount_iqd > 0`))
-      .groupBy(schema.journalEntries.entryType);
+    // Cash flow is cash-register movement, not journal debits and credits. Use
+    // a UTC half-open timestamp interval so every source transaction is counted once.
+    // Business-day bounds (00:00 Baghdad), so a cash movement at 01:00 local
+    // time lands on its own local day instead of the previous UTC day.
+    const periodStart = businessDayStartUtc(dateFrom);
+    const periodEndExclusive = businessDayEndUtcExclusive(dateTo);
+    const [cashInflows, cashOutflows] = await Promise.all([
+      db.select({
+        transactionType: schema.cashRegisterTransactions.transactionType,
+        total: sql<number>`COALESCE(SUM(${schema.cashRegisterTransactions.amountIQD}), 0)`,
+        totalUSD: sql<number>`COALESCE(SUM(${schema.cashRegisterTransactions.amountUSD}), 0)`,
+        count: count(),
+      }).from(schema.cashRegisterTransactions).where(and(
+        eq(schema.cashRegisterTransactions.storeId, storeId),
+        eq(schema.cashRegisterTransactions.direction, "in"),
+        gte(schema.cashRegisterTransactions.createdAt, periodStart),
+        lt(schema.cashRegisterTransactions.createdAt, periodEndExclusive),
+        sql`(${schema.cashRegisterTransactions.amountIQD} > 0 OR ${schema.cashRegisterTransactions.amountUSD} > 0)`,
+      )).groupBy(schema.cashRegisterTransactions.transactionType),
+      db.select({
+        transactionType: schema.cashRegisterTransactions.transactionType,
+        total: sql<number>`COALESCE(SUM(${schema.cashRegisterTransactions.amountIQD}), 0)`,
+        totalUSD: sql<number>`COALESCE(SUM(${schema.cashRegisterTransactions.amountUSD}), 0)`,
+        count: count(),
+      }).from(schema.cashRegisterTransactions).where(and(
+        eq(schema.cashRegisterTransactions.storeId, storeId),
+        eq(schema.cashRegisterTransactions.direction, "out"),
+        gte(schema.cashRegisterTransactions.createdAt, periodStart),
+        lt(schema.cashRegisterTransactions.createdAt, periodEndExclusive),
+        sql`(${schema.cashRegisterTransactions.amountIQD} > 0 OR ${schema.cashRegisterTransactions.amountUSD} > 0)`,
+      )).groupBy(schema.cashRegisterTransactions.transactionType),
+    ]);
 
-    const journalOutflows = await db.select({
-      entryType: schema.journalEntries.entryType,
-      total: sql<number>`COALESCE(SUM(credit_amount_iqd), 0)`,
-      count: sql<number>`COUNT(*)`,
-    }).from(schema.journalEntries)
-      .where(and(eq(schema.journalEntries.storeId, storeId), gte(schema.journalEntries.entryDate, dateFrom), lte(schema.journalEntries.entryDate, dateTo), sql`credit_amount_iqd > 0`))
-      .groupBy(schema.journalEntries.entryType);
-
-    const hasJournalData = journalInflows.length > 0 || journalOutflows.length > 0;
-
-    if (hasJournalData) {
-      // Use journal data when available
-      const totalIn = journalInflows.reduce((s, i) => s + (Number(i.total) || 0), 0);
-      const totalOut = journalOutflows.reduce((s, o) => s + (Number(o.total) || 0), 0);
-      return {
-        inflows: journalInflows.map(i => ({ type: i.entryType, total: Number(i.total) || 0, count: Number(i.count) || 0 })),
-        outflows: journalOutflows.map(o => ({ type: o.entryType, total: Number(o.total) || 0, count: Number(o.count) || 0 })),
-        totalIn,
-        totalOut,
-        netFlow: totalIn - totalOut,
-        period: { from: dateFrom, to: dateTo },
-        source: "journal" as const,
-      };
-    }
-
-    // Fallback: calculate from direct transaction tables when no journal data
-    const [salesInflow] = await db.select({
-      total: sum(sales.totalPriceDinar),
-      count: count(),
-    }).from(sales).where(and(eq(sales.storeId, storeId), gte(sales.saleDate, dateFrom), lte(sales.saleDate, dateTo)));
-
-    const [accInflow] = await db.select({
-      total: sum(accessoriesSales.totalPrice),
-      count: count(),
-    }).from(accessoriesSales).where(and(eq(accessoriesSales.storeId, storeId), gte(accessoriesSales.saleDate, dateFrom), lte(accessoriesSales.saleDate, dateTo)));
-
-    const [maintInflow] = await db.select({
-      total: sum(externalMaintenance.chargeAmount),
-      count: count(),
-    }).from(externalMaintenance).where(and(eq(externalMaintenance.storeId, storeId), gte(externalMaintenance.completedDate, dateFrom), lte(externalMaintenance.completedDate, dateTo)));
-
-    const [expOutflow] = await db.select({
-      total: sum(expenses.amountDinar),
-      count: count(),
-    }).from(expenses).where(and(eq(expenses.storeId, storeId), gte(expenses.expenseDate, dateFrom), lte(expenses.expenseDate, dateTo)));
-
-    const inflows: { type: string; total: number; count: number }[] = [];
-    const outflows: { type: string; total: number; count: number }[] = [];
-
-    const saleTotal = Number(salesInflow?.total) || 0;
-    const saleCount = Number(salesInflow?.count) || 0;
-    if (saleTotal > 0) inflows.push({ type: "sale", total: saleTotal, count: saleCount });
-
-    const accTotal = Number(accInflow?.total) || 0;
-    const accCount = Number(accInflow?.count) || 0;
-    if (accTotal > 0) inflows.push({ type: "accessories_sale", total: accTotal, count: accCount });
-
-    const maintTotal = Number(maintInflow?.total) || 0;
-    const maintCount = Number(maintInflow?.count) || 0;
-    if (maintTotal > 0) inflows.push({ type: "maintenance", total: maintTotal, count: maintCount });
-
-    const expTotal = Number(expOutflow?.total) || 0;
-    const expCount = Number(expOutflow?.count) || 0;
-    if (expTotal > 0) outflows.push({ type: "expense", total: expTotal, count: expCount });
-
-    // Supplier payments (outflow)
-    const [suppPayments] = await db.select({
-      total: sql<number>`COALESCE(SUM(CASE WHEN payment_currency = 'IQD' THEN amount_original ELSE amount_original * exchange_rate_at_payment END), 0)`,
-      count: count(),
-    }).from(supplierPayments).where(and(eq(supplierPayments.storeId, storeId), gte(supplierPayments.paymentDate, dateFrom), lte(supplierPayments.paymentDate, dateTo)));
-    const suppTotal = Number(suppPayments?.total) || 0;
-    const suppCount = Number(suppPayments?.count) || 0;
-    if (suppTotal > 0) outflows.push({ type: "supplier_payment", total: suppTotal, count: suppCount });
-
-    // Debt collections (inflow) - payments received from debtors
-    const debtCollections = await db.select({
-      total: sql<number>`COALESCE(SUM(dp.amount), 0)`,
-      count: sql<number>`COUNT(*)`,
-    }).from(debtPayments)
-      .innerJoin(debts, eq(debtPayments.debtId, debts.id))
-      .where(and(eq(debts.storeId, storeId), gte(debtPayments.paymentDate, dateFrom), lte(debtPayments.paymentDate, dateTo)));
-    const debtTotal = Number(debtCollections[0]?.total) || 0;
-    const debtCount = Number(debtCollections[0]?.count) || 0;
-    if (debtTotal > 0) inflows.push({ type: "debt_collection", total: debtTotal, count: debtCount });
-
-    // Installment collections (inflow) - payments received from installment customers
-    const instCollections = await db.select({
-      total: sql<number>`COALESCE(SUM(ip.amount), 0)`,
-      count: sql<number>`COUNT(*)`,
-    }).from(installmentPayments)
-      .innerJoin(installments, eq(installmentPayments.installmentId, installments.id))
-      .where(and(eq(installments.storeId, storeId), gte(installmentPayments.paymentDate, dateFrom), lte(installmentPayments.paymentDate, dateTo)));
-    const instTotal = Number(instCollections[0]?.total) || 0;
-    const instCount = Number(instCollections[0]?.count) || 0;
-    if (instTotal > 0) inflows.push({ type: "installment_collection", total: instTotal, count: instCount });
-
-    // Delivery settlements (inflow) - money received from delivery companies
-    const [deliverySettlements] = await db.select({
-      total: sum(deliveryTransactions.amountDinar),
-      count: count(),
-    }).from(deliveryTransactions).where(and(
-      eq(deliveryTransactions.storeId, storeId),
-      eq(deliveryTransactions.transactionType, "settlement"),
-      gte(deliveryTransactions.transactionDate, dateFrom),
-      lte(deliveryTransactions.transactionDate, dateTo)
-    ));
-    const delivTotal = Number(deliverySettlements?.total) || 0;
-    const delivCount = Number(deliverySettlements?.count) || 0;
-    if (delivTotal > 0) inflows.push({ type: "delivery_settlement", total: delivTotal, count: delivCount });
-
-    // Returns refunds (outflow) - money returned to customers
-    const [returnsRefunds] = await db.select({
-      total: sum(returns.refundAmountDinar),
-      count: count(),
-    }).from(returns).where(and(eq(returns.storeId, storeId), gte(returns.returnDate, dateFrom), lte(returns.returnDate, dateTo)));
-    const retTotal = Number(returnsRefunds?.total) || 0;
-    const retCount = Number(returnsRefunds?.count) || 0;
-    if (retTotal > 0) outflows.push({ type: "return_refund", total: retTotal, count: retCount });
-
-    const totalIn = inflows.reduce((s, i) => s + i.total, 0);
-    const totalOut = outflows.reduce((s, o) => s + o.total, 0);
+    // USD uses its recorded cents, independently of IQD; never use currency
+    // labels or exchange rates to infer either side of a mixed-currency row.
+    const roundUSD = (amount: number) => Math.round(amount * 100) / 100;
+    const inflows = cashInflows.map((entry) => ({
+      type: entry.transactionType,
+      total: Number(entry.total) || 0,
+      totalUSD: roundUSD(Number(entry.totalUSD) || 0),
+      count: Number(entry.count) || 0,
+    }));
+    const outflows = cashOutflows.map((entry) => ({
+      type: entry.transactionType,
+      total: Number(entry.total) || 0,
+      totalUSD: roundUSD(Number(entry.totalUSD) || 0),
+      count: Number(entry.count) || 0,
+    }));
+    const totalIn = inflows.reduce((total, entry) => total + entry.total, 0);
+    const totalOut = outflows.reduce((total, entry) => total + entry.total, 0);
+    const totalInUSD = roundUSD(inflows.reduce((total, entry) => total + entry.totalUSD, 0));
+    const totalOutUSD = roundUSD(outflows.reduce((total, entry) => total + entry.totalUSD, 0));
 
     return {
       inflows,
@@ -1063,7 +938,12 @@ export const accountingRouter = router({
       totalIn,
       totalOut,
       netFlow: totalIn - totalOut,
+      totalInUSD,
+      totalOutUSD,
+      netFlowUSD: roundUSD(totalInUSD - totalOutUSD),
       period: { from: dateFrom, to: dateTo },
+      // "direct" is the established export contract; values are now sourced
+      // exclusively from cash_register_transactions rather than journal rows.
       source: "direct" as const,
     };
   }),
@@ -1072,29 +952,342 @@ export const accountingRouter = router({
   receivables: protectedProcedure.use(requirePermission("accountingView")).query(async ({ ctx }) => {
     const storeId = ctx.user.storeId;
 
-    // Active debts
-    const activeDebts = await db.select().from(schema.debts)
-      .where(and(eq(schema.debts.storeId, storeId), eq(schema.debts.status, "active")))
+    // Positive open debts owed to this store (لنا), never payables (علينا).
+    const openDebts = await db.select({
+      id: schema.debts.id,
+      customerName: schema.debts.customerName,
+      currency: schema.debts.currency,
+      totalAmount: schema.debts.totalAmount,
+      remainingAmount: schema.debts.remainingAmount,
+      dueDate: schema.debts.dueDate,
+    }).from(schema.debts)
+      .where(and(
+        eq(schema.debts.storeId, storeId),
+        eq(schema.debts.direction, "receivable"),
+        inArray(schema.debts.status, OPEN_RECEIVABLE_STATUSES),
+        sql`${schema.debts.remainingAmount} > 0`,
+      ))
       .orderBy(desc(schema.debts.createdAt));
 
-    // Active installments
-    const activeInstallments = await db.select().from(schema.installments)
-      .where(and(eq(schema.installments.storeId, storeId), eq(schema.installments.status, "active")))
+    // Actual installment statuses: active/overdue are open; completed/cancelled are not.
+    const openInstallments = await db.select({
+      id: schema.installments.id,
+      customerName: schema.installments.customerName,
+      currency: schema.installments.currency,
+      totalPrice: schema.installments.totalPrice,
+      remainingAmount: schema.installments.remainingAmount,
+      nextPaymentDate: schema.installments.nextPaymentDate,
+      paidMonths: schema.installments.paidMonths,
+      numberOfMonths: schema.installments.numberOfMonths,
+    }).from(schema.installments)
+      .where(and(
+        eq(schema.installments.storeId, storeId),
+        inArray(schema.installments.status, OPEN_RECEIVABLE_STATUSES),
+        sql`${schema.installments.remainingAmount} > 0`,
+      ))
       .orderBy(desc(schema.installments.createdAt));
 
-    // Delivery company pending balances
-    const deliveryPending = await db.select().from(schema.deliveryCompanies)
+    const deliveryPending = await db.select({
+      id: schema.deliveryCompanies.id,
+      name: schema.deliveryCompanies.name,
+      pendingBalanceDinar: schema.deliveryCompanies.pendingBalanceDinar,
+    }).from(schema.deliveryCompanies)
       .where(and(eq(schema.deliveryCompanies.storeId, storeId), sql`pending_balance_dinar > 0`));
 
-    const totalDebts = activeDebts.reduce((s, d) => s + (parseFloat(d.remainingAmount as string) || 0), 0);
-    const totalInstallments = activeInstallments.reduce((s, i) => s + (parseFloat(i.remainingAmount as string) || 0), 0);
-    const totalDelivery = deliveryPending.reduce((s, d) => s + (d.pendingBalanceDinar || 0), 0);
+    return buildReceivablesReport(openDebts, openInstallments, deliveryPending);
+  }),
 
+  statements: router({
+    /**
+     * Customer directory for the statements page. Aggregated in SQL so it is
+     * complete for any store size (the page previously fetched a capped list
+     * of invoices, which the server rejected). Posted invoices only; open debt
+     * and installment balances are kept per currency and never summed across
+     * IQD and USD.
+     */
+    customers: protectedProcedure.use(requirePermission("accountingView"))
+      .input(z.object({customerProfileId:z.string().trim().min(1).max(64)}).strict().optional())
+      .query(async ({ ctx, input }) => {
+      const storeId = ctx.user.storeId;
+      if (customerDirectoryEnabled()) {
+        const { loadProfileStatementDirectory } = await import("./customerStatementDirectory");
+        return loadProfileStatementDirectory(storeId, input?.customerProfileId);
+      }
+      if (input?.customerProfileId) throw new TRPCError({code:"PRECONDITION_FAILED",message:"دليل العملاء غير مفعّل"});
+      const [salesRows, itemRows, debtRows, installmentRows] = await Promise.all([
+        db.select({
+          name: sales.customerName,
+          invoices: sql<number>`COUNT(*)`,
+          totalIQD: sql<number>`COALESCE(SUM(${sales.totalPriceDinar}), 0)`,
+          totalUSD: sql<number>`COALESCE(SUM(${sales.totalPriceUSD}), 0)`,
+          lastSaleDate: sql<string | null>`MAX(${sales.saleDate})`,
+        }).from(sales)
+          .where(and(eq(sales.storeId, storeId), eq(sales.status, "posted")))
+          .groupBy(sales.customerName),
+        db.select({
+          name: sales.customerName,
+          units: sql<number>`COALESCE(SUM(${saleItems.quantity} - ${saleItems.returnedQuantity}), 0)`,
+        }).from(saleItems)
+          .innerJoin(sales, and(eq(saleItems.saleId, sales.id), eq(sales.storeId, storeId)))
+          .where(and(eq(saleItems.storeId, storeId), eq(sales.status, "posted")))
+          .groupBy(sales.customerName),
+        db.select({
+          name: debts.customerName,
+          currency: debts.currency,
+          remaining: sql<number>`COALESCE(SUM(${debts.remainingAmount}), 0)`,
+          records: sql<number>`COALESCE(SUM(CASE WHEN ${debts.remainingAmount} > 0 THEN 1 ELSE 0 END), 0)`,
+        }).from(debts)
+          // Same basis as debts.stats (remaining across the store's debts owed
+          // to us) so the statements directory and the Debts page always agree.
+          .where(and(eq(debts.storeId, storeId), eq(debts.direction, "receivable")))
+          .groupBy(debts.customerName, debts.currency),
+        db.select({
+          name: installments.customerName,
+          currency: installments.currency,
+          remaining: sql<number>`COALESCE(SUM(${installments.remainingAmount}), 0)`,
+          records: sql<number>`COUNT(*)`,
+        }).from(installments)
+          // Same basis as installments.stats: active and overdue contracts.
+          .where(and(eq(installments.storeId, storeId), inArray(installments.status, ["active", "overdue"])))
+          .groupBy(installments.customerName, installments.currency),
+      ]);
+      type Balance = { IQD: number; USD: number };
+      type CustomerSummary = {
+        name: string; invoices: number; units: number; lastSaleDate: string | null;
+        salesTotal: Balance; openDebt: Balance; openInstallments: Balance; openRecords: number;
+        statementKey?: string; identityKind?: "profile" | "legacy_name";
+        customerProfileId?: string | null; customerName?: string; publicCode?: string | null; identityLabel?: string;
+      };
+      const zero = (): Balance => ({ IQD: 0, USD: 0 });
+      const byName = new Map<string, CustomerSummary>();
+      const entry = (rawName: string | null) => {
+        const name = (rawName || "").trim() || "عميل غير معروف";
+        let row = byName.get(name);
+        if (!row) {
+          row = { name, invoices: 0, units: 0, lastSaleDate: null, salesTotal: zero(), openDebt: zero(), openInstallments: zero(), openRecords: 0 };
+          byName.set(name, row);
+        }
+        return row;
+      };
+      const currencyKey = (currency: string | null) => (currency === "USD" ? "USD" : "IQD");
+      for (const row of salesRows) {
+        const customer = entry(row.name);
+        customer.invoices += Number(row.invoices) || 0;
+        customer.salesTotal.IQD += Number(row.totalIQD) || 0;
+        customer.salesTotal.USD += Number(row.totalUSD) || 0;
+        if (row.lastSaleDate && (!customer.lastSaleDate || row.lastSaleDate > customer.lastSaleDate)) customer.lastSaleDate = row.lastSaleDate;
+      }
+      for (const row of itemRows) entry(row.name).units += Math.max(0, Number(row.units) || 0);
+      for (const row of debtRows) {
+        const customer = entry(row.name);
+        customer.openDebt[currencyKey(row.currency)] += Number(row.remaining) || 0;
+        customer.openRecords += Number(row.records) || 0;
+      }
+      for (const row of installmentRows) {
+        const customer = entry(row.name);
+        customer.openInstallments[currencyKey(row.currency)] += Number(row.remaining) || 0;
+        customer.openRecords += Number(row.records) || 0;
+      }
+      const round = (balance: Balance): Balance => ({ IQD: Math.round(balance.IQD), USD: Math.round(balance.USD * 100) / 100 });
+      return Array.from(byName.values())
+        .map((customer) => ({ ...customer, salesTotal: round(customer.salesTotal), openDebt: round(customer.openDebt), openInstallments: round(customer.openInstallments) }))
+        .sort((a, b) => (b.lastSaleDate || "").localeCompare(a.lastSaleDate || "") || a.name.localeCompare(b.name, "ar"));
+    }),
+    customer: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
+      customerName: z.string().max(255).optional(),
+      customerProfileId: z.string().trim().min(1).max(64).optional(),
+      dateFrom: z.string().optional().refine(value => value === undefined || isCanonicalFinancialDate(value), { message: "تاريخ البداية يجب أن يكون تاريخاً صحيحاً بصيغة YYYY-MM-DD" }),
+      dateTo: z.string().optional().refine(value => value === undefined || isCanonicalFinancialDate(value), { message: "تاريخ النهاية يجب أن يكون تاريخاً صحيحاً بصيغة YYYY-MM-DD" }),
+    }).refine(input => input.customerProfileId !== undefined || input.customerName !== undefined, {
+      message: "اختر ملف عميل أو مجموعة اسم تاريخي",
+    }).superRefine((value, issue) => {
+      if (value.dateFrom && value.dateTo && value.dateFrom > value.dateTo) {
+        issue.addIssue({ code: z.ZodIssueCode.custom, path: ["dateTo"], message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" });
+      }
+    })).query(async ({ input, ctx }) => {
+      const readStatement = async (reader: Pick<typeof db, "select">) => {
+        const storeId = ctx.user.storeId;
+        const directoryEnabled = customerDirectoryEnabled();
+        let identity: StatementIdentity | undefined;
+        let customerName = input.customerName ?? "";
+        if (input.customerProfileId) {
+          if (!directoryEnabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "دليل العملاء غير مفعّل" });
+          const { storeCustomers } = await import("../drizzle/customerDirectorySchema");
+          const [profile] = await reader.select({ id: storeCustomers.id, name: storeCustomers.name, publicCode: storeCustomers.publicCode })
+            .from(storeCustomers).where(and(eq(storeCustomers.storeId, storeId), eq(storeCustomers.id, input.customerProfileId))).limit(1);
+          if (!profile) throw new TRPCError({ code: "NOT_FOUND", message: "ملف العميل غير موجود في متجرك" });
+          customerName = profile.name;
+          identity = {
+            statementKey: `profile:${profile.id}`, identityKind: "profile", customerProfileId: profile.id,
+            customerName, publicCode: profile.publicCode, identityLabel: "ملف عميل محدد",
+          };
+        } else if (directoryEnabled) {
+          const { legacyStatementIdentity } = await import("./customerStatementDirectory");
+          identity = legacyStatementIdentity(customerName);
+        } else if (!customerName) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "اسم العميل مطلوب" });
+        }
+        // ON: only explicit links belong to a profile. Name requests select
+        // unlinked historical buckets, never a phone/name identity fallback.
+        const debtScope = and(
+          eq(debts.storeId, storeId), eq(debts.direction, "receivable"),
+          input.customerProfileId ? eq(debts.customerProfileId, input.customerProfileId) : eq(debts.customerName, customerName),
+          directoryEnabled && !input.customerProfileId ? sql`${debts.customerProfileId} IS NULL` : undefined,
+        );
+        const installmentScope = and(eq(installments.storeId, storeId), eq(installments.customerName, customerName));
+        // Ownership links and monetary evidence use the same snapshot. The
+        // directory helper otherwise reads from the global connection pool.
+        const identityInstallments = directoryEnabled
+          ? (await import("./customerStatementDirectory")).loadIdentityStatementInstallments(storeId, input.customerProfileId, customerName, reader)
+          : reader.select().from(installments).where(installmentScope);
+        const [customerDebts, customerInstallments] = await Promise.all([
+          // Select only the statement's historical fields: OFF must not require
+          // the newly introduced provenance column on an unmigrated database.
+          reader.select({
+            id: debts.id, currency: debts.currency, totalAmount: debts.totalAmount,
+            paidAmount: debts.paidAmount, remainingAmount: debts.remainingAmount,
+            legacyOpeningTotalAmount: debts.legacyOpeningTotalAmount,
+          }).from(debts).where(debtScope),
+          identityInstallments,
+        ]);
+        const debtIds = customerDebts.map((debt) => debt.id);
+        const installmentIds = customerInstallments.map((installment) => installment.id);
+        const [debtHistory, debtCollections, installmentHistory, installmentCollections] = await Promise.all([
+          debtIds.length ? reader.select().from(schema.debtTransactions).where(sql`debt_id IN (${sql.join(debtIds.map((id) => sql`${id}`), sql`, `)})`) : Promise.resolve([]),
+          debtIds.length ? reader.select({ payment: debtPayments, debt: { id: debts.id, currency: debts.currency } }).from(debtPayments).innerJoin(debts, eq(debtPayments.debtId, debts.id)).where(and(debtScope, inArray(debts.id, debtIds))) : Promise.resolve([]),
+          installmentIds.length ? reader.select().from(schema.installmentTransactions).where(inArray(schema.installmentTransactions.installmentId, installmentIds)) : Promise.resolve([]),
+          installmentIds.length ? reader.select({ payment: installmentPayments, installment: installments }).from(installmentPayments).innerJoin(installments, eq(installmentPayments.installmentId, installments.id)).where(and(eq(installments.storeId, storeId), inArray(installments.id, installmentIds))) : Promise.resolve([]),
+        ]);
+        const statement = buildCustomerStatement({
+          debts: customerDebts, installments: customerInstallments,
+          debtHistory, debtCollections, installmentHistory, installmentCollections,
+          dateFrom: input.dateFrom, dateTo: input.dateTo,
+        });
+        return { customerName, ...identity, ...statement };
+      };
+      // Minimal synthetic DB doubles may expose only SELECT. Never silently
+      // bypass the snapshot in a real application execution.
+      if (typeof db.transaction !== "function" && process.env.NODE_ENV === "test") return readStatement(db);
+      return db.transaction(tx => readStatement(tx), {
+        isolationLevel: "repeatable read", accessMode: "read only",
+      });
+    }),
+    supplier: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
+      supplierId: z.string(),
+      dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    })).query(async ({ input, ctx }) => {
+      const storeId = ctx.user.storeId;
+      const [supplier] = await db.select({ id: schema.suppliers.id, name: schema.suppliers.name }).from(schema.suppliers)
+        .where(and(eq(schema.suppliers.id, input.supplierId), eq(schema.suppliers.storeId, storeId))).limit(1);
+      if (!supplier) throw new TRPCError({ code: "NOT_FOUND", message: "المورد غير موجود في متجرك" });
+      const [purchases, payments, reversals] = await Promise.all([
+        db.select().from(supplierPurchases).where(and(eq(supplierPurchases.storeId, storeId), eq(supplierPurchases.supplierId, input.supplierId))),
+        db.select().from(supplierPayments).where(and(eq(supplierPayments.storeId, storeId), eq(supplierPayments.supplierId, input.supplierId))),
+        // PUR-02 / CSH-07: payment reversals are appended events; the original payment stays visible.
+        db.select({ reversal: schema.financialReversals, payment: supplierPayments }).from(schema.financialReversals)
+          .innerJoin(supplierPayments, eq(schema.financialReversals.sourceId, supplierPayments.id))
+          .where(and(
+            eq(schema.financialReversals.storeId, storeId), eq(schema.financialReversals.sourceType, "supplier_payment"),
+            eq(supplierPayments.storeId, storeId), eq(supplierPayments.supplierId, input.supplierId),
+          )),
+      ]);
+      // CSH-06: original-currency principal and payments, independent IQD/USD balances, no implicit conversion.
+      return { supplier, ...buildSupplierStatement({ purchases, payments, reversals, dateFrom: input.dateFrom, dateTo: input.dateTo }) };
+    }),
+  }),
+  periods: router({
+    list: protectedProcedure.use(requirePermission("accountingView")).query(async ({ ctx }) => {
+      return db.select().from(schema.accountingPeriods)
+        .where(eq(schema.accountingPeriods.storeId, ctx.user.storeId))
+        .orderBy(desc(schema.accountingPeriods.periodEnd));
+    }),
+    close: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
+      periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      closingNotes: z.string().trim().max(1000).optional(),
+    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+      assertAccountingPeriodOwner(ctx.user.role);
+      // CSH-08: wait for every financial posting of this store that already passed the period check.
+      await lockStoreFinance(ctx.user.storeId, tx);
+      if (input.periodStart > input.periodEnd) throw new TRPCError({ code: "BAD_REQUEST", message: "بداية الفترة يجب أن تسبق نهايتها" });
+      const [existing] = await tx.select().from(schema.accountingPeriods).where(and(
+        eq(schema.accountingPeriods.storeId, ctx.user.storeId),
+        eq(schema.accountingPeriods.periodStart, input.periodStart),
+        eq(schema.accountingPeriods.periodEnd, input.periodEnd),
+      )).limit(1);
+      if (existing?.status === "closed") throw new TRPCError({ code: "CONFLICT", message: "هذه الفترة مقفلة بالفعل" });
+      const [postedSales, cashSessions, reversals] = await Promise.all([
+        tx.select({ total: sum(sales.totalPriceDinar), count: count() }).from(sales).where(and(
+          eq(sales.storeId, ctx.user.storeId), eq(sales.status, "posted"), between(sales.saleDate, input.periodStart, input.periodEnd),
+        )),
+        tx.select({ difference: sum(schema.cashRegisterSessions.differenceIQD), count: count() }).from(schema.cashRegisterSessions).where(and(
+          eq(schema.cashRegisterSessions.storeId, ctx.user.storeId), eq(schema.cashRegisterSessions.status, "closed"), between(schema.cashRegisterSessions.sessionDate, input.periodStart, input.periodEnd),
+        )),
+        tx.select({ count: count() }).from(schema.financialReversals).where(and(
+          eq(schema.financialReversals.storeId, ctx.user.storeId), between(schema.financialReversals.reversalDate, input.periodStart, input.periodEnd),
+        )),
+      ]);
+      const reconciliation = `تسوية الإقفال: ${Number(postedSales[0]?.count) || 0} فاتورة منشورة، مبيعات ${Number(postedSales[0]?.total) || 0} د.ع، ${Number(cashSessions[0]?.count) || 0} قاصة مغلقة، فرق قاصة ${Number(cashSessions[0]?.difference) || 0} د.ع، ${Number(reversals[0]?.count) || 0} عملية عكس.`;
+      const closedAt = new Date();
+      if (existing) {
+        await tx.update(schema.accountingPeriods).set({ status: "closed", closingNotes: [input.closingNotes, reconciliation].filter(Boolean).join("\n"), closedAt, closedBy: ctx.user.userId, reopenedAt: null, reopenedBy: null, reopenReason: null, updatedAt: closedAt })
+          .where(and(eq(schema.accountingPeriods.id, existing.id), eq(schema.accountingPeriods.storeId, ctx.user.storeId)));
+        return { id: existing.id, reconciliation };
+      }
+      const id = nanoid();
+      await tx.insert(schema.accountingPeriods).values({ id, storeId: ctx.user.storeId, periodStart: input.periodStart, periodEnd: input.periodEnd, status: "closed", closingNotes: [input.closingNotes, reconciliation].filter(Boolean).join("\n"), closedAt, closedBy: ctx.user.userId, updatedAt: closedAt });
+      return { id, reconciliation };
+    })),
+    reopen: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
+      id: z.string(),
+      reason: z.string().trim().min(3).max(1000),
+    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+      assertAccountingPeriodOwner(ctx.user.role);
+      await lockStoreFinance(ctx.user.storeId, tx);
+      const [period] = await tx.select().from(schema.accountingPeriods).where(and(
+        eq(schema.accountingPeriods.id, input.id),
+        eq(schema.accountingPeriods.storeId, ctx.user.storeId),
+      )).limit(1);
+      if (!period) throw new TRPCError({ code: "NOT_FOUND", message: "الفترة المحاسبية غير موجودة في متجرك" });
+      if (period.status !== "closed") throw new TRPCError({ code: "BAD_REQUEST", message: "الفترة مفتوحة بالفعل" });
+      const reopenedAt = new Date();
+      await tx.update(schema.accountingPeriods).set({ status: "open", reopenedAt, reopenedBy: ctx.user.userId, reopenReason: input.reason, updatedAt: reopenedAt })
+        .where(and(eq(schema.accountingPeriods.id, period.id), eq(schema.accountingPeriods.storeId, ctx.user.storeId), eq(schema.accountingPeriods.status, "closed")));
+      return { success: true };
+    })),
+  }),
+
+  decisionToday: protectedProcedure.use(requirePermission("accountingView")).query(async ({ ctx }) => {
+    const storeId = ctx.user.storeId;
+    const today = businessDate();
+    const [salesToday, cashSalesToday, lowStock, readyMaintenance, openCashSession, overdueDebts, overdueInstallments, deliveryReceivable] = await Promise.all([
+      db.select({ total: sum(sales.totalPriceDinar), count: count() }).from(sales).where(and(eq(sales.storeId, storeId), eq(sales.status, "posted"), eq(sales.saleDate, today))),
+      db.select({ total: sum(sales.totalPriceDinar), count: count() }).from(sales).where(and(eq(sales.storeId, storeId), eq(sales.status, "posted"), eq(sales.saleDate, today), eq(sales.saleType, "cash"))),
+      db.select({ count: count() }).from(inventory).where(and(eq(inventory.storeId, storeId), eq(inventory.status, "in_stock"), sql`${inventory.minQuantity} > 0`, sql`${inventory.quantity} <= ${inventory.minQuantity}`)),
+      db.select({ count: count() }).from(externalMaintenance).where(and(eq(externalMaintenance.storeId, storeId), eq(externalMaintenance.status, "completed"))),
+      getLiveTillBalance(storeId),
+      // Grouped by currency: IQD and USD overdue balances are never summed.
+      db.select({ currency: debts.currency, total: sum(debts.remainingAmount), count: count() }).from(debts).where(and(eq(debts.storeId, storeId), eq(debts.direction, "receivable"), inArray(debts.status, OPEN_RECEIVABLE_STATUSES), sql`${debts.remainingAmount} > 0`, sql`${debts.dueDate} < ${today}`)).groupBy(debts.currency),
+      db.select({ currency: installments.currency, total: sum(installments.remainingAmount), count: count() }).from(installments).where(and(eq(installments.storeId, storeId), inArray(installments.status, OPEN_RECEIVABLE_STATUSES), sql`${installments.remainingAmount} > 0`, sql`${installments.nextPaymentDate} < ${today}`)).groupBy(installments.currency),
+      db.select({ total: sum(schema.deliveryCompanies.pendingBalanceDinar), count: count() }).from(schema.deliveryCompanies).where(and(eq(schema.deliveryCompanies.storeId, storeId), sql`${schema.deliveryCompanies.pendingBalanceDinar} > 0`)),
+    ]);
+    const till = describeSalesTill(openCashSession?.session ?? null, today);
+    const overdueRows = [...overdueDebts, ...overdueInstallments];
+    const isUsdRow = (row: { currency: string | null }) => (row.currency || "IQD").toUpperCase() === "USD";
+    const overdueTotal = overdueRows.filter((row) => !isUsdRow(row)).reduce((total, row) => total + (Number(row.total) || 0), 0);
+    const overdueTotalUSD = Math.round(overdueRows.filter(isUsdRow).reduce((total, row) => total + (Number(row.total) || 0), 0) * 100) / 100;
+    const overdueCount = overdueRows.reduce((total, row) => total + (Number(row.count) || 0), 0);
     return {
-      debts: { items: activeDebts.map(d => ({ id: d.id, customer: d.customerName, total: parseFloat(d.totalAmount as string) || 0, remaining: parseFloat(d.remainingAmount as string) || 0, dueDate: d.dueDate, currency: d.currency })), total: totalDebts },
-      installments: { items: activeInstallments.map(i => ({ id: i.id, customer: i.customerName, total: parseFloat(i.totalPrice as string) || 0, remaining: parseFloat(i.remainingAmount as string) || 0, nextPayment: i.nextPaymentDate, paidMonths: i.paidMonths, totalMonths: i.numberOfMonths })), total: totalInstallments },
-      delivery: { items: deliveryPending.map(d => ({ id: d.id, name: d.name, pending: d.pendingBalanceDinar || 0 })), total: totalDelivery },
-      grandTotal: totalDebts + totalInstallments + totalDelivery,
+      date: today,
+      sales: { total: Number(salesToday[0]?.total) || 0, count: Number(salesToday[0]?.count) || 0, cash: Number(cashSalesToday[0]?.total) || 0 },
+      cashRegister: {
+        isOpen: !!openCashSession, state: till.state, sessionDate: till.sessionDate,
+        readyForTransactions: till.state === "open",
+        sessionId: openCashSession?.session.id ?? null, expectedBalance: openCashSession?.expectedIQD ?? 0,
+      },
+      receivables: { overdueTotal, overdueTotalUSD, overdueCount, deliveryPending: Number(deliveryReceivable[0]?.total) || 0 },
+      operations: { lowStockCount: Number(lowStock[0]?.count) || 0, readyMaintenanceCount: Number(readyMaintenance[0]?.count) || 0 },
     };
   }),
 

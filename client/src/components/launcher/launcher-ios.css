@@ -1,0 +1,7 @@
+/* The approved tiles already contain their own highlight and glyph shadow.
+   Do not tone-map them a second time through the legacy 3D filter. */
+@media screen {
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-3d-image.launcher-ios-image {
+    filter: none !important;
+  }
+}

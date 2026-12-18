@@ -1,0 +1,57 @@
+.milon-login .login-access-help {
+  min-inline-size: 0;
+  margin-block-start: 12px;
+  color: var(--milon-ink);
+  font-size: 1rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.milon-login .login-access-help-summary {
+  min-block-size: 44px;
+  padding-block: 10px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  color: var(--milon-focus);
+  cursor: pointer;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.milon-login .login-access-help-summary:focus-visible {
+  outline: 2px solid var(--milon-focus);
+  outline-offset: 2px;
+}
+
+.milon-login .login-access-help-content {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 8px;
+  padding: 16px;
+  border: 1px solid var(--milon-line);
+  border-radius: 8px;
+  background: var(--milon-surface);
+}
+
+.milon-login .login-access-help-content :is(p, ul) {
+  margin: 0;
+}
+
+.milon-login .login-access-help-content ul {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 24px;
+  list-style: disc;
+}
+
+.milon-login .login-access-help-content bdi {
+  display: inline-block;
+  user-select: text;
+  white-space: nowrap;
+}
+
+.milon-login .login-access-help-note {
+  color: var(--milon-muted);
+}

@@ -1,0 +1,167 @@
+/* Pearl Precision · HR only. Financial expressions, print/export templates and
+   shared Counter contracts are intentionally outside this stylesheet. */
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) {
+  --pearl-hr-ground: #F5F6F8;
+  --pearl-hr-surface: #FFFFFF;
+  --pearl-hr-line: #DCE1E7;
+  --pearl-hr-ink: #18283E;
+  --pearl-hr-muted: #5D6A7A;
+  --pearl-hr-success: #25634A;
+  --pearl-hr-warning: #815800;
+  --pearl-hr-danger: #9C3542;
+  --pearl-hr-success-soft: color-mix(in srgb, #25634A 7%, #FFFFFF);
+  --pearl-hr-warning-soft: color-mix(in srgb, #815800 7%, #FFFFFF);
+  --pearl-hr-danger-soft: color-mix(in srgb, #9C3542 7%, #FFFFFF);
+  font-family: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  font-size: 17px;
+  line-height: 1.75;
+  min-inline-size: 0;
+  color: var(--pearl-hr-ink);
+}
+.pearl-hr .hr-workspace-main { gap: 24px; }
+.pearl-hr .hr-workspace-navigation {
+  background: transparent;
+  border: 0;
+  border-block-end: 1px solid var(--pearl-hr-line);
+  border-radius: 0;
+  gap: 8px;
+  padding-inline: 0;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+.pearl-hr .hr-workspace-navigation-link {
+  flex: 0 0 auto;
+  min-block-size: 48px;
+  padding-block: 12px;
+  padding-inline: 16px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--pearl-hr-muted);
+  background: transparent;
+  box-shadow: none;
+}
+.pearl-hr .hr-workspace-navigation-link svg { inline-size: 20px; block-size: 20px; }
+.pearl-hr .hr-workspace-navigation-link[aria-current="page"] {
+  color: var(--pearl-hr-ink);
+  border-block-end-color: var(--pearl-hr-ink);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+.pearl-hr .hr-workspace-navigation-link:hover { background: var(--pearl-hr-ground); }
+.pearl-hr :is(.hr-workspace-task, .hr-workspace-surface, .hr-workspace-unavailable) {
+  border: 1px solid var(--pearl-hr-line);
+  border-radius: 16px;
+  background: var(--pearl-hr-surface);
+  padding: 24px;
+}
+.pearl-hr .hr-workspace-task-header {
+  padding-block-end: 20px;
+  margin-block-end: 0;
+  border-block-end: 1px solid var(--pearl-hr-line);
+  background: transparent;
+}
+.pearl-hr :is(.hr-workspace-task-header h2, .hr-time-off-toolbar h2) {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.pearl-hr :is(.hr-workspace-help, .hr-workspace-task-header p) {
+  font-size: 17px;
+  max-inline-size: 70ch;
+}
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) :is(p, label, dt, dd, th, td) { text-wrap: pretty; }
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) :is(.text-xs, .text-sm, .text-\[0\.75rem\]) {
+  font-size: 17px;
+  line-height: 1.75;
+}
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) :is(.font-bold, .font-extrabold) { font-weight: 600; }
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) :is(button:not([role="checkbox"]):not([role="switch"]), a, input, select, [role="combobox"]) {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+}
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) button:not([role="checkbox"]):not([role="switch"]) {
+  block-size: auto;
+  padding-block: 10px;
+  white-space: normal;
+  text-wrap: pretty;
+}
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) :is(button, input, select, textarea) { border-radius: 8px; }
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--pearl-hr-ink);
+  outline-offset: 3px;
+}
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) [role="checkbox"] {
+  position: relative;
+}
+:is(.pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace) [role="checkbox"]::before {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+.pearl-hr-dialog {
+  border: 1px solid var(--pearl-hr-line);
+  border-radius: 16px;
+  background: var(--pearl-hr-surface);
+  max-block-size: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  text-align: start;
+}
+.pearl-hr-dialog :is([data-slot="dialog-header"], [data-slot="alert-dialog-header"]) { text-align: start; }
+.pearl-hr :is(.counter-panel, .counter-table-wrap) { border-radius: 12px; }
+.pearl-hr :is(.counter-toolbar, .hr-people-directory-filters) { background: transparent; box-shadow: none; }
+.pearl-hr :is(.hr-people-directory-table, .hr-people-departments-table) { overflow-x: auto; contain: paint; }
+.pearl-hr :is(.counter-table-wrap, .overflow-x-auto) { overscroll-behavior-inline: contain; }
+.pearl-hr .hr-people-detail-field { border: 0; border-block-end: 1px solid var(--pearl-hr-line); border-radius: 0; background: transparent; }
+.pearl-hr .hr-people-employee-form > section { border: 0; border-block-start: 1px solid var(--pearl-hr-line); border-radius: 0; padding-inline: 0; }
+.pearl-hr .hr-entitlements-totals { border-block: 1px solid var(--pearl-hr-line); gap: 0; }
+.pearl-hr .hr-entitlements-totals .counter-panel { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.pearl-hr .hr-entitlements-record .truncate { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.pearl-hr .hr-attendance-metric { border: 0; border-inline-start: 1px solid var(--pearl-hr-line); border-radius: 0; background: transparent; padding-block: 4px; }
+.pearl-hr .hr-attendance-metric dd { margin-block-start: 4px; font-size: 18px; }
+.pearl-hr .hr-attendance-status { border-radius: 8px; padding-block: 4px; padding-inline: 8px; white-space: normal; }
+.pearl-hr .hr-attendance-results > div:first-child { background: var(--pearl-hr-surface); padding-block: 20px; }
+.pearl-hr .hr-attendance-result-row { padding-block: 24px; }
+.pearl-hr .hr-attendance-raw-audit { background: transparent; box-shadow: none; }
+.pearl-hr .hr-attendance-raw-audit summary { min-block-size: 48px; }
+.hr-payroll-workspace .hr-payroll-period { border: 0; border-block-end: 1px solid var(--pearl-hr-line); border-radius: 0; background: transparent; box-shadow: none; }
+.hr-payroll-workspace .hr-payroll-period > div { padding-inline: 0; padding-block-start: 0; }
+.hr-payroll-workspace .hr-payroll-period-status { color: var(--pearl-hr-muted); }
+.hr-payroll-workspace .hr-payroll-review-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+.hr-payroll-workspace .hr-payroll-list { min-inline-size: 0; overflow: hidden; background: var(--pearl-hr-surface); border-radius: 16px; }
+.hr-payroll-workspace .hr-payroll-list table { min-inline-size: 680px; }
+.hr-payroll-workspace .hr-payroll-list h2 { font-size: 24px; }
+.hr-payroll-workspace .hr-payroll-draft-context { background: var(--pearl-hr-surface); border: 1px solid var(--pearl-hr-line); border-radius: 16px; padding: 24px; }
+.hr-payroll-workspace .hr-payroll-draft-context > div { flex-direction: column; align-items: stretch; }
+.hr-payroll-workspace .hr-payroll-draft-context > div > div:last-child { display: grid; gap: 12px; margin-block-start: 16px; }
+.hr-payroll-workspace .hr-payroll-draft-context h2 { font-size: 22px; }
+.hr-payroll-workspace .hr-payroll-status { font-size: 17px; gap: 6px; padding-block: 4px; padding-inline: 8px; border-radius: 8px; white-space: normal; }
+.hr-payroll-workspace .hr-payroll-status svg { inline-size: 16px; block-size: 16px; flex-shrink: 0; }
+.hr-payroll-workspace .hr-payroll-evidence-actions { flex-wrap: wrap; gap: 8px; border-inline-start: 1px solid var(--pearl-hr-line); padding-inline-start: 12px; }
+.hr-payroll-workspace :is(.hr-payroll-detail, .hr-payroll-review) { border-radius: 16px; }
+.hr-payroll-workspace .hr-payroll-detail-actions { border: 0; border-block: 1px solid var(--pearl-hr-line); border-radius: 0; background: transparent; padding-inline: 0; }
+.hr-payroll-workspace .pearl-hr-navigation-chevron:dir(ltr) { transform: scaleX(-1); }
+@media (min-width: 1200px) {
+  .hr-payroll-workspace .hr-payroll-review-layout:has(.hr-payroll-draft-context) { grid-template-columns: minmax(0, 1fr) minmax(280px, 320px); }
+}
+@media (max-width: 767px) {
+  .pearl-hr .hr-workspace-main { gap: 16px; }
+  .pearl-hr .hr-workspace-navigation { gap: 0; }
+  .pearl-hr .hr-workspace-navigation-link { padding-inline: 12px; }
+  .pearl-hr :is(.hr-workspace-task, .hr-workspace-surface, .hr-workspace-unavailable) { padding: 16px; }
+  .pearl-hr .hr-workspace-task-header { align-items: flex-start; }
+  .pearl-hr .hr-attendance-toolbar > div { inline-size: 100%; }
+  .pearl-hr .hr-attendance-toolbar > div:last-child > :is(button, a) { flex: 1 1 100%; }
+  .hr-payroll-workspace .hr-payroll-evidence-actions { inline-size: 100%; border-inline-start: 0; border-block-start: 1px solid var(--pearl-hr-line); padding-inline-start: 0; padding-block-start: 12px; }
+  .hr-payroll-workspace .hr-payroll-currency-totals { inline-size: 100%; }
+  .hr-payroll-workspace .hr-payroll-period [role="combobox"] { inline-size: 150px; }
+  .pearl-hr .hr-schedule-settings-footer { padding-block-end: calc(12px + env(safe-area-inset-bottom)); }
+  .pearl-hr-dialog { padding: 16px; inline-size: calc(100vw - 24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pearl-hr *, .pearl-hr-dialog * { transition: none !important; }
+}

@@ -1,0 +1,88 @@
+@media screen {
+  /* Only this launcher owns a separate paint area. Keep the original brand
+     asset and grayscale treatment, not a second copy behind the app links. */
+  html body.milon-unified-screen.milon-counter-active .launcher-shell .counter-launcher-page.launcher-page::before {
+    content: none !important;
+  }
+  /* Let the tail use leftover viewport space on short/filtered pages without
+     guessing header height. On long pages it follows the last real row. */
+  .launcher-shell .counter-launcher-main { display: flex; flex-direction: column; }
+  .launcher-shell .counter-launcher-main > .counter-launcher-page.launcher-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+  .launcher-page .workspace-status-tail {
+    margin-block-start: auto;
+    box-sizing: content-box;
+    padding-block-end: var(--workspace-status-height, calc(2.5rem + env(safe-area-inset-bottom, 0px)));
+    pointer-events: none;
+  }
+  .launcher-page .workspace-status-art {
+    position: relative;
+    /* Same responsive footprint as the original watermark rule. Keep the
+       entire mark visible and reserve only its area after interactive content. */
+    inline-size: min(100%, clamp(260px, 34vw, 490px));
+    aspect-ratio: 512 / 480;
+    margin-inline-start: auto;
+    overflow: hidden;
+  }
+  .workspace-status-art [data-workspace-watermark] {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-end: 0;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    block-size: 100%;
+    background: var(--trial-mark) center / contain no-repeat;
+    filter: grayscale(1) brightness(1.9);
+    opacity: .05;
+  }
+  .workspace-status-strip {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
+    z-index: 10;
+    box-sizing: border-box;
+    padding-block: .375rem calc(.375rem + env(safe-area-inset-bottom, 0px));
+    padding-inline: clamp(12px, 3vw, 32px);
+    border-block-start: 1px solid var(--milon-line);
+    background-color: var(--milon-header);
+    color: var(--milon-muted);
+    font-family: var(--milon-type-sans, inherit);
+    font-size: .8125rem;
+    line-height: 1.6;
+  }
+  .workspace-status-items {
+    display: flex;
+    justify-content: center;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .125rem 1.5rem;
+    margin-inline: auto;
+    max-inline-size: 1200px;
+  }
+  .workspace-status-field {
+    min-inline-size: 0;
+    max-inline-size: min(100%, 22rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .workspace-status-network { display: inline-flex; align-items: center; gap: .375rem; }
+  .workspace-status-network i {
+    display: inline-block;
+    inline-size: .5rem;
+    block-size: .5rem;
+    border-radius: 50%;
+    background: var(--milon-muted);
+  }
+  .workspace-status-network[data-workspace-network="online"] i { background: var(--milon-success); }
+  @media (max-width: 640px) {
+    .workspace-status-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .125rem 1rem; }
+    .workspace-status-items > :nth-child(even) { justify-self: end; }
+    .workspace-status-strip { padding-inline: 1rem; }
+    .workspace-status-tail { --workspace-status-height: calc(4rem + env(safe-area-inset-bottom, 0px)); }
+  }
+}
+@media print { .workspace-status-tail, .workspace-status-strip { display: none; } }

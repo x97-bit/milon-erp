@@ -1,0 +1,148 @@
+/* This portaled reader must work on a cold public route, without workspace
+   utilities or the page-shell geometry of .secondary-site/.milon-v8-page.
+   The ID scopes precedence above the global dialog guard without !important. */
+#registration-legal-dialog.registration-legal-dialog {
+  --registration-legal-inset-x: max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --registration-legal-inset-y: max(12px, env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px));
+  position: fixed;
+  inset: var(--registration-legal-inset-y) var(--registration-legal-inset-x);
+  margin: auto;
+  inline-size: min(896px, calc(100vw - 2 * var(--registration-legal-inset-x)));
+  max-inline-size: calc(100vw - 2 * var(--registration-legal-inset-x));
+  block-size: min(760px, calc(100dvh - 2 * var(--registration-legal-inset-y)));
+  max-block-size: calc(100dvh - 2 * var(--registration-legal-inset-y));
+  min-inline-size: 0;
+  min-block-size: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  /* Reset shared centering utilities if a workspace bundle has been visited. */
+  transform: none;
+  translate: none;
+  z-index: 150;
+  isolation: isolate;
+  border: 1px solid var(--milon-line);
+  border-radius: 16px;
+  background: var(--milon-surface);
+  color: var(--milon-ink);
+  font-size: 16px;
+  line-height: 1.65;
+  text-align: start;
+  animation: none;
+}
+
+.registration-legal-overlay[data-slot="dialog-overlay"] {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgb(0 0 0 / 50%);
+}
+
+#registration-legal-dialog .registration-legal-header,
+#registration-legal-dialog .registration-legal-footer {
+  min-inline-size: 0;
+  padding: 12px 16px;
+  background: var(--milon-surface);
+}
+
+#registration-legal-dialog .registration-legal-header {
+  border-block-end: 1px solid var(--milon-line);
+}
+
+#registration-legal-dialog [data-slot="dialog-title"] {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 750;
+  line-height: 1.5;
+}
+
+#registration-legal-dialog .registration-legal-scroll {
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 16px;
+  overflow-wrap: anywhere;
+}
+
+#registration-legal-dialog [data-slot="dialog-description"] {
+  margin: 0 0 20px;
+  color: var(--milon-muted);
+  font-size: 16px;
+  line-height: 1.75;
+}
+
+#registration-legal-dialog .registration-legal-footer {
+  border-block-start: 1px solid var(--milon-line);
+}
+
+#registration-legal-dialog .registration-legal-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 44px;
+  inline-size: 100%;
+  padding: 8px 16px;
+  border: 1px solid var(--milon-action);
+  border-radius: 10px;
+  background: var(--milon-action);
+  color: var(--milon-action-ink);
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.5;
+}
+
+#registration-legal-dialog .registration-legal-back:hover {
+  background: var(--milon-action-hover, var(--milon-action));
+}
+
+#registration-legal-dialog :focus-visible {
+  outline: 2px solid var(--milon-focus);
+  outline-offset: -2px;
+}
+
+/* Content-only legal documents retain their Arabic reading direction. Their
+   navigation stays in the scrolling stage; it cannot cover the pinned controls. */
+#registration-legal-dialog .secondary-main { min-inline-size: 0; }
+#registration-legal-dialog .secondary-container { inline-size: 100%; min-inline-size: 0; }
+#registration-legal-dialog .legal-hero { padding-block-end: 20px; }
+#registration-legal-dialog .secondary-kicker { display: flex; align-items: center; gap: 8px; color: var(--milon-muted); }
+#registration-legal-dialog .secondary-kicker svg { inline-size: 20px; block-size: 20px; flex: none; }
+#registration-legal-dialog .legal-hero h1 { margin-block: 12px; font-size: clamp(24px, 4vw, 32px); font-weight: 750; line-height: 1.4; }
+#registration-legal-dialog .legal-description,
+#registration-legal-dialog .legal-updated { color: var(--milon-muted); }
+#registration-legal-dialog .legal-updated { display: block; margin-block-start: 12px; }
+#registration-legal-dialog .legal-layout { display: grid; gap: 24px; }
+#registration-legal-dialog .legal-nav { display: flex; flex-direction: column; gap: 4px; position: static; }
+#registration-legal-dialog .legal-nav p { margin-block-end: 8px; font-weight: 750; }
+#registration-legal-dialog .legal-nav a { display: flex; align-items: center; min-block-size: 44px; padding: 8px; color: var(--milon-action); text-decoration: underline; text-underline-offset: 4px; }
+#registration-legal-dialog .legal-content { min-inline-size: 0; }
+#registration-legal-dialog .legal-section { padding-block-end: 24px; margin-block-end: 24px; border-block-end: 1px solid var(--milon-line); scroll-margin-block-start: 16px; }
+#registration-legal-dialog .legal-section-heading { display: flex; align-items: baseline; gap: 10px; margin-block-end: 12px; }
+#registration-legal-dialog .legal-section-number { color: var(--milon-action); }
+#registration-legal-dialog .legal-section h2 { font-size: 20px; font-weight: 750; line-height: 1.55; }
+#registration-legal-dialog .legal-copy { line-height: 2; }
+#registration-legal-dialog .legal-copy ul { padding-inline-start: 22px; }
+#registration-legal-dialog .legal-copy li,
+#registration-legal-dialog .legal-copy p + p,
+#registration-legal-dialog .legal-copy p + ul { margin-block-start: 8px; }
+
+@media (min-width: 700px) {
+  #registration-legal-dialog .legal-layout { grid-template-columns: 180px minmax(0, 1fr); }
+  #registration-legal-dialog .registration-legal-scroll { padding: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #registration-legal-dialog,
+  #registration-legal-dialog *,
+  .registration-legal-overlay[data-slot="dialog-overlay"] {
+    animation: none;
+    transition: none;
+    scroll-behavior: auto;
+  }
+}

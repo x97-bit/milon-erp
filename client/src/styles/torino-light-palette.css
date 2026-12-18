@@ -1,0 +1,156 @@
+/* Torino light paint adapter. Keep the existing brand red, Cairo and control
+ * vocabulary. Evidence: identity.css:2844–3037 owns local aliases; Radix and
+ * ModalPortal mount on body; statement literals bypass those aliases.
+ * No body/root token reset: POS must retain its original inherited palette.
+ * Layered important paint beats older unlayered important identity declarations
+ * and late route CSS. Only audited neutral tokens/literals participate.
+ */
+@media screen {
+  @layer xm-torino-light-palette {
+    /* Local roots, not every descendant or the public-shared counter body.
+     * Exclude the till's ancestor too, so inherited variables cannot leak into POS.
+     * AgentDashboard has its own authenticated root, not a workspace body class.
+     */
+    html:not(.dark) body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+      .store-workspace, .counter-page, .xm-admin-brand-shell, .xm-admin-utilities,
+      [data-slot="dialog-content"], [data-slot="alert-dialog-content"],
+      [data-slot="popover-content"], [data-slot="select-content"],
+      [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+      [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"]
+    ):not(.milon-pos, .milon-pos *, .milon-pos-dialog, .milon-pos-dialog *, :has(.milon-pos), :has(.milon-pos-dialog), [data-print-document], [data-print-document] *, .print-document *, .receipt-print *),
+    html:not(.dark).milon-agent-scale body.milon-unified-screen.milon-counter-active :is(
+      [data-milon-page="AgentDashboard"],
+      [data-milon-page="AgentDashboard"] .counter-page[data-counter-page="agent-dashboard"],
+      [data-slot="dialog-content"], [data-slot="alert-dialog-content"],
+      [data-slot="popover-content"], [data-slot="select-content"],
+      [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]
+    ) {
+      --v3-system-ground: #f5f3ef !important;
+      --v3-system-header: #ffffff !important;
+      --v3-system-surface: #ffffff !important;
+      --v3-system-raised: #faf8f4 !important;
+      --v3-system-hover: #efede7 !important;
+      --v3-system-selected: #e8e5de !important;
+      --v3-system-line: #d8d4cd !important;
+      --v3-system-field-line: #8c867d !important;
+      --v3-system-ink: #303134 !important;
+      --v3-system-muted: #625e59 !important;
+      --v3-system-focus: #ae303a !important;
+      --v3-system-action: #ae303a !important;
+      --v3-system-action-hover: #922832 !important;
+      --v3-system-on-action: #ffffff !important;
+      /* Agent roots and context menus are absent from identity's alias allowlist.
+       * Rebind only neutral/action aliases, never success/danger/warning/info,
+       * charts, currency-direction or finance-specific token families.
+       */
+      --milon-ground: var(--v3-system-ground) !important;
+      --milon-header: var(--v3-system-header) !important;
+      --milon-surface: var(--v3-system-surface) !important;
+      --milon-hover: var(--v3-system-hover) !important;
+      --milon-selected: var(--v3-system-selected) !important;
+      --milon-line: var(--v3-system-line) !important;
+      --milon-ink: var(--v3-system-ink) !important;
+      --milon-muted: var(--v3-system-muted) !important;
+      --milon-action: var(--v3-system-action) !important;
+      --milon-action-ink: var(--v3-system-on-action) !important;
+      --milon-focus: var(--v3-system-focus) !important;
+      --background: var(--v3-system-ground) !important;
+      --foreground: var(--v3-system-ink) !important;
+      --card: var(--v3-system-surface) !important;
+      --card-foreground: var(--v3-system-ink) !important;
+      --popover: var(--v3-system-surface) !important;
+      --popover-foreground: var(--v3-system-ink) !important;
+      --primary: var(--v3-system-action) !important;
+      --primary-foreground: var(--v3-system-on-action) !important;
+      --muted: var(--v3-system-hover) !important;
+      --muted-foreground: var(--v3-system-muted) !important;
+      --accent: var(--v3-system-selected) !important;
+      --accent-foreground: var(--v3-system-ink) !important;
+      --border: var(--v3-system-line) !important;
+      --input: var(--v3-system-field-line) !important;
+      --ring: var(--v3-system-focus) !important;
+    }
+
+    /* The body canvas is paint only, not inherited palette authority. */
+    html:not(.dark) body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing):not(:has(.milon-pos, .milon-pos-dialog)) {
+      background-color: #f5f3ef !important;
+    }
+
+    /* The launcher deliberately lacks the workspace body class. Keep its first
+     * and last frames on the same canvas as the business page, without changing
+     * app-specific icon hues, urgency indicators, group permissions or POS. */
+    html:not(.dark) body.milon-unified-screen.milon-counter-active:has(.launcher-shell) {
+      background-color: #f5f3ef !important;
+    }
+    html:not(.dark) body.milon-unified-screen.milon-counter-active .launcher-shell,
+    html:not(.dark) body.milon-unified-screen.milon-counter-active .launcher-shell .counter-launcher-page.launcher-page {
+      --milon-ground: #f5f3ef !important;
+      --milon-ink: #303134 !important;
+      --milon-muted: #625e59 !important;
+      --milon-line: #d8d4cd !important;
+      --launcher-v3-ink: #303134 !important;
+      --launcher-v3-muted: #625e59 !important;
+      --launcher-v3-placeholder: #625e59 !important;
+      --launcher-v3-focus: #ae303a !important;
+      color: var(--milon-ink) !important;
+      background-color: var(--milon-ground) !important;
+    }
+
+    /* Admin's own late shell/home tokens otherwise remain a second red/gray set. */
+    html:not(.dark) body.milon-admin-sizing :is(.xm-admin-brand-shell, .xm-admin-utilities, .xm-admin-home) {
+      --admin-ground: #f5f3ef !important;
+      --admin-surface: #ffffff !important;
+      --admin-ink: #303134 !important;
+      --admin-muted: #625e59 !important;
+      --admin-line: #d8d4cd !important;
+      --admin-line-soft: #e8e5de !important;
+      --admin-wash: #faf8f4 !important;
+      --admin-action: #ae303a !important;
+      --xm-home-surface: #ffffff !important;
+      --xm-home-ink: #303134 !important;
+      --xm-home-muted: #625e59 !important;
+      --xm-home-line: #d8d4cd !important;
+      --xm-home-line-soft: #e8e5de !important;
+      --xm-home-wash: #faf8f4 !important;
+      --xm-home-red: #ae303a !important;
+    }
+
+    /* Local Counter reset in the agent page must not mask its ancestor's aliases. */
+    html:not(.dark).milon-agent-scale [data-milon-page="AgentDashboard"] .counter-page[data-counter-page="agent-dashboard"] {
+      --counter-window: var(--milon-ground) !important;
+      --counter-bar: var(--milon-header) !important;
+      --counter-panel: var(--milon-surface) !important;
+      --counter-text: var(--milon-ink) !important;
+      --counter-muted: var(--milon-muted) !important;
+      --counter-line: var(--milon-line) !important;
+    }
+
+    /* Debt payable/receivable outline actions: identity.css:3282 erases their
+     * explicitly semantic border, while deliberately leaving the text intact.
+     * Restore only the two real class tokens from Debts.tsx's payment action.
+     */
+    html:not(.dark) body.milon-workspace-active .pearl-08-row-actions [data-slot="button"][data-variant="outline"][class~="border-[var(--milon-success)]"] {
+      border-color: var(--milon-success) !important;
+    }
+    html:not(.dark) body.milon-workspace-active .pearl-08-row-actions [data-slot="button"][data-variant="outline"][class~="border-[var(--milon-warning)]"] {
+      border-color: var(--milon-warning) !important;
+    }
+
+    /* The actual debt/installment statement is a body portal. Literal navy text,
+     * blue-gray paper and navy-alpha borders bypass neutral custom properties.
+     * Source-exact presentation classes only; green receivable, amber payable,
+     * financial amounts' meanings, print/export templates and button fills stay.
+     */
+    html:not(.dark) body.milon-workspace-active .pearl-09-financial-dialog[data-slot="dialog-content"] {
+      & [class~="text-[#18283E]"]:not([data-slot="button"]) { color: var(--v3-system-ink) !important; }
+      & [class~="text-[#5D6A7A]"] { color: var(--v3-system-muted) !important; }
+      & [class~="bg-[#FFFFFF]"]:not([data-slot="button"]) { background-color: var(--v3-system-surface) !important; }
+      & :is([class~="bg-[#F5F6F8]"], [class~="bg-[#18283E]/5"], [class~="bg-[#18283E]/8"]):not([data-slot="button"]) { background-color: var(--v3-system-raised) !important; }
+      & :is([class~="border-[#18283E]/10"], [class~="border-[#18283E]/15"], [class~="border-[#18283E]/25"], [class~="border-[#DCE1E7]"]):not([data-slot="button"]) { border-color: var(--v3-system-line) !important; }
+      & :is([class~="border-[#18283E]/40"], [class~="border-[#18283E]/45"]):not([data-slot="button"]) { border-color: var(--v3-system-field-line) !important; }
+      & tbody > tr[class~="odd:bg-[#FFFFFF]"]:nth-child(odd) { background-color: var(--v3-system-surface) !important; }
+      & tbody > tr[class~="even:bg-[#F5F6F8]"]:nth-child(even) { background-color: var(--v3-system-raised) !important; }
+      & [data-slot="button"][data-variant="outline"][class~="text-[#18283E]"] { color: var(--v3-system-ink) !important; }
+    }
+  }
+}

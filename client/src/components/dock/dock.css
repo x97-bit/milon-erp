@@ -1,0 +1,576 @@
+/* X-Milon Dock · auto top >=768px, glass bottom <=767px.
+ * WorkspaceDock resolves the nearest data-xm-dock-layout override before paint.
+ * Bottom: JS owns --dock-size. Top: fixed hit cells, JS sizes artwork only.
+ * Mount outside transformed page content. The cashier /new-sale owns its
+ * native fullscreen/Exit confirmation and deliberately has NO mounted dock.
+ */
+@media screen {
+  .xm-dock-stage {
+    box-sizing: border-box;
+    position: fixed;
+    inset-inline: 0;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    z-index: 25; /* Below header 40, dismissible controls 50/90, dialogs 150. */
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    padding-left: max(8px, env(safe-area-inset-left, 0px));
+    padding-right: max(8px, env(safe-area-inset-right, 0px));
+    overflow: visible;
+    pointer-events: none;
+    isolation: isolate;
+  }
+
+  nav.xm-dock {
+    --dock-base: 58px;
+    --dock-gap: 10px;
+    --dock-pad: 10px 12px 12px;
+    --dock-radius: 28px;
+    --dock-alpha: .55;
+    --dock-glass-rgb: 255 255 255;
+    --dock-ink: #223045;
+    --dock-edge: rgb(255 255 255 / .22);
+    --dock-shadow: 0 12px 36px rgb(27 37 53 / .16), 0 2px 7px rgb(27 37 53 / .08);
+    box-sizing: border-box;
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: center;
+    gap: var(--dock-gap);
+    width: max-content;
+    max-width: 100%;
+    min-height: calc(var(--dock-base) + 24px);
+    margin: 0;
+    padding: var(--dock-pad);
+    border: 1px solid var(--dock-edge);
+    border-radius: var(--dock-radius);
+    background: rgb(var(--dock-glass-rgb) / var(--dock-alpha));
+    color: var(--dock-ink);
+    box-shadow: var(--dock-shadow), inset 0 1px 0 rgb(255 255 255 / .48), inset 0 -1px 0 rgb(255 255 255 / .18);
+    -webkit-backdrop-filter: blur(30px) saturate(190%);
+    backdrop-filter: blur(30px) saturate(190%);
+    font-family: var(--pearl-font, ui-sans-serif, system-ui, sans-serif);
+    direction: inherit;
+    overflow: visible;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+
+  :is(.dark, [data-theme="dark"]) nav.xm-dock,
+  nav.xm-dock:is(.dark, [data-theme="dark"]) {
+    --dock-alpha: .13;
+    --dock-glass-rgb: 255 255 255;
+    --dock-ink: #f5f7fb;
+    --dock-edge: rgb(255 255 255 / .22);
+    --dock-shadow: 0 20px 40px -12px rgb(0 0 0 / .55);
+  }
+
+  nav.xm-dock > a.xm-dock-item {
+    box-sizing: border-box;
+    position: relative;
+    display: block;
+    flex: 0 0 auto;
+    width: var(--dock-size, var(--dock-base));
+    height: var(--dock-size, var(--dock-base));
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 22.4%;
+    background: transparent;
+    color: inherit;
+    box-shadow: none;
+    text-decoration: none;
+    outline-offset: 4px;
+    overflow: visible;
+    cursor: pointer;
+    touch-action: none;
+    /* Defensive reset against global anchor animation: JS is the sole sizing owner. */
+    transition: none;
+    transform: none;
+  }
+
+  nav.xm-dock > a.xm-dock-item:focus-visible {
+    outline: 3px solid var(--milon-focus, #246df4);
+    outline-offset: 4px;
+  }
+
+  .xm-dock-bounce {
+    display: block;
+    width: 100%;
+    height: 100%;
+    transform-origin: 50% 100%;
+    pointer-events: none;
+  }
+
+  .xm-dock-label { display: none; }
+
+  .xm-dock-tile {
+    --tile-color: #6f859f;
+    --tile-ink: #203852;
+    box-sizing: border-box;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border-radius: 22.4%;
+    background: var(--tile-color);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--tile-color) 76%, #fff) 0%, var(--tile-color) 50%, color-mix(in srgb, var(--tile-color) 82%, #13284c) 100%);
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / .46), inset 0 -2px 3px rgb(12 29 58 / .16), 0 3px 5px rgb(16 28 46 / .17), 0 1px 1px rgb(16 28 46 / .12);
+    overflow: hidden;
+    isolation: isolate;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  @supports (color: color-mix(in srgb, blue, white)) {
+    .xm-dock-tile { --tile-ink: color-mix(in srgb, var(--tile-color) 63%, #102443); }
+  }
+
+  .xm-dock-tile::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(ellipse at 24% -8%, rgb(255 255 255 / .38), transparent 64%), linear-gradient(180deg, rgb(255 255 255 / .13), transparent 48%);
+    pointer-events: none;
+  }
+
+  .xm-dock-tile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid rgb(255 255 255 / .17);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .xm-dock-art {
+    position: relative;
+    display: block;
+    width: 86%;
+    height: 86%;
+    overflow: visible;
+    filter: drop-shadow(0 1.5px 1px rgb(10 31 59 / .13));
+    pointer-events: none;
+  }
+
+  .xm-dock-art .xm-art-paper { fill: #fffdf8; }
+  .xm-dock-art .xm-art-soft { fill: #fffdf8; fill-opacity: .62; }
+  .xm-dock-art .xm-art-shade { fill: #203852; fill: var(--tile-ink); }
+  .xm-dock-art .xm-art-line {
+    fill: none;
+    stroke: #203852;
+    stroke: var(--tile-ink);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .xm-dock-art .xm-art-white-line {
+    fill: none;
+    stroke: #fffdf8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* Native SVG presentation attributes retain their intentional stroke weight. */
+  .xm-dock-art :is(.xm-art-line, .xm-art-white-line):not([stroke-width]) { stroke-width: 2.6; }
+
+  .xm-dock-tip {
+    box-sizing: border-box;
+    position: absolute;
+    /* Both logical edges + auto margins center without a physical RTL transform. */
+    inset-inline: -120px;
+    bottom: calc(100% + 14px);
+    width: max-content;
+    max-width: min(220px, calc(100vw - 24px));
+    margin-inline: auto;
+    padding: 6px 11px 7px;
+    border: 1px solid rgb(255 255 255 / .2);
+    border-radius: 9px;
+    background: #253044;
+    background: rgb(25 34 49 / .92);
+    color: #fff;
+    box-shadow: 0 4px 14px rgb(0 0 0 / .2);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.55;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(2px) scale(.96);
+    transform-origin: center bottom;
+    transition: opacity 150ms ease, transform 150ms ease, visibility 150ms;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .xm-dock-tip::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 100%;
+    width: 7px;
+    height: 7px;
+    margin-inline: auto;
+    margin-top: -4px;
+    border-radius: 0 0 2px 0;
+    background: inherit;
+    transform: rotate(45deg);
+  }
+  nav.xm-dock > a.xm-dock-item:is(:focus-visible, [data-hot="true"], [data-preview="true"]) > .xm-dock-tip {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    nav.xm-dock > a.xm-dock-item:hover > .xm-dock-tip { opacity: 1; visibility: visible; transform: none; }
+  }
+
+  .xm-dock-dot {
+    position: absolute;
+    inset-inline: 0;
+    bottom: -8px;
+    width: 4px;
+    height: 4px;
+    margin-inline: auto;
+    border-radius: 50%;
+    background: #e5243b;
+    transform: scale(.45);
+    transition: opacity 150ms ease, transform 150ms ease;
+    opacity: 0;
+    pointer-events: none;
+  }
+  nav.xm-dock > a.xm-dock-item[aria-current="page"] > .xm-dock-dot { opacity: 1; transform: scale(1); }
+
+  /* Pausing/reduced motion must also stop JS-driven visual size/transform, not
+   * merely CSS animations. The peer cancels its own rAF/Web Animations as well. */
+  .xm-dock-stage[data-motion="paused"] > nav.xm-dock > a.xm-dock-item,
+  nav.xm-dock:is([data-paused="true"], [data-motion="off"], [data-motion="paused"], [data-motion-paused="true"]) > a.xm-dock-item {
+    width: var(--dock-base) !important;
+    height: var(--dock-base) !important;
+  }
+  .xm-dock-stage[data-motion="paused"] .xm-dock-bounce,
+  nav.xm-dock:is([data-paused="true"], [data-motion="off"], [data-motion="paused"], [data-motion-paused="true"]) .xm-dock-bounce {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+
+  /* Clearance exists ONLY while a bottom dock is actually mounted. Top returns
+   * to the workspace's native padding instead of overriding it with zero. */
+  :is(.counter-shell, .preview-frame)[data-xm-dock-present="true"]:not(:has(.milon-pos)):has(.xm-dock-stage[data-layout="bottom"]) {
+    --xm-dock-clearance: calc(164px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-block-end: var(--xm-dock-clearance);
+  }
+  html body :is(.counter-shell, .preview-frame)[data-xm-dock-present="true"]:not(:has(.milon-pos)):has(.xm-dock-stage[data-layout="bottom"]) .counter-workspace-main:not(.counter-launcher-main) {
+    padding-bottom: var(--xm-dock-clearance);
+  }
+  .preview-frame[data-xm-dock-present="true"]:not(:has(.milon-pos)):has(.xm-dock-stage[data-layout="bottom"]) {
+    padding-bottom: var(--xm-dock-clearance);
+  }
+  :is(.counter-shell, .preview-frame)[data-xm-dock-present="true"]:not(:has(.milon-pos)):has(.xm-dock-stage[data-layout="bottom"]) :is(button, a, input, select, textarea, [tabindex]) {
+    scroll-margin-block-end: var(--xm-dock-clearance);
+  }
+
+  .xm-dock-stage[data-motion="paused"] :is(.xm-dock-tip,.xm-dock-dot) { transition: none; }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light):not(.dark):not([data-theme]):not(:has(.counter-shell)) nav.xm-dock { --dock-alpha: .13; --dock-ink: #f5f7fb; --dock-edge: rgb(255 255 255 / .22); --dock-shadow: 0 20px 40px -12px rgb(0 0 0 / .55); }
+  }
+
+  @media (max-width: 560px) {
+    nav.xm-dock { --dock-base: 46px; --dock-gap: 6px; --dock-radius: 24px; }
+    :is(.counter-shell, .preview-frame)[data-xm-dock-present="true"]:not(:has(.milon-pos)):has(.xm-dock-stage[data-layout="bottom"]) {
+      --xm-dock-clearance: calc(128px + env(safe-area-inset-bottom, 0px));
+    }
+    .xm-dock-tip { max-width: min(160px, calc(100vw - 24px)); font-size: 11px; }
+  }
+  @media (max-width: 350px) {
+    /* Six daily links: 6×44 + 5×4 + 2×6 + 2 border = 298px. */
+    nav.xm-dock { --dock-base: 44px; --dock-gap: 4px; --dock-pad: 8px 6px 12px; --dock-radius: 22px; }
+    .xm-dock-tip { max-width: 132px; }
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    nav.xm-dock { background: #e9edf3; border-color: #fff; }
+    :is(.dark, [data-theme="dark"]) nav.xm-dock,
+    nav.xm-dock:is(.dark, [data-theme="dark"]) { background: #303944; border-color: #59616d; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    nav.xm-dock { --dock-alpha: 1; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    :is(.dark, [data-theme="dark"]) nav.xm-dock,
+    nav.xm-dock:is(.dark, [data-theme="dark"]) { --dock-glass-rgb: 48 57 68; --dock-alpha: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    nav.xm-dock > a.xm-dock-item { width: var(--dock-base) !important; height: var(--dock-base) !important; }
+    .xm-dock-stage, .xm-dock-stage *, .xm-dock-stage *::before, .xm-dock-stage *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+    .xm-dock-bounce { transform: none !important; }
+  }
+
+  /* The real, empty slot participates in the existing LTR header row. Only
+   * leftover space flexes; notification/back/brand/Apps/locale never reorder.
+   * The sole stage is its sibling, outside header backdrop/filter containing
+   * blocks. AppLayout's ResizeObserver copies this slot's actual viewport rect. */
+  @media (min-width: 768px) {
+  .counter-shell[data-xm-dock-present="true"] .pearl-topbar-row,
+  html body.milon-unified-screen.milon-counter-active .counter-shell[data-xm-dock-present="true"] .pearl-topbar-row {
+    flex-wrap: nowrap !important;
+  }
+  }
+  .xm-header-dock-slot {
+    box-sizing: border-box;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 44px;
+    align-self: center;
+    /* Replace the existing Apps-to-locale space; don't add a sixth-control gap. */
+    margin-inline-end: calc(-1 * var(--xm-header-gap, 16px));
+    pointer-events: none;
+  }
+  .xm-inline-dock-host {
+    flex: none;
+    width: 100%;
+    height: 0;
+    min-height: 0;
+    overflow: visible;
+    direction: inherit;
+  }
+  @media (max-width: 767px) {
+    /* Auto mobile has no inline destinations: preserve the original flex row,
+     * including its natural wrapping on the narrowest screens. */
+    .xm-header-dock-slot { display: none; }
+  }
+  @media (max-width: 768px) {
+    .xm-header-dock-slot { --xm-header-gap: 8px; }
+  }
+  @media (max-width: 440px) {
+    .xm-header-dock-slot { --xm-header-gap: clamp(1px, (100vw - 313px) / 4, 8px); }
+  }
+
+  .xm-dock-stage[data-layout="top"] {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    align-items: center;
+  }
+  .xm-inline-dock-host > .xm-dock-stage[data-layout="top"] {
+    position: fixed;
+    inset: auto;
+    left: var(--xm-inline-left, 0px);
+    top: var(--xm-inline-top, 0px);
+    width: var(--xm-inline-width, 0px);
+    height: var(--xm-inline-height, 44px);
+    z-index: 41;
+  }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock {
+    --xm-inline-base: 28px;
+    --xm-inline-peak: 44px;
+    --dock-base: var(--xm-inline-base);
+    --dock-cell: 48px;
+    --dock-gap: 4px;
+    --dock-ink: var(--pearl-muted, #5d6a7a);
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--dock-gap);
+    padding: 0 6px;
+    border: 0;
+    border-inline-start: 1px solid var(--pearl-line, #dce1e7);
+    border-radius: 0;
+    background: transparent;
+    color: var(--dock-ink);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y pinch-zoom;
+    scroll-padding-inline: 6px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock::-webkit-scrollbar { display: none; }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 0 0 var(--dock-cell);
+    /* Cells are hit targets, not artwork. Never let magnetic --dock-size or a
+     * shared paused/reduced guard change their dimensions or adjacent centers. */
+    width: var(--dock-cell) !important;
+    height: 44px !important;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 5px;
+    border-radius: 8px;
+    color: var(--pearl-muted, #5d6a7a);
+    background: transparent;
+    touch-action: pan-x pan-y pinch-zoom;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  /* The compact, overflowing strip keeps native horizontal pan. A fitted
+   * strip owns horizontal scrubs, but not vertical page scrolling or zoom. */
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock[data-scrollable="false"] {
+    justify-content: center;
+    touch-action: pan-y pinch-zoom;
+  }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock[data-scrollable="false"] > a.xm-dock-item { touch-action: pan-y pinch-zoom; }
+  .xm-inline-dock-host[data-xm-inline-density="named"] .xm-dock-stage[data-layout="top"] .xm-dock-tip { display: none; }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item:focus-visible {
+    outline: 2px solid var(--pearl-ink, #18283e);
+    outline-offset: -2px;
+  }
+  .xm-dock-stage[data-layout="top"] .xm-dock-bounce {
+    flex: none;
+    width: var(--dock-size, var(--xm-inline-base));
+    height: var(--dock-size, var(--xm-inline-base));
+    max-width: var(--xm-inline-peak);
+    max-height: var(--xm-inline-peak);
+    align-self: center;
+    transform-origin: center;
+    transition: none;
+  }
+  .xm-dock-stage[data-layout="top"] .xm-dock-tile {
+    border-radius: 25%;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .26), 0 1px 2px rgb(24 40 62 / .16);
+  }
+  .xm-dock-stage[data-layout="top"] .xm-dock-label { display: none; }
+  /* Fixed labels escape the nav's native horizontal scroll clip. A single
+   * localized label below the free slot is stable in LTR/RTL and at either end;
+   * it adds no hidden link, duplicate tab stop, or extra header row. */
+  .xm-dock-stage[data-layout="top"] .xm-dock-tip {
+    position: fixed;
+    inset: auto;
+    left: clamp(96px, var(--xm-tip-center, var(--xm-inline-left, 12px)), calc(100vw - 96px));
+    translate: -50% 0;
+    top: calc(var(--xm-inline-top, 0px) + var(--xm-inline-height, 44px) + 8px);
+    bottom: auto;
+    width: max-content;
+    max-width: min(180px, var(--xm-inline-width, 220px), calc(100vw - 24px));
+    margin: 0;
+    border-color: var(--pearl-line, #dce1e7);
+    background: var(--pearl-surface, #fff);
+    color: var(--pearl-ink, #18283e);
+    box-shadow: 0 3px 12px rgb(24 40 62 / .12);
+    transform-origin: center top;
+  }
+  .xm-dock-stage[data-layout="top"] .xm-dock-tip::after { display: none; }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item:is(:focus-visible, [data-hot="true"], [data-preview="true"]) {
+    color: var(--pearl-ink, #18283e);
+    background: var(--pearl-hover, #f0f3f7);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item:hover {
+      color: var(--pearl-ink, #18283e);
+      background: var(--pearl-hover, #f0f3f7);
+    }
+  }
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item[aria-current="page"] {
+    color: var(--pearl-ink, #18283e);
+    background: var(--pearl-selected, #eaf0f6);
+  }
+  .xm-dock-stage[data-layout="top"] .xm-dock-dot {
+    bottom: 1px;
+    width: 14px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--pearl-danger, #9c3542);
+  }
+  /* Named cells are enabled by REAL free slot width, not viewport guesses.
+   * Icon lane reserves the 45px peak so names and hit boxes never jump. */
+  .xm-inline-dock-host[data-xm-inline-density="named"] .xm-dock-stage[data-layout="top"] > nav.xm-dock { --dock-cell: 114px; }
+  .xm-inline-dock-host[data-xm-inline-density="named"] .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item {
+    display: grid;
+    grid-template-columns: 45px minmax(0, 1fr);
+    justify-content: stretch;
+    padding-inline: 3px;
+    gap: 3px;
+  }
+  .xm-inline-dock-host[data-xm-inline-density="named"] .xm-dock-stage[data-layout="top"] .xm-dock-bounce { justify-self: center; }
+  .xm-inline-dock-host[data-xm-inline-density="named"] .xm-dock-stage[data-layout="top"] .xm-dock-label {
+    display: block;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+    pointer-events: none;
+  }
+  .xm-dock-stage[data-layout="top"][data-motion="paused"] .xm-dock-bounce,
+  .xm-dock-stage[data-layout="top"] > nav.xm-dock:is([data-paused="true"], [data-motion="off"], [data-motion="paused"], [data-motion-paused="true"]) .xm-dock-bounce {
+    width: var(--xm-inline-base);
+    height: var(--xm-inline-base);
+    transform: none !important;
+    transition: none !important;
+  }
+  .xm-inline-dock-note { display: none; }
+  .xm-inline-dock-host[data-xm-inline-fallback="true"] .xm-inline-dock-note {
+    display: block;
+    position: fixed;
+    bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+    z-index: 25;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    margin-inline: auto;
+    padding: 4px 9px;
+    border: 1px solid var(--pearl-line, #dce1e7);
+    border-radius: 6px;
+    background: var(--pearl-surface, #fff);
+    color: var(--pearl-muted, #5d6a7a);
+    font-size: 11px;
+    line-height: 1.5;
+    text-align: center;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .xm-dock-stage[data-layout="top"] .xm-dock-bounce {
+      width: var(--xm-inline-base);
+      height: var(--xm-inline-base);
+    }
+  }
+  @media (forced-colors: active) {
+    nav.xm-dock,
+    .xm-dock-stage[data-layout="top"] > nav.xm-dock { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item { background: Canvas; color: CanvasText; }
+    .xm-dock-stage[data-layout="top"] > nav.xm-dock > a.xm-dock-item[aria-current="page"] { background: Highlight; color: HighlightText; }
+    .xm-dock-tile { background: Canvas; border: 1px solid CanvasText; box-shadow: none; }
+    .xm-dock-tile::before, .xm-dock-tile::after { background: none; border: 0; }
+    .xm-dock-art { filter: none; }
+    .xm-dock-art :is(.xm-art-paper, .xm-art-soft) { fill: CanvasText; fill-opacity: 1; }
+    .xm-dock-art .xm-art-shade { fill: Highlight; }
+    .xm-dock-art .xm-art-line { stroke: Highlight; }
+    .xm-dock-art .xm-art-white-line { stroke: Canvas; }
+    .xm-dock-dot, .xm-dock-stage[data-layout="top"] .xm-dock-dot { forced-color-adjust: none; background: Highlight; }
+    .xm-dock-tip { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+    nav.xm-dock > a.xm-dock-item:focus-visible { outline-color: Highlight; }
+  }
+}
+
+@media print {
+  .xm-dock-stage, nav.xm-dock { display: none !important; }
+  /* Dock's screen-only clearance/glass does not enter invoice print layouts. */
+}

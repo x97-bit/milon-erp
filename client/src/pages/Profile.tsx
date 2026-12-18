@@ -1,15 +1,15 @@
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /*
  * User Profile Page
- * DAN ERP dark teal theme
+ * Milon Counter visual system
  */
 
-import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
+import { useState, useEffect, useRef, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
+import { useWorkspaceBack } from "@/contexts/WorkspaceBackMotion";
 import {
-  ArrowLeft,
+  LayoutGrid,
   User,
-  Mail,
   Shield,
   Calendar,
   Clock,
@@ -22,301 +22,389 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+} from "@/components/counter/CounterPage";
 import { toast } from "sonner";
+import { trpc } from "@/lib/trpc";
+import { useSessionLogout } from "@/hooks/useSessionLogout";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { MIN_PASSWORD_LENGTH } from "@shared/passwordPolicy";
+import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
+
+type PasswordError = { field: "new" | "confirm" | "form"; kind: "short" | "mismatch" | "rejected" | "failed"; message?: string };
 
 export default function Profile() {
+  const uiCopy = useDisplayCopy();
+  const displayLocale = useDisplayLocale();
+  const { leave } = useWorkspaceBack();
   const [, setLocation] = useLocation();
+  const { language, isRtl, text } = useWorkspaceLanguage();
+  const { logout, isPending: isLoggingOut } = useSessionLogout();
   const [username, setUsername] = useState("");
+  const [storedRole, setStoredRole] = useState("");
   const [loginTime, setLoginTime] = useState("");
+  const [timeRecordedHere, setTimeRecordedHere] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<PasswordError | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const newPasswordRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement>(null);
+  const passwordTriggerRef = useRef<HTMLButtonElement>(null);
+  const wasPasswordOpen = useRef(false);
+
+  useWorkspaceLeaveGuard(
+    Boolean(currentPassword || newPassword || confirmPassword),
+    text("لديك تعديل غير محفوظ لكلمة المرور. هل تريد مغادرة الصفحة وإسقاطه؟", "You have an unsaved password change. Leave this page and discard it?")
+  );
 
   useEffect(() => {
     const authUser = sessionStorage.getItem("authUser");
     const authTime = sessionStorage.getItem("authTime");
-    
+    setStoredRole(sessionStorage.getItem("authRole") || "");
+
     if (authUser) {
       setUsername(authUser);
     }
-    
+
     if (authTime) {
-      setLoginTime(new Date(authTime).toLocaleString("ar-IQ"));
+      setLoginTime(authTime);
     } else {
-      // Set current time if not stored
+      // Preserve the existing session-storage fallback; do not call it a login.
       const now = new Date().toISOString();
       sessionStorage.setItem("authTime", now);
-      setLoginTime(new Date(now).toLocaleString("ar-IQ"));
+      setLoginTime(now);
+      setTimeRecordedHere(true);
     }
   }, []);
 
+  useEffect(() => {
+    if (!showChangePassword && wasPasswordOpen.current) passwordTriggerRef.current?.focus();
+    wasPasswordOpen.current = showChangePassword;
+  }, [showChangePassword]);
+
   const handleLogout = () => {
-    sessionStorage.removeItem("isAuthenticated");
-    sessionStorage.removeItem("authUser");
-    sessionStorage.removeItem("authTime");
-    toast.success("تم تسجيل الخروج بنجاح");
-    setLocation("/login");
+    if (!isLoggingOut) void logout();
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (currentPassword !== "admin") {
-      toast.error("كلمة المرور الحالية غير صحيحة");
-      return;
-    }
-    
-    if (newPassword.length < 4) {
-      toast.error("كلمة المرور الجديدة يجب أن تكون 4 أحرف على الأقل");
-      return;
-    }
-    
-    if (newPassword !== confirmPassword) {
-      toast.error("كلمة المرور الجديدة غير متطابقة");
-      return;
-    }
-    
-    // In a real app, this would update the password in the database
-    toast.success("تم تغيير كلمة المرور بنجاح");
+  const changePassword = trpc.users.changePassword.useMutation();
+  const isPasswordPending = isSaving || changePassword.isPending;
+  const roleLabel = storedRole === "store_admin"
+    ? text("مدير المتجر", "Store administrator")
+    : storedRole === "admin"
+      ? text("مدير النظام", "System administrator")
+      : storedRole === "user"
+        ? text("مستخدم", "User")
+        : text("غير متوفر", "Unavailable");
+  const sessionDate = loginTime ? new Date(loginTime) : null;
+  const sessionTime = sessionDate && !Number.isNaN(sessionDate.getTime())
+    ? sessionDate.toLocaleString(displayLocale === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB")
+    : text("غير متوفر", "Unavailable");
+  const passwordErrorText = passwordError?.kind === "short"
+    ? text(uiCopy`كلمة المرور الجديدة يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل`, `The new password must contain at least ${MIN_PASSWORD_LENGTH} characters`)
+    : passwordError?.kind === "mismatch"
+      ? text("كلمة المرور الجديدة غير متطابقة", "The new passwords do not match")
+      : passwordError?.kind === "rejected"
+        ? passwordError.message || text("تعذر تغيير كلمة المرور", "Unable to change the password")
+        : passwordError
+          ? text("تعذر تغيير كلمة المرور. حاول مرة أخرى.", "Unable to change the password. Please try again.")
+          : "";
+
+  const clearPasswordDraft = () => {
     setShowChangePassword(false);
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
+    setShowCurrentPassword(false);
+    setShowNewPassword(false);
+    setPasswordError(null);
   };
 
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (savingRef.current || changePassword.isPending) return;
+    setPasswordError(null);
+
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      setPasswordError({ field: "new", kind: "short" });
+      toast.error(text(uiCopy`كلمة المرور الجديدة يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل`, `The new password must contain at least ${MIN_PASSWORD_LENGTH} characters`));
+      newPasswordRef.current?.focus();
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordError({ field: "confirm", kind: "mismatch" });
+      toast.error(text("كلمة المرور الجديدة غير متطابقة", "The new passwords do not match"));
+      confirmPasswordRef.current?.focus();
+      return;
+    }
+
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
+      const result = await changePassword.mutateAsync({ currentPassword, newPassword });
+      if (!result.success) {
+        setPasswordError({ field: "form", kind: "rejected", message: result.message });
+        toast.error(result.message || text("تعذر تغيير كلمة المرور", "Unable to change the password"));
+        return;
+      }
+
+      toast.success(text("تم تغيير كلمة المرور بنجاح", "Password changed successfully"));
+      clearPasswordDraft();
+    } catch {
+      setPasswordError({ field: "form", kind: "failed" });
+      toast.error(text("تعذر تغيير كلمة المرور. حاول مرة أخرى.", "Unable to change the password. Please try again."));
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
+  };
+
+  const eyeClassName = "absolute end-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-[10px] text-[var(--milon-muted)] hover:bg-[var(--milon-hover)] hover:text-[var(--milon-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)] disabled:pointer-events-none disabled:opacity-50";
+
   return (
-    <>
-      {/* Header */}
-      <header
-        className="sticky top-0 z-40 bg-card/80 backdrop-blur-xl border-b border-border/30"
-      >
-        <div className="container mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Link href="/dashboard">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-10 w-10 rounded-xl text-muted-foreground hover:text-foreground hover:bg-background"
-                >
-                  <ArrowLeft className="w-5 h-5" strokeWidth={1.75} />
-                </Button>
-              </Link>
-              <div>
-                <h1 className="text-[22px] font-semibold text-foreground tracking-tight">
-                  الملف الشخصي
-                </h1>
-                <p className="text-[13px] text-muted-foreground">
-                  إدارة معلومات حسابك
-                </p>
-              </div>
-            </div>
-            <Button
-              onClick={handleLogout}
-              variant="ghost"
-              className="text-destructive hover:text-destructive hover:bg-destructive/10 rounded-xl px-4 h-10"
-            >
-              <LogOut className="w-4 h-4 mr-2" strokeWidth={1.75} />
-              تسجيل الخروج
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="container mx-auto px-6 py-8 max-w-2xl">
-        {/* Profile Card */}
-        <div className="bg-card rounded-lg shadow-sm border border-border overflow-hidden">
-          {/* Profile Header */}
-          <div className="bg-gradient-to-br from-primary to-primary/70 p-8 text-center">
-            <div
-              className="w-24 h-24 bg-card/20 backdrop-blur-sm rounded-full flex items-center justify-center mx-auto mb-4 border-4 border-primary-foreground/30"
-            >
-              <User className="w-12 h-12 text-white" strokeWidth={1.5} />
-            </div>
-            <h2 className="text-[24px] font-semibold text-foreground mb-1">
-              {username || "المستخدم"}
-            </h2>
-            <p className="text-primary-foreground/80 text-[14px]">
-              مدير النظام
-            </p>
-          </div>
-
-          {/* Profile Info */}
-          <div className="p-6 space-y-4">
-            {/* Username */}
-            <div className="flex items-center gap-4 p-4 bg-background rounded-xl">
-              <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
-                <User className="w-5 h-5 text-primary" strokeWidth={1.75} />
-              </div>
-              <div className="flex-1">
-                <p className="text-[12px] text-muted-foreground mb-0.5">اسم المستخدم</p>
-                <p className="text-[15px] font-medium text-foreground">{username}</p>
-              </div>
-            </div>
-
-            {/* Role */}
-            <div className="flex items-center gap-4 p-4 bg-background rounded-xl">
-              <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
-                <Shield className="w-5 h-5 text-primary" strokeWidth={1.75} />
-              </div>
-              <div className="flex-1">
-                <p className="text-[12px] text-muted-foreground mb-0.5">الصلاحية</p>
-                <p className="text-[15px] font-medium text-foreground">مدير النظام (Admin)</p>
-              </div>
-            </div>
-
-            {/* Login Time */}
-            <div className="flex items-center gap-4 p-4 bg-background rounded-xl">
-              <div className="w-10 h-10 bg-amber-500/10 rounded-xl flex items-center justify-center">
-                <Clock className="w-5 h-5 text-amber-500" strokeWidth={1.75} />
-              </div>
-              <div className="flex-1">
-                <p className="text-[12px] text-muted-foreground mb-0.5">وقت تسجيل الدخول</p>
-                <p className="text-[15px] font-medium text-foreground">{loginTime || "غير متوفر"}</p>
-              </div>
-            </div>
-
-            {/* Account Created */}
-            <div className="flex items-center gap-4 p-4 bg-background rounded-xl">
-              <div className="w-10 h-10 bg-primary/50/10 rounded-xl flex items-center justify-center">
-                <Calendar className="w-5 h-5 text-purple-500" strokeWidth={1.75} />
-              </div>
-              <div className="flex-1">
-                <p className="text-[12px] text-muted-foreground mb-0.5">تاريخ إنشاء الحساب</p>
-                <p className="text-[15px] font-medium text-foreground">يناير 2025</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Change Password Section */}
-          <div className="border-t border-border p-6">
-            {!showChangePassword ? (
-              <Button
-                onClick={() => setShowChangePassword(true)}
-                variant="outline"
-                className="w-full h-12 rounded-xl border-border text-foreground hover:bg-background"
-              >
-                <Key className="w-4 h-4 mr-2" strokeWidth={1.75} />
-                تغيير كلمة المرور
+    <div data-milon-page="Profile" dir={isRtl ? "rtl" : "ltr"} lang={displayLocale ?? language}>
+      <CounterPage page="profile" className="milon-v8-page mx-auto max-w-6xl">
+        <CounterPageHeader
+          eyebrow={text("الحساب والجلسة", "Account and session")}
+          title={text("الملف الشخصي", "Profile")}
+          subtitle={text("راجع بيانات حسابك وأدِر كلمة المرور من مساحة عمل واحدة.", "Review your account details and manage your password in one workspace.")}
+          icon={User}
+          actions={
+            <>
+              <Button asChild variant="outline" className="counter-action-secondary h-12 px-4">
+                <Link href="/dashboard" onClick={event => {
+                  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                  event.preventDefault();
+                  leave(() => setLocation("/dashboard"));
+                }}>
+                  <LayoutGrid aria-hidden="true" className="size-4" strokeWidth={1.75} />
+                  {text("شاشة التطبيقات", "Apps home")}
+                </Link>
               </Button>
-            ) : (
-              <form
-                onSubmit={handleChangePassword}
-                className="space-y-4"
+              <Button
+                onClick={handleLogout}
+                disabled={isLoggingOut}
+                variant="outline"
+                className="milon-v8-status--danger h-12 border-[var(--milon-danger)] bg-[var(--milon-surface)] px-4 text-[var(--milon-danger)] hover:bg-[var(--milon-hover)]"
               >
-                <h3 className="text-[15px] font-semibold text-foreground mb-4">
-                  تغيير كلمة المرور
-                </h3>
-                
-                {/* Current Password */}
+                <LogOut className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                {isLoggingOut ? text("جارٍ تسجيل الخروج...", "Signing out...") : text("تسجيل الخروج", "Sign out")}
+              </Button>
+            </>
+          }
+        />
+
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(285px,0.55fr)]">
+          <CounterPanel className="milon-v8-panel min-w-0" title={text("بيانات الحساب", "Account details")}>
+            <div className="-m-4 mb-0 border-b border-[var(--milon-line)] bg-[var(--milon-header)] p-4 sm:p-5">
+              <div className="flex items-center gap-4">
+                <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-[var(--milon-selected)] text-[var(--milon-ink)]">
+                  <User className="size-7" aria-hidden="true" strokeWidth={1.6} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-[14px] font-bold text-[var(--milon-muted)]">{text("حساب المستخدم", "User account")}</p>
+                  <h2 className="mt-1 break-words text-[22px] font-extrabold leading-snug text-[var(--milon-ink)]">
+                    <bdi dir="auto">{username || text("غير متوفر", "Unavailable")}</bdi>
+                  </h2>
+                  <p className="mt-1 text-[16px] text-[var(--milon-muted)]">{text("البيانات المحفوظة للجلسة الحالية", "Stored details for the current session")}</p>
+                </div>
+              </div>
+            </div>
+
+            <dl className="grid gap-px border-t border-[var(--milon-line)] bg-[var(--milon-line)] sm:grid-cols-2">
+              <div className="min-w-0 bg-[var(--milon-surface)] p-4">
+                <dt className="flex items-center gap-2 text-[14px] font-bold text-[var(--milon-muted)]">
+                  <User className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                  {text("اسم المستخدم", "Username")}
+                </dt>
+                <dd className="mt-2 break-words text-[17px] font-bold text-[var(--milon-ink)]"><bdi dir="auto">{username || text("غير متوفر", "Unavailable")}</bdi></dd>
+              </div>
+              <div className="min-w-0 bg-[var(--milon-surface)] p-4">
+                <dt className="flex items-center gap-2 text-[14px] font-bold text-[var(--milon-muted)]">
+                  <Shield className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                  {text("الدور المحفوظ للجلسة", "Stored session role")}
+                </dt>
+                <dd className="mt-2 text-[17px] font-bold text-[var(--milon-ink)]">{roleLabel}</dd>
+              </div>
+              <div className="min-w-0 bg-[var(--milon-surface)] p-4">
+                <dt className="flex items-center gap-2 text-[14px] font-bold text-[var(--milon-muted)]">
+                  <Clock className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                  {timeRecordedHere ? text("وقت فتح الصفحة", "Page opening time") : text("الوقت المحفوظ للجلسة", "Stored session time")}
+                </dt>
+                <dd className="milon-v8-number mt-2 break-words text-[16px] font-bold text-[var(--milon-ink)]"><bdi>{sessionTime}</bdi></dd>
+              </div>
+              <div className="min-w-0 bg-[var(--milon-surface)] p-4">
+                <dt className="flex items-center gap-2 text-[14px] font-bold text-[var(--milon-muted)]">
+                  <Calendar className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                  {text("تاريخ إنشاء الحساب", "Account creation date")}
+                </dt>
+                <dd className="mt-2 text-[17px] font-bold text-[var(--milon-ink)]">{text("غير متوفر", "Unavailable")}</dd>
+              </div>
+            </dl>
+          </CounterPanel>
+
+          <CounterPanel className="milon-v8-panel min-w-0" title={text("معلومات الجلسة", "Session information")}>
+            <p className="m-0 text-[16px] leading-7 text-[var(--milon-muted)]">
+              {text("يعرض الوقت القيمة المحفوظة محليًا للجلسة، أو وقت فتح هذه الصفحة عند غيابها. لا يمثل سجلًا لآخر دخول ولا يثبت حالة الاتصال.", "The time shows the locally stored session value, or this page's opening time when absent. It is not a last-login history or proof of online status.")}
+            </p>
+            <p className="mt-4 border-t border-[var(--milon-line)] pt-3 text-[16px] leading-7 text-[var(--milon-muted)]">
+              {text("استخدم تسجيل الخروج عند الانتهاء من العمل على جهاز مشترك.", "Sign out when you finish working on a shared device.")}
+            </p>
+          </CounterPanel>
+        </div>
+
+        <CounterPanel
+          className="milon-v8-panel"
+          title={text("أمان الحساب", "Account security")}
+          actions={
+            !showChangePassword ? (
+              <Button
+                ref={passwordTriggerRef}
+                onClick={() => {
+                  setShowCurrentPassword(false);
+                  setShowNewPassword(false);
+                  setPasswordError(null);
+                  setShowChangePassword(true);
+                }}
+                variant="outline"
+                className="counter-action-primary h-12 px-4"
+              >
+                <Key className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                {text("تغيير كلمة المرور", "Change password")}
+              </Button>
+            ) : null
+          }
+        >
+          {!showChangePassword ? (
+            <div className="flex items-start gap-3 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4">
+              <Key className="mt-1 size-5 shrink-0 text-[var(--milon-muted)]" aria-hidden="true" strokeWidth={1.75} />
+              <p className="m-0 text-[16px] leading-7 text-[var(--milon-muted)]">
+                {text(uiCopy`لحماية حسابك، استخدم كلمة مرور جديدة لا تقل عن ${MIN_PASSWORD_LENGTH} أحرف.`, `To protect your account, use a new password of at least ${MIN_PASSWORD_LENGTH} characters.`)}
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleChangePassword} aria-busy={isPasswordPending} aria-describedby={passwordError ? "profile-password-error" : "profile-password-help"} className="max-w-[44rem] space-y-5">
+              <div className="border-b border-[var(--milon-line)] pb-4">
+                <p className="milon-v8-section-title m-0 text-[18px] font-extrabold text-[var(--milon-ink)]">{text("تغيير كلمة المرور", "Change password")}</p>
+                <p id="profile-password-help" className="mt-1 text-[16px] text-[var(--milon-muted)]">{text("أدخل بياناتك ثم احفظ التغيير. لا يمكن التحرير أو الإلغاء أثناء الحفظ.", "Enter your details, then save. Editing and cancellation are unavailable while saving.")}</p>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
                 <div className="space-y-2">
-                  <Label className="text-[13px] font-medium text-muted-foreground">
-                    كلمة المرور الحالية
-                  </Label>
-                  <div className="relative">
+                  <Label htmlFor="profile-current-password" className="text-[16px] font-bold text-[var(--milon-ink)]">{text("كلمة المرور الحالية", "Current password")}</Label>
+                  <div className="relative" dir="ltr">
                     <Input
+                      id="profile-current-password"
+                      autoComplete="current-password"
+                      autoFocus
                       type={showCurrentPassword ? "text" : "password"}
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
-                      className="h-12 bg-background border-0 rounded-xl text-[15px] pr-11"
+                      className="h-12 bg-[var(--milon-surface)] pe-14 text-[16px]"
+                      disabled={isPasswordPending}
+                      aria-describedby={passwordError?.field === "form" ? "profile-password-error" : "profile-password-help"}
                       required
                       dir="ltr"
                     />
                     <button
                       type="button"
                       onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                      disabled={isPasswordPending}
+                      aria-label={showCurrentPassword ? text("إخفاء كلمة المرور الحالية", "Hide current password") : text("إظهار كلمة المرور الحالية", "Show current password")}
+                      aria-pressed={showCurrentPassword}
+                      aria-controls="profile-current-password"
+                      className={eyeClassName}
                     >
-                      {showCurrentPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                      {showCurrentPassword ? <EyeOff className="size-5" aria-hidden="true" /> : <Eye className="size-5" aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
 
-                {/* New Password */}
                 <div className="space-y-2">
-                  <Label className="text-[13px] font-medium text-muted-foreground">
-                    كلمة المرور الجديدة
-                  </Label>
-                  <div className="relative">
+                  <Label htmlFor="profile-new-password" className="text-[16px] font-bold text-[var(--milon-ink)]">{text("كلمة المرور الجديدة", "New password")}</Label>
+                  <div className="relative" dir="ltr">
                     <Input
+                      id="profile-new-password"
+                      ref={newPasswordRef}
+                      autoComplete="new-password"
                       type={showNewPassword ? "text" : "password"}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      className="h-12 bg-background border-0 rounded-xl text-[15px] pr-11"
+                      className="h-12 bg-[var(--milon-surface)] pe-14 text-[16px]"
+                      disabled={isPasswordPending}
+                      aria-invalid={passwordError?.field === "new"}
+                      aria-describedby={passwordError?.field === "new" || passwordError?.field === "form" ? "profile-password-error" : "profile-password-help"}
                       required
                       dir="ltr"
                     />
                     <button
                       type="button"
                       onClick={() => setShowNewPassword(!showNewPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                      disabled={isPasswordPending}
+                      aria-label={showNewPassword ? text("إخفاء كلمة المرور الجديدة", "Hide new password") : text("إظهار كلمة المرور الجديدة", "Show new password")}
+                      aria-pressed={showNewPassword}
+                      aria-controls="profile-new-password"
+                      className={eyeClassName}
                     >
-                      {showNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                      {showNewPassword ? <EyeOff className="size-5" aria-hidden="true" /> : <Eye className="size-5" aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
 
-                {/* Confirm Password */}
-                <div className="space-y-2">
-                  <Label className="text-[13px] font-medium text-muted-foreground">
-                    تأكيد كلمة المرور الجديدة
-                  </Label>
+                <div className="space-y-2 lg:col-span-2">
+                  <Label htmlFor="profile-confirm-password" className="text-[16px] font-bold text-[var(--milon-ink)]">{text("تأكيد كلمة المرور الجديدة", "Confirm new password")}</Label>
                   <Input
+                    id="profile-confirm-password"
+                    ref={confirmPasswordRef}
+                    autoComplete="new-password"
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="h-12 bg-background border-0 rounded-xl text-[15px]"
+                    className="h-12 bg-[var(--milon-surface)] text-[16px]"
+                    disabled={isPasswordPending}
+                    aria-invalid={passwordError?.field === "confirm"}
+                    aria-describedby={passwordError?.field === "confirm" || passwordError?.field === "form" ? "profile-password-error" : "profile-password-help"}
                     required
                     dir="ltr"
                   />
                 </div>
+              </div>
 
-                <div className="flex gap-3 pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setShowChangePassword(false);
-                      setCurrentPassword("");
-                      setNewPassword("");
-                      setConfirmPassword("");
-                    }}
-                    className="flex-1 h-11 rounded-xl"
-                  >
-                    إلغاء
-                  </Button>
-                  <Button
-                    type="submit"
-                    className="flex-1 h-11 bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl"
-                  >
-                    <Save className="w-4 h-4 mr-2" />
-                    حفظ
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
+              {passwordError ? <p id="profile-password-error" role="alert" dir="auto" className="milon-v8-state milon-v8-status--danger text-[16px] text-[var(--milon-danger)]">{passwordErrorText}</p> : null}
+              {isPasswordPending ? <p role="status" className="milon-v8-state text-[16px] text-[var(--milon-muted)]">{text("جارٍ حفظ كلمة المرور، انتظر تأكيد النتيجة.", "Saving your password. Please wait for confirmation.")}</p> : null}
 
-        {/* Quick Stats */}
-        <div className="mt-6 grid grid-cols-2 gap-4">
-          <div className="bg-card rounded-lg p-5 border border-border card-interactive">
-            <p className="text-[12px] text-muted-foreground mb-1">الحالة</p>
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 bg-primary rounded-full animate-pulse"></span>
-              <span className="text-[15px] font-medium text-foreground">متصل</span>
-            </div>
-          </div>
-          <div className="bg-card rounded-lg p-5 border border-border card-interactive">
-            <p className="text-[12px] text-muted-foreground mb-1">الجلسة</p>
-            <p className="text-[15px] font-medium text-foreground">نشطة</p>
-          </div>
-        </div>
-      </main>
-    </>
+              <div className="flex flex-col gap-3 border-t border-[var(--milon-line)] pt-4 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isPasswordPending}
+                  onClick={() => { if (!savingRef.current && !changePassword.isPending) clearPasswordDraft(); }}
+                  className="counter-action-secondary h-12 px-6"
+                >
+                  {text("إلغاء", "Cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isPasswordPending}
+                  className="counter-action-primary h-12 px-6"
+                >
+                  <Save className="size-4" aria-hidden="true" />
+                  {isPasswordPending ? text("جارٍ الحفظ...", "Saving...") : text("حفظ التغييرات", "Save changes")}
+                </Button>
+              </div>
+            </form>
+          )}
+        </CounterPanel>
+      </CounterPage>
+    </div>
   );
 }

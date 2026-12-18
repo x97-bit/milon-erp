@@ -1,0 +1,3822 @@
+@media screen {:root{--trial-mark:url("/milon-brand/media/1586ffb381f1789ca95f4391.webp");--trial-word:url("/milon-brand/media/bd53f262116ccb2f31179746.webp");--trial-inkword:url("/milon-brand/media/e149d5c659f17a81d2d7e556.webp");--trial-photo:url("/milon-brand/media/96669dd57c88a19dfc7acc2d.webp");}}
+/* MILON PLATFORM | local visual trial, screen only. No remote resources. */
+@media screen {
+html body.milon-unified-screen.milon-counter-active,html body:has(.milon-public),html body:has(.launcher-page){
+ --milon-ground:#131416!important;--milon-header:#1a1b1d!important;--milon-surface:#202124!important;--milon-hover:#282a2e!important;--milon-selected:#3f252a!important;--milon-line:#36383d!important;--milon-ink:#f6f4f3!important;--milon-muted:#c1bec0!important;--milon-focus:#ff535b!important;--milon-action:#c72534!important;--milon-action-ink:#fff!important;--milon-success:#83d6a5!important;--milon-warning:#eec173!important;--milon-danger:#ff939f!important;--milon-shadow:0 8px 24px #05050729!important;--milon-shadow-hover:0 12px 30px #05050740!important;color-scheme:dark!important;background:var(--milon-ground)!important;color:var(--milon-ink)!important;
+}
+html:not(.dark) body.milon-unified-screen.milon-counter-active:not(:has(.milon-public)){
+ --milon-ground:#f8f7f6!important;--milon-header:#fff!important;--milon-surface:#fff!important;--milon-hover:#f2efee!important;--milon-selected:#ffe9e8!important;--milon-line:#ded9d9!important;--milon-ink:#221e20!important;--milon-muted:#655d61!important;--milon-focus:#b51e31!important;--milon-success:#23794d!important;--milon-warning:#865300!important;--milon-danger:#b2253c!important;color-scheme:light!important;
+}
+body.milon-unified-screen.milon-counter-active :is(.milon-public,.public-shell,.public-section,.milon-login,.login-main,.counter-workspace-column,.counter-workspace-main,.counter-launcher-page){background-color:var(--milon-ground)!important;color:var(--milon-ink)!important;}
+body.milon-unified-screen .public-header,body.milon-unified-screen .pearl-topbar{background:var(--milon-header)!important;border:0!important;border-block-end:1px solid var(--milon-line)!important;box-shadow:none!important;position:relative;}
+body.milon-unified-screen :is(.public-header,.pearl-topbar)::after{content:"";position:absolute;inset-inline-start:0;bottom:-1px;width:clamp(72px,14vw,210px);height:2px;background:linear-gradient(90deg,#7b1321,#ff3c49,transparent);pointer-events:none;}
+body.milon-unified-screen :is(.public-brand,.pearl-brand){position:relative;box-sizing:border-box;display:inline-flex!important;align-items:center!important;min-width:113px!important;width:113px!important;min-height:44px!important;direction:ltr!important;background:var(--trial-mark) left center/31px 37px no-repeat,var(--trial-word) 40px center/70px auto no-repeat!important;}
+body.milon-unified-screen :is(.public-brand,.pearl-brand)>*{opacity:0!important;pointer-events:none!important;}
+html:not(.dark) body:not(:has(.milon-public)) .pearl-brand{background-image:var(--trial-mark),var(--trial-inkword)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .public-container{max-width:none!important;width:min(1360px,100%)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .public-hero{padding-block:clamp(36px,7vw,106px)!important;gap:clamp(24px,5vw,84px)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .public-hero-title{font-size:clamp(42px,5.3vw,81px)!important;line-height:1.19!important;font-weight:800!important;letter-spacing:-.035em;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-accent,.public-feature>svg,.public-benefit>svg,.public-eyebrow){color:var(--milon-focus)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-feature,.public-trial,.login-input,.public-mobile-menu){background:var(--milon-surface)!important;color:var(--milon-ink)!important;border-color:var(--milon-line)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .public-feature{padding:clamp(18px,2.1vw,31px)!important;border:1px solid var(--milon-line)!important;border-radius:14px!important;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-button:not(.public-button-secondary),.login-submit){background:#c72534!important;color:#fff!important;border:1px solid #e8404e!important;box-shadow:0 3px 12px #b11e311f!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .public-button-secondary{background:var(--milon-surface)!important;border:1px solid var(--milon-line)!important;color:var(--milon-ink)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-section-title,.public-hero-title,.login-intro h1,.login-illustration h2,.login-field label,.public-feature h3){color:var(--milon-ink)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-footer,.public-auth-footer){background:var(--milon-header)!important;color:var(--milon-muted)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-product-image,.login-product-image){background:var(--trial-photo) center / contain no-repeat,radial-gradient(ellipse at 54% 72%,#74202c43,transparent 66%)!important;aspect-ratio:1.65;border:none!important;box-shadow:none!important;}
+body.milon-unified-screen.milon-counter-active .milon-public :is(.public-product-image,.login-product-image) img{opacity:0!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .public-product-caption{background:transparent!important;color:var(--milon-muted)!important;}
+body.milon-unified-screen.milon-counter-active .milon-public .login-main{max-inline-size:1220px!important;width:100%!important;margin:auto!important;}
+body.milon-unified-screen.milon-counter-active .milon-login .login-illustration-copy h2{font-size:clamp(29px,3.1vw,49px)!important;line-height:1.32!important;}
+body.milon-unified-screen.milon-counter-active .milon-login .login-intro h1{font-size:clamp(28px,2.8vw,41px)!important;}
+body.milon-unified-screen.milon-counter-active .milon-login .login-field input:focus-visible{border-color:var(--milon-focus)!important;outline:2px solid var(--milon-focus)!important;outline-offset:2px;}
+body.milon-unified-screen.milon-counter-active :is(.launcher-shell,.launcher-page){position:relative;background:var(--milon-ground)!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page{isolation:isolate;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--trial-mark) left -6vw center / min(34vw,500px) auto no-repeat;opacity:.032;filter:grayscale(1);pointer-events:none;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-container{max-inline-size:1320px!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-grid{max-inline-size:none!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-tile{min-block-size:0!important;gap:5px!important;padding-block:8px 13px!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-icon-wrap{inline-size:min(100%,clamp(83px,8.7vw,129px))!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-tile-label{font-size:clamp(15px,1.25vw,19px)!important;color:var(--milon-ink)!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page :is(.launcher-search-box,.launcher-search-box input,.launcher-category-select,.launcher-utility-button,.launcher-suggestions){background:var(--milon-surface)!important;color:var(--milon-ink)!important;border-color:var(--milon-line)!important;}
+body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-search-icon{color:var(--milon-focus)!important;}
+body.milon-unified-screen.milon-counter-active :is(.counter-page-header,.counter-toolbar,.counter-panel-heading,.pearl-subnav){background:var(--milon-header)!important;color:var(--milon-ink)!important;border-color:var(--milon-line)!important;}
+body.milon-unified-screen.milon-counter-active :is(.counter-panel,.counter-table-wrap,[data-slot="dialog-content"],[data-slot="alert-dialog-content"],[data-slot="select-content"],[data-slot="dropdown-menu-content"],.pearl-apps-drawer){background:var(--milon-surface)!important;color:var(--milon-ink)!important;border-color:var(--milon-line)!important;}
+body.milon-unified-screen.milon-counter-active :is(.counter-page-title,.counter-panel-heading h2){color:var(--milon-ink)!important;}
+body.milon-unified-screen.milon-counter-active :is(.counter-action-primary,.public-button:not(.public-button-secondary)){border-radius:10px!important;}
+body.milon-unified-screen.milon-counter-active :is(.pearl-subnav a[aria-current="page"],[data-slot="tabs-trigger"][data-state="active"]){border-color:var(--milon-focus)!important;color:var(--milon-focus)!important;}
+@media (max-width:680px){body.milon-unified-screen :is(.public-brand,.pearl-brand){width:96px!important;min-width:96px!important;background-size:26px 32px,59px auto!important;background-position:left center,34px center!important;}body.milon-unified-screen.milon-counter-active .milon-public .public-hero-title{font-size:clamp(40px,10.6vw,58px)!important;}body.milon-unified-screen.milon-counter-active .counter-launcher-page .launcher-icon-wrap{inline-size:min(100%,96px)!important;}}
+@media (prefers-reduced-motion:reduce){body.milon-unified-screen .launcher-3d-image{animation:none!important;}body.milon-unified-screen .launcher-icon-wrap{transition:none!important;}}
+}
+
+@media screen { html:root{ --trial-photo:url("/milon-brand/media/37b4f45ee3458c9632093cda.webp"); --v2-tools:url("/milon-brand/media/ea47965a80f6c091b8aead12.webp");}
+body.milon-unified-screen.milon-counter-active .milon-landing .public-explainer-image{background:var(--v2-tools) center / contain no-repeat !important;aspect-ratio:1.83 !important;width:100%;min-height:0 !important;border:0 !important;box-shadow:none !important;} body.milon-unified-screen.milon-counter-active .milon-landing .public-explainer-image img{opacity:0!important;width:100%!important;height:100%!important;} }
+/*
+ * MILON · local typography preview · 2026-12-02
+ * Scope: screen + body.milon-unified-screen only. No print/root scaling/layout.
+ * Real font: Cairo 3.130, Copyright 2009 The Cairo Project Authors.
+ * Local source: /home/ubuntu/sales-tracker/client/src/styles/fonts/
+ *   Cairo-Arabic-Latin-Variable.woff2 (131248 bytes; SIL OFL 1.1).
+ * Preview derivative: Milon Cairo; slnt pinned at 0; wght 200–1000
+ * remains genuinely variable. All 639 source Unicode mappings / 787 glyphs
+ * and Arabic GSUB/GPOS shaping retained. No character subset is needed.
+ * Embedded once below, not once per weight. No @import, remote URL, local()
+ * dependency, or global alias of another font. Binary: 69584 bytes.
+ * License: ./fonts/OFL.txt · local license/info page: ./fonts/LICENSE.html
+ * Tests / provenance: ./fonts/README.md and ./fonts/validation.json
+ *
+ * Load after preview styles. Specific roots/family-only !important declarations
+ * defeat existing route-local font families without resetting sizes or icons.
+ * Hero and launcher retain their owning modules' size/weight/line-height rules.
+ * No universal descendant font reset, generic span rule, direction override,
+ * currency isolation, content rewrite, SVG/pseudo-element or code-font rule.
+ */
+@media screen {
+  @font-face {
+    font-family: "Milon Cairo";
+    src: url("/milon-brand/media/fe356932d23e9a9a74f667a0.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 200 1000;
+    font-display: swap;
+  }
+
+  body.milon-unified-screen{
+    --milon-type-sans: "Milon Cairo", "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+    --milon-type-body-size: 1rem;
+    --milon-type-title-size: clamp(1.625rem, 2.3vw, 2rem);
+    --milon-type-section-size: 1.1875rem;
+    --milon-type-small-size: 0.875rem;
+    --milon-type-badge-size: 0.8125rem;
+    --font-sans: var(--milon-type-sans);
+    --pearl-font: var(--milon-type-sans);
+    font-family: var(--milon-type-sans) !important;
+    font-synthesis: none;
+    font-kerning: normal;
+    font-feature-settings: normal;
+    /* Unitless leading supports Arabic marks at inherited component sizes. */
+    line-height: 1.7;
+  }
+
+  /* Known roots with explicit legacy font stacks, including body Portals.
+     Neither html nor rem scale is changed. No font shorthand resets weights. */
+  body.milon-unified-screen :is(
+    .counter-page, .counter-system, .pearl-scope, .store-workspace,
+    .workspace-v7, .milon-public, .secondary-site, .launcher-page,
+    .milon-pos, .milon-pos-dialog, .pearl-stock,
+    .pearl-sales, .pearl-sales-invoice-dialog, .pearl-sales-export-menu,
+    .pearl-sales-item-dialog, .pearl-inventory, .pearl-inventory-movements,
+    .pearl-inventory-modal, .pearl-inventory-menu, .pearl05,
+    .pearl-maintenance, .pearl-maintenance-external, .pearl-maintenance-dialog,
+    .pearl-customer-workspace, .pearl-receipt-dialog,
+    .pearl-cash-workspace, .pearl-cash-dialog, .pearl-cash-count,
+    .pearl-08-finance, .pearl-08-dialog, .pearl-08-account-picker, .pearl-09,
+    .pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace,
+    .pearl-branch-admin, .pearl-branch-staff, .pearl-branch-dialog,
+    .pearl-branch-role-selector, .pearl-branch-editor, .milon-admin-drawer,
+    [data-slot="dialog-content"], [data-slot="alert-dialog-content"],
+    [data-slot="sheet-content"], [data-slot="drawer-content"],
+    [data-slot="popover-content"], [data-slot="hover-card-content"],
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"],
+    [data-slot="menubar-content"], [data-slot="menubar-sub-content"],
+    [data-slot="select-content"], [data-slot="tooltip-content"],
+    [data-slot="command"], [data-sonner-toaster], [data-sonner-toast],
+    [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]
+  ){
+    --pearl-font: var(--milon-type-sans);
+    font-family: var(--milon-type-sans) !important;
+  }
+
+  /* Native controls do not reliably inherit the body face. Explicit icon/code
+     faces are excluded, and their descendants / SVG / ::before stay untouched. */
+  body.milon-unified-screen :is(
+    button, input, select, textarea, option, optgroup,
+    [data-slot="select-trigger"], [data-slot="select-item"],
+    [data-slot="dropdown-menu-item"], [data-slot="context-menu-item"],
+    [data-slot="menubar-item"], [data-slot="command-item"],
+    [data-slot="tabs-trigger"]
+  ):not(
+    [data-icon], [data-icon-font], [data-typography="preserve"],
+    .icon, .iconfont, .material-icons, .material-symbols-outlined,
+    .fa, .fas, .far, .fab, .font-mono,
+    pre *, code *, kbd *, samp *
+  ){
+    font-family: var(--milon-type-sans) !important;
+  }
+
+  /* Titles receive the same family, not a universal heading size. This
+     deliberately preserves hero/launcher display sizes, weights and leading. */
+  body.milon-unified-screen :is(
+    h1, h2, h3, h4, h5, h6,
+    [data-slot="card-title"], [data-slot="dialog-title"],
+    [data-slot="alert-dialog-title"], [data-slot="sheet-title"],
+    [data-slot="drawer-title"], .launcher-tile-label, .launcher-tile-en,
+    .counter-nav-label, .counter-nav-english
+  ):not([data-icon], [data-icon-font], .icon, .iconfont, .font-mono, pre *, code *){
+    font-family: var(--milon-type-sans) !important;
+  }
+
+  /* Operational type hierarchy only; no generic h1/p/span size overrides.
+     POS, calendar, landing/hero and launcher geometry remains independently
+     owned, including fields/buttons inside those modules. */
+  body.milon-unified-screen :is(.counter-page-title, .milon-v8-title):not(
+    .launcher-page *, .landing-hero *, .public-hero *, .secondary-hero *,
+    .legal-hero *, .milon-pos *, .milon-pos-dialog *
+  ){
+    font-size: var(--milon-type-title-size);
+    font-weight: 650;
+    line-height: 1.45;
+    letter-spacing: normal;
+    text-wrap: pretty;
+  }
+
+  body.milon-unified-screen :is(
+    .counter-panel-heading h2, .milon-v8-section-title,
+    [data-slot="dialog-title"], [data-slot="alert-dialog-title"],
+    [data-slot="sheet-title"], [data-slot="drawer-title"]
+  ):not(.launcher-page *, .public-hero *, .milon-pos *, .milon-pos-dialog *){
+    font-size: var(--milon-type-section-size);
+    font-weight: 650;
+    line-height: 1.55;
+    letter-spacing: normal;
+    text-wrap: pretty;
+  }
+
+  body.milon-unified-screen :is(
+    .counter-page-subtitle, .milon-v8-muted, .milon-v8-state,
+    [data-slot="dialog-description"], [data-slot="alert-dialog-description"],
+    [data-slot="sheet-description"], [data-slot="drawer-description"]
+  ):not(.launcher-page *, .public-hero *, .milon-pos *, .milon-pos-dialog *){
+    font-size: var(--milon-type-body-size);
+    line-height: 1.8;
+    letter-spacing: normal;
+    text-wrap: pretty;
+  }
+
+  body.milon-unified-screen :is([data-slot="label"], .counter-eyebrow):not(
+    .launcher-page *, .milon-public *, .secondary-site *,
+    .milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *
+  ){
+    font-size: var(--milon-type-small-size);
+    font-weight: 600;
+    line-height: 1.65;
+    letter-spacing: normal;
+  }
+
+  body.milon-unified-screen :is(
+    [data-slot="button"], [data-counter-button],
+    [data-slot="dropdown-menu-item"], [data-slot="context-menu-item"],
+    [data-slot="menubar-item"], [data-slot="select-item"]
+  ):not(
+    .launcher-page *, .launcher-tile, .milon-public *, .secondary-site *,
+    .milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *,
+    [data-size^="icon"], [data-icon], [data-icon-font], .icon, .iconfont
+  ){
+    font-weight: 600;
+    line-height: 1.6;
+    letter-spacing: normal;
+  }
+
+  body.milon-unified-screen :is(
+    [data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]
+  ):not(
+    .launcher-page *, .milon-public *, .secondary-site *,
+    .milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *,
+    [type="checkbox"], [type="radio"], [type="range"], [type="color"],
+    [type="file"], [type="hidden"], [data-icon-font], .font-mono
+  ){
+    font-size: var(--milon-type-body-size);
+    font-weight: 400;
+    line-height: 1.65;
+    letter-spacing: normal;
+  }
+
+  body.milon-unified-screen :is([data-slot="badge"], .counter-status):not(
+    .launcher-page *, .milon-pos *, .milon-pos-dialog *,
+    [data-icon], [data-icon-font], .icon, .iconfont
+  ){
+    font-family: var(--milon-type-sans) !important;
+    font-size: var(--milon-type-badge-size);
+    font-weight: 650;
+    line-height: 1.6;
+    letter-spacing: normal;
+  }
+
+  /* Plain operational tables: compact yet distinct headers, no changed column
+     widths, nowrap, alignment, row geometry, directions or monetary strings. */
+  body.milon-unified-screen table:not(
+    .milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *,
+    [data-typography="preserve"], .font-mono
+  ){
+    font-family: var(--milon-type-sans) !important;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.65;
+  }
+  body.milon-unified-screen table:not(
+    .milon-pos *, .milon-pos-dialog *, [data-slot="calendar"] *,
+    [data-typography="preserve"], .font-mono
+  ) > thead > tr > th{
+    font-weight: 650;
+    letter-spacing: normal;
+  }
+
+  /* Existing number/currency nodes keep bidi/formatting and units intact.
+     Latin digits have equal advances; Arabic digits keep their natural widths.
+     tabular-nums is progressive only: this source has no tnum substitution.
+     No forced lining/Latin digits, direction, or additional bidi isolation. */
+  body.milon-unified-screen :is(
+    .counter-num, .milon-v8-number, [data-metric-value],
+    .pearl-cash-note-value, .pearl-cash-end, .pearl-cash-quantity,
+    .pearl-cash-input, .pearl-cash-count-currencies, .pearl-cash-amount,
+    .pearl-cash-currency, .pearl-cash-value, .pearl05-amount,
+    input[type="number"], input[inputmode="decimal"], input[inputmode="numeric"]
+  ):not([data-icon], [data-icon-font], .font-mono, pre *, code *, kbd *, samp *){
+    font-family: var(--milon-type-sans) !important;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * MILON / public red v2 — append AFTER design/red.css.in.
+ * Screen-only visual overrides. No fonts, imports, remote URLs or copy changes.
+ * Verified against: PublicShell.tsx, Landing.tsx, Login.tsx, MilonBrand.tsx,
+ * public-unified.css, counter-system.css and milon-unified-screen.css.
+ * Body classes and .counter-page come from the existing unified / Counter frame.
+ * The extra .counter-page specificity intentionally beats v1 !important rules.
+ * --trial-mark, --trial-word and --trial-photo remain owned by v1.
+ */
+@media screen {
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public{
+    --milon-ground: #161616 !important;
+    --milon-header: #141414 !important;
+    --milon-surface: #1d1d1d !important;
+    --milon-hover: #272727 !important;
+    --milon-selected: #352124 !important;
+    --milon-line: #363636 !important;
+    --milon-ink: #f6f4f3 !important;
+    --milon-muted: #b9b6b6 !important;
+    --milon-focus: #ff535e !important;
+    --milon-action: #c72534 !important;
+    --milon-action-ink: #fff !important;
+    --milon-success: #83d6a5 !important;
+    --milon-warning: #eec173 !important;
+    --milon-danger: #ff939f !important;
+    --public-canvas: var(--milon-ground) !important;
+    --public-surface: var(--milon-surface) !important;
+    --public-ink: var(--milon-ink) !important;
+    --public-muted: var(--milon-muted) !important;
+    --public-action: var(--milon-action) !important;
+    --public-action-hover: #df3040 !important;
+    --public-on-action: #fff !important;
+    --public-accent: var(--milon-focus) !important;
+    --public-line-soft: var(--milon-line) !important;
+    --public-control-border: #707070 !important;
+    --public-focus: var(--milon-focus) !important;
+    --counter-window: var(--milon-ground) !important;
+    --counter-bar: var(--milon-header) !important;
+    --counter-panel: var(--milon-surface) !important;
+    --counter-text: var(--milon-ink) !important;
+    --counter-muted: var(--milon-muted) !important;
+    --counter-line: var(--milon-line) !important;
+    --counter-grid: var(--milon-line) !important;
+    --counter-orange: var(--milon-focus) !important;
+    --background: var(--milon-ground) !important;
+    --foreground: var(--milon-ink) !important;
+    --card: var(--milon-surface) !important;
+    --card-foreground: var(--milon-ink) !important;
+    --border: var(--milon-line) !important;
+    --input: var(--public-control-border) !important;
+    --ring: var(--milon-focus) !important;
+    background: var(--milon-ground) !important;
+    color: var(--milon-ink) !important;
+    color-scheme: dark !important;
+    min-inline-size: 0 !important;
+    min-block-size: 100dvh !important;
+    line-height: 1.75 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public,
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public *,
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public *::before,
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public *::after{
+    box-sizing: border-box !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell{
+    position: relative !important;
+    isolation: isolate !important;
+    display: flex !important;
+    flex-direction: column !important;
+    min-block-size: 100dvh !important;
+    background: var(--milon-ground) !important;
+    text-align: start !important;
+  }
+
+  /* Only the decorative background is cropped; no content overflow is clipped. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-shell::before{
+    content: "" !important;
+    position: absolute !important;
+    left: 0 !important;
+    right: auto !important;
+    top: 60px !important;
+    width: min(100%, 1120px) !important;
+    height: clamp(680px, 80vw, 1100px) !important;
+    z-index: -1 !important;
+    background-image: var(--trial-mark) !important;
+    background-repeat: no-repeat !important;
+    background-size: clamp(780px, 88vw, 1280px) auto !important;
+    background-position: left clamp(-370px, -23vw, -175px) center !important;
+    opacity: .045 !important;
+    filter: grayscale(1) !important;
+    pointer-events: none !important;
+    user-select: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-container{
+    width: min(1320px, 100%) !important;
+    max-width: none !important;
+    max-inline-size: 1320px !important;
+    margin-inline: auto !important;
+    padding-left: max(32px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(32px, env(safe-area-inset-right, 0px)) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(h1,h2,h3,p){
+    text-wrap: pretty !important;
+    overflow-wrap: break-word !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(h1,h2,h3){
+    color: var(--milon-ink) !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(a,button,input):focus-visible{
+    outline: 2px solid var(--milon-focus) !important;
+    outline-offset: 4px !important;
+  }
+
+  /* Slim shared header. Brand artwork and accessible link name remain v1's. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header{
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 50 !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
+    background: var(--milon-header) !important;
+    border: 0 !important;
+    border-bottom: 1px solid #303030 !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header::after{
+    content: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header-row{
+    min-height: 68px !important;
+    gap: 24px !important;
+    align-items: center !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-brand{
+    width: 122px !important;
+    min-width: 122px !important;
+    min-height: 44px !important;
+    flex-shrink: 0 !important;
+    background: var(--trial-mark) left center / 32px auto no-repeat,
+                var(--trial-word) 42px center / 78px auto no-repeat !important;
+    border-radius: 6px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-desktop-nav{
+    gap: 30px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-desktop-nav button,.public-desktop-nav a,.public-language,.public-back){
+    color: var(--milon-muted) !important;
+    min-height: 44px !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-desktop-nav button,.public-desktop-nav a,.public-language,.public-back):hover,
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-desktop-nav a[aria-current="page"]{
+    color: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header-actions{
+    gap: 16px !important;
+    min-width: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header-login{
+    display: inline-flex !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-menu-toggle{
+    border-color: #626262 !important;
+    background: #202020 !important;
+    color: var(--milon-ink) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-mobile-menu{
+    background: #202020 !important;
+    color: var(--milon-ink) !important;
+    border: 1px solid #565656 !important;
+    border-radius: 10px !important;
+    box-shadow: 0 14px 36px #0005 !important;
+    max-height: calc(100dvh - 96px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-mobile-menu > :is(a,button):not(.public-button){
+    color: var(--milon-ink) !important;
+  }
+
+  /* Consistent CTA bars and interaction states. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button{
+    min-height: 52px !important;
+    padding: 13px 25px !important;
+    border-radius: 8px !important;
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    line-height: 1.5 !important;
+    white-space: normal !important;
+    text-align: center !important;
+    transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button:not(.public-button-secondary){
+    background: var(--milon-action) !important;
+    border: 1px solid #e34350 !important;
+    color: #fff !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button:not(.public-button-secondary):hover:not(:disabled){
+    background: var(--public-action-hover) !important;
+    border-color: #ff6872 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button-secondary{
+    background: #222 !important;
+    color: var(--milon-ink) !important;
+    border: 1px solid #707070 !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button-secondary:hover:not(:disabled){
+    background: #2c2c2c !important;
+    border-color: #929292 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button:disabled{
+    opacity: .7 !important;
+    cursor: wait !important;
+    transform: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button-small{
+    min-height: 44px !important;
+    padding: 9px 19px !important;
+    font-size: 14px !important;
+  }
+
+  /* RTL places the first, copy-containing hero child on the right automatically. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero{
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr) !important;
+    align-items: center !important;
+    gap: clamp(36px, 5.4vw, 82px) !important;
+    padding-block: clamp(54px, 7.2vw, 100px) !important;
+    background: transparent !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-hero > div,.public-explainer > div){
+    min-width: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-title{
+    font-size: clamp(48px, 5.35vw, 78px) !important;
+    font-weight: 800 !important;
+    line-height: 1.24 !important;
+    letter-spacing: -.015em !important;
+    text-wrap: balance !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-accent,.public-feature > svg,.public-benefit > svg,.public-trial-note > svg){
+    color: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-eyebrow{
+    gap: 10px !important;
+    margin-bottom: 18px !important;
+    color: var(--milon-focus) !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    line-height: 1.8 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-eyebrow::before{
+    flex-shrink: 0 !important;
+    background: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-description{
+    max-width: 490px !important;
+    margin-top: 24px !important;
+    color: var(--milon-muted) !important;
+    font-size: 17px !important;
+    line-height: 1.95 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-actions{
+    gap: 12px !important;
+    margin-top: 30px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-actions .public-button{
+    min-width: 164px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial-note{
+    margin-top: 18px !important;
+    gap: 8px !important;
+    color: var(--milon-muted) !important;
+    font-size: 13px !important;
+    line-height: 1.8 !important;
+  }
+
+  /* Keep v1's embedded photograph; remove its colored radial light / card frame. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-product-image,.login-product-image){
+    background: var(--trial-photo) center / contain no-repeat !important;
+    aspect-ratio: 1.65 !important;
+    width: 100% !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-product-caption{
+    margin-top: 16px !important;
+    padding-block: 14px 0 !important;
+    gap: 12px !important;
+    border-top: 1px solid #3b3b3b !important;
+    background: transparent !important;
+    color: var(--milon-muted) !important;
+    font-size: 12px !important;
+    line-height: 1.8 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-product-caption bdi{
+    font-size: 11px !important;
+    letter-spacing: .12em !important;
+    color: #d0cbcb !important;
+  }
+
+  /* Eight real feature articles, four by two on wide screens, then two / one. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section{
+    padding-block: clamp(52px, 6vw, 80px) !important;
+    background: var(--milon-ground) !important;
+    border-top: 1px solid #303030 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section-heading{
+    align-items: flex-end !important;
+    gap: 40px !important;
+    margin-bottom: 32px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section-title{
+    font-size: clamp(28px, 3vw, 40px) !important;
+    font-weight: 750 !important;
+    line-height: 1.45 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section-description{
+    max-width: 400px !important;
+    color: var(--milon-muted) !important;
+    font-size: 16px !important;
+    line-height: 1.9 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-features{
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    align-items: stretch !important;
+    gap: 16px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-feature{
+    min-width: 0 !important;
+    padding: 26px 24px !important;
+    background: #1c1c1c !important;
+    color: var(--milon-ink) !important;
+    border: 1px solid #363636 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-feature > svg{
+    display: block !important;
+    width: 27px !important;
+    height: 27px !important;
+    margin-bottom: 22px !important;
+    stroke-width: 1.7 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-feature h3{
+    margin-bottom: 9px !important;
+    font-size: 18px !important;
+    font-weight: 700 !important;
+    line-height: 1.65 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-feature p{
+    color: var(--milon-muted) !important;
+    font-size: 16px !important;
+    line-height: 1.85 !important;
+  }
+
+  /* Why Milon: preserve the existing explainer image and all three benefits. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-explainer{
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) !important;
+    gap: clamp(32px, 5.2vw, 76px) !important;
+    align-items: center !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-explainer-image{
+    background: #1d1d1d !important;
+    border: 1px solid #383838 !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-benefits{
+    margin-top: 28px !important;
+    gap: 24px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-benefit{
+    gap: 13px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-benefit > svg{
+    margin-top: 6px !important;
+    flex-shrink: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-benefit h3{
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    line-height: 1.7 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-benefit p{
+    margin-top: 6px !important;
+    color: var(--milon-muted) !important;
+    font-size: 16px !important;
+    line-height: 1.9 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial.public-container{
+    width: min(calc(100% - 64px), 1256px) !important;
+    padding: 38px 40px !important;
+    gap: 40px !important;
+    background: #1d1d1d !important;
+    border: 1px solid #3d3d3d !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial p{
+    color: var(--milon-muted) !important;
+    font-size: 16px !important;
+    line-height: 1.9 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial-action{
+    gap: 14px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial-action p{
+    font-size: 14px !important;
+    text-align: center !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial-action p a{
+    color: var(--milon-focus) !important;
+    text-underline-offset: 4px !important;
+  }
+
+  /* Footer text is retained, including the Arabic brand line and every link. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-footer,.public-auth-footer){
+    background: var(--milon-header) !important;
+    color: var(--milon-muted) !important;
+    border-top: 1px solid #303030 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer{
+    padding-block: 32px max(24px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer-row{
+    gap: 32px !important;
+    align-items: center !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer .milon-brand{
+    color: var(--milon-focus) !important;
+    gap: 10px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer .milon-brand-mark img{
+    content: var(--trial-mark) !important;
+    object-fit: contain !important;
+    filter: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer .milon-brand > span:last-child > span{
+    color: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-footer-row p,.public-footer-row nav a,.public-copyright){
+    color: var(--milon-muted) !important;
+    font-size: 13px !important;
+    line-height: 1.8 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer-row nav{
+    gap: 8px 24px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer-row nav a:hover{
+    color: var(--milon-focus) !important;
+    text-decoration: underline !important;
+    text-underline-offset: 4px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-auth-footer{
+    margin-top: auto !important;
+    padding: 16px 16px max(18px, env(safe-area-inset-bottom, 0px)) !important;
+    font-size: 12px !important;
+  }
+
+  /* Login: no form card; first DOM section stays first in both reading directions. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-main{
+    display: grid !important;
+    grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr) !important;
+    width: min(1280px, 100%) !important;
+    max-inline-size: 1280px !important;
+    min-inline-size: 0 !important;
+    flex: 1 0 auto !important;
+    margin: 0 auto !important;
+    padding-block: clamp(40px, 5.8vh, 72px) !important;
+    padding-left: max(32px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(32px, env(safe-area-inset-right, 0px)) !important;
+    align-content: center !important;
+    align-items: center !important;
+    gap: clamp(48px, 7vw, 108px) !important;
+    background: transparent !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-form-section{
+    width: 100% !important;
+    max-width: 420px !important;
+    margin-inline: auto !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    min-width: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-intro{
+    margin-bottom: 28px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-intro h1{
+    font-size: clamp(30px, 2.8vw, 40px) !important;
+    font-weight: 750 !important;
+    line-height: 1.45 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-intro p{
+    margin-top: 10px !important;
+    color: var(--milon-muted) !important;
+    font-size: 16px !important;
+    line-height: 1.85 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-form{
+    gap: 20px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-field label{
+    margin-bottom: 9px !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    color: var(--milon-ink) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-input{
+    height: 52px !important;
+    min-height: 52px !important;
+    background: #202020 !important;
+    border: 1px solid #707070 !important;
+    border-radius: 8px !important;
+    color: var(--milon-ink) !important;
+    caret-color: var(--milon-focus) !important;
+    font-size: 16px !important;
+    text-align: start !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-input::placeholder{
+    color: #aaa6a6 !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-input:focus-visible{
+    border-color: var(--milon-focus) !important;
+    outline: 2px solid var(--milon-focus) !important;
+    outline-offset: 2px !important;
+  }
+
+  /* Inputs themselves are dir=ltr for account values. Position controls by shell
+     language, not input direction, so password toggles cannot overlap the text. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell[dir="rtl"] .login-input{
+    padding-left: 16px !important;
+    padding-right: 46px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell[dir="rtl"] .login-password-input{
+    padding-left: 52px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell[dir="ltr"] .login-input{
+    padding-left: 46px !important;
+    padding-right: 16px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell[dir="ltr"] .login-password-input{
+    padding-right: 52px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login :is(.login-field-icon,.login-password-toggle){
+    color: #b9b6b6 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-password-toggle:hover:not(:disabled){
+    color: var(--milon-focus) !important;
+    background: #303030 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-password-toggle:disabled{
+    opacity: .6 !important;
+    cursor: wait !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember{
+    min-height: 44px !important;
+    gap: 10px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input{
+    accent-color: var(--milon-action) !important;
+    flex-shrink: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember label{
+    color: var(--milon-muted) !important;
+    font-size: 14px !important;
+    line-height: 1.75 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-submit{
+    width: 100% !important;
+    min-height: 52px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-session-notice{
+    margin-bottom: 20px !important;
+    padding: 12px 14px !important;
+    color: var(--milon-warning) !important;
+    background: #30291c !important;
+    border: 1px solid #806a3d !important;
+    border-radius: 8px !important;
+    font-size: 14px !important;
+    line-height: 1.8 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login #login-error{
+    padding: 12px 14px !important;
+    color: var(--milon-danger) !important;
+    background: #312023 !important;
+    border: 1px solid #a05963 !important;
+    border-radius: 8px !important;
+    font-size: 15px !important;
+    line-height: 1.8 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration{
+    display: block !important;
+    min-width: 0 !important;
+    max-width: 560px !important;
+    width: 100% !important;
+    margin-inline: auto !important;
+    background: transparent !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration-copy h2{
+    font-size: clamp(32px, 3.15vw, 46px) !important;
+    font-weight: 750 !important;
+    line-height: 1.42 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration-copy p:not(.public-eyebrow){
+    margin-top: 18px !important;
+    max-width: 490px !important;
+    color: var(--milon-muted) !important;
+    font-size: 16px !important;
+    line-height: 1.9 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration-copy .public-eyebrow{
+    margin-top: 0 !important;
+    margin-bottom: 18px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-product-image{
+    margin-top: 30px !important;
+  }
+
+  /* EN fallback mirrors composition through the actual .public-shell dir value. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell[dir="ltr"]{
+    direction: ltr !important;
+    text-align: left !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell[dir="rtl"]{
+    direction: rtl !important;
+    text-align: right !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell[dir="ltr"] .public-hero-title{
+    font-size: clamp(44px, 4.65vw, 68px) !important;
+    letter-spacing: -.025em !important;
+    line-height: 1.16 !important;
+  }
+
+  @media (max-width: 1023px) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-features{
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero{
+      gap: 32px !important;
+      padding-block: 54px 60px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-title{
+      font-size: clamp(44px, 5.8vw, 58px) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section-heading{
+      gap: 24px !important;
+    }
+
+    /* Do not inherit the original tablet rule that hides this whole section. */
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-main{
+      grid-template-columns: minmax(0, 1fr) !important;
+      flex: 0 0 auto !important;
+      align-content: start !important;
+      align-items: start !important;
+      padding-block: 28px 48px !important;
+      margin-block: 0 !important;
+      gap: 48px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-form-section{
+      max-width: 460px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration{
+      display: block !important;
+      max-width: 560px !important;
+      padding-top: 28px !important;
+      border-top: 1px solid #363636 !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration-copy h2{
+      font-size: 32px !important;
+    }
+  }
+
+  @media (max-width: 767px) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-container{
+      padding-left: max(16px, env(safe-area-inset-left, 0px)) !important;
+      padding-right: max(16px, env(safe-area-inset-right, 0px)) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header-row{
+      min-height: 60px !important;
+      gap: 8px !important;
+      flex-wrap: wrap !important;
+      padding-block: 6px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-brand{
+      min-width: 94px !important;
+      width: 94px !important;
+      background-size: 26px auto, 60px auto !important;
+      background-position: left center, 34px center !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header-actions{
+      gap: 6px !important;
+      flex-wrap: wrap !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(.public-language,.public-back){
+      font-size: 12px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-language{
+      padding-inline: 4px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-back{
+      gap: 4px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-back svg{
+      display: block !important;
+      flex-shrink: 0 !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-button-small{
+      padding-inline: 10px !important;
+      font-size: 12px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero{
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 36px !important;
+      padding-block: 36px 44px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-title{
+      font-size: clamp(40px, 10.4vw, 58px) !important;
+      line-height: 1.28 !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell[dir="ltr"] .public-hero-title{
+      font-size: clamp(36px, 8.9vw, 56px) !important;
+      line-height: 1.18 !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-eyebrow{
+      margin-bottom: 14px !important;
+      font-size: 12px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-description{
+      margin-top: 18px !important;
+      max-width: 560px !important;
+      font-size: 16px !important;
+      line-height: 1.9 !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-actions{
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      margin-top: 24px !important;
+      gap: 10px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-actions .public-button{
+      width: 100% !important;
+      min-width: 0 !important;
+      padding-inline: 14px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-product-caption{
+      font-size: 12px !important;
+      gap: 8px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section{
+      padding-block: 44px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section-heading{
+      flex-direction: column !important;
+      align-items: flex-start !important;
+      gap: 16px !important;
+      margin-bottom: 26px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-section-title{
+      font-size: clamp(27px, 6.4vw, 34px) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-feature{
+      padding: 22px 20px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-explainer{
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 30px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial.public-container{
+      width: calc(100% - 32px) !important;
+      padding: 26px 22px !important;
+      gap: 26px !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial-action{
+      align-items: stretch !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-trial-action .public-button{
+      width: 100% !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer-row{
+      flex-direction: column !important;
+      align-items: flex-start !important;
+      gap: 24px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer-row nav{
+      gap: 4px 20px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-main{
+      padding-block: 22px 36px !important;
+      padding-left: max(16px, env(safe-area-inset-left, 0px)) !important;
+      padding-right: max(16px, env(safe-area-inset-right, 0px)) !important;
+      gap: 40px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-intro{
+      margin-bottom: 24px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-intro h1{
+      font-size: 30px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-form{
+      gap: 18px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-illustration-copy h2{
+      font-size: 28px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-product-image{
+      margin-top: 22px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-shell::before{
+      top: 60px !important;
+      height: 740px !important;
+      background-size: 800px auto !important;
+      background-position: left -310px top 30px !important;
+      opacity: .028 !important;
+    }
+  }
+
+  @media (max-width: 479px) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-features{
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-hero-actions{
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-feature{
+      padding: 23px !important;
+    }
+  }
+
+  @media (min-width: 1024px) and (max-height: 760px) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-main{
+      padding-block: 24px !important;
+      gap: 60px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-product-image{
+      margin-top: 20px !important;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public :is(a,button,.login-form-section,.login-spinner){
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/*
+ * MILON / launcher v2 — load AFTER design/red.css.in (v1).
+ * Screen-only, StoreAppLauncher-only. No fonts, assets, DOM or business-state changes.
+ * Preserve: original 3D media, RTL/LTR, search/listbox, native category select,
+ * permissions, trial content/CTA, light theme and motion preference/toggle.
+ * The flex rows deliberately ignore the JS grid-column plan: every incomplete
+ * row centers naturally, including permission-filtered and search result sets.
+ */
+@media screen {
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page{
+    --launcher-ink: var(--milon-ink, #f6f4f3) !important;
+    --launcher-muted: var(--milon-muted, #c1bec0) !important;
+    --launcher-focus: var(--milon-focus, #ff535b) !important;
+    --launcher-primary: var(--milon-action, #c72534) !important;
+    --launcher-on-primary: var(--milon-action-ink, #fff) !important;
+    --launcher-success: var(--milon-success, #83d6a5) !important;
+    --launcher-warning: var(--milon-warning, #eec173) !important;
+    --launcher-danger: var(--milon-danger, #ff939f) !important;
+    --counter-window: var(--milon-ground, #131416) !important;
+    --counter-panel: var(--milon-surface, #202124) !important;
+    --counter-bar: var(--milon-header, #1a1b1d) !important;
+    --counter-line: var(--milon-line, #36383d) !important;
+    --counter-grid: var(--milon-line, #36383d) !important;
+    --counter-text: var(--launcher-ink) !important;
+    --counter-muted: var(--launcher-muted) !important;
+    --counter-hover: var(--milon-hover, #282a2e) !important;
+    --counter-selected: var(--milon-selected, #3f252a) !important;
+    position: relative !important;
+    isolation: isolate !important;
+    container: milon-launcher / inline-size;
+    min-inline-size: 0 !important;
+    inline-size: 100% !important;
+    padding: 0 !important;
+    background: var(--counter-window) !important;
+    color: var(--launcher-ink) !important;
+  }
+
+  /* Physical LEFT is intentional: the M stays on the left in Arabic and English. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page::before{
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 0 !important;
+    background: var(--trial-mark, none) left -82px top 116px / clamp(260px, 34vw, 490px) auto no-repeat !important;
+    opacity: .042 !important;
+    filter: grayscale(1) !important;
+    pointer-events: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+    --launcher-v2-columns: 7;
+    --launcher-v2-gap: 16px;
+    --launcher-v2-icon: 116px;
+    position: relative !important;
+    z-index: 1;
+    box-sizing: border-box !important;
+    inline-size: 100% !important;
+    width: 100% !important;
+    max-inline-size: 1140px !important;
+    max-width: 1140px !important;
+    min-inline-size: 0 !important;
+    margin: 0 auto !important;
+    padding-block: 26px max(36px, env(safe-area-inset-bottom, 0px)) !important;
+    padding-inline: max(24px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) !important;
+    overflow: visible !important;
+  }
+
+  /* Welcome / workspace title and two utility targets, never a separate card. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-counter-header{
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    align-items: center !important;
+    gap: 12px 24px !important;
+    min-block-size: 0 !important;
+    margin: 0 !important;
+    padding: 0 0 20px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-heading{
+    min-inline-size: 0 !important;
+    text-align: start !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-eyebrow{
+    display: block !important;
+    margin: 0 0 4px !important;
+    color: var(--launcher-muted) !important;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    line-height: 1.5 !important;
+    letter-spacing: 0 !important;
+    overflow-wrap: anywhere;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-eyebrow span{
+    padding-inline: 5px !important;
+    color: var(--launcher-muted) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-title{
+    position: relative !important;
+    margin: 0 !important;
+    padding-block-end: 10px !important;
+    color: var(--launcher-ink) !important;
+    font-size: clamp(28px, 2.35vw, 34px) !important;
+    font-weight: 700 !important;
+    line-height: 1.3 !important;
+    letter-spacing: -.02em !important;
+    text-wrap: pretty;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-title::after{
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-end: 0;
+    inline-size: 38px;
+    block-size: 3px;
+    border-radius: 2px;
+    background: var(--launcher-focus);
+    pointer-events: none;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-subtitle{
+    margin: 8px 0 0 !important;
+    color: var(--launcher-muted) !important;
+    font-size: 15px !important;
+    line-height: 1.5 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-actions{
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    align-self: start !important;
+    justify-content: flex-end !important;
+    gap: 8px !important;
+    width: auto !important;
+    inline-size: auto !important;
+    min-inline-size: 0 !important;
+    margin: 2px 0 0 !important;
+    padding: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-utility-button{
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 0 0 44px !important;
+    inline-size: 44px !important;
+    min-inline-size: 44px !important;
+    width: 44px !important;
+    min-width: 44px !important;
+    block-size: 44px !important;
+    min-height: 44px !important;
+    padding: 0 !important;
+    border: 1px solid var(--counter-line) !important;
+    border-radius: 10px !important;
+    background: var(--counter-panel) !important;
+    color: var(--launcher-ink) !important;
+    box-shadow: none !important;
+    touch-action: manipulation;
+  }
+  /* Search and native select share a line; neither depends on the other existing. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-discovery{
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 232px) !important;
+    align-items: start !important;
+    gap: 12px !important;
+    min-inline-size: 0 !important;
+    margin: 0 0 18px !important;
+    padding: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-discovery:not(:has(.launcher-category-field)){
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-search-area, .launcher-category-field){
+    min-inline-size: 0 !important;
+    width: 100% !important;
+    inline-size: 100% !important;
+    margin: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-area{
+    position: relative !important;
+    z-index: 3;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box{
+    box-sizing: border-box !important;
+    display: flex !important;
+    align-items: center !important;
+    min-inline-size: 0 !important;
+    min-height: 48px !important;
+    block-size: 48px !important;
+    border: 1px solid var(--counter-line) !important;
+    border-radius: 11px !important;
+    background: var(--counter-panel) !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box input{
+    box-sizing: border-box !important;
+    flex: 1 1 0% !important;
+    min-inline-size: 0 !important;
+    width: 100% !important;
+    block-size: 46px !important;
+    height: 46px !important;
+    padding: 0 !important;
+    padding-inline: 10px 4px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: var(--launcher-ink) !important;
+    font-size: 16px !important;
+    line-height: 1.4 !important;
+    text-align: start !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box input::placeholder{
+    color: var(--launcher-muted) !important;
+    opacity: .92 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-icon{
+    flex: none !important;
+    margin-inline-start: 13px !important;
+    color: var(--launcher-focus) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-shortcut{
+    margin-inline-end: 12px !important;
+    padding: 3px 6px !important;
+    border: 1px solid var(--counter-line) !important;
+    border-radius: 5px !important;
+    background: var(--counter-window) !important;
+    color: var(--launcher-muted) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-clear{
+    inline-size: 44px !important;
+    min-inline-size: 44px !important;
+    block-size: 44px !important;
+    min-height: 44px !important;
+    margin-inline-end: 1px !important;
+    background: transparent !important;
+    color: var(--launcher-muted) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-category-select{
+    box-sizing: border-box !important;
+    inline-size: 100% !important;
+    min-inline-size: 0 !important;
+    min-height: 48px !important;
+    block-size: 48px !important;
+    padding: 8px 12px !important;
+    border: 1px solid var(--counter-line) !important;
+    border-radius: 11px !important;
+    background: var(--counter-panel) !important;
+    color: var(--launcher-ink) !important;
+    font-size: 16px !important;
+    line-height: 1.4 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-search-box, .launcher-category-select):hover{
+    border-color: var(--launcher-muted) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box:focus-within{
+    border-color: var(--launcher-focus) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--launcher-focus) 16%, transparent) !important;
+  }
+
+  /* Keep the real listbox above the icons and keep every option keyboard-sized. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-suggestions{
+    z-index: 30 !important;
+    inset-inline: 0 !important;
+    inset-block-start: calc(100% + 7px) !important;
+    max-block-size: min(440px, 55dvh) !important;
+    overflow-y: auto !important;
+    overscroll-behavior-block: contain;
+    padding: 7px !important;
+    border: 1px solid var(--counter-line) !important;
+    border-radius: 12px !important;
+    background: var(--counter-panel) !important;
+    color: var(--launcher-ink) !important;
+    box-shadow: 0 14px 38px #0003 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-suggestion{
+    min-height: 48px !important;
+    gap: 9px !important;
+    padding: 8px !important;
+    background: transparent !important;
+    color: var(--launcher-ink) !important;
+    text-align: start !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-suggestion-name strong{
+    color: var(--launcher-ink) !important;
+    font-size: 15px !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-suggestions-caption, .launcher-suggestions-hint, .launcher-suggestion-name small, .launcher-suggestion-category){
+    color: var(--launcher-muted) !important;
+    font-size: 12px !important;
+    line-height: 1.5 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-utility-button:not(:disabled), .launcher-search-clear, .launcher-reset-button):hover,
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-suggestion:is(:hover, [aria-selected="true"]){
+    background: var(--counter-hover) !important;
+    color: var(--launcher-ink) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-utility-button:not(:disabled), .launcher-search-clear):active{
+    background: var(--counter-selected) !important;
+  }
+
+  /* Open 3D composition: no tile panels, no replacement media, no stretched last tile. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-main, .launcher-apps){
+    min-inline-size: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-grid{
+    display: flex !important;
+    flex-flow: row wrap !important;
+    justify-content: center !important;
+    align-items: stretch !important;
+    gap: 12px var(--launcher-v2-gap) !important;
+    min-inline-size: 0 !important;
+    width: 100% !important;
+    inline-size: 100% !important;
+    max-inline-size: 100% !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-grid > .launcher-tile{
+    box-sizing: border-box !important;
+    flex: 0 0 calc((100% - (var(--launcher-v2-columns) - 1) * var(--launcher-v2-gap)) / var(--launcher-v2-columns)) !important;
+    grid-column: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 5px !important;
+    min-inline-size: 44px !important;
+    min-block-size: 44px !important;
+    min-height: 44px !important;
+    margin: 0 !important;
+    padding: 6px 3px 10px !important;
+    border: 0 !important;
+    border-radius: 10px !important;
+    background: transparent !important;
+    color: var(--launcher-ink) !important;
+    box-shadow: none !important;
+    transform: none !important;
+    text-align: center !important;
+    text-decoration: none !important;
+    overflow: visible !important;
+    touch-action: manipulation;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-icon-wrap{
+    display: grid !important;
+    place-items: center !important;
+    inline-size: min(100%, var(--launcher-v2-icon)) !important;
+    width: min(100%, var(--launcher-v2-icon)) !important;
+    block-size: auto !important;
+    height: auto !important;
+    aspect-ratio: 1 !important;
+    flex: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: var(--launcher-app-hue) !important;
+    box-shadow: none !important;
+    transform: none !important;
+    overflow: visible !important;
+    transition: transform 230ms cubic-bezier(.2, .85, .3, 1.22);
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-3d-visual{
+    display: grid !important;
+    place-items: center !important;
+    inline-size: 100% !important;
+    block-size: 100% !important;
+    background: transparent !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-3d-image{
+    display: block !important;
+    inline-size: 100% !important;
+    block-size: 100% !important;
+    object-fit: contain !important;
+    opacity: 1 !important;
+    filter: saturate(1.1) contrast(1.02) drop-shadow(0 5px 8px #00000018) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-icon-fallback{
+    width: 44px !important;
+    height: 44px !important;
+    color: var(--launcher-app-hue) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile-copy{
+    display: flex !important;
+    flex-direction: column !important;
+    inline-size: 100% !important;
+    min-inline-size: 0 !important;
+    margin: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile-label{
+    display: block !important;
+    max-inline-size: 100% !important;
+    margin: 0 !important;
+    color: var(--launcher-ink) !important;
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    line-height: 1.5 !important;
+    letter-spacing: 0 !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    overflow-wrap: anywhere !important;
+    text-overflow: clip !important;
+    text-wrap: pretty;
+  }
+
+  /* Trial information remains in DOM order, fully readable; no fixed-height clipping. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-slot{
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial{
+    --trial-accent: var(--launcher-success);
+    display: flex !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+    gap: 12px !important;
+    margin: 0 0 14px !important;
+    padding: 10px 12px !important;
+    border: 1px solid var(--counter-line) !important;
+    border-radius: 10px !important;
+    background: var(--counter-panel) !important;
+    color: var(--launcher-ink) !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial[data-urgency="soon"]{
+    --trial-accent: var(--launcher-warning);
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial[data-urgency="final"]{
+    --trial-accent: var(--launcher-danger);
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-count{
+    box-sizing: border-box !important;
+    flex: 0 0 54px !important;
+    inline-size: 54px !important;
+    min-width: 0 !important;
+    min-inline-size: 0 !important;
+    padding: 6px !important;
+    border-radius: 8px !important;
+    background: color-mix(in srgb, var(--trial-accent) 9%, transparent) !important;
+    color: var(--trial-accent) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-count strong{
+    font-size: 24px !important;
+    line-height: 1.15 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-count span{
+    font-size: 12px !important;
+    line-height: 1.4 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-body{
+    flex: 1 1 0% !important;
+    min-inline-size: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-title{
+    margin: 0 !important;
+    color: var(--launcher-ink) !important;
+    font-size: 14px !important;
+    line-height: 1.45 !important;
+    font-weight: 600 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-text{
+    margin: 2px 0 0 !important;
+    color: var(--launcher-muted) !important;
+    font-size: 13px !important;
+    line-height: 1.5 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-progress{
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    margin-block-start: 5px !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-track{
+    flex: 1 1 0% !important;
+    block-size: 4px !important;
+    background: var(--counter-line) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-step{
+    color: var(--launcher-muted) !important;
+    font-size: 12px !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-cta{
+    flex: 0 0 auto !important;
+    inline-size: auto !important;
+    min-height: 44px !important;
+    padding: 8px 13px !important;
+    border: 1px solid var(--launcher-primary) !important;
+    border-radius: 8px !important;
+    background: var(--launcher-primary) !important;
+    color: var(--launcher-on-primary) !important;
+    font-size: 14px !important;
+    line-height: 1.4 !important;
+    box-shadow: none !important;
+    white-space: normal;
+    text-align: center;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-cta:hover{
+    background: color-mix(in srgb, var(--launcher-primary) 88%, #000) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-empty{
+    padding: 30px 18px !important;
+    border-color: var(--counter-line) !important;
+    background: var(--counter-panel) !important;
+    color: var(--launcher-muted) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-empty h2{
+    color: var(--launcher-ink) !important;
+    font-size: 23px !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-reset-button{
+    min-height: 44px !important;
+    border-color: var(--counter-line) !important;
+    background: var(--counter-panel) !important;
+    color: var(--launcher-ink) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-skeleton{
+    min-block-size: 124px !important;
+    border-color: var(--counter-line) !important;
+    background: var(--counter-panel) !important;
+    box-shadow: none !important;
+  }
+
+  /* Visible focus survives v1 and lazy-loaded route styles; targets remain >=44px. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(a, button, input, select, [tabindex]):focus-visible{
+    outline: 2px solid var(--launcher-focus) !important;
+    outline-offset: 3px !important;
+  }
+
+  /* Available component width, not browser width, decides the number of icons. */
+  @container milon-launcher (max-width: 1023px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+      --launcher-v2-columns: 6;
+      --launcher-v2-icon: 110px;
+    }
+  }
+  @container milon-launcher (max-width: 879px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+      --launcher-v2-columns: 5;
+      --launcher-v2-gap: 14px;
+    }
+  }
+  @container milon-launcher (max-width: 729px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+      --launcher-v2-columns: 4;
+      --launcher-v2-icon: 104px;
+      --launcher-v2-gap: 12px;
+    }
+  }
+  @container milon-launcher (max-width: 579px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+      --launcher-v2-columns: 3;
+      --launcher-v2-gap: 8px;
+      --launcher-v2-icon: 88px;
+      padding-block: 8px max(24px, env(safe-area-inset-bottom, 0px)) !important;
+      padding-inline: max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-counter-header{
+      align-items: start !important;
+      gap: 8px !important;
+      padding-block-end: 8px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-eyebrow{
+      margin-block-end: 2px !important;
+      font-size: 11px !important;
+      line-height: 1.3 !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-title{
+      padding-block-end: 6px !important;
+      font-size: 25px !important;
+      line-height: 1.25 !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-title::after{
+      inline-size: 30px;
+      block-size: 2px;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-subtitle{
+      margin-block-start: 4px !important;
+      font-size: 12px !important;
+      line-height: 1.35 !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-actions{
+      gap: 6px !important;
+      margin: 0 !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-discovery{
+      grid-template-columns: minmax(0, 1fr) minmax(120px, 36%) !important;
+      gap: 8px !important;
+      margin-block-end: 10px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-category-select{
+      padding-inline: 8px !important;
+      font-size: 14px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-icon{
+      margin-inline-start: 10px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box input{
+      padding-inline: 7px 2px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-grid{
+      row-gap: 8px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-grid > .launcher-tile{
+      gap: 4px !important;
+      padding: 2px 2px 8px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile-label{
+      font-size: 15px !important;
+      line-height: 1.45 !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial{
+      display: grid !important;
+      grid-template-columns: 44px minmax(0, 1fr) !important;
+      gap: 8px !important;
+      padding: 8px !important;
+      margin-block-end: 10px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-count{
+      inline-size: 44px !important;
+      padding: 4px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-body{
+      min-inline-size: 0 !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-cta{
+      grid-column: 2 !important;
+      justify-self: start !important;
+      padding-inline: 12px !important;
+    }
+  }
+  @container milon-launcher (max-width: 369px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+      --launcher-v2-columns: 2;
+      --launcher-v2-icon: 96px;
+      --launcher-v2-gap: 12px;
+    }
+  }
+  @container milon-launcher (max-width: 339px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-title{
+      font-size: 23px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-discovery{
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+  }
+
+  /* LTR/RTL belong to the real container; do not force page-wide direction. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[dir="rtl"] .launcher-search-box input{
+    direction: rtl;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[dir="ltr"] .launcher-search-box input{
+    direction: ltr;
+  }
+
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile:hover .launcher-icon-wrap{
+      transform: translateY(-3px) scale(1.08) !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile:hover .launcher-3d-image{
+      animation-play-state: paused !important;
+    }
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile:active .launcher-icon-wrap{
+    transform: translateY(1px) scale(.95) !important;
+    transition-duration: 75ms;
+    transition-timing-function: ease-out;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-launcher-motion="off"] .launcher-3d-image{
+    animation: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-launcher-motion="off"] .launcher-icon-wrap{
+    transform: none !important;
+    transition: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-3d-image, .launcher-trial, .launcher-skeleton){
+      animation: none !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-tile, .launcher-icon-wrap, .launcher-utility-button, .launcher-search-box, .launcher-category-select, .launcher-trial-fill, .launcher-trial-cta){
+      transition: none !important;
+      transform: none !important;
+    }
+  }
+}
+
+/* Legacy fallback only: modern browsers use the available-width queries above. */
+@media screen {
+  @supports not (container-type: inline-size) {
+    @media (max-width: 1023px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+        --launcher-v2-columns: 6;
+        --launcher-v2-icon: 110px;
+      }
+    }
+    @media (max-width: 879px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+        --launcher-v2-columns: 5;
+        --launcher-v2-gap: 14px;
+      }
+    }
+    @media (max-width: 729px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+        --launcher-v2-columns: 4;
+        --launcher-v2-gap: 12px;
+        --launcher-v2-icon: 104px;
+      }
+    }
+    @media (max-width: 579px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+        --launcher-v2-columns: 3;
+        --launcher-v2-gap: 8px;
+        --launcher-v2-icon: 88px;
+        padding-block: 8px max(24px, env(safe-area-inset-bottom, 0px)) !important;
+        padding-inline: max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-counter-header{
+        align-items: start !important;
+        gap: 8px !important;
+        padding-block-end: 8px !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-eyebrow{
+        margin-block-end: 2px !important;
+        font-size: 11px !important;
+        line-height: 1.3 !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-title{
+        padding-block-end: 6px !important;
+        font-size: 25px !important;
+        line-height: 1.25 !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-subtitle{
+        margin-block-start: 4px !important;
+        font-size: 12px !important;
+        line-height: 1.35 !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-actions{
+        gap: 6px !important;
+        margin: 0 !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-discovery{
+        grid-template-columns: minmax(0, 1fr) minmax(120px, 36%) !important;
+        gap: 8px !important;
+        margin-block-end: 10px !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-category-select{
+        padding-inline: 8px !important;
+        font-size: 14px !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-tile-label{
+        font-size: 15px !important;
+        line-height: 1.45 !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-grid > .launcher-tile{
+        gap: 4px !important;
+        padding: 2px 2px 8px !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial{
+        display: grid !important;
+        grid-template-columns: 44px minmax(0, 1fr) !important;
+        gap: 8px !important;
+        padding: 8px !important;
+        margin-block-end: 10px !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-count{
+        inline-size: 44px !important;
+        padding: 4px !important;
+      }
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-cta{
+        grid-column: 2 !important;
+        justify-self: start !important;
+      }
+    }
+    @media (max-width: 369px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+        --launcher-v2-columns: 2;
+        --launcher-v2-icon: 96px;
+        --launcher-v2-gap: 12px;
+      }
+    }
+    @media (max-width: 339px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-discovery{
+        grid-template-columns: minmax(0, 1fr) !important;
+      }
+    }
+  }
+}
+
+@media screen {
+ html body.milon-unified-screen.milon-counter-active #milon-readonly-trial{font-family:var(--milon-type-sans) !important;font-size:12px!important;line-height:1.6!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing #highlights .public-explainer-image{background:var(--v2-tools) center / min(88%,480px) auto no-repeat!important;border:none!important;box-shadow:none!important;border-radius:0!important;aspect-ratio:1.83!important;min-height:0!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-intro:before{content:"";display:block;width:54px;height:3px;background:var(--milon-action);margin-block-end:12px;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell[dir=rtl] .login-input:placeholder-shown{text-align:right!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell{--milon-ground:#101113!important;--milon-header:#111214!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header{background:var(--milon-header)!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-main{background:transparent!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-login,.milon-landing) .public-shell::before{opacity:.09!important;filter:grayscale(1) brightness(2)!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-accent{color:#ee4356!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page::before{opacity:.07!important;filter:grayscale(1) brightness(1.9)!important;}
+}
+@media screen and (min-width:960px){
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-container{max-inline-size:1160px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-hero{padding-block:40px 32px!important;gap:clamp(32px,4.4vw,72px)!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-hero-title{font-size:clamp(51px,4.5vw,66px)!important;line-height:1.24!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-section{padding-block:34px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-section-heading{margin-bottom:20px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-section-title{font-size:clamp(27px,2.45vw,36px)!important;line-height:1.4!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-features{gap:12px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-feature{position:relative!important;padding:17px 54px 17px 16px!important;background:#18191c!important;border-color:#2c2d31!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell[dir=ltr] .public-feature{padding:17px 16px 17px 54px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-feature >svg{position:absolute!important;inset-inline-start:17px!important;top:20px!important;margin:0!important;width:24px!important;height:24px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-feature h3{font-size:17px!important;margin-block-end:4px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-feature p{font-size:15px!important;line-height:1.65!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-trial.public-container{background:transparent!important;border:0!important;padding-block:6px!important;}
+}
+
+/*
+ * MILON v3 / rhythm — append AFTER v2/full.css (not a replacement).
+ * Preserve-mode extension: local Cairo, semantic type and 4/8/12/16/24/32 rhythm.
+ * Screen only; public changes are limited to Landing + Login. No legal pages,
+ * print, colors, borders, artwork, motion, HTML, URLs or authentication changes.
+ * No launcher column/count/gap/icon/container-width overrides: v2's original
+ * 21-app composition, filtered order and centered final row remain untouched.
+ * All rules deliberately outrank v2's !important route-local declarations.
+ */
+@media screen {
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-shell,
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container{
+    --milon-rhythm-1: 4px;
+    --milon-rhythm-2: 8px;
+    --milon-rhythm-3: 12px;
+    --milon-rhythm-4: 16px;
+    --milon-rhythm-6: 24px;
+    --milon-rhythm-8: 32px;
+    --milon-rhythm-caption: 0.8125rem;
+    --milon-rhythm-label: 0.875rem;
+    --milon-rhythm-body: 1rem;
+    --milon-rhythm-card: 1.125rem;
+    --milon-rhythm-title: clamp(1.75rem, 2.7vw, 2.25rem);
+    font-family: var(--milon-type-sans) !important;
+    font-size: var(--milon-rhythm-body) !important;
+    font-weight: 400 !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0 !important;
+  }
+
+  /* Named text roles only: never a global heading / paragraph / span reset. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-hero-title{
+    margin: 0 !important;
+    font-size: clamp(2.25rem, 4.6vw, 4rem) !important;
+    font-weight: 800 !important;
+    line-height: 1.35 !important;
+    letter-spacing: 0 !important;
+    overflow-wrap: break-word !important;
+    text-wrap: balance !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell[dir="ltr"] .public-hero-title{
+    font-size: clamp(2.125rem, 4.4vw, 3.875rem) !important;
+    line-height: 1.25 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-section-title,
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-intro h1{
+    margin: 0 !important;
+    font-size: var(--milon-rhythm-title) !important;
+    font-weight: 750 !important;
+    line-height: 1.5 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-illustration-copy h2{
+    margin: 0 !important;
+    font-size: clamp(1.75rem, 3vw, 2.75rem) !important;
+    font-weight: 750 !important;
+    line-height: 1.5 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-shell .public-eyebrow{
+    gap: var(--milon-rhythm-2) !important;
+    margin-block: 0 var(--milon-rhythm-3) !important;
+    font-size: var(--milon-rhythm-caption) !important;
+    font-weight: 600 !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-hero-description{
+    margin-block: var(--milon-rhythm-4) 0 !important;
+    font-size: clamp(1rem, 1.3vw, 1.125rem) !important;
+    font-weight: 400 !important;
+    line-height: 1.85 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell :is(.public-section-description, .public-feature p, .public-benefit p, .public-trial > div > p),
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell :is(.login-intro p, .login-illustration-copy p:not(.public-eyebrow)){
+    font-size: var(--milon-rhythm-body) !important;
+    font-weight: 400 !important;
+    line-height: 1.85 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell :is(.public-feature h3, .public-benefit h3){
+    margin-block: 0 var(--milon-rhythm-2) !important;
+    font-size: var(--milon-rhythm-card) !important;
+    font-weight: 700 !important;
+    line-height: 1.65 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-shell .public-button{
+    gap: var(--milon-rhythm-2) !important;
+    min-height: 52px !important;
+    padding-block: var(--milon-rhythm-3) !important;
+    font-size: var(--milon-rhythm-body) !important;
+    font-weight: 700 !important;
+    line-height: 1.6 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-shell .public-button-small{
+    min-height: 44px !important;
+    padding-block: var(--milon-rhythm-2) !important;
+    font-size: var(--milon-rhythm-label) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-shell :is(.public-language, .public-back, .public-desktop-nav button, .public-desktop-nav a){
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 600 !important;
+    line-height: 1.6 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-hero-actions{
+    gap: var(--milon-rhythm-3) !important;
+    margin-block-start: var(--milon-rhythm-6) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-trial-note{
+    gap: var(--milon-rhythm-2) !important;
+    margin-block-start: var(--milon-rhythm-3) !important;
+    font-size: var(--milon-rhythm-caption) !important;
+    font-weight: 400 !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-section{
+    padding-block: clamp(2rem, 4vw, 4rem) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-section-heading{
+    gap: var(--milon-rhythm-6) !important;
+    margin-block-end: var(--milon-rhythm-6) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-benefits{
+    gap: var(--milon-rhythm-6) !important;
+    margin-block-start: var(--milon-rhythm-6) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-benefit{
+    gap: var(--milon-rhythm-3) !important;
+  }
+
+  /* Keep the first link at the reading edge on BOTH routes. Share the landing
+   * rail and inherit the public row's height, safe areas and vertical centering. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-header-row{
+    max-inline-size: 1160px !important;
+    flex-direction: row !important;
+  }
+
+  /* A classic desktop scrollbar must not move this rail when going from the
+   * long home page to a login page that fits. Overlay scrollbars need no gap. */
+  html:has(.counter-page.milon-public:is(.milon-landing, .milon-login)){
+    scrollbar-gutter: stable;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .public-header-spacer{
+    display: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .public-back{
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: var(--milon-rhythm-2) !important;
+    min-height: 44px !important;
+    min-inline-size: 0 !important;
+    max-inline-size: 100% !important;
+    white-space: normal !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .public-back svg{
+    display: block !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* Field labels stay close; groups have twice that separation. Values remain
+   * 16px/LTR as authored. Placeholder text alone uses the smaller helper role,
+   * leaving room for the full Arabic username hint at a 320px viewport.
+   * Preserve v2's physical icon/toggle insets and all focus/error treatments.
+   */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-intro{
+    margin-block-end: var(--milon-rhythm-6) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell :is(.login-intro p, .login-illustration-copy p:not(.public-eyebrow)){
+    margin-block-start: var(--milon-rhythm-2) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-form{
+    gap: var(--milon-rhythm-4) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-field label{
+    margin-block-end: var(--milon-rhythm-2) !important;
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 600 !important;
+    line-height: 1.7 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-input{
+    height: 56px !important;
+    min-height: 56px !important;
+    padding-block: var(--milon-rhythm-3) !important;
+    font-size: var(--milon-rhythm-body) !important;
+    font-weight: 400 !important;
+    line-height: 1.7 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-input::placeholder{
+    font-family: var(--milon-type-sans) !important;
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 400 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-remember{
+    gap: var(--milon-rhythm-3) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-remember label{
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 500 !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell :is(.login-session-notice, #login-error){
+    padding: var(--milon-rhythm-3) var(--milon-rhythm-4) !important;
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 500 !important;
+    line-height: 1.85 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  /* Workspace: type + vertical rhythm only. Do not grow the app grid. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-counter-header{
+    gap: var(--milon-rhythm-3) var(--milon-rhythm-6) !important;
+    padding-block-end: var(--milon-rhythm-6) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-eyebrow{
+    margin-block: 0 var(--milon-rhythm-1) !important;
+    font-size: var(--milon-rhythm-caption) !important;
+    font-weight: 400 !important;
+    line-height: 1.75 !important;
+    letter-spacing: 0 !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-title{
+    font-size: var(--milon-rhythm-title) !important;
+    font-weight: 750 !important;
+    line-height: 1.5 !important;
+    letter-spacing: 0 !important;
+    padding-block-end: var(--milon-rhythm-2) !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-subtitle{
+    margin-block: var(--milon-rhythm-2) 0 !important;
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 400 !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-discovery{
+    gap: var(--milon-rhythm-3) !important;
+    margin-block-end: var(--milon-rhythm-6) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container :is(.launcher-search-box input, .launcher-category-select){
+    font-size: var(--milon-rhythm-body) !important;
+    font-weight: 400 !important;
+    line-height: 1.65 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-search-box input::placeholder{
+    font-family: var(--milon-type-sans) !important;
+    font-size: var(--milon-rhythm-label) !important;
+    font-weight: 400 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-tile-label{
+    font-size: clamp(0.9375rem, 1.1vw, 1rem) !important;
+    font-weight: 600 !important;
+    line-height: 1.65 !important;
+    letter-spacing: 0 !important;
+    text-wrap: pretty !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-suggestion-name strong{
+    font-size: var(--milon-rhythm-body) !important;
+    font-weight: 600 !important;
+    line-height: 1.65 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container :is(.launcher-suggestions-caption, .launcher-suggestions-hint, .launcher-suggestion-name small, .launcher-suggestion-category){
+    font-size: var(--milon-rhythm-caption) !important;
+    font-weight: 400 !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-empty h2{
+    font-size: 1.5rem !important;
+    font-weight: 700 !important;
+    line-height: 1.6 !important;
+    letter-spacing: 0 !important;
+  }
+
+  @media (max-width: 767px) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-hero{
+      gap: var(--milon-rhythm-8) !important;
+      padding-block: var(--milon-rhythm-8) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-section-heading{
+      gap: var(--milon-rhythm-4) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-main{
+      padding-block: var(--milon-rhythm-6) var(--milon-rhythm-8) !important;
+      gap: var(--milon-rhythm-8) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell :is(.public-language, .public-back){
+      font-size: var(--milon-rhythm-caption) !important;
+    }
+  }
+
+  @media (max-width: 389px) {
+    /* Keep all controls on the first row, including with a classic scrollbar.
+     * The logo and the touch targets keep their normal sizes. */
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-header-row{
+      padding-left: max(12px, env(safe-area-inset-left, 0px)) !important;
+      padding-right: max(12px, env(safe-area-inset-right, 0px)) !important;
+      column-gap: 4px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-header-actions{
+      column-gap: 4px !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-header-login{
+      padding-inline: 6px !important;
+      font-size: .8125rem !important;
+      min-inline-size: 44px !important;
+    }
+  }
+
+  /* CSS owns this label swap; never use [hidden], which global rules suppress. */
+  .counter-page.milon-public.milon-landing .public-header-login .public-signin-short{ display: none !important; }
+
+  @media (max-width: 359px) {
+    /* Same link and accessible name. Only the visible Arabic label shortens. */
+    .counter-page.milon-public.milon-landing .public-header-login .public-signin-full{ display: none !important; }
+    .counter-page.milon-public.milon-landing .public-header-login .public-signin-short{ display: inline !important; }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-shell .public-hero-title{
+      font-size: 2.125rem !important;
+    }
+  }
+
+  /* Full-width heading and search BELOW 580px: no title squeezed beside 96px
+   * of utility controls, no 120px category field consuming placeholder room.
+   * DOM order, combobox/listbox behaviour and the app grid itself do not change.
+   */
+  @container milon-launcher (max-width: 579px) {
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-counter-header{
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: var(--milon-rhythm-3) !important;
+      padding-block-end: var(--milon-rhythm-4) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-actions{
+      justify-content: flex-start !important;
+      margin: 0 !important;
+      gap: var(--milon-rhythm-2) !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-discovery{
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: var(--milon-rhythm-3) !important;
+      margin-block-end: var(--milon-rhythm-4) !important;
+    }
+  }
+
+  /* Same finite-width fallback as v2; never override its app-column variables. */
+  @supports not (container-type: inline-size) {
+    @media (max-width: 579px) {
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-counter-header{
+        grid-template-columns: minmax(0, 1fr) !important;
+        gap: var(--milon-rhythm-3) !important;
+        padding-block-end: var(--milon-rhythm-4) !important;
+      }
+
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-actions{
+        justify-content: flex-start !important;
+        margin: 0 !important;
+        gap: var(--milon-rhythm-2) !important;
+      }
+
+      html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container .launcher-discovery{
+        grid-template-columns: minmax(0, 1fr) !important;
+        gap: var(--milon-rhythm-3) !important;
+        margin-block-end: var(--milon-rhythm-4) !important;
+      }
+    }
+  }
+}
+
+/*
+ * MILON v3.0.0 / contrast + focus only / 2026-12-02
+ * Load LAST, after v2 public.css, launcher.css, refinements.css and type.css.
+ * Screen-only; scoped to landing, login and StoreAppLauncher. Remove this
+ * stylesheet to roll back. No fonts, layout, dimensions, motion, DOM or logic.
+ * No global palette reset: decorative card lines and semantic statuses stay v2.
+ * The native checkbox keeps its 18px v2 box and HTML behavior; only its paint
+ * is normalized so both states and the white check have known reference colors.
+ * Its embedded vector is local CSS paint, not a network request or business data.
+ *
+ * QA / WCAG sRGB relative luminance, calculated locally with Python:
+ *   channel = c/12.92 if c <= .04045 else ((c+.055)/1.055)**2.4
+ *   Y = .2126*R + .7152*G + .0722*B; ratio = (Ymax+.05)/(Ymin+.05)
+ * Reference pairs (foreground / background), not browser-sampled pixels:
+ *   Dark primary       #f6f4f3 / #202124  14.683:1
+ *   Dark body/muted    #c2bdc0 / #202124   8.689:1
+ *   Footer             #c2bdc0 / #111214  10.116:1
+ *   Placeholder/eye    #b9b2b7 / #202020   7.848:1
+ *   Eye hover          #ff6b78 / #303030   4.793:1
+ *   Eyebrow/focus      #ff6b78 / #202124   5.846:1
+ *   Control boundary   #858085 / #202124   4.158:1
+ *   Boundary on hover  #858085 / #303030   3.409:1
+ *   CTA                #ffffff / #c72534   5.611:1
+ *   CTA hover          #ffffff / #d32b3a   5.028:1
+ *   Disabled CTA       #d5c4c8 / #3b3033   7.582:1
+ *   Disabled boundary  #858085 / #3b3033   3.274:1
+ *   Checkbox unchecked #858085 / #202020   4.208:1
+ *   Checkbox checked   #ffffff / #c72534   5.611:1 (tick / fill)
+ *   Checkbox boundary  #858085 / #101113   4.879:1 (edge / outside)
+ *   Light primary      #221e20 / #ffffff  16.476:1
+ *   Light muted        #655d61 / #ffffff   6.380:1
+ *   Light placeholder  #655d61 / #ffe9e8   5.490:1 (worst listed surface)
+ *   Light boundary     #746b71 / #ffffff   5.142:1
+ *   Light focus        #b51e31 / #ffe9e8   5.657:1 (worst listed surface)
+ *   Light disabled     #665a60 / #e6dfe2   5.011:1
+ * Targets: ordinary text >=4.5:1; meaningful icons/control edges/focus >=3:1.
+ * Disabled controls are exempt in WCAG; readable paint is retained deliberately.
+ * Focus uses a solid 2px outline, not a low-opacity glow. Offsets do not reflow.
+ * Existing decorative watermark/images and antialiasing require visual QA;
+ * these ratios alone are not a claim of full-screen or authentication testing.
+ */
+@media screen {
+  /* PUBLIC: v2 intentionally stays dark even when the document is light. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login){
+    --milon-ink: #f6f4f3 !important;
+    --milon-muted: #c2bdc0 !important;
+    --milon-focus: #ff6b78 !important;
+    --public-control-border: #858085 !important;
+    --public-action-hover: #d32b3a !important;
+    --v3-placeholder: #b9b2b7;
+    --v3-control: #858085;
+    --v3-disabled-ink: #d5c4c8;
+    --v3-disabled-surface: #3b3033;
+    color: var(--milon-ink) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(h1, h2, h3, .login-field label){
+    color: var(--milon-ink) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(
+    .public-hero-description, .public-section-description, .public-trial-note,
+    .public-feature p, .public-benefit p, .public-product-caption,
+    .public-trial p, .login-intro p, .login-illustration-copy p:not(.public-eyebrow),
+    .login-remember label, .public-footer, .public-auth-footer,
+    .public-footer-row p, .public-footer-row nav a, .public-copyright,
+    .public-desktop-nav button, .public-desktop-nav a, .public-language, .public-back
+  ){
+    color: var(--milon-muted) !important;
+  }
+
+  /* Beat refinements.css's literal public-accent red without whitening the page. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(
+    .public-accent, .public-eyebrow, .public-feature > svg,
+    .public-benefit > svg, .public-trial-note > svg, .public-trial-action p a
+  ),
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(
+    .public-desktop-nav button, .public-desktop-nav a, .public-language,
+    .public-back, .public-footer-row nav a
+  ):hover{
+    color: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(.public-menu-toggle, .public-button-secondary){
+    border-color: var(--v3-control) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-button:not(.public-button-secondary){
+    border-color: var(--milon-focus) !important;
+    color: #ffffff !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-button:not(.public-button-secondary):hover:not(:disabled):not([aria-disabled="true"]){
+    background-color: var(--public-action-hover) !important;
+  }
+
+  /* Repeated class intentionally beats v2 primary/secondary hover specificity. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) .public-button.public-button:is(:disabled, [aria-disabled="true"]){
+    background-color: var(--v3-disabled-surface) !important;
+    border-color: var(--v3-control) !important;
+    color: var(--v3-disabled-ink) !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-input{
+    color: var(--milon-ink) !important;
+    border-color: var(--v3-control) !important;
+    caret-color: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-input::placeholder{
+    color: var(--v3-placeholder) !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login :is(.login-field-icon, .login-password-toggle){
+    color: var(--v3-placeholder) !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-password-toggle:is(:hover, [aria-pressed="true"]):not(:disabled){
+    color: var(--milon-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-password-toggle:disabled{
+    color: var(--v3-disabled-ink) !important;
+    opacity: 1 !important;
+  }
+
+  /* Same input, state, hit target and intrinsic box; no generated DOM or handler. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input[type="checkbox"]{
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    border: 1px solid var(--v3-control) !important;
+    background-color: #202020 !important;
+    background-image: none !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    background-size: contain !important;
+    color: #ffffff !important;
+    accent-color: #c72534 !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input[type="checkbox"]:checked{
+    background-color: #c72534 !important;
+    background-image: url("/milon-brand/media/ea8fea37f6004c88e13dcb88.svg") !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input[type="checkbox"]:disabled{
+    background-color: var(--v3-disabled-surface) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(a, button, input, select, textarea, [tabindex]):focus-visible{
+    outline: 2px solid var(--milon-focus) !important;
+    outline-offset: 3px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-input:focus-visible{
+    border-color: var(--milon-focus) !important;
+    outline-offset: 2px !important;
+  }
+
+  /* LAUNCHER: local aliases preserve v2 surfaces, media and urgency colors. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page{
+    --launcher-v3-ink: #f6f4f3;
+    --launcher-v3-muted: #c2bdc0;
+    --launcher-v3-placeholder: #b9b2b7;
+    --launcher-v3-control: #858085;
+    --launcher-v3-focus: #ff6b78;
+    --launcher-v3-cta-hover: #d32b3a;
+    --launcher-v3-disabled-ink: #d5c4c8;
+    --launcher-v3-disabled-surface: #3b3033;
+    --launcher-ink: var(--launcher-v3-ink) !important;
+    --launcher-muted: var(--launcher-v3-muted) !important;
+    --launcher-focus: var(--launcher-v3-focus) !important;
+  }
+
+  /* Match the real ThemeContext contract: html.dark, not prefers-color-scheme.
+     v1's light canvas #f8f7f6 and white controls remain untouched. */
+  html:not(.dark) body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page{
+    --launcher-v3-ink: #221e20;
+    --launcher-v3-muted: #655d61;
+    --launcher-v3-placeholder: #655d61;
+    --launcher-v3-control: #746b71;
+    --launcher-v3-focus: #b51e31;
+    --launcher-v3-disabled-ink: #665a60;
+    --launcher-v3-disabled-surface: #e6dfe2;
+  }
+
+  /* Only interactive boundaries: do not promote every decorative card line. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(
+    .launcher-search-box, .launcher-category-select, .launcher-utility-button,
+    .launcher-reset-button, .launcher-search-shortcut
+  ){
+    border-color: var(--launcher-v3-control) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box input::placeholder{
+    color: var(--launcher-v3-placeholder) !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-search-icon, .launcher-search-clear){
+    color: var(--launcher-v3-placeholder) !important;
+    opacity: 1 !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(.launcher-search-box, .launcher-category-select):hover{
+    border-color: var(--launcher-muted) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box:focus-within{
+    border-color: var(--launcher-focus) !important;
+    outline: 2px solid var(--launcher-focus) !important;
+    outline-offset: 3px !important;
+    box-shadow: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(a, button, input, select, textarea, [tabindex]):focus-visible{
+    outline: 2px solid var(--launcher-focus) !important;
+    outline-offset: 3px !important;
+  }
+
+  /* The complete search box owns input focus. Keep clear-button focus separate. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box:focus-within input:focus-visible{
+    outline: none !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-category-select:focus-visible{
+    border-color: var(--launcher-focus) !important;
+  }
+
+  /* aria-activedescendant is an actual keyboard selection, not merely a glow. */
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-suggestion[aria-selected="true"]{
+    outline: 2px solid var(--launcher-focus) !important;
+    outline-offset: -2px !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-cta{
+    border-color: var(--launcher-focus) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-trial-cta:hover:not(:disabled):not([aria-disabled="true"]){
+    background-color: var(--launcher-v3-cta-hover) !important;
+  }
+
+  html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(
+    .launcher-utility-button, .launcher-search-clear, .launcher-reset-button,
+    .launcher-category-select, .launcher-trial-cta
+  ):is(:disabled, [aria-disabled="true"]){
+    color: var(--launcher-v3-disabled-ink) !important;
+    border-color: var(--launcher-v3-control) !important;
+    background-color: var(--launcher-v3-disabled-surface) !important;
+    opacity: 1 !important;
+  }
+
+  /* Honor system high-contrast colors; restore UA-native checkbox painting. */
+  @media (forced-colors: active) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input[type="checkbox"],
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input[type="checkbox"]:checked,
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .login-remember input[type="checkbox"]:disabled{
+      -webkit-appearance: auto !important;
+      appearance: auto !important;
+      background-image: none !important;
+      background-color: Canvas !important;
+      border-color: ButtonText !important;
+      color: CanvasText !important;
+      forced-color-adjust: auto !important;
+    }
+
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing, .milon-login) :is(a, button, input, select, textarea, [tabindex]):focus-visible,
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page :is(a, button, input, select, textarea, [tabindex]):focus-visible,
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-search-box:focus-within,
+    html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-suggestion[aria-selected="true"]{
+      outline-color: Highlight !important;
+    }
+  }
+}
+
+/* Milon Identity v3: route entry without router hooks, screenshots of the prior page, delays, or input interception. */
+@keyframes milon-ui-enter-v3 {from{opacity:.88;translate:0 4px} to{opacity:1;translate:0 0}}
+@media screen and (prefers-reduced-motion:no-preference){
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell > main,
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container:not([data-launcher-motion=off]){
+   animation:milon-ui-enter-v3 160ms cubic-bezier(.2,.72,.26,1) 1 normal none !important;
+ }
+ html body.milon-unified-screen.milon-counter-active :is(.public-language,.public-back,.public-header-login,.launcher-utility-button,.launcher-search-box,.login-input){transition-property:background-color,color,border-color,outline-color!important;transition-duration:120ms!important;transition-timing-function:ease-out!important;}
+}
+@media screen and (prefers-reduced-motion:reduce){
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-shell > main,
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container,
+ html body.milon-unified-screen.milon-counter-active :is(.public-language,.public-back,.public-header-login,.launcher-utility-button,.launcher-search-box,.login-input){animation:none!important;transition:none!important;scroll-behavior:auto!important;}
+}
+@media screen {
+ html body.milon-unified-screen.milon-counter-active :is([data-milon-page="AgentLogin"],[data-milon-page="AgentDashboard"],[data-milon-page="RepairTracking"],[data-milon-page="WarrantyVerify"],[data-milon-page="NotFound"],[data-milon-page="AttendanceEnroll"]){--counter-window:var(--milon-ground)!important;--counter-panel:var(--milon-surface)!important;--counter-text:var(--milon-ink)!important;--counter-muted:var(--milon-muted)!important;--counter-line:var(--milon-line)!important;--counter-orange:var(--milon-action)!important;font-family:var(--milon-type-sans)!important;}
+ html body.milon-unified-screen.milon-counter-active .public-shell :is(.register-field,.login-field) label{font-weight:650;line-height:1.6;}
+ html body.milon-unified-screen.milon-counter-active .public-shell [aria-current="page"]{text-decoration:underline;text-decoration-color:var(--milon-focus);text-decoration-thickness:2px;text-underline-offset:5px;}
+}
+
+/*
+ * MILON · Internal system / v3 · 2026-12-02
+ * LOCAL PREVIEW ONLY. Append after the v2 base and v3 typography.
+ * Real contracts: AppLayout.tsx, SuperAdminLayout.tsx, CounterPage.tsx,
+ * ui/*.tsx, pearl-02..11, workspace-v7, reports-hub and hr-workspace CSS.
+ * Gate: an authenticated INTERNAL body class, not merely milon-counter-active
+ * (the latter also exists on public pages). /dashboard has no workspace class.
+ * No imports, URLs, assets, JS, generated text, route or financial layout changes.
+ * Existing success / warning / danger / amount variables are NOT reassigned.
+ * !important is deliberately bounded: the v1/v2 preview already uses it.
+ * Everything, including keyframes, is screen-only. No print rules.
+ */
+@media screen {
+  /* 01 — quiet warm light; theme authority remains the existing html.dark. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing){
+    --v3-system-ground: #f8f6f5;
+    --v3-system-header: #ffffff;
+    --v3-system-surface: #ffffff;
+    --v3-system-raised: #fbfafa;
+    --v3-system-hover: #f3f0f1;
+    --v3-system-selected: #eeebed;
+    --v3-system-line: #ded9dc;
+    --v3-system-field-line: #887d82;
+    --v3-system-ink: #292329;
+    --v3-system-muted: #665e63;
+    --v3-system-focus: #b51e31;
+    --v3-system-action: #c72534;
+    --v3-system-action-hover: #aa1d2b;
+    --v3-system-on-action: #ffffff;
+    --v3-system-shadow: 0 2px 8px rgb(34 23 29 / .035);
+    --v3-system-popup-shadow: 0 12px 36px rgb(34 23 29 / .15);
+    --v3-system-font: var(--milon-type-sans, "Milon Cairo", "Cairo", "Segoe UI", Tahoma, sans-serif);
+    --v3-system-title: clamp(1.625rem, 2.2vw, 1.9375rem);
+    --v3-system-section: 1.1875rem;
+    --v3-system-body: 1rem;
+    --v3-system-label: .875rem;
+    --v3-system-caption: .875rem;
+    --v3-system-badge: .8125rem;
+    color-scheme: light !important;
+    background-color: var(--v3-system-ground) !important;
+    color: var(--v3-system-ink) !important;
+  }
+  html.dark body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing){
+    --v3-system-ground: #131416;
+    --v3-system-header: #191a1d;
+    --v3-system-surface: #202124;
+    --v3-system-raised: #25262b;
+    --v3-system-hover: #2a2b30;
+    --v3-system-selected: #303037;
+    --v3-system-line: #3b3b42;
+    --v3-system-field-line: #86848d;
+    --v3-system-ink: #f5f3f4;
+    --v3-system-muted: #c2bdc2;
+    --v3-system-focus: #ff8b96;
+    --v3-system-shadow: 0 2px 8px rgb(0 0 0 / .10);
+    --v3-system-popup-shadow: 0 14px 40px rgb(0 0 0 / .32);
+    color-scheme: dark !important;
+  }
+
+  /* 02 — neutral/action aliases on REAL local roots defeat late route resets.
+     No --success, --warning, --danger, --red, --green, --counter-navy,
+     --navy, --info or chart palette assignments: financial meaning is owned
+     by the app. Local roots and body Portals receive the same neutral frame. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing),
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .store-workspace, .counter-system, .counter-page, .pearl-scope,
+    .workspace-v7, .milon-pos, .milon-pos-dialog, .pearl-stock,
+    .pearl-sales, .pearl-sales-invoice-dialog, .pearl-sales-export-menu, .pearl-sales-item-dialog,
+    .pearl-inventory, .pearl-inventory-movements, .pearl-inventory-modal, .pearl-inventory-menu,
+    .pearl05, .pearl05-action-menu,
+    .pearl-maintenance, .pearl-maintenance-external, .pearl-maintenance-dialog,
+    .pearl-customer-workspace, .pearl-receipt-dialog,
+    .pearl-cash-workspace, .pearl-cash-dialog, .pearl-cash-count,
+    .pearl-08-finance, .pearl-08-dialog, .pearl-08-account-picker, .pearl-09,
+    .pearl-hr, .pearl-hr-dialog, .hr-payroll-workspace,
+    .pearl-branch-admin, .pearl-branch-staff, .pearl-branch-dialog,
+    .pearl-branch-role-selector, .pearl-branch-editor,
+    .reports-hub, .milon-admin-shell, .milon-admin-drawer,
+    [data-slot="dialog-content"], [data-slot="alert-dialog-content"],
+    [data-slot="select-content"], [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]
+  ){
+    --milon-ground: var(--v3-system-ground) !important;
+    --milon-header: var(--v3-system-header) !important;
+    --milon-surface: var(--v3-system-surface) !important;
+    --milon-hover: var(--v3-system-hover) !important;
+    --milon-selected: var(--v3-system-selected) !important;
+    --milon-line: var(--v3-system-line) !important;
+    --milon-ink: var(--v3-system-ink) !important;
+    --milon-muted: var(--v3-system-muted) !important;
+    --milon-action: var(--v3-system-action) !important;
+    --milon-action-ink: var(--v3-system-on-action) !important;
+    --milon-focus: var(--v3-system-focus) !important;
+    --milon-shadow: var(--v3-system-shadow) !important;
+    --background: var(--v3-system-ground);
+    --foreground: var(--v3-system-ink);
+    --card: var(--v3-system-surface);
+    --card-foreground: var(--v3-system-ink);
+    --popover: var(--v3-system-surface);
+    --popover-foreground: var(--v3-system-ink);
+    --primary: var(--v3-system-action);
+    --primary-foreground: var(--v3-system-on-action);
+    --secondary: var(--v3-system-hover);
+    --secondary-foreground: var(--v3-system-ink);
+    --muted: var(--v3-system-hover);
+    --muted-foreground: var(--v3-system-muted);
+    --accent: var(--v3-system-selected);
+    --accent-foreground: var(--v3-system-ink);
+    --border: var(--v3-system-line);
+    --input: var(--v3-system-field-line);
+    --ring: var(--v3-system-focus);
+    --sidebar: var(--v3-system-header);
+    --sidebar-foreground: var(--v3-system-ink);
+    --sidebar-border: var(--v3-system-line);
+    --counter-window: var(--v3-system-ground);
+    --counter-bar: var(--v3-system-header);
+    --counter-panel: var(--v3-system-surface);
+    --counter-text: var(--v3-system-ink);
+    --counter-muted: var(--v3-system-muted);
+    --counter-line: var(--v3-system-line);
+    --counter-grid: var(--v3-system-line);
+    --counter-hover: var(--v3-system-hover);
+    --counter-selected: var(--v3-system-selected);
+    --pearl-ground: var(--v3-system-ground);
+    --pearl-surface: var(--v3-system-surface);
+    --pearl-ink: var(--v3-system-ink);
+    --pearl-muted: var(--v3-system-muted);
+    --pearl-line: var(--v3-system-line);
+    --pearl-hover: var(--v3-system-hover);
+    --pearl-selected: var(--v3-system-selected);
+    --pearl-font: var(--v3-system-font);
+    --v7-ground: var(--v3-system-ground);
+    --v7-header: var(--v3-system-header);
+    --v7-surface: var(--v3-system-surface);
+    --v7-ink: var(--v3-system-ink);
+    --v7-muted: var(--v3-system-muted);
+    --v7-line: var(--v3-system-line);
+    --v7-action: var(--v3-system-action);
+    --v7-focus: var(--v3-system-focus);
+    --v7-hover: var(--v3-system-hover);
+    --v7-selected: var(--v3-system-selected);
+    --sales-ground: var(--v3-system-ground);
+    --sales-surface: var(--v3-system-surface);
+    --sales-ink: var(--v3-system-ink);
+    --sales-muted: var(--v3-system-muted);
+    --sales-line: var(--v3-system-line);
+    --inventory-ground: var(--v3-system-ground);
+    --inventory-surface: var(--v3-system-surface);
+    --inventory-ink: var(--v3-system-ink);
+    --inventory-muted: var(--v3-system-muted);
+    --inventory-line: var(--v3-system-line);
+    --p05-ground: var(--v3-system-ground);
+    --p05-surface: var(--v3-system-surface);
+    --p05-ink: var(--v3-system-ink);
+    --p05-muted: var(--v3-system-muted);
+    --p05-line: var(--v3-system-line);
+    --maintenance-ground: var(--v3-system-ground);
+    --maintenance-surface: var(--v3-system-surface);
+    --maintenance-ink: var(--v3-system-ink);
+    --maintenance-muted: var(--v3-system-muted);
+    --maintenance-line: var(--v3-system-line);
+    --maintenance-action: var(--v3-system-action);
+    --pearl-cash-ground: var(--v3-system-ground);
+    --pearl-cash-surface: var(--v3-system-surface);
+    --pearl-cash-ink: var(--v3-system-ink);
+    --pearl-cash-muted: var(--v3-system-muted);
+    --pearl-cash-line: var(--v3-system-line);
+    --pearl-08-ground: var(--v3-system-ground);
+    --pearl-08-surface: var(--v3-system-surface);
+    --pearl-08-ink: var(--v3-system-ink);
+    --pearl-08-muted: var(--v3-system-muted);
+    --pearl-08-line: var(--v3-system-line);
+    --p09-ground: var(--v3-system-ground);
+    --p09-surface: var(--v3-system-surface);
+    --p09-ink: var(--v3-system-ink);
+    --p09-muted: var(--v3-system-muted);
+    --p09-line: var(--v3-system-line);
+    --pearl-hr-ground: var(--v3-system-ground);
+    --pearl-hr-surface: var(--v3-system-surface);
+    --pearl-hr-ink: var(--v3-system-ink);
+    --pearl-hr-muted: var(--v3-system-muted);
+    --pearl-hr-line: var(--v3-system-line);
+    --hr-workspace-surface: var(--v3-system-surface);
+    --hr-workspace-ink: var(--v3-system-ink);
+    --branch-ground: var(--v3-system-ground);
+    --branch-surface: var(--v3-system-surface);
+    --branch-ink: var(--v3-system-ink);
+    --branch-muted: var(--v3-system-muted);
+    --branch-line: var(--v3-system-line);
+    --rh-ground: var(--v3-system-ground);
+    --rh-ink: var(--v3-system-ink);
+    --rh-muted: var(--v3-system-muted);
+    --rh-line: var(--v3-system-line);
+    --win: var(--v3-system-ground);
+    --bar: var(--v3-system-header);
+    --panel: var(--v3-system-surface);
+    --field: var(--v3-system-surface);
+    --line: var(--v3-system-line);
+    --grid: var(--v3-system-line);
+    --alt: var(--v3-system-hover);
+    --text: var(--v3-system-ink);
+    --text2: var(--v3-system-muted);
+    --sel: var(--v3-system-selected);
+    --hover: var(--v3-system-hover);
+    --press: var(--v3-system-selected);
+    --dis-bg: var(--v3-system-hover);
+    --dis-text: var(--v3-system-muted);
+    font-family: var(--v3-system-font) !important;
+  }
+
+  /* 03 — semantic Cairo hierarchy. No generic span/p reset; never code/IMEI,
+     currency direction, bdi, numeric formatting or financial-value colors. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.counter-page, .milon-pos, .milon-admin-content){
+    font-size: var(--v3-system-body);
+    line-height: 1.7;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    button, input, select, textarea, option, optgroup,
+    [data-slot="label"], [data-slot="tabs-trigger"], [data-slot="select-item"]
+  ):not(.font-mono, [data-icon-font], [data-icon], [data-typography="preserve"],
+    input[name*="imei" i], input[id*="imei" i], input[name*="serial" i],
+    code *, pre *, kbd *, samp *, [data-slot="calendar"] *){
+    font-family: var(--v3-system-font) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.counter-page-title, .milon-v8-title, .milon-pos h1.pos-title){
+    font-size: var(--v3-system-title) !important;
+    font-weight: 750 !important;
+    line-height: 1.45 !important;
+    letter-spacing: normal;
+    text-wrap: pretty;
+    color: var(--v3-system-ink) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .counter-panel-heading h2, .milon-v8-section-title, [data-slot="card-title"],
+    [data-slot="dialog-title"], [data-slot="alert-dialog-title"],
+    .pos-section-title, .dlg-title h2, .pearl-branch-heading h2,
+    .hr-workspace-task-header h2, .pearl05-modal-header h2,
+    .pearl-sales-registry-heading h2
+  ):not(.font-mono, [data-typography="preserve"]){
+    font-size: var(--v3-system-section) !important;
+    font-weight: 700 !important;
+    line-height: 1.55 !important;
+    letter-spacing: normal;
+    text-wrap: pretty;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .counter-page-subtitle, [data-slot="card-description"],
+    [data-slot="dialog-description"], [data-slot="alert-dialog-description"],
+    .pearl05-register-note, .pearl-inventory-record-note, .pearl-cash-scope-note,
+    .hr-workspace-help, .reports-hub-period-label, .pearl-sales-metric-scope
+  ){
+    color: var(--v3-system-muted) !important;
+    font-size: var(--v3-system-caption) !important;
+    line-height: 1.8 !important;
+    letter-spacing: normal;
+    text-wrap: pretty;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="label"], .pearl-inventory-field-label, .pearl-cash-field > label,
+    .milon-pos .f > label, .pearl-maintenance-field > label,
+    .reports-hub-custom > label, .workspace-v7-form-grid > div > label
+  ):not([dir="ltr"], .font-mono, [data-typography="preserve"]){
+    font-size: var(--v3-system-label) !important;
+    font-weight: 650 !important;
+    line-height: 1.65 !important;
+    text-align: start;
+    letter-spacing: normal;
+  }
+  /* Units keep their original color, bidi and formatting, only their role size. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.sales-summary-unit, .milon-pos .netbox .cur, .milon-pos .pos-section-title small){
+    font-size: var(--v3-system-caption) !important;
+    font-weight: 500;
+    line-height: 1.65;
+  }
+
+  /* 04 — structural chrome. Keep existing sticky header, scroll owners, sizes,
+     responsive grid, POS payment column and all accounting geometry untouched. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.store-workspace, .counter-workspace-column, .counter-workspace-main, .milon-admin-shell, .milon-admin-shell > main){
+    background-color: var(--v3-system-ground) !important;
+    color: var(--v3-system-ink);
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.pearl-topbar, .milon-admin-topbar, .milon-admin-shell > aside, .milon-admin-drawer, .pearl-apps-drawer){
+    background: var(--v3-system-header) !important;
+    border-color: var(--v3-system-line) !important;
+    box-shadow: none !important;
+  }
+  /* Remove only the v1 decorative gradient, not any element/control. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .pearl-topbar::after{ background: none !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .pearl-subnav{
+    background: var(--v3-system-ground) !important;
+    border-color: var(--v3-system-line) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.pearl-apps-trigger, .pearl-locale-trigger, .pearl-header-back, .counter-icon-button, .counter-back-button){
+    color: var(--v3-system-ink) !important;
+    border-color: var(--v3-system-field-line) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+  }
+  /* Back follows the leftmost bell in DOM and focus order in both languages. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .counter-page-header{
+    background: transparent !important;
+    border-color: var(--v3-system-line) !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .counter-heading-icon-frame{
+    background: var(--v3-system-hover) !important;
+    border-radius: 10px;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .counter-panel, .counter-table-wrap, [data-slot="card"], .milon-v8-panel,
+    .pearl-inventory-registry, .pearl05-supplier-card, .pearl05-purchase-card,
+    .pearl-branch-staff, .hr-workspace-task, .hr-workspace-surface,
+    .hr-payroll-draft-context, .reports-hub-panel,
+    .milon-pos .pos-header, .milon-pos .pos-items, .milon-pos .pos-ctrl
+  ){
+    border-color: var(--v3-system-line) !important;
+    border-radius: 12px !important;
+    background-color: var(--v3-system-surface) !important;
+    box-shadow: var(--v3-system-shadow) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .counter-panel-heading, .counter-toolbar, .milon-v8-toolbar,
+    .pearl-sales-filters, .pearl-sales-archive-filters,
+    .pearl-inventory-searchbar, .pearl-inventory-movement-filters,
+    .pearl-branch-staff-toolbar, .hr-people-directory-filters,
+    .reports-hub-filter, .milon-pos-dialog .pick-tools
+  ){
+    background-color: var(--v3-system-raised) !important;
+    border-color: var(--v3-system-line) !important;
+    box-shadow: none !important;
+  }
+
+  /* Local white literals otherwise remain white in dark mode. Paint only:
+     NO amount color, article radius, split grid, padding or layout override. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .pearl-09 .counter-summary, .pearl-09-aging > div,
+    .pearl-09-financial-dialog .sm\:hidden article, .pearl-stock
+  ){
+    background-color: var(--v3-system-surface) !important;
+    border-color: var(--v3-system-line) !important;
+  }
+
+  /* 05 — one active vocabulary: neutral wash + one red underline, NOT a red
+     button, red icon, red border and red fill repeated in every navigation row. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-slot="tabs-list"], .hr-workspace-navigation){
+    background: var(--v3-system-hover) !important;
+    border-color: var(--v3-system-line) !important;
+    border-radius: 10px !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .pearl-subnav a, [data-slot="tabs-trigger"], .pearl-sales-register-tab,
+    .pearl-inventory-type-tabs button, .pearl-08-tabs > button,
+    .pearl-09-section-nav button, .hr-workspace-navigation-link,
+    .reports-hub-tab, .reports-hub-period
+  ){
+    color: var(--v3-system-muted) !important;
+    font-size: .9375rem;
+    font-weight: 600;
+    line-height: 1.6;
+    border-radius: 8px !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.reports-hub-tab, .reports-hub-period){
+    background: var(--v3-system-surface) !important;
+    border-color: var(--v3-system-line) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .pearl-subnav a, [data-slot="tabs-trigger"], .pearl-sales-register-tab,
+    .pearl-inventory-type-tabs button, .pearl-08-tabs > button,
+    .pearl-09-section-nav button, .hr-workspace-navigation-link,
+    .reports-hub-tab, .reports-hub-period
+  ):hover:not(:disabled, [aria-disabled="true"], [data-state="active"], [aria-pressed="true"], [aria-current="page"]){
+    background: var(--v3-system-hover) !important;
+    color: var(--v3-system-ink) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .pearl-subnav a[aria-current="page"],
+    [data-slot="tabs-trigger"][data-state="active"],
+    .pearl-sales-register-tab[aria-pressed="true"],
+    .pearl-inventory-type-tabs button[aria-pressed="true"],
+    .pearl-08-tabs > button[aria-pressed="true"],
+    .pearl-09-section-nav button[aria-pressed="true"],
+    .hr-workspace-navigation-link[aria-current="page"],
+    .reports-hub-tab[aria-pressed="true"], .reports-hub-period[aria-pressed="true"],
+    .milon-pos .seg button[aria-pressed="true"]
+  ){
+    background: var(--v3-system-selected) !important;
+    color: var(--v3-system-ink) !important;
+    border-color: transparent !important;
+    box-shadow: inset 0 -2px 0 var(--v3-system-focus) !important;
+    font-weight: 700 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.milon-admin-shell > aside, .milon-admin-drawer) nav a{
+    color: var(--v3-system-muted);
+    border-radius: 8px !important;
+    box-shadow: none;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .pearl-09-account-row[aria-pressed="true"]{
+    background-color: var(--v3-system-selected) !important;
+    border-color: var(--v3-system-field-line) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.milon-admin-shell > aside, .milon-admin-drawer) nav a[aria-current="page"]{
+    background: var(--v3-system-selected) !important;
+    color: var(--v3-system-ink) !important;
+    border-color: var(--v3-system-line) !important;
+    box-shadow: none !important;
+  }
+  /* The existing admin active bar remains; neutralize its duplicate icon tile. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.milon-admin-shell > aside, .milon-admin-drawer) nav a[aria-current="page"] > span.relative{
+    background: transparent !important;
+    color: inherit !important;
+  }
+
+  /* 06 — primary action is brand red. Destructive actions keep their existing
+     semantic wine/red variables and explicit labels/icons, never a brand alias.
+     Known semantic utility buttons are excluded from the default recolor. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-slot="button"], [data-counter-button], .milon-pos .btn, .milon-pos-dialog .btn){
+    border-radius: 9px !important;
+    font-weight: 650;
+    line-height: 1.6;
+    box-shadow: none !important;
+    transition-property: background-color, border-color, color, outline-color;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .counter-action-primary, .pearl-sales-primary,
+    .milon-pos .bb-pay:not(:disabled), .milon-pos-dialog .pearl-primary,
+    [data-slot="button"][data-variant="default"]:not(
+      .pearl-sales-danger-action, .pearl05-danger-solid,
+      [class*="bg-red"], [class*="bg-rose"], [class*="bg-green"],
+      [class*="bg-emerald"], [class*="bg-amber"], [class*="bg-yellow"],
+      [class*="bg-destructive"], [class*="text-destructive"]
+    )
+  ){
+    background: var(--v3-system-action) !important;
+    border-color: var(--v3-system-action) !important;
+    color: var(--v3-system-on-action) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .counter-action-primary, .pearl-sales-primary,
+    .milon-pos .bb-pay, .milon-pos-dialog .pearl-primary,
+    [data-slot="button"][data-variant="default"]:not(
+      .pearl-sales-danger-action, .pearl05-danger-solid,
+      [class*="bg-red"], [class*="bg-rose"], [class*="bg-green"],
+      [class*="bg-emerald"], [class*="bg-amber"], [class*="bg-yellow"],
+      [class*="bg-destructive"], [class*="text-destructive"]
+    )
+  ):hover:not(:disabled, [aria-disabled="true"]){
+    background: var(--v3-system-action-hover) !important;
+    border-color: var(--v3-system-action-hover) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.counter-action-secondary, [data-slot="button"][data-variant="outline"], [data-slot="button"][data-variant="secondary"]){
+    background: var(--v3-system-surface) !important;
+    border-color: var(--v3-system-field-line) !important;
+    /* No text color reset here: semantic outline actions keep theirs. */
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .counter-action-secondary{ color: var(--v3-system-ink) !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.counter-action-secondary, [data-slot="button"][data-variant="outline"], [data-slot="button"][data-variant="secondary"], .pearl-apps-trigger, .pearl-locale-trigger, .pearl-header-back):hover:not(:disabled, [aria-disabled="true"]){
+    background: var(--v3-system-hover) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.pearl-sales-danger-action, .pearl05-danger-solid, [data-slot="button"][data-variant="destructive"]){ color: #ffffff !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-slot="button"], .milon-pos .btn, .milon-pos-dialog .btn):is(:disabled, [aria-disabled="true"]){
+    cursor: not-allowed;
+    box-shadow: none !important;
+  }
+
+  /* 07 — fields and native selects. Preserve widths/padding/input modes, native
+     arrow, date UI, checkbox geometry, IME handlers and numerical alignment. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"],
+    input, textarea, select
+  ):not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"], [data-slot="calendar"] *){
+    background-color: var(--v3-system-surface) !important;
+    border-color: var(--v3-system-field-line) !important;
+    border-radius: 9px !important;
+    box-shadow: none !important;
+    font-size: 1rem;
+    line-height: 1.65;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(input, textarea)::placeholder{
+    color: var(--v3-system-muted) !important;
+    opacity: 1 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) select{
+    appearance: auto;
+    color: var(--v3-system-ink);
+    color-scheme: light;
+  }
+  html.dark body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) select{ color-scheme: dark; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(option, optgroup){
+    color: var(--v3-system-ink);
+    background-color: var(--v3-system-surface);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .milon-pos input[type="date"]{ color-scheme: dark; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(input, textarea, select, [data-slot="select-trigger"]):is(:disabled, [readonly]){
+    background-color: var(--v3-system-hover) !important;
+    border-color: var(--v3-system-line) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    a[href], button, input, textarea, select, summary,
+    [tabindex]:not([tabindex="-1"]), [role="menuitem"], [role="option"]
+  ):focus-visible{
+    outline: 2px solid var(--v3-system-focus) !important;
+    outline-offset: 3px !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-counter-table-scroll], [data-slot="tabs-list"]):focus-visible{ outline-offset: -3px !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(input, textarea, select, [data-slot="select-trigger"]):focus-visible:not([aria-invalid="true"]){ border-color: var(--v3-system-focus) !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(input, textarea, select, [data-slot="select-trigger"])[aria-invalid="true"]{
+    border-color: var(--milon-danger) !important;
+    background-color: color-mix(in srgb, var(--milon-danger) 6%, var(--v3-system-surface)) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(input, textarea, select, [data-slot="select-trigger"])[aria-invalid="true"]:focus-visible{ outline-color: var(--milon-danger) !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-slot="select-trigger"] > svg, .pearl-inventory-search-icon, .pearl-branch-search > svg, .pearl-search-icon, .milon-pos .search .ico){
+    color: var(--v3-system-muted) !important;
+    opacity: 1;
+  }
+
+  /* 08 — operational tables. Header contrast and separators, not blanket text
+     recoloring. NO td color, text-align, padding/width or financial geometry.
+     Semantic/voided rows are excluded from normal hover/selection overrides. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-counter-table], .pearl-sales-table, .pearl05-purchase-table, .pearl-maintenance-table, .milon-pos .cart, .milon-pos-dialog .pick){
+    font-size: .9375rem;
+    line-height: 1.65;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-counter-table], .pearl-sales-table, .pearl05-purchase-table, .pearl-maintenance-table, .milon-pos .cart, .milon-pos-dialog .pick) > thead > tr > th{
+    background: var(--v3-system-raised) !important;
+    color: var(--v3-system-muted) !important;
+    border-color: var(--v3-system-line) !important;
+    font-size: var(--v3-system-label) !important;
+    font-weight: 700 !important;
+    line-height: 1.65;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) [data-slot="table-row"]{ border-color: var(--v3-system-line); }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) [data-counter-table] > tbody > tr:hover:not(
+    [data-row-status], [data-status], [data-state="selected"], [aria-selected="true"],
+    [class*="bg-red"], [class*="bg-rose"], [class*="bg-amber"], [class*="bg-yellow"],
+    [class*="bg-green"], [class*="bg-emerald"], [class*="bg-destructive"],
+    [class*="bg-["], [style*="background"]
+  ){ background-color: var(--v3-system-hover) !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) [data-counter-table] > tbody > tr:is([data-state="selected"], [aria-selected="true"]):not(
+    [data-row-status], [data-status], [class*="bg-red"], [class*="bg-rose"],
+    [class*="bg-amber"], [class*="bg-green"], [class*="bg-emerald"], [style*="background"]
+  ){ background-color: var(--v3-system-selected) !important; }
+
+  /* 09 — badges keep the actual status colors/amounts, including Tailwind
+     semantic utilities, .counter-status and all maintenance/payroll states. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-slot="badge"], .counter-status, .pearl-branch-status, .hr-attendance-status, .pearl-maintenance-status){
+    font-size: var(--v3-system-badge) !important;
+    font-weight: 650 !important;
+    line-height: 1.65 !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    letter-spacing: normal;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-testid="operational-empty-state"], .pearl-sales-empty, .pearl05-empty,
+    .pearl05-context-empty, .pearl-branch-empty, .hr-workspace-unavailable
+  ){
+    background-color: var(--v3-system-surface) !important;
+    border-color: var(--v3-system-line) !important;
+    border-radius: 12px;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(.pearl-sales-empty, .pearl05-empty, .pearl-branch-empty, [data-testid="operational-empty-state"]) > :is(p, svg),
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) .reports-hub-empty-row{
+    color: var(--v3-system-muted);
+    font-size: var(--v3-system-caption);
+    line-height: 1.8;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) [data-testid="operational-empty-state"] a[class*="bg-[#112b4f]"]{
+    background: var(--v3-system-action) !important;
+    color: var(--v3-system-on-action) !important;
+  }
+
+  /* 10 — dialog/Portal finish ONLY. Existing max-height, overflow, fixed/sticky
+     positions, footer/grid/flex split, close placement and forms are retained.
+     In particular cash-count, receipt, financial, POS and purchase dialogs are
+     never changed to a different scroll model by this local stylesheet. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="dialog-content"], [data-slot="alert-dialog-content"],
+    .pearl-sales-invoice-dialog, .pearl-inventory-modal, .pearl05-modal,
+    .pearl-maintenance-dialog, .pearl-cash-dialog, .pearl-08-dialog,
+    .pearl-hr-dialog, .pearl-branch-dialog, .milon-pos-dialog
+  ){
+    background-color: var(--v3-system-surface) !important;
+    color: var(--v3-system-ink);
+    border-color: var(--v3-system-line) !important;
+    border-radius: 14px !important;
+    box-shadow: var(--v3-system-popup-shadow) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="dialog-header"], [data-slot="alert-dialog-header"],
+    .pearl-cash-dialog-header, .pearl-branch-dialog-header, .milon-pos-dialog .dlg-title
+  ){
+    border-color: var(--v3-system-line) !important;
+    text-align: start;
+  }
+  /* Existing scrollers: scrollbar paint/scroll padding only; not new overflow. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    .milon-v8-dialog-body, .workspace-v7-dialog-body, .pearl-cash-dialog-body,
+    .pearl-branch-editor, .milon-pos-dialog .dlg-body, .milon-v8-scroll,
+    .pearl-sales-table-scroll, .milon-pos .gridwrap
+  ){
+    scrollbar-width: thin;
+    scrollbar-color: var(--v3-system-field-line) transparent;
+    scroll-padding-block: 16px;
+  }
+  /* These are EXISTING scroll footers. An opaque finish and one separator
+     preserve action readability without adding/repositioning a sticky footer. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="dialog-footer"], [data-slot="alert-dialog-footer"],
+    .milon-v8-dialog-footer, .workspace-v7-dialog-footer,
+    .pearl-cash-dialog-footer, .pearl-branch-dialog-footer,
+    .pearl05-form-footer, .pearl-maintenance-form-footer, .milon-pos-dialog .dlg-foot
+  ){
+    background-color: var(--v3-system-surface) !important;
+    border-color: var(--v3-system-line) !important;
+    /* Keep inherited cover shadows on sticky legacy footers: replacing their
+       box-shadow would expose fields under the dialog's padded scroll edge. */
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="popover-content"], [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"],
+    .pearl-sales-export-menu, .pearl-inventory-menu, .pearl05-action-menu,
+    .milon-pos .results
+  ){
+    background: var(--v3-system-surface) !important;
+    color: var(--v3-system-ink);
+    border-color: var(--v3-system-line) !important;
+    border-radius: 10px !important;
+    box-shadow: var(--v3-system-popup-shadow) !important;
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="select-item"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-sub-trigger"]
+  )[data-highlighted]:not([data-variant="destructive"], [class*="text-red"], [class*="text-destructive"]){
+    background: var(--v3-system-selected) !important;
+    color: var(--v3-system-ink);
+  }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is([data-slot="dialog-close"], .milon-pos-dialog .dlg-x){
+    color: var(--v3-system-muted);
+    border-radius: 8px;
+    opacity: 1;
+  }
+}
+
+/* 11 — ONE entrance on a stable content mount, not on results/cards/tabs.
+ * Main is persistent while search/filter state changes: CSS animation does not
+ * restart on React rerender. When the whole shell mounts, the region fades once.
+ * No translate/transform/contain/will-change: fixed financial descendants keep
+ * their containing block. Opacity never starts hidden; interaction is immediate.
+ */
+@media screen and (prefers-reduced-motion: no-preference) {
+  @keyframes milon-internal-mount-v3 {
+    from { opacity: .94; }
+    to { opacity: 1; }
+  }
+  /* Store entries are controlled by AppLayout after a tile opens its destination. */
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing)
+    .milon-admin-shell #milon-admin-content > .milon-admin-content
+    { animation: milon-internal-mount-v3 160ms ease-out 1 normal none !important; }
+}
+@media screen and (prefers-reduced-motion: reduce) {
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    #milon-workspace-content:not(.counter-launcher-main), .milon-admin-content
+  ){ animation: none !important; }
+  html body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active, .milon-admin-sizing) :is(
+    [data-slot="button"], [data-counter-button], [data-slot="tabs-trigger"],
+    .pearl-subnav a, .reports-hub-tab, .reports-hub-period,
+    .milon-pos .btn, .milon-pos-dialog .btn,
+    .pearl-apps-trigger, .pearl-locale-trigger, .pearl-header-back
+  ){ transition: none !important; }
+}
+
+/* MILON PLATFORM · local brand override v3 · load AFTER full.css and other theme CSS.
+ * Exact first-party artwork URLs only. Screen only. No remote requests, alt edits,
+ * uploaded-store-logo selectors, co-brand replacement, PDF/PWA/favicon installation.
+ * Rebuild with brand/build_brand.py. See brand/BRAND.md for boundaries. */
+@media screen {
+:root{
+  --milon-brand-mark: url("/milon-brand/media/1586ffb381f1789ca95f4391.webp");
+  --milon-brand-wordmark-dark: url("/milon-brand/media/bd53f262116ccb2f31179746.webp");
+  --milon-brand-wordmark-light: url("/milon-brand/media/e149d5c659f17a81d2d7e556.webp");
+  --milon-brand-signature-dark: url("/milon-brand/media/3e60a836517c95f502b80b4c.webp");
+  --milon-brand-signature-light: url("/milon-brand/media/68e1b9ae673dd9358edee8d0.webp");
+  --milon-brand-lockup-dark: url("/milon-brand/media/3e60a836517c95f502b80b4c.webp");
+  --milon-brand-lockup-light: url("/milon-brand/media/68e1b9ae673dd9358edee8d0.webp");
+}
+}
+
+@media screen {
+  /* Exact current first-party src paths from shared/brand.ts. A custom filename,
+     blob:, uploaded image or logo setting is deliberately never matched. */
+  
+
+  
+  
+  
+
+  /* Neutralize only v1/v2 brand-link backgrounds and direct-child opacity.
+     This is NOT a blanket img, header-child, text, or user-logo rule. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-brand,
+  html body.milon-unified-screen.milon-counter-active .pearl-brand,
+  html body.milon-unified-screen :is(.public-brand, .pearl-brand){
+    background: none !important;
+    background-image: none !important;
+    inline-size: auto !important;
+    width: auto !important;
+    min-inline-size: 200px !important;
+    min-width: 200px !important;
+    min-block-size: 56px !important;
+    flex-shrink: 0 !important;
+    gap: 8px !important;
+    direction: ltr !important;
+  }
+  html body.milon-unified-screen .public-brand > .milon-brand,
+  html body.milon-unified-screen .pearl-brand > :is(img, span){
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  /* MilonBrand: preserve the DOM name, Arabic line and ancestor aria-label.
+     Only its own Latin brand glyphs are represented by original wordmark art.
+     At 160px wordmark width, PLATFORM has a ~10px native cap height, also on phone.
+     No business heading, store title, tagline, paragraph or co-brand is hidden. */
+  html body .milon-brand{
+    --milon-brand-wordmark: var(--milon-brand-wordmark-light);
+    --milon-brand-subline: #454c57;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    inline-size: auto !important;
+    max-inline-size: 100%;
+    direction: ltr !important;
+    transform: none !important;
+  }
+  html.dark body .milon-brand,
+  html body .milon-brand--inverted,
+  html body .milon-public .milon-brand{
+    --milon-brand-wordmark: var(--milon-brand-wordmark-dark);
+    --milon-brand-subline: #b9c0ca;
+  }
+  html body .milon-brand > .milon-brand-mark{
+    inline-size: 32px !important;
+    block-size: 44px !important;
+    min-inline-size: 32px !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+  html body .milon-brand > .milon-brand-mark > span.text-lg.font-black{
+    display: block !important;
+    inline-size: 32px !important;
+    block-size: 44px !important;
+    font-size: 0 !important;
+    background: var(--milon-brand-mark) center / contain no-repeat !important;
+  }
+  /* Overrides v2 footer content only for known official image sources. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer .milon-brand-mark img:is(
+    :is([src="/manus-storage/milon-octopus-mark_d3974022.png"],[src="https://x-milon.com/manus-storage/milon-octopus-mark_d3974022.png"]),
+    :is([src="/manus-storage/milon-octopus-mark-dark_318b2a14.png"],[src="https://x-milon.com/manus-storage/milon-octopus-mark-dark_318b2a14.png"])
+  ){ content: var(--milon-brand-mark) !important; filter: none !important; }
+  html body .milon-brand > span:last-child{
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 4px !important;
+    min-inline-size: 160px !important;
+    line-height: 1 !important;
+  }
+  html body .milon-brand > span:last-child > span:first-child{
+    display: block !important;
+    font-size: 0 !important;
+    line-height: 0 !important;
+    letter-spacing: normal !important;
+    inline-size: 160px !important;
+    block-size: 57px !important;
+    overflow: visible !important;
+  }
+  html body .milon-brand > span:last-child > span:first-child::before{
+    content: "";
+    display: block;
+    inline-size: 160px;
+    block-size: 57px;
+    background: var(--milon-brand-wordmark) center / contain no-repeat;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-footer .milon-brand > span:last-child > span:last-child,
+  html body .milon-brand > span:last-child > span:last-child{
+    display: block !important;
+    margin: 0 !important;
+    font-size: 12px !important;
+    line-height: 1.35 !important;
+    color: var(--milon-brand-subline) !important;
+  }
+
+  /* AppLayout pearl-brand has a plain MILON name rather than MilonBrand. */
+  html body.milon-unified-screen .pearl-brand > img:is(
+    :is([src="/manus-storage/milon-octopus-mark_d3974022.png"],[src="https://x-milon.com/manus-storage/milon-octopus-mark_d3974022.png"]),
+    :is([src="/manus-storage/milon-octopus-mark-dark_318b2a14.png"],[src="https://x-milon.com/manus-storage/milon-octopus-mark-dark_318b2a14.png"])
+  ){ inline-size: 32px !important; block-size: 44px !important; }
+  html body.milon-unified-screen .pearl-brand > span{
+    display: block !important;
+    font-size: 0 !important;
+    line-height: 0 !important;
+    inline-size: 160px !important;
+    block-size: 57px !important;
+  }
+  html body.milon-unified-screen .pearl-brand > span::before{
+    content: "";
+    display: block;
+    inline-size: 160px;
+    block-size: 57px;
+    background: var(--milon-brand-wordmark-light) center / contain no-repeat;
+  }
+  html.dark body.milon-unified-screen .pearl-brand > span::before{
+    background-image: var(--milon-brand-wordmark-dark);
+  }
+
+  /* CounterStoreNavigation: compact horizontal composition fits its real sidebar.
+     Never squeeze the full stacked artwork (or PLATFORM) into the old 96x72 slot. */
+  html body.milon-unified-screen .counter-sidebar-logo:is(
+    :is([src="/manus-storage/milon-store-logo_c72cc568.png"],[src="https://x-milon.com/manus-storage/milon-store-logo_c72cc568.png"]),
+    :is([src="/manus-storage/milon-store-logo-light_cc6c32cb.png"],[src="https://x-milon.com/manus-storage/milon-store-logo-light_cc6c32cb.png"]),
+    :is([src="/manus-storage/milon-store-logo-dark_5850a11a.png"],[src="https://x-milon.com/manus-storage/milon-store-logo-dark_5850a11a.png"])
+  ){
+    content: var(--milon-brand-signature-light) !important;
+    inline-size: 210px !important;
+    min-inline-size: 210px !important;
+    width: 210px !important;
+    block-size: 58px !important;
+    height: 58px !important;
+    aspect-ratio: auto !important;
+    max-inline-size: 100% !important;
+  }
+  html.dark body.milon-unified-screen .counter-sidebar-logo:is(
+    :is([src="/manus-storage/milon-store-logo_c72cc568.png"],[src="https://x-milon.com/manus-storage/milon-store-logo_c72cc568.png"]),
+    :is([src="/manus-storage/milon-store-logo-light_cc6c32cb.png"],[src="https://x-milon.com/manus-storage/milon-store-logo-light_cc6c32cb.png"]),
+    :is([src="/manus-storage/milon-store-logo-dark_5850a11a.png"],[src="https://x-milon.com/manus-storage/milon-store-logo-dark_5850a11a.png"])
+  ),
+  html body.milon-unified-screen .counter-sidebar-logo:is([src="/manus-storage/milon-store-logo-dark_5850a11a.png"],[src="https://x-milon.com/manus-storage/milon-store-logo-dark_5850a11a.png"]){
+    content: var(--milon-brand-signature-dark) !important;
+  }
+
+  /* Explicit opt-in surface hook for future local preview containers. Not required
+     by current DOM; no JS or DOM mutation is installed by this stylesheet. */
+  html body [data-milon-brand-surface="light"] .milon-brand{
+    --milon-brand-wordmark: var(--milon-brand-wordmark-light);
+    --milon-brand-subline: #454c57;
+  }
+  html body [data-milon-brand-surface="dark"] .milon-brand{
+    --milon-brand-wordmark: var(--milon-brand-wordmark-dark);
+    --milon-brand-subline: #b9c0ca;
+  }
+
+  /* Keep the same legibility floor at narrow widths: do not reapply v2 60px wordmark.
+     Only a header's own controls may wrap; links and focus targets remain intact. */
+  @media (max-width: 680px) {
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header-row{
+      flex-wrap: wrap !important;
+      row-gap: 8px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .pearl-topbar-row{
+      flex-wrap: wrap !important;
+      row-gap: 8px !important;
+      padding-block: 8px !important;
+    }
+    html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-brand,
+    html body.milon-unified-screen .pearl-brand{
+      min-width: 200px !important;
+      min-inline-size: 200px !important;
+      width: auto !important;
+      background: none !important;
+    }
+  }
+}
+/* Intentionally no @media print, link-icon mutation, service worker, canvas,
+   PDF HTML, Excel workbook, iframe injection, source asset rewrite or Android hook. */
+
+/* Real handset regression check: tools must not consume a full extra row above search. */
+@media screen and (max-width:650px) {
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-counter-header{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;align-items:start!important;gap:8px!important;padding-block-end:8px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-heading{min-inline-size:0!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-title{font-size:26px!important;line-height:1.3!important;padding-block-end:5px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-eyebrow{font-size:12px!important;line-height:1.42!important;margin:0 0 2px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-subtitle{margin-block-start:3px!important;font-size:13px!important;line-height:1.45!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-discovery:has(.launcher-category-field){grid-template-columns:minmax(0,1fr) minmax(112px,35%)!important;gap:8px!important;margin-block-end:10px!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-category-select{font-size:15px!important;padding-inline:7px!important;}
+}
+@media screen and (max-width:350px) {html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page .launcher-container[data-milon-page] .launcher-discovery:has(.launcher-category-field){grid-template-columns:minmax(0,1fr)!important;}}
+/* A header is not a splash screen. Use the native horizontal signature rather than three stacked display lines. The link's accessible label and underlying brand DOM are preserved. */
+@media screen {
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header .public-brand,
+ html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand{position:relative!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:148px!important;inline-size:148px!important;min-width:148px!important;min-inline-size:148px!important;min-height:46px!important;min-block-size:46px!important;height:46px!important;overflow:visible!important;gap:0!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header .public-brand::before,
+ html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand::before{content:""!important;position:absolute!important;inset:3px 0!important;background:var(--milon-brand-signature-dark) center / contain no-repeat!important;pointer-events:none!important;}
+ html:not(.dark) body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand::before{background-image:var(--milon-brand-signature-light)!important;}
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header .public-brand > .milon-brand,
+ html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand > :is(img,span){position:absolute!important;inline-size:1px!important;block-size:1px!important;min-inline-size:0!important;min-block-size:0!important;clip-path:inset(50%)!important;overflow:hidden!important;pointer-events:none!important;}
+}
+@media screen and (max-width:650px){
+ html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header .public-brand,
+ html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand{inline-size:105px!important;width:105px!important;min-inline-size:105px!important;min-width:105px!important;}
+}
+
+@media screen {html:root{--x-milon-brand-revision:3.1 !important;}}
+/* X-Milon: the horizontal signature already contains its red X; do not prepend another mark. */
+@media screen {
+ html body .milon-brand{gap:0!important;direction:ltr!important;unicode-bidi:isolate;}
+ html body .milon-brand > .milon-brand-mark{ display:none!important; }
+ html body .milon-brand > span:last-child{ min-inline-size:0!important; }
+ html body .milon-brand > span:last-child > span:first-child,
+ html body .milon-brand > span:last-child > span:first-child::before{inline-size:138px!important;block-size:34px!important;}
+ html body .milon-brand > span:last-child > span:first-child::before{content:"";background-image:var(--milon-brand-signature-light)!important;}
+ html.dark body .milon-brand > span:last-child > span:first-child::before,
+ html body .milon-brand--inverted > span:last-child > span:first-child::before,
+ html body .milon-public .milon-brand > span:last-child > span:first-child::before{background-image:var(--milon-brand-signature-dark)!important;}
+ 
+}
+
+/* Additional platform-owned slots are imported separately by main.tsx. */
+@media screen {html:root{--xm-platform-scope:settings-independent-v32;--x-milon-brand-revision:3.2!important}}
+
+/* BEGIN PUBLIC HEADER MINIMAL UNDERLINE — approved 2026-12-03.
+ * Paint-only, existing landing/login header actions and navigation only.
+ * Preserve original geometry, transparent border footprint, native semantics,
+ * logo/satin/form/body CTA paint, and the corrected real compact Arabic label.
+ * Repeated header class deliberately beats the inherited important cascade.
+ */
+@media screen {
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a) {
+  position: relative !important;
+  min-inline-size: 44px !important;
+  min-block-size: 44px !important;
+  color: #c9c5c3 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  border-radius: 3px !important;
+  box-shadow: none !important;
+  text-decoration: none !important;
+  transform: none !important;
+  transition: color 140ms ease-out, background-color 140ms ease-out, outline-color 140ms ease-out !important;
+}
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a)::after {
+  content: "" !important;
+  position: absolute !important;
+  inset-inline: 8px !important;
+  inset-block-end: 5px !important;
+  block-size: 1px !important;
+  background: #575456 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 140ms ease-out, background-color 140ms ease-out !important;
+}
+/* Exactly one primary header action: existing sign-in link. */
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-header.public-header.public-header.public-header .public-header-login {
+  color: #f6f1ee !important;
+}
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-landing .public-header.public-header.public-header.public-header .public-header-login::after {
+  inset-inline: 10px !important;
+  block-size: 2px !important;
+  background: #d64d5c !important;
+  opacity: 1 !important;
+}
+/* The menu keeps its 44x44 hit area, but loses the outlined-box visual weight. */
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header .public-menu-toggle::after {
+  inset-inline: 12px !important;
+  opacity: .8 !important;
+}
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a):is(:hover,:focus-visible,[aria-current="page"],[aria-expanded="true"]) {
+  color: #fff7f2 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+  transform: none !important;
+}
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a):is(:hover,:focus-visible,[aria-current="page"],[aria-expanded="true"])::after {
+  opacity: 1 !important;
+  background: #e36b77 !important;
+}
+html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a):focus-visible {
+  outline: 2px solid #f18c95 !important;
+  outline-offset: 2px !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a),
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a)::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+@media (forced-colors: active) {
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public:is(.milon-landing,.milon-login) .public-header.public-header.public-header.public-header :where(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle,.public-mobile-menu > button,.public-mobile-menu > a):focus-visible {
+    outline-color: Highlight !important;
+  }
+}
+}
+/* END PUBLIC HEADER MINIMAL UNDERLINE */

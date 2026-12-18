@@ -1,0 +1,74 @@
+/* B3 preserve-mode extension. No page-global table/form overrides. */
+.milon-admin-shell, .milon-admin-drawer {
+  --xm-b3-surface: #fff;
+  --xm-b3-ground: #f7f6f2;
+  --xm-b3-ink: #17283b;
+  --xm-b3-muted: #5d625f;
+  --xm-b3-line: #c9c3b8;
+  --xm-b3-soft: #eeeae3;
+  --xm-b3-action: #a7272f;
+  --xm-b3-on-action: #fff;
+  --xm-b3-focus: #a7272f;
+}
+.dark .milon-admin-shell, .dark .milon-admin-drawer {
+  --xm-b3-surface: #1f2d3b;
+  --xm-b3-ground: #16222e;
+  --xm-b3-ink: #ece9e2;
+  --xm-b3-muted: #bac4cb;
+  --xm-b3-line: #617181;
+  --xm-b3-soft: #293a4b;
+  --xm-b3-action: #ff9aa1;
+  --xm-b3-on-action: #28191c;
+  --xm-b3-focus: #ffd0d4;
+}
+.xm-b3-decisions, .xm-b3-journey {
+  margin-block-end: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--xm-b3-line);
+  border-radius: 12px;
+  background: var(--xm-b3-surface);
+  color: var(--xm-b3-ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--milon-type-sans, "Cairo", sans-serif);
+}
+.xm-b3-heading { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: flex-start; margin-block-end: 1.25rem; }
+.xm-b3-heading h1, .xm-b3-heading h2 { font-weight: 800; font-size: 1.5rem; line-height: 1.6; margin: 0; }
+.xm-b3-eyebrow { font-size: .875rem; font-weight: 700; color: var(--xm-b3-muted); }
+.xm-b3-muted { color: var(--xm-b3-muted); }
+.xm-b3-decision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.xm-b3-read { padding: 1rem; border: 1px solid var(--xm-b3-line); border-radius: 8px; min-width: 0; }
+.xm-b3-read h3 { font-size: 1rem; font-weight: 750; margin-block-end: .5rem; }
+.xm-b3-read p { margin-block-end: .75rem; line-height: 1.8; font-size: .9375rem; }
+.xm-b3-control { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; padding: .5rem 1rem; gap: .5rem; color: var(--xm-b3-ink); background: var(--xm-b3-surface); border: 1px solid var(--xm-b3-line); border-radius: 8px; font-size: .9375rem; font-weight: 700; text-align: center; text-decoration: none; white-space: normal; }
+.xm-b3-control:hover { background: var(--xm-b3-soft); }
+.xm-b3-control:disabled { cursor: not-allowed; opacity: .7; }
+.xm-b3-control.xm-b3-primary { background: var(--xm-b3-action); color: var(--xm-b3-on-action); border-color: var(--xm-b3-action); }
+.xm-b3-decisions :focus-visible, .xm-b3-journey :focus-visible { outline: 3px solid var(--xm-b3-focus); outline-offset: 3px; }
+.xm-b3-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: .75rem; align-items: end; margin-block-end: 1.25rem; }
+.xm-b3-filters label { display: grid; gap: .375rem; font-weight: 650; }
+.xm-b3-filters input, .xm-b3-filters select { min-width: 0; width: 100%; min-height: 44px; padding: .5rem; border: 1px solid var(--xm-b3-line); border-radius: 8px; background: var(--xm-b3-surface); color: var(--xm-b3-ink); }
+.xm-b3-list { list-style: none; padding: 0; margin: 1rem 0; }
+.xm-b3-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; padding-block: 1rem; border-block-end: 1px solid var(--xm-b3-line); }
+.xm-b3-list h2 { font-size: 1rem; font-weight: 750; }
+:is(.milon-admin-shell, .milon-admin-drawer) nav .xm-b3-nav-group { margin: 1rem .75rem .5rem; font-size: .8125rem; font-weight: 750; color: var(--xm-b3-muted); }
+:is(.milon-admin-shell, .milon-admin-drawer) nav a { min-height: 44px; color: var(--xm-b3-ink); }
+:is(.milon-admin-shell, .milon-admin-drawer) nav a[aria-current="page"] { background: var(--xm-b3-soft); color: var(--xm-b3-ink); border-color: var(--xm-b3-line); }
+:is(.milon-admin-shell, .milon-admin-drawer) nav a[aria-current="page"] > span:first-child { display: none; }
+:is(.milon-admin-shell, .milon-admin-drawer) nav a[aria-current="page"] :is(svg, span) { color: inherit; }
+.milon-admin-shell nav :focus-visible, .milon-admin-drawer :focus-visible { outline: 3px solid var(--xm-b3-focus, #a7272f); outline-offset: 2px; }
+.milon-admin-shell aside button, .milon-admin-drawer button { min-height: 44px; min-width: 44px; }
+.xm-b3-unread-state { margin: .75rem; color: var(--xm-b3-muted, inherit); font-size: .875rem; }
+@media (max-width: 760px) {
+  .xm-b3-decision-grid, .xm-b3-filters { grid-template-columns: minmax(0, 1fr); }
+  .xm-b3-decisions, .xm-b3-journey { padding: 1rem; }
+}
+@media (max-width: 360px) {
+  .milon-admin-shell .milon-admin-content { padding-inline: .5rem; }
+  .xm-b3-decisions, .xm-b3-journey { padding: .75rem; }
+  .xm-b3-read { padding: .75rem; }
+  .xm-b3-control { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .milon-admin-shell *, .milon-admin-drawer { animation: none !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+}

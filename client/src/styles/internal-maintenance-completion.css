@@ -1,0 +1,72 @@
+/* Only this stock-maintenance confirmation. The shared Radix primitives and
+   other dialogs keep their layout, theme and behaviour unchanged. */
+@media screen {
+  [data-slot="alert-dialog-content"][role="alertdialog"].milon-internal-completion {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    margin: 0;
+    /* Use a self-contained centring transform. Do not rely on Tailwind v4's
+       registered --tw-translate-* defaults or add individual translate twice. */
+    translate: none !important;
+    transform: translate(-50%, -50%) !important;
+    animation: none !important;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: calc(100vw - 32px);
+    max-width: 560px;
+    max-height: calc(100vh - 32px);
+    min-height: 0;
+    padding: 24px;
+    overflow: hidden;
+  }
+
+  .milon-internal-completion > [data-slot="alert-dialog-header"],
+  .milon-internal-completion > [data-slot="alert-dialog-footer"] {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .milon-internal-completion > .milon-internal-completion-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding-block: 4px;
+    padding-inline: 2px;
+  }
+
+  .milon-internal-completion [data-slot="alert-dialog-title"] {
+    line-height: 1.5;
+  }
+
+  .milon-internal-completion > [data-slot="alert-dialog-footer"] {
+    padding-top: 12px;
+    border-top: 1px solid var(--counter-line, var(--border));
+  }
+
+  .milon-internal-completion > [data-slot="alert-dialog-footer"] > button {
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  @supports (height: 100dvh) {
+    [data-slot="alert-dialog-content"][role="alertdialog"].milon-internal-completion {
+      top: 50dvh;
+      max-height: calc(100dvh - 32px);
+    }
+  }
+
+  @media (max-width: 640px), (max-height: 560px) {
+    [data-slot="alert-dialog-content"][role="alertdialog"].milon-internal-completion {
+      padding: 16px;
+      gap: 12px;
+    }
+  }
+}

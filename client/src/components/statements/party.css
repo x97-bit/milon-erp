@@ -1,0 +1,249 @@
+.pc-head,
+.pc-actions,
+.pc-tabs,
+.pc-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.pc-head,
+.pc-context {
+  justify-content: space-between;
+}
+.sh-panel :is(.pc-tabs, .pc-context, .pc-actions) {
+  margin-block: 8px 14px;
+}
+.sh-page .sh-root .sh-directory :is(.pc-actions, .pc-head) button,
+.sh-panel :is(.pc-actions, .pc-form, .pc-tabs, .pc-warn) button,
+.sh-panel button.pc-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: normal;
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  min-height: 42px;
+  border: 1px solid var(--sh-rule);
+  border-radius: 11px;
+  background: var(--sh-paper);
+  color: var(--sh-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s;
+}
+.sh-page .sh-root .sh-directory .pc-actions button[aria-pressed="true"],
+.sh-panel :is(.pc-actions, .pc-tabs, .pc-choices) button[aria-pressed="true"] {
+  background: var(--sh-ink) !important;
+  color: var(--sh-paper) !important;
+  border-color: var(--sh-ink);
+}
+.sh-page .sh-root .sh-directory .pc-head button.pc-primary,
+.sh-panel .pc-form button.pc-primary {
+  background: #bc172e !important;
+  color: #fff !important;
+  border-color: #bc172e;
+  font-weight: 750;
+  padding-inline: 17px;
+  min-height: 46px;
+}
+.pc-badges,
+.pc-form small,
+.pc-context small {
+  color: var(--sh-muted);
+  font-size: 12px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.sh-root .sh-card[data-kind="party"] {
+  --sh-tint: #96304a;
+}
+.sh-root .sh-id {
+  overflow-wrap: anywhere;
+}
+.sh-root .pc-debt-summary,
+.sh-root .pc-debt-summary > span {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sh-root .pc-debt-summary {
+  justify-content: space-between;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--sh-muted);
+  background: var(--sh-wash);
+  border-radius: 12px;
+}
+.sh-root .pc-debt-summary bdi {
+  color: var(--sh-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.sh-root .sh-card .pc-unlinked {
+  background: var(--sh-wash);
+  color: var(--sh-ink);
+  border: 1px solid var(--sh-rule);
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 100%;
+  line-height: 1.6;
+}
+.sh-panel.pc-modal[role="dialog"] {
+  width: min(510px, calc(100vw - 24px)) !important;
+  max-width: calc(100vw - 24px) !important;
+  position: fixed !important;
+  inset: 50% auto auto 50% !important;
+  transform: translate(-50%, -50%) !important;
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 10030;
+  padding: 18px;
+  background: var(--sh-paper);
+  border-radius: 18px;
+  box-shadow: 0 20px 70px #0003;
+}
+.pc-context {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.pc-warn {
+  padding: 12px;
+  color: var(--sh-ink);
+  background: color-mix(in srgb, #de9523 13%, var(--sh-paper));
+  border-inline-start: 3px solid #de9523;
+  border-radius: 10px;
+  line-height: 1.8;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pc-form,
+.pc-form fieldset,
+.pc-form label,
+.pc-choices,
+.pc-records {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.pc-form,
+.pc-records {
+  padding-block: 10px;
+  max-width: 780px;
+  margin-inline: auto;
+  font-size: 14px;
+}
+.pc-form label {
+  gap: 6px;
+  font-weight: 650;
+}
+.sh-panel .pc-form :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--sh-rule);
+  background: var(--sh-wash);
+  font: inherit;
+  font-size: 16px;
+  color: var(--sh-ink);
+  border-radius: 10px;
+  padding: 9px 12px;
+  min-height: 46px;
+}
+.sh-panel .pc-form :is(input, select):focus {
+  outline: 2px solid #ca293e;
+  outline-offset: 1px;
+}
+.pc-choices {
+  gap: 6px;
+  overflow: auto;
+  max-height: 38dvh;
+}
+.sh-panel .pc-form button:disabled,
+.sh-root .pc-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sh-panel .pc-row,
+.sh-panel button.pc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--sh-rule);
+  border-radius: 12px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  text-align: start;
+  min-width: 0;
+}
+.pc-row > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pc-form summary {
+  cursor: pointer;
+  padding-block: 12px;
+  font-weight: 700;
+}
+.sh-panel .pc-tabs button {
+  flex: 1 1 auto;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+@container (max-width:600px) {
+  .pc-head > .pc-actions,
+  .pc-head > button {
+    width: 100%;
+  }
+  .pc-head > .pc-actions button {
+    flex: 1 1 auto;
+  }
+  .sh-page .sh-root .sh-tabs button {
+    font-size: 12px;
+    min-height: 40px;
+    padding: 5px 9px;
+  }
+  .sh-root .sh-tabs {
+    gap: 5px;
+  }
+  .sh-root .sh-tabs svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+@media (hover: hover) {
+  .sh-panel :is(.pc-actions, .pc-tabs, .pc-form, .pc-records) button:hover,
+  .sh-page .sh-root .pc-head button:hover {
+    border-color: var(--sh-ink);
+    background: var(--sh-wash);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-head button,
+  .pc-form button,
+  .pc-tabs button {
+    transition: none !important;
+  }
+}

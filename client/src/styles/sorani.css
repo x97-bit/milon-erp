@@ -1,0 +1,24 @@
+/* Keep Latin, the brand and tabular financial figures on the existing font. */
+@font-face {
+  font-family: "Milon Sorani";
+  src: url("/fonts/noto-sans-arabic-2.012.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+html[lang="ckb"],
+html[lang="ckb"] body,
+html[lang="ckb"] body.milon-unified-screen,
+html[lang="ckb"] .public-shell {
+  --milon-type-sans: "Milon Sorani", "Milon Cairo", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  --v3-system-font: var(--milon-type-sans);
+  --font-sans: var(--milon-type-sans);
+  --pearl-font: var(--milon-type-sans);
+  font-family: var(--milon-type-sans) !important;
+}
+
+html[lang="ckb"] :is(input, select, button, textarea):not(.font-mono) {
+  font-family: var(--milon-type-sans);
+}

@@ -24,6 +24,9 @@ const USER_DATA_PATH = app.getPath('userData');
 const BACKUP_PATH = path.join(USER_DATA_PATH, 'backups');
 const CACHE_PATH = path.join(USER_DATA_PATH, 'cache');
 const OFFLINE_DB_PATH = path.join(USER_DATA_PATH, 'offline-data.json');
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
+const BACKUP_REQUEST_TTL_MS = 60 * 1000;
+const pendingBackupExports = new Map();
 
 // Ensure directories exist
 function ensureDirectories() {
@@ -37,19 +40,6 @@ function ensureDirectories() {
 /**
  * Get professional loading screen HTML
  */
-/**
- * Official Milon logo (dark-surface variant) embedded for the local splash screen.
- * Source: client/public/brand (see shared/brand.ts).
- */
-function getBrandLogoDataUri() {
-  try {
-    const file = path.join(__dirname, '../client/public/brand/milon-store-logo-dark.png');
-    return `data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
-  } catch {
-    return '';
-  }
-}
-
 function getLoadingHTML() {
   return `
 <!DOCTYPE html>
@@ -82,14 +72,41 @@ function getLoadingHTML() {
       animation: float 3s ease-in-out infinite;
     }
     
-    .brand-logo {
-      display: block;
-      width: 260px;
-      height: 260px;
-      object-fit: contain;
-      margin: 0 auto;
-      filter: drop-shadow(0 0 30px rgba(124, 92, 255, 0.35));
+    .logo {
+      width: 120px;
+      height: 120px;
+      background: linear-gradient(135deg, #00d4ff 0%, #0099cc 100%);
+      border-radius: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 20px;
+      box-shadow: 0 20px 60px rgba(0, 212, 255, 0.3);
     }
+    
+    .logo svg {
+      width: 70px;
+      height: 70px;
+      fill: white;
+    }
+    
+    .brand-name {
+      font-size: 42px;
+      font-weight: 700;
+      background: linear-gradient(135deg, #00d4ff, #00ff88);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      letter-spacing: 2px;
+    }
+    
+    .brand-subtitle {
+      font-size: 16px;
+      color: #6b7280;
+      margin-top: 8px;
+      letter-spacing: 4px;
+    }
+    
     /* Loading indicator */
     .loading-section {
       margin-top: 50px;
@@ -232,7 +249,13 @@ function getLoadingHTML() {
   
   <div class="container">
     <div class="logo-container">
-      <img class="brand-logo" src="${getBrandLogoDataUri()}" alt="Milon Store" />
+      <div class="logo">
+        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+        </svg>
+      </div>
+      <div class="brand-name">MILON</div>
+      <div class="brand-subtitle">SALES TRACKER</div>
     </div>
     
     <div class="loading-section">
@@ -448,7 +471,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'Milon Sales Tracker',
-    icon: path.join(__dirname, '../client/public/brand/favicon.ico'),
+    icon: path.join(__dirname, '../build/icon.ico'),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -659,7 +682,7 @@ function showNotification(title, body, onClick) {
     const notification = new Notification({
       title: title,
       body: body,
-      icon: path.join(__dirname, '../client/public/brand/favicon.ico'),
+      icon: path.join(__dirname, '../build/icon.ico'),
       silent: false,
     });
     
@@ -698,51 +721,88 @@ async function handlePrint() {
 }
 
 /**
- * Handle backup
+ * Only the currently displayed application origin may use privileged IPC. The
+ * renderer never supplies a filesystem path; native dialogs choose it instead.
  */
-async function handleBackup() {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const defaultPath = path.join(BACKUP_PATH, `milon-backup-${timestamp}.json`);
+function isTrustedRenderer(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
 
-  const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
-    title: 'حفظ نسخة احتياطية',
-    defaultPath: defaultPath,
-    filters: [
-      { name: 'JSON Files', extensions: ['json'] },
-      { name: 'All Files', extensions: ['*'] },
-    ],
-  });
-
-  if (canceled || !filePath) return;
-
+  const senderUrl = event.senderFrame?.url || event.sender.getURL();
   try {
-    mainWindow.webContents.send('request-backup-data');
-    showNotification('نسخ احتياطي', 'جاري إنشاء النسخة الاحتياطية...');
-  } catch (error) {
-    dialog.showErrorBox('خطأ', 'فشل في إنشاء النسخة الاحتياطية: ' + error.message);
+    return new URL(senderUrl).origin === (isDev ? DEV_URL : PROD_URL);
+  } catch {
+    return false;
   }
 }
 
+function isJsonFile(filePath) {
+  return path.extname(filePath).toLowerCase() === '.json';
+}
+
+function serializeBackupData(data) {
+  const serialized = JSON.stringify(data, null, 2);
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_BACKUP_BYTES) {
+    throw new Error('حجم النسخة الاحتياطية يتجاوز الحد المسموح');
+  }
+  return serialized;
+}
+
 /**
- * Handle restore
+ * Handle a user-initiated backup. The selected path remains only in main
+ * process memory and is consumed once when the renderer supplies its data.
+ */
+async function handleBackup(sender = mainWindow?.webContents) {
+  if (!sender) return { success: false, error: 'نافذة التطبيق غير متاحة' };
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const defaultPath = path.join(BACKUP_PATH, `milon-backup-${timestamp}.json`);
+  const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
+    title: 'حفظ نسخة احتياطية',
+    defaultPath,
+    filters: [{ name: 'JSON Files', extensions: ['json'] }],
+  });
+
+  if (canceled || !filePath) return { success: false, canceled: true };
+  if (!isJsonFile(filePath)) return { success: false, error: 'يجب حفظ النسخة بامتداد JSON' };
+
+  const request = { filePath, expiresAt: Date.now() + BACKUP_REQUEST_TTL_MS };
+  pendingBackupExports.set(sender.id, request);
+  setTimeout(() => {
+    if (pendingBackupExports.get(sender.id) === request) {
+      pendingBackupExports.delete(sender.id);
+    }
+  }, BACKUP_REQUEST_TTL_MS);
+
+  sender.send('request-backup-data');
+  showNotification('نسخ احتياطي', 'جاري إنشاء النسخة الاحتياطية...');
+  return { success: true };
+}
+
+/**
+ * Handle restore through a main-process dialog. The renderer does not receive
+ * arbitrary read access; only a user-selected, bounded JSON backup is read.
  */
 async function handleRestore() {
   const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
     title: 'استعادة نسخة احتياطية',
     defaultPath: BACKUP_PATH,
-    filters: [
-      { name: 'JSON Files', extensions: ['json'] },
-      { name: 'All Files', extensions: ['*'] },
-    ],
+    filters: [{ name: 'JSON Files', extensions: ['json'] }],
     properties: ['openFile'],
   });
 
   if (canceled || filePaths.length === 0) return;
+  const filePath = filePaths[0];
+  if (!isJsonFile(filePath)) {
+    dialog.showErrorBox('خطأ', 'يجب اختيار ملف JSON للنسخة الاحتياطية');
+    return;
+  }
 
   try {
-    const data = fs.readFileSync(filePaths[0], 'utf-8');
-    const backupData = JSON.parse(data);
-    
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size > MAX_BACKUP_BYTES) {
+      throw new Error('حجم ملف النسخة الاحتياطية غير مسموح');
+    }
+    const backupData = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'warning',
       title: 'تأكيد الاستعادة',
@@ -861,74 +921,45 @@ ipcMain.handle('get-app-version', () => {
 });
 
 ipcMain.handle('show-notification', (event, { title, body }) => {
+  if (!isTrustedRenderer(event)) return false;
   showNotification(title, body);
+  return true;
 });
 
-ipcMain.handle('print-page', () => {
+ipcMain.handle('print-page', (event) => {
+  if (!isTrustedRenderer(event)) return false;
   handlePrint();
+  return true;
 });
 
-ipcMain.handle('create-backup', () => {
-  handleBackup();
+ipcMain.handle('create-backup', (event) => {
+  if (!isTrustedRenderer(event)) return { success: false, error: 'Unauthorized renderer' };
+  return handleBackup(event.sender);
 });
 
-ipcMain.handle('is-online', () => {
-  return isOnline;
-});
+ipcMain.handle('is-online', () => isOnline);
 
 ipcMain.handle('save-offline-data', (event, data) => {
-  return saveOfflineData(data);
+  return isTrustedRenderer(event) && saveOfflineData(data);
 });
 
-ipcMain.handle('load-offline-data', () => {
-  return loadOfflineData();
+ipcMain.handle('load-offline-data', (event) => {
+  return isTrustedRenderer(event) ? loadOfflineData() : null;
 });
 
-ipcMain.handle('show-save-dialog', async (event, options) => {
-  const result = await dialog.showSaveDialog(mainWindow, options);
-  return result;
-});
+// This event is accepted only once, after the same trusted renderer chose a
+// destination through the main-process native save dialog.
+ipcMain.on('backup-data-ready', (event, data) => {
+  if (!isTrustedRenderer(event)) return;
 
-ipcMain.handle('show-open-dialog', async (event, options) => {
-  const result = await dialog.showOpenDialog(mainWindow, options);
-  return result;
-});
+  const pending = pendingBackupExports.get(event.sender.id);
+  pendingBackupExports.delete(event.sender.id);
+  if (!pending || pending.expiresAt < Date.now()) return;
 
-ipcMain.handle('save-file', async (event, { filePath, data }) => {
   try {
-    fs.writeFileSync(filePath, data);
-    return { success: true };
+    fs.writeFileSync(pending.filePath, serializeBackupData(data), { encoding: 'utf8', flag: 'w' });
+    showNotification('نسخ احتياطي', 'تم حفظ النسخة الاحتياطية بنجاح');
   } catch (error) {
-    return { success: false, error: error.message };
-  }
-});
-
-ipcMain.handle('read-file', async (event, filePath) => {
-  try {
-    const data = fs.readFileSync(filePath, 'utf-8');
-    return { success: true, data };
-  } catch (error) {
-    return { success: false, error: error.message };
-  }
-});
-
-// Handle backup data from renderer
-ipcMain.on('backup-data-ready', async (event, data) => {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const defaultPath = path.join(BACKUP_PATH, `milon-backup-${timestamp}.json`);
-
-  const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
-    title: 'حفظ نسخة احتياطية',
-    defaultPath: defaultPath,
-    filters: [{ name: 'JSON Files', extensions: ['json'] }],
-  });
-
-  if (!canceled && filePath) {
-    try {
-      fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
-      showNotification('نسخ احتياطي', 'تم حفظ النسخة الاحتياطية بنجاح');
-    } catch (error) {
-      dialog.showErrorBox('خطأ', 'فشل في حفظ النسخة الاحتياطية');
-    }
+    dialog.showErrorBox('خطأ', 'فشل في حفظ النسخة الاحتياطية: ' + error.message);
   }
 });

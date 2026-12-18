@@ -1,235 +1,107 @@
-/**
- * Landing Page — Apple/Notion Clean Minimal
- * White background, generous spacing, simple typography, no effects
- */
-
-import { lazy, Suspense, useState, useEffect } from "react";
 import { Link } from "wouter";
-import { Menu, X, MessageCircle, BarChart3, Package, Shield, Smartphone, Users, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, BarChart3, Check, CreditCard, FileText, Package, Shield, Truck, Users, Wrench } from "lucide-react";
+import { PublicLocaleProvider, usePublicLocale } from "@/components/public/PublicLocale";
+import { PublicFooter, PublicHeader, PublicShell, scrollToPublicSection } from "@/components/public/PublicShell";
+import { RosetteArc } from "@/components/public/RosetteArc";
 
-function TypewriterTitle() {
-  const line1 = "أدِر متجرك";
-  const line2 = "باحترافية";
-  const [displayedLine1, setDisplayedLine1] = useState("");
-  const [displayedLine2, setDisplayedLine2] = useState("");
-  const [showCursor, setShowCursor] = useState(true);
-  const [phase, setPhase] = useState<"line1" | "line2" | "done">("line1");
+const features = [
+  { icon: BarChart3, title: ["المبيعات", "Sales"], description: ["تتبع كل عملية بيع مع فواتير احترافية وتقارير فورية", "Track each sale with professional invoices and clear reports."] },
+  { icon: Package, title: ["المخزون", "Inventory"], description: ["إدارة الأجهزة والإكسسوارات مع تنبيهات النقص", "Manage devices and accessories with low-stock alerts."] },
+  { icon: Wrench, title: ["الصيانة", "Repairs"], description: ["استلام الجهاز ومتابعة الإصلاح حتى التسليم", "Follow every repair from intake to customer handover."] },
+  { icon: Users, title: ["الموظفين", "Your team"], description: ["الرواتب والبصمة الذكية والسلف والمكافآت", "Keep salaries, smart attendance, advances and rewards connected."] },
+  { icon: CreditCard, title: ["الأقساط والديون", "Debts & installments"], description: ["حسابات متراكمة وحركات تفصيلية للدفعات", "Follow balances, installments and detailed payment movements."] },
+  { icon: Shield, title: ["الضمانات", "Warranties"], description: ["تسجيل ضمانات الأجهزة ومتابعة مواعيدها", "Record device warranties and follow their dates."] },
+  { icon: Truck, title: ["التوصيل", "Delivery"], description: ["شركات التوصيل وتسوية الحسابات المعلّقة", "Manage delivery partners and outstanding settlements."] },
+  { icon: FileText, title: ["التقارير", "Reports"], description: ["صورة واضحة للأرباح والتدفق النقدي والذمم", "See profits, cash movements and receivables clearly."] },
+] as const;
 
-  useEffect(() => {
-    let timeout: ReturnType<typeof setTimeout>;
-    if (phase === "line1") {
-      if (displayedLine1.length < line1.length) {
-        timeout = setTimeout(() => {
-          setDisplayedLine1(line1.slice(0, displayedLine1.length + 1));
-        }, 80);
-      } else {
-        timeout = setTimeout(() => setPhase("line2"), 300);
-      }
-    } else if (phase === "line2") {
-      if (displayedLine2.length < line2.length) {
-        timeout = setTimeout(() => {
-          setDisplayedLine2(line2.slice(0, displayedLine2.length + 1));
-        }, 80);
-      } else {
-        timeout = setTimeout(() => {
-          setPhase("done");
-          setShowCursor(false);
-        }, 500);
-      }
-    }
-    return () => clearTimeout(timeout);
-  }, [displayedLine1, displayedLine2, phase]);
 
-  // Blinking cursor
-  useEffect(() => {
-    if (phase === "done") return;
-    const interval = setInterval(() => setShowCursor(prev => !prev), 530);
-    return () => clearInterval(interval);
-  }, [phase]);
-
-  const cursorClass = showCursor ? "opacity-100" : "opacity-0";
-
+function LandingContent() {
+  const { language, locale, text } = usePublicLocale();
+  const Forward = language === "ar" ? ArrowLeft : ArrowRight;
   return (
-    <h1 className="text-[36px] sm:text-[46px] md:text-[56px] lg:text-[64px] font-bold leading-[1.1] tracking-tight text-black mb-3 min-h-[1.1em]" dir="rtl">
-      <span>{displayedLine1}</span>
-      {phase === "line1" && <span className={`inline-block w-[3px] h-[0.85em] bg-black align-middle mr-1 transition-opacity duration-100 ${cursorClass}`} />}
-      {displayedLine1.length === line1.length && (
-        <>
-          <br />
-          <span className="text-[#e67e22]">{displayedLine2}</span>
-          {phase !== "done" && phase === "line2" && <span className={`inline-block w-[3px] h-[0.85em] bg-[#e67e22] align-middle mr-1 transition-opacity duration-100 ${cursorClass}`} />}
-        </>
-      )}
-    </h1>
-  );
-}
+    <PublicShell page="landing" className="milon-landing milon-v8-page">
+      <PublicHeader mode="marketing" />
+      <main data-milon-page="Landing">
+        <section className="public-container public-hero landing-hero" aria-labelledby="public-hero-title">
+          <div>
+            <p className="public-eyebrow"><bdi data-xm-brand="platform" dir="ltr">X-Milon</bdi>{text(" ERP · إدارة أوضح، قرار أسرع", " ERP · Clarity for every working day")}</p>
+            <h1 id="public-hero-title" className="public-hero-title">{text("أدِر متجرك", "Run your store.")}<br /><span className="public-accent">{text("باحترافية", "With confidence.")}</span></h1>
+            <p className="public-hero-description">{text("نظام متكامل لإدارة المبيعات والمخزون والحسابات لمتاجر الموبايل. كل تفاصيل العمل، في مكان واحد واضح.", "Sales, inventory and accounts for mobile retailers. One clear place for the details that keep your store moving.")}</p>
+            <div className="public-hero-actions">
+              <Link href="/register" className="public-button">{text("ابدأ مجاناً", "Start free")}<Forward size={18} aria-hidden="true" /></Link>
+              <button type="button" onClick={() => scrollToPublicSection("features")} className="public-button public-button-secondary">{text("تعرّف أكثر", "Explore Milon")}</button>
+            </div>
+            <p className="public-trial-note"><Check size={16} aria-hidden="true" />{text("3 أيام مجاناً (72 ساعة) · بدون بطاقة دفع", "3 days free (72 hours) · No payment card required")}</p>
+          </div>
+          <div>
+            <div className="xm-bloom" dir="ltr">
+              <RosetteArc />
+              <img
+                className="xm-lineup"
+                src="/milon-brand/media/1cabb242643af4f1d7238b2d.webp"
+                alt={text("تشكيلة أجهزة بألوان متعددة ضمن مخزون Milon", "A range of mobile devices managed in Milon inventory")}
+                width={533}
+                height={313}
+                loading="eager"
+                decoding="async"
+              />
+              <img
+                className="xm-fold"
+                src="/milon-brand/media/0eb970a16d6054da71008079.webp"
+                alt={locale === "ckb"
+                  ? "مۆبایلێکی قاتکراوەیی بە ڕەنگی سورێکی تۆخ و شاشەی کراوە"
+                  : text("هاتف خمري قابل للطي بشاشة مفتوحة", "Burgundy foldable phone with its screen open")}
+                width={711}
+                height={615}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+              />
+            </div>
+            <div className="public-product-caption flex-wrap"><span className="min-w-0">{text("أجهزتك متنوّعة. إدارتها موحّدة.", "Different devices. One connected workflow.")}</span><bdi data-xm-brand="platform" dir="ltr" className="shrink-0">X-Milon</bdi></div>
+          </div>
+        </section>
 
-const LandingFeatures = lazy(() => import("@/components/landing/LandingFeatures"));
-const LandingHighlights = lazy(() => import("@/components/landing/LandingHighlights"));
-const LandingTrial = lazy(() => import("@/components/landing/LandingTrial"));
-const LandingFooter = lazy(() => import("@/components/landing/LandingFooter"));
+        <section id="features" className="public-section" aria-labelledby="features-title">
+          <div className="public-container">
+            <div className="public-section-heading">
+              <div><p className="public-eyebrow">{text("أدوات تعمل معاً", "Better together")}</p><h2 id="features-title" tabIndex={-1} className="public-section-title focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--milon-focus)]">{text("كل ما تحتاجه في مكان واحد", "Everything your store needs.")}</h2></div>
+              <p className="public-section-description">{text("أدوات مصممة لمتاجر الموبايل، لتبقى حركة العمل واضحة من البداية إلى النهاية.", "Purpose-built tools for mobile retailers, keeping every step of the working day connected.")}</p>
+            </div>
+            <div className="public-features !grid-cols-1 min-[480px]:!grid-cols-2 lg:!grid-cols-4">
+              {features.map(({ icon: Icon, title, description }) => <article key={title[1]} className="public-feature min-w-0"><Icon aria-hidden="true" /><h3>{text(title[0], title[1])}</h3><p className="!text-base">{text(description[0], description[1])}</p></article>)}
+            </div>
+          </div>
+        </section>
 
-function SectionLoader() {
-  return (
-    <div className="min-h-[20vh] flex items-center justify-center">
-      <div className="w-4 h-4 border-2 border-black/10 border-t-black/60 rounded-full animate-spin" />
-    </div>
-  );
-}
+        <section id="highlights" className="public-section" aria-labelledby="highlights-title">
+          <div className="public-container public-explainer">
+            <div className="public-explainer-image"><img src="/manus-storage/milon-erp-hero_58fce3cd.webp" width={1600} height={914} loading="lazy" decoding="async" alt={text("منظومة Milon لإدارة المبيعات والمخزون والصيانة والحسابات", "The connected Milon sales, inventory, repairs and accounts workspace")} /></div>
+            <div>
+              <p className="public-eyebrow">{text("لماذا Milon", "Why Milon")}</p>
+              <h2 id="highlights-title" tabIndex={-1} className="public-section-title focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--milon-focus)]">{text("تفاصيل كثيرة.", "Many moving parts.")}<br />{text("طريقة عمل واحدة.", "One clear workflow.")}</h2>
+              <div className="public-benefits">
+                <div className="public-benefit"><Check size={18} aria-hidden="true" /><div className="min-w-0"><h3>{text("مصمم لطريقة عمل متجرك", "Built around your store")}</h3><p className="!text-base">{text("المبيعات والمخزون والصيانة والحسابات تعمل ضمن نظام مترابط، لا دفاتر متفرقة.", "Sales, stock, repairs and accounts belong to a connected system, not separate notebooks.")}</p></div></div>
+                <div className="public-benefit"><Check size={18} aria-hidden="true" /><div className="min-w-0"><h3>{text("بيانات متجرك مستقلة", "Your store stays independent")}</h3><p className="!text-base">{text("حسابات للموظفين وصلاحيات تحدد ما يمكن لكل شخص عرضه وتنفيذه.", "Staff accounts and permissions define what each person can view and do.")}</p></div></div>
+                <div className="public-benefit"><Check size={18} aria-hidden="true" /><div className="min-w-0"><h3>{text("وضوح من أول يوم", "Clarity from day one")}</h3><p className="!text-base">{text("واجهة بالعربية والكردية والإنجليزية بأدوات واضحة، تبدأ معها دون تعقيد في التسجيل.", "Clear Arabic, Kurdish and English public pages, with a straightforward start for your store.")}</p></div></div>
+              </div>
+            </div>
+          </div>
+        </section>
 
-function WhatsAppButton() {
-  return (
-    <a
-      href="https://wa.me/9647818853753"
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label="تواصل معنا عبر واتساب"
-      className="fixed bottom-6 left-6 z-[60] w-12 h-12 rounded-full bg-[#25D366] flex items-center justify-center shadow-md hover:scale-105 transition-transform"
-    >
-      <MessageCircle size={20} color="white" fill="white" />
-    </a>
+        <section id="trial" className="public-section" aria-labelledby="trial-title">
+          <div className="public-container public-trial">
+            <div className="min-w-0"><span className="public-eyebrow">{text("ابدأ دون انتظار موافقة", "Get started without waiting")}</span><h2 id="trial-title" tabIndex={-1} className="public-section-title focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--milon-focus)]">{text("أنشئ حسابك ومتجرك خلال دقائق", "Your next working day starts here.")}</h2><p>{text("3 خطوات قصيرة: معلوماتك، معلومات المتجر، ثم بيانات الدخول. جرّب Milon لمدة 3 أيام (72 ساعة)، بدون بطاقة دفع.", "Three simple steps: your details, your store and your sign-in information. Try Milon for 3 days (72 hours), without a payment card.")}</p></div>
+            <div className="public-trial-action"><Link href="/register" className="public-button">{text("ابدأ إنشاء الحساب", "Create your account")}<Forward size={18} aria-hidden="true" /></Link><p>{text("لديك حساب؟", "Already have an account?")} <Link href="/login">{text("سجّل دخول", "Sign in")}</Link></p></div>
+          </div>
+        </section>
+      </main>
+      <PublicFooter />
+    </PublicShell>
   );
 }
 
 export default function Landing() {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 10);
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  const scrollTo = (id: string) => {
-    setMobileMenuOpen(false);
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
-  };
-
-  return (
-    <div className="min-h-screen bg-white" dir="rtl">
-      {/* ===== NAVBAR ===== */}
-      <header className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-        scrolled ? "bg-white/80 backdrop-blur-lg border-b border-black/[0.04]" : "bg-transparent"
-      }`}>
-        <div className="max-w-[1200px] mx-auto px-6 h-14 flex items-center justify-between">
-          <Link href="/">
-            <span className="text-[20px] font-bold text-black cursor-pointer tracking-tight">Milon</span>
-          </Link>
-
-          <nav className="hidden md:flex items-center gap-8">
-            <button onClick={() => scrollTo("features")} className="text-[14px] text-black/50 hover:text-black transition-colors">المميزات</button>
-            <button onClick={() => scrollTo("highlights")} className="text-[14px] text-black/50 hover:text-black transition-colors">لماذا Milon</button>
-            <Link href="/pricing"><span className="text-[14px] text-black/50 hover:text-black transition-colors cursor-pointer">الأسعار</span></Link>
-          </nav>
-
-          <div className="hidden md:flex items-center gap-3">
-            <Link href="/login"><span className="text-[14px] font-medium text-[#e67e22] border border-[#e67e22]/30 px-5 py-2 rounded-full hover:bg-[#e67e22] hover:text-white transition-all duration-200 cursor-pointer">تسجيل الدخول</span></Link>
-          </div>
-
-          <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="md:hidden text-black/70 p-1">
-            {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
-        </div>
-      </header>
-
-      {/* ===== MOBILE MENU ===== */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-[55] bg-white flex flex-col items-center justify-center gap-6">
-          <button onClick={() => { scrollTo("features"); }} className="text-xl text-black/70">المميزات</button>
-          <button onClick={() => { scrollTo("highlights"); }} className="text-xl text-black/70">لماذا Milon</button>
-          <Link href="/pricing"><span className="text-xl text-black/70 cursor-pointer">الأسعار</span></Link>
-          <Link href="/login"><span className="text-xl text-black/70 cursor-pointer">تسجيل الدخول</span></Link>
-          <Link href="/register">
-            <button className="mt-4 bg-black text-white text-base font-medium px-6 py-3 rounded-lg">ابدأ مجاناً</button>
-          </Link>
-        </div>
-      )}
-
-      {/* ===== HERO ===== */}
-      <section className="pt-24 pb-4 md:pt-32 md:pb-6 overflow-hidden">
-        <div className="max-w-[1200px] mx-auto px-6 text-center">
-          <TypewriterTitle />
-
-          <p className="text-[15px] md:text-[17px] text-black/50 max-w-[520px] mx-auto leading-relaxed mb-5 animate-[fadeUp_0.8s_ease-out_0.2s_both]">
-            نظام متكامل لإدارة المبيعات، المخزون، والحسابات لمتاجر الموبايل في العراق. بسيط، سريع، وموثوق.
-          </p>
-
-          <div className="flex items-center justify-center gap-3 animate-[fadeUp_0.8s_ease-out_0.4s_both]">
-            <Link href="/register">
-              <button className="bg-black text-white text-[15px] font-medium px-6 py-3 rounded-lg hover:bg-black/85 transition-colors inline-flex items-center gap-2">
-                ابدأ مجاناً ←
-              </button>
-            </Link>
-            <button onClick={() => scrollTo("features")} className="text-[15px] text-black/50 font-medium px-6 py-3 rounded-xl border border-black/[0.06] hover:border-black/15 hover:text-black/70 hover:bg-black/[0.02] transition-all">
-              تعرّف أكثر
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* ===== PRODUCT HERO ===== */}
-      <section className="pb-14 px-6 animate-[fadeUp_1s_ease-out_0.6s_both] group">
-        <div className="max-w-[680px] mx-auto">
-          <div className="overflow-hidden rounded-2xl">
-            <img
-              src="/manus-storage/preview-hd_fb1eaa05.png"
-              alt="أحدث الأجهزة"
-              className="w-full h-auto object-contain transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-              loading="eager"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* ===== CAPABILITIES STRIP ===== */}
-      <section className="border-y border-black/[0.04] bg-[#fafafa]">
-        <div className="max-w-[1200px] mx-auto px-6 py-5">
-          <div className="flex items-center justify-center gap-8 md:gap-14 flex-wrap">
-            {[
-              { icon: BarChart3, label: "المبيعات" },
-              { icon: Package, label: "المخزون" },
-              { icon: Smartphone, label: "الصيانة" },
-              { icon: Users, label: "الموظفين" },
-              { icon: Shield, label: "الضمانات" },
-              { icon: Zap, label: "التقارير" },
-            ].map(({ icon: Icon, label }) => (
-              <div key={label} className="flex items-center gap-2 text-black/40">
-                <Icon className="w-4 h-4" />
-                <span className="text-[13px] font-medium">{label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ===== FEATURES ===== */}
-      <section id="features">
-        <Suspense fallback={<SectionLoader />}>
-          <LandingFeatures />
-        </Suspense>
-      </section>
-
-      {/* ===== HIGHLIGHTS ===== */}
-      <section id="highlights">
-        <Suspense fallback={<SectionLoader />}>
-          <LandingHighlights />
-        </Suspense>
-      </section>
-
-      {/* ===== TRIAL ===== */}
-      <section id="trial">
-        <Suspense fallback={<SectionLoader />}>
-          <LandingTrial />
-        </Suspense>
-      </section>
-
-      {/* ===== FOOTER ===== */}
-      <Suspense fallback={<SectionLoader />}>
-        <LandingFooter />
-      </Suspense>
-
-      <WhatsAppButton />
-    </div>
-  );
+  return <PublicLocaleProvider><LandingContent /></PublicLocaleProvider>;
 }

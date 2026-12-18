@@ -1,0 +1,1115 @@
+/* 02-sales only. Screen presentation; never style the customer document or print templates. */
+@media screen {
+  :is(
+    .pearl-sales,
+    .pearl-sales-invoice-dialog,
+    .pearl-sales-export-menu,
+    .pearl-sales-item-dialog
+  ) {
+    --sales-ground: #f5f6f8;
+    --sales-surface: #ffffff;
+    --sales-line: #dce1e7;
+    --sales-ink: #18283e;
+    --sales-muted: #5d6a7a;
+    --sales-success: #25634a;
+    --sales-warning: #815800;
+    --sales-danger: #9c3542;
+    color: var(--sales-ink);
+  }
+  .counter-page.pearl-sales {
+    min-inline-size: 0;
+    font-size: 17px;
+    font-family: var(--pearl-font, "Noto Sans Arabic", "Noto Sans", sans-serif);
+  }
+  .pearl-sales :is(p, h1, h2, h3, h4, dt, dd, small),
+  .pearl-sales-invoice-dialog :is(p, h2, h3, h4, dt, dd) {
+    text-wrap: pretty;
+  }
+  .pearl-sales :is(button, input, select),
+  .pearl-sales-invoice-dialog :is(button, input),
+  .pearl-sales-item-dialog button {
+    font: inherit;
+  }
+  .pearl-sales :is(button, input, select):focus-visible,
+  :is(
+      .pearl-sales-invoice-dialog,
+      .pearl-sales-item-dialog,
+      .pearl-sales-export-menu
+    )
+    :is(button, input, [role="menuitem"]):focus-visible,
+  :is(.pearl-sales-table-scroll, .pearl-sales-document-scroll):focus-visible {
+    outline: 2px solid var(--sales-ink);
+    outline-offset: 3px;
+  }
+  .pearl-sales :is(input, select) {
+    min-block-size: 48px;
+    border: 1px solid var(--sales-line);
+    border-radius: 8px;
+    background: var(--sales-surface);
+    color: var(--sales-ink);
+    font-size: 17px;
+    padding-inline: 12px;
+    min-inline-size: 0;
+  }
+  .pearl-sales :is(input, select)::placeholder {
+    color: var(--sales-muted);
+  }
+  .pearl-sales-filter-toggle.is-active {
+    border-color: var(--sales-ink);
+    background: var(--sales-ground);
+    color: var(--sales-ink);
+  }
+  .pearl-sales-filter-indicator {
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 50%;
+    background: var(--sales-ink);
+  }
+  .pearl-sales .pearl-sales-primary,
+  .pearl-sales-invoice-dialog .pearl-sales-primary {
+    min-block-size: 48px;
+    border-radius: 8px;
+    background: var(--sales-ink);
+    color: var(--sales-surface);
+    padding-inline: 16px;
+    gap: 8px;
+  }
+  .pearl-sales .pearl-sales-primary:hover,
+  .pearl-sales-invoice-dialog .pearl-sales-primary:hover {
+    background: var(--sales-muted);
+  }
+  .pearl-sales .pearl-sales-danger-action,
+  .pearl-sales-item-dialog .pearl-sales-danger-action {
+    min-block-size: 44px;
+    border-radius: 8px;
+    background: var(--sales-danger);
+    color: var(--sales-surface);
+    padding-inline: 16px;
+  }
+  .pearl-sales-danger-action:hover {
+    filter: brightness(0.94);
+  }
+  .pearl-sales-export-menu {
+    min-inline-size: 180px;
+    border: 1px solid var(--sales-line);
+    border-radius: 12px;
+    padding: 4px;
+    background: var(--sales-surface);
+  }
+  .pearl-sales-export-menu [role="menuitem"] {
+    font-size: 17px;
+    min-block-size: 44px;
+    border-radius: 8px;
+  }
+  .pearl-sales-export-menu [role="menuitem"]:focus {
+    background: var(--sales-ground);
+    color: var(--sales-ink);
+  }
+
+  /* One read-only summary band, not a stack of decorative metric boxes. */
+  .counter-page.pearl-sales .sales-summary {
+    margin-block: 24px;
+  }
+  .pearl-sales .pearl-sales-metric-scope {
+    color: var(--sales-muted);
+    font-size: 15px;
+    margin-block: 0 12px;
+  }
+  .counter-page.pearl-sales .sales-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    border: 1px solid var(--sales-line);
+    border-radius: 12px;
+    background: var(--sales-surface);
+  }
+  .counter-page.pearl-sales .sales-summary-card {
+    min-block-size: 112px;
+    min-height: 112px;
+    border: 0;
+    border-radius: 0;
+    padding: 16px 20px;
+    background: transparent;
+  }
+  .counter-page.pearl-sales .sales-summary-card > div {
+    min-block-size: 24px;
+    min-height: 24px;
+    gap: 8px;
+  }
+  .counter-page.pearl-sales .sales-summary-card > div > span {
+    inline-size: 24px;
+    block-size: 24px;
+    width: 24px;
+    height: 24px;
+    background: transparent;
+    color: var(--sales-muted);
+  }
+  .counter-page.pearl-sales .sales-summary-card > div > p {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--sales-muted);
+  }
+  .counter-page.pearl-sales .sales-summary-card [data-metric-value] {
+    font-size: clamp(22px, 1.7vw, 28px);
+    font-weight: 600;
+    color: var(--sales-ink);
+    margin-block: 12px 0;
+  }
+  .counter-page.pearl-sales .sales-summary-card [data-metric-value] > bdi {
+    gap: 4px;
+  }
+  .counter-page.pearl-sales .sales-summary-unit {
+    font-size: 14px;
+    color: var(--sales-muted);
+  }
+  .counter-page.pearl-sales .sales-summary-card:nth-child(odd) {
+    border-inline-end: 1px solid var(--sales-line);
+  }
+  .counter-page.pearl-sales .sales-summary-card:nth-child(-n + 2) {
+    border-block-end: 1px solid var(--sales-line);
+  }
+  @container sales-summary (min-width: 760px) {
+    .counter-page.pearl-sales .sales-summary-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .counter-page.pearl-sales .sales-summary-card:nth-child(n) {
+      border-block-end: 0;
+      border-inline-end: 1px solid var(--sales-line);
+    }
+    .counter-page.pearl-sales .sales-summary-card:last-child {
+      border-inline-end: 0;
+    }
+  }
+
+  .pearl-sales-registry-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .pearl-sales-registry,
+  .pearl-sales-review {
+    min-inline-size: 0;
+  }
+  .pearl-sales .pearl-sales-registry > .counter-panel-body {
+    padding: 24px;
+  }
+  .pearl-sales-registry-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-block-end: 20px;
+  }
+  .pearl-sales-registry-heading h2,
+  .pearl-sales-review h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+  }
+  .pearl-sales-registry-heading p {
+    color: var(--sales-muted);
+    font-size: 16px;
+    margin-block: 4px 0;
+  }
+  .pearl-sales-register-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-block-end: 1px solid var(--sales-line);
+  }
+  .pearl-sales-register-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-block-size: 48px;
+    padding-inline: 12px;
+    border: 0;
+    border-block-end: 2px solid transparent;
+    background: transparent;
+    color: var(--sales-muted);
+    font-weight: 600;
+    border-radius: 0;
+  }
+  .pearl-sales-register-tab[aria-pressed="true"] {
+    color: var(--sales-ink);
+    border-block-end-color: var(--sales-ink);
+  }
+  .pearl-sales-register-tab:hover {
+    color: var(--sales-ink);
+    background: var(--sales-ground);
+  }
+  .pearl-sales-scope {
+    display: flex;
+    align-items: start;
+    gap: 8px;
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--sales-muted);
+    margin-block: 0 16px;
+  }
+  .pearl-sales-scope > svg {
+    inline-size: 18px;
+    block-size: 18px;
+    flex: none;
+    margin-block-start: 4px;
+  }
+  .pearl-sales .pearl-sales-filters {
+    display: flex;
+    gap: 12px;
+    padding: 0;
+    margin-block-end: 20px;
+    border: 0;
+    background: transparent;
+  }
+  .pearl-sales-search {
+    position: relative;
+    min-inline-size: 0;
+    flex: 1 1 320px;
+  }
+  .pearl-sales-search > svg {
+    position: absolute;
+    inset-inline-start: 14px;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    inline-size: 20px;
+    block-size: 20px;
+    color: var(--sales-muted);
+    pointer-events: none;
+  }
+  .pearl-sales .pearl-sales-search input {
+    inline-size: 100%;
+    padding-inline-start: 44px;
+  }
+  .pearl-sales-type-filter {
+    flex: 0 1 192px;
+    inline-size: 192px;
+  }
+  .pearl-sales .pearl-sales-bulk-actions {
+    justify-content: space-between;
+    margin-block-end: 16px;
+    border-radius: 8px;
+    border-color: var(--sales-line);
+    background: var(--sales-ground);
+  }
+  .pearl-sales .counter-table-wrap {
+    border: 1px solid var(--sales-line);
+    border-radius: 12px;
+    overflow: visible;
+  }
+  .pearl-sales-desktop-table {
+    min-inline-size: 0;
+  }
+  .pearl-sales-table-scroll {
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    border-radius: 12px;
+  }
+  .pearl-sales .pearl-sales-table {
+    inline-size: 100%;
+    min-inline-size: 1120px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 17px;
+  }
+  .pearl-sales-table th {
+    background: var(--sales-ground);
+    color: var(--sales-muted);
+    font-weight: 600;
+  }
+  .pearl-sales-table :is(th, td) {
+    text-align: start;
+    padding-block: 16px;
+    padding-inline: 16px;
+    border-block-end: 1px solid var(--sales-line);
+    vertical-align: middle;
+  }
+  .pearl-sales-table tbody > tr {
+    background: var(--sales-surface);
+  }
+  .pearl-sales-table tbody > tr:last-child > td {
+    border-block-end: 0;
+  }
+  .pearl-sales-table tr:hover > td {
+    background: var(--sales-ground);
+  }
+  .pearl-sales-table tr[data-state="selected"] > td,
+  .pearl-sales-table tr[data-reviewed="true"] > td {
+    background: var(--sales-ground);
+  }
+  .pearl-sales-table tr[data-row-status="voided"] > td {
+    background: var(--sales-ground);
+    color: var(--sales-muted);
+  }
+  .pearl-sales .pearl-sales-table [data-counter-actions-column] {
+    background: inherit;
+    border-inline-start: 1px solid var(--sales-line);
+  }
+  .pearl-sales .pearl-sales-table thead [data-counter-actions-column] {
+    background: var(--sales-ground);
+  }
+  .pearl-sales-invoice-cell > :is(strong, span) {
+    display: block;
+  }
+  .pearl-sales-invoice-cell > .counter-date {
+    margin-block-start: 6px;
+    color: var(--sales-muted);
+    font-size: 15px;
+  }
+  .pearl-sales-selection-cell {
+    inline-size: 48px;
+  }
+  .pearl-sales .pearl-sales-selection-cell {
+    padding-inline: 12px;
+  }
+  .pearl-sales
+    :is(
+      .pearl-sales-selection-cell,
+      .pearl-sales-mobile-header,
+      .pearl-sales-mobile-select-all
+    )
+    [role="checkbox"] {
+    inline-size: 24px;
+    block-size: 24px;
+    min-block-size: 24px;
+    position: relative;
+  }
+  .pearl-sales [role="checkbox"]::before {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+  .pearl-sales-expand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-block-size: 44px;
+    border: 0;
+    border-radius: 8px;
+    padding-inline: 8px;
+    background: var(--sales-ground);
+    color: var(--sales-ink);
+  }
+  .pearl-sales-expand > svg {
+    inline-size: 18px;
+    block-size: 18px;
+    flex: none;
+  }
+  .pearl-sales-item-name {
+    min-inline-size: 0;
+  }
+  .pearl-sales-item-name > strong {
+    display: block;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-item-name > small {
+    display: block;
+    color: var(--sales-muted);
+    font-size: 15px;
+    margin-block-start: 4px;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales :is(.counter-num, .pearl-sales-mobile-amount) {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pearl-sales-muted {
+    color: var(--sales-muted);
+  }
+  .pearl-sales-discount {
+    color: var(--sales-muted);
+  }
+  .pearl-sales-profit {
+    color: var(--sales-success);
+  }
+  .pearl-sales-loss {
+    color: var(--sales-danger);
+  }
+  .pearl-sales-row-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .pearl-sales .pearl-sales-row-actions[data-table-actions] {
+    gap: 4px;
+  }
+  .pearl-sales .pearl-sales-icon-action {
+    inline-size: 44px;
+    min-inline-size: 44px;
+    block-size: 44px;
+    min-block-size: 44px;
+    border-radius: 8px;
+    color: var(--sales-muted);
+    background: transparent;
+  }
+  .pearl-sales .pearl-sales-icon-action:hover {
+    background: var(--sales-ground);
+    color: var(--sales-ink);
+  }
+  .pearl-sales .pearl-sales-icon-action.is-danger:hover {
+    color: var(--sales-danger);
+  }
+  .pearl-sales .pearl-sales-review-action {
+    min-block-size: 44px;
+    min-inline-size: 112px;
+    inline-size: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--sales-line);
+    border-radius: 8px;
+    background: var(--sales-surface);
+    color: var(--sales-ink);
+    padding-inline: 12px;
+  }
+  .pearl-sales .pearl-sales-review-action[aria-pressed="true"] {
+    border-color: var(--sales-ink);
+  }
+  .counter-page.pearl-sales .pearl-sales-row-actions[data-table-actions] .pearl-sales-review-action[data-counter-button] {
+    width: auto;
+    min-width: 112px;
+    inline-size: auto;
+    min-inline-size: 112px;
+  }
+  .pearl-sales-icon-action > svg,
+  .pearl-sales-review-action > svg {
+    inline-size: 18px;
+    block-size: 18px;
+  }
+  .pearl-sales-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 8px;
+    padding-block: 4px;
+    padding-inline: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    background: var(--sales-ground);
+    color: var(--sales-muted);
+  }
+  .pearl-sales-tag.is-warning {
+    color: var(--sales-warning);
+  }
+  .pearl-sales-tag.is-danger {
+    color: var(--sales-danger);
+  }
+  .pearl-sales-items-table {
+    inline-size: 100%;
+    font-size: 16px;
+  }
+  .pearl-sales-items-table th {
+    font-size: 15px;
+  }
+  .pearl-sales .pearl-sales-expanded-row > td {
+    padding: 16px 24px;
+    background: var(--sales-ground);
+  }
+  .pearl-sales-items-table [data-item-status="returned"] {
+    color: var(--sales-muted);
+  }
+  .pearl-sales-items-table .pearl-sales-tag {
+    margin-inline-start: 8px;
+  }
+  .pearl-sales-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 48px 24px;
+    text-align: center;
+  }
+  .pearl-sales-empty > svg {
+    inline-size: 32px;
+    block-size: 32px;
+    color: var(--sales-muted);
+  }
+  .pearl-sales-empty h3 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  .pearl-sales-empty p {
+    color: var(--sales-muted);
+    margin: 0;
+    font-size: 17px;
+  }
+  .pearl-sales-spinner {
+    inline-size: 28px;
+    block-size: 28px;
+    border: 2px solid var(--sales-line);
+    border-block-start-color: var(--sales-ink);
+    border-radius: 50%;
+    animation: pearl-sales-spin 1s linear infinite;
+  }
+  @keyframes pearl-sales-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .pearl-sales-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-block-start: 20px;
+    color: var(--sales-muted);
+    font-size: 15px;
+  }
+  .pearl-sales-pagination p {
+    margin-block: 0 4px;
+  }
+  .pearl-sales .pearl-sales-archive-filters {
+    display: block;
+    border: 0;
+    padding: 0;
+    background: transparent;
+  }
+  .pearl-sales-archive-filter-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 2fr) repeat(2, minmax(160px, 1fr)) auto;
+    gap: 12px;
+  }
+  .pearl-sales-archive-dates {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-block: 16px;
+    max-inline-size: 640px;
+  }
+  .pearl-sales-archive-dates label {
+    display: grid;
+    gap: 8px;
+    color: var(--sales-muted);
+    font-size: 16px;
+  }
+
+  /* Read-only context: real selected row, independent of bulk selection. */
+  .pearl-sales-review {
+    padding: 24px;
+    border: 1px solid var(--sales-line);
+    border-radius: 16px;
+    background: var(--sales-surface);
+  }
+  .pearl-sales-review > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .pearl-sales-review > header > span {
+    color: var(--sales-muted);
+    font-size: 14px;
+  }
+  .pearl-sales-review-identity {
+    margin-block: 24px;
+  }
+  .pearl-sales-review-identity > bdi {
+    display: block;
+    margin-block: 12px;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-review-identity h3 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-review-identity p {
+    margin-block: 8px;
+    color: var(--sales-muted);
+    font-size: 15px;
+  }
+  .pearl-sales-review-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block-start: 12px;
+  }
+  .pearl-sales-review-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-block: 1px solid var(--sales-line);
+  }
+  .pearl-sales-review-items li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding-block: 16px;
+  }
+  .pearl-sales-review-items li + li {
+    border-block-start: 1px solid var(--sales-line);
+  }
+  .pearl-sales-review-items li > div {
+    min-inline-size: 0;
+    flex: 1 1 160px;
+  }
+  .pearl-sales-review-items li :is(strong, small, div > span) {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-review-items strong {
+    font-weight: 600;
+  }
+  .pearl-sales-review-items :is(small, div > span) {
+    color: var(--sales-muted);
+    font-size: 14px;
+    margin-block-start: 4px;
+  }
+  .pearl-sales-review-items li > bdi {
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-review-note {
+    font-size: 15px;
+    line-height: 1.9;
+    color: var(--sales-muted);
+    margin-block: 16px 0;
+  }
+  .pearl-sales-review-totals {
+    margin-block: 20px;
+  }
+  .pearl-sales-review-totals > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 8px;
+  }
+  .pearl-sales-review-totals dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-review-totals .is-net {
+    font-weight: 600;
+  }
+  .pearl-sales-review-totals .is-net dd {
+    font-size: 26px;
+  }
+  .pearl-sales-review > button {
+    inline-size: 100%;
+    white-space: normal;
+  }
+
+  /* Mobile keeps the same data and individually guarded actions. */
+  .pearl-sales-mobile-list {
+    padding: 12px;
+  }
+  .pearl-sales-mobile-select-all {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-block-size: 48px;
+    margin-block-end: 12px;
+    font-size: 16px;
+  }
+  .pearl-sales-mobile-card {
+    min-inline-size: 0;
+    padding-block: 20px;
+    border-block-end: 1px solid var(--sales-line);
+  }
+  .pearl-sales-mobile-card:last-child {
+    border-block-end: 0;
+  }
+  .pearl-sales-mobile-card[data-reviewed="true"] {
+    border-block-start: 2px solid var(--sales-ink);
+  }
+  .pearl-sales-mobile-card[data-state="selected"] {
+    background: var(--sales-ground);
+  }
+  .pearl-sales-mobile-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: 12px;
+  }
+  .pearl-sales-mobile-header > div:first-of-type {
+    flex: 1 1 100px;
+    min-inline-size: 0;
+  }
+  .pearl-sales-mobile-header strong {
+    display: block;
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-mobile-header div > span {
+    display: block;
+    font-size: 15px;
+    color: var(--sales-muted);
+    margin-block-start: 4px;
+  }
+  .pearl-sales .pearl-sales-mobile-amount {
+    font-size: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-mobile-amount small {
+    font-size: 14px;
+    color: var(--sales-muted);
+  }
+  .pearl-sales-mobile-parties {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-block: 20px;
+  }
+  .pearl-sales-mobile-parties dt {
+    font-size: 14px;
+    color: var(--sales-muted);
+  }
+  .pearl-sales-mobile-parties dd {
+    font-size: 17px;
+    margin: 4px 0 0;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-mobile-financial {
+    display: grid;
+    gap: 8px;
+    margin-block: 16px;
+  }
+  .pearl-sales-mobile-financial > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 16px;
+  }
+  .pearl-sales-mobile-financial dt {
+    color: var(--sales-muted);
+  }
+  .pearl-sales-mobile-financial dd {
+    margin: 0;
+  }
+  .pearl-sales-mobile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--sales-line);
+  }
+  .pearl-sales-mobile-actions .pearl-sales-review-action {
+    margin-inline-end: auto;
+  }
+  .pearl-sales-mobile-items {
+    padding: 0;
+    margin-block: 12px;
+    list-style: none;
+  }
+  .pearl-sales-mobile-items li {
+    padding-block: 16px;
+    border-block-start: 1px solid var(--sales-line);
+  }
+  .pearl-sales-mobile-item-price {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 16px;
+    margin-block: 12px;
+  }
+
+  /* Portalled invoice shell only; Invoice children retain original paper geometry and fonts. */
+  .pearl-sales-invoice-dialog {
+    inline-size: calc(100vw - 32px);
+    max-inline-size: 1260px;
+    width: calc(100vw - 32px);
+    max-width: 1260px;
+    block-size: min(92dvh, 980px);
+    max-block-size: calc(100dvh - 24px);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 24px;
+    border: 1px solid var(--sales-line);
+    border-radius: 16px;
+    background: var(--sales-surface);
+    font-family: var(--pearl-font, "Noto Sans Arabic", "Noto Sans", sans-serif);
+    font-size: 17px;
+  }
+  .pearl-sales-invoice-heading {
+    text-align: start;
+    padding-inline-end: 32px;
+    flex: none;
+  }
+  .pearl-sales-invoice-heading h2 {
+    font-size: 26px;
+    line-height: 1.6;
+    font-weight: 600;
+    text-align: start;
+  }
+  .pearl-sales-invoice-heading p {
+    font-size: 16px;
+    line-height: 1.8;
+    color: var(--sales-muted);
+  }
+  .pearl-sales-invoice-dialog > button:last-child {
+    inset-inline-start: auto;
+    inset-inline-end: 16px;
+    inset-block-start: 16px;
+    inline-size: 44px;
+    block-size: 44px;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+  }
+  .pearl-sales-invoice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    flex: none;
+    align-items: center;
+  }
+  .pearl-sales-invoice-dialog .pearl-sales-invoice-actions button {
+    min-block-size: 44px;
+    border-radius: 8px;
+    padding-inline: 16px;
+    font-size: 17px;
+  }
+  .pearl-sales-invoice-actions svg {
+    inline-size: 18px;
+    block-size: 18px;
+    flex: none;
+  }
+  .pearl-sales-phone-edit {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-inline-end: auto;
+    min-inline-size: 0;
+  }
+  .pearl-sales-phone-input {
+    min-block-size: 44px;
+    border: 1px solid var(--sales-line);
+    border-radius: 8px;
+    padding-inline: 12px;
+    inline-size: 180px;
+    max-inline-size: 100%;
+    background: var(--sales-surface);
+  }
+  .pearl-sales-invoice-body {
+    display: grid;
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+    gap: 24px;
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior-block: contain;
+  }
+  .pearl-sales-invoice-context {
+    min-inline-size: 0;
+  }
+  .pearl-sales-invoice-context h3 {
+    font-size: 22px;
+    font-weight: 600;
+    margin: 0 0 20px;
+    overflow-wrap: anywhere;
+  }
+  .pearl-sales-invoice-context dl {
+    margin: 0;
+  }
+  .pearl-sales-invoice-context dl > div {
+    padding-block: 12px;
+    border-block-end: 1px solid var(--sales-line);
+  }
+  .pearl-sales-invoice-context dt {
+    color: var(--sales-muted);
+    font-size: 15px;
+  }
+  .pearl-sales-invoice-context dd {
+    margin-block: 6px 0;
+    margin-inline: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+  }
+  .pearl-sales-invoice-context .is-net dd {
+    font-size: 28px;
+  }
+  .pearl-sales-document-section {
+    min-inline-size: 0;
+  }
+  .pearl-sales-document-section h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    margin-block: 0 12px;
+  }
+  .pearl-sales-document-section h3 svg {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+  .pearl-sales-document-scroll {
+    min-inline-size: 0;
+    overflow-x: auto;
+    padding: 16px;
+    background: var(--sales-ground);
+    border: 1px solid var(--sales-line);
+    border-radius: 12px;
+    overscroll-behavior-inline: contain;
+  }
+  .pearl-sales-document-paper {
+    inline-size: max-content;
+    min-inline-size: 210mm;
+    margin-inline: auto;
+    background: var(--sales-surface);
+  }
+  .pearl-sales-return-options {
+    padding-block-start: 20px;
+    margin-block-start: 20px;
+    border-block-start: 1px solid var(--sales-line);
+  }
+  .pearl-sales-return-options h4 {
+    font-weight: 600;
+    margin: 0;
+  }
+  .pearl-sales-return-options p {
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--sales-muted);
+  }
+  .pearl-sales-invoice-dialog .pearl-sales-return-options button {
+    min-block-size: 44px;
+    height: auto;
+    white-space: normal;
+    text-align: start;
+    font-size: 16px;
+    padding: 12px;
+  }
+  .pearl-sales-item-dialog {
+    border: 1px solid var(--sales-line);
+    background: var(--sales-surface);
+    border-radius: 16px;
+    font-size: 17px;
+  }
+  .pearl-sales-item-dialog button {
+    min-block-size: 44px;
+    border-radius: 8px;
+  }
+
+  @media (min-width: 1480px) {
+    .pearl-sales-registry-layout.has-review {
+      grid-template-columns: minmax(0, 1fr) 336px;
+    }
+  }
+  @media (max-width: 1100px) {
+    .pearl-sales-archive-filter-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .pearl-sales-archive-filter-grid > .pearl-sales-search {
+      grid-column: 1 / -1;
+    }
+    .pearl-sales .pearl-sales-table [data-counter-actions-column] {
+      position: static;
+    }
+    .pearl-sales-invoice-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .pearl-sales-invoice-context dl {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 20px;
+    }
+  }
+  @media (max-width: 767px) {
+    .pearl-sales .pearl-sales-registry > .counter-panel-body {
+      padding: 16px;
+    }
+    .pearl-sales .pearl-sales-filters {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .pearl-sales-filters > .pearl-sales-search {
+      flex: none;
+    }
+    .pearl-sales-type-filter {
+      inline-size: 100%;
+      flex: none;
+    }
+    .pearl-sales-register-switch {
+      inline-size: 100%;
+    }
+    .pearl-sales-register-tab {
+      flex: 1;
+      font-size: 16px;
+    }
+    .pearl-sales-registry-layout {
+      gap: 16px;
+    }
+    .pearl-sales-review {
+      padding: 20px;
+    }
+    .pearl-sales-pagination > .flex {
+      inline-size: 100%;
+      justify-content: space-between;
+    }
+    .pearl-sales-invoice-dialog {
+      inline-size: calc(100vw - 16px);
+      width: calc(100vw - 16px);
+      block-size: calc(100dvh - 16px);
+      max-block-size: calc(100dvh - 16px);
+      padding-block: 20px max(16px, env(safe-area-inset-bottom));
+      padding-inline: 16px;
+      gap: 16px;
+    }
+    .pearl-sales-invoice-heading h2 {
+      font-size: 22px;
+    }
+    .pearl-sales-invoice-actions {
+      gap: 8px;
+    }
+    .pearl-sales-phone-edit {
+      inline-size: 100%;
+      margin-inline-end: 0;
+    }
+    .pearl-sales-invoice-body {
+      gap: 20px;
+    }
+    .pearl-sales-invoice-context .is-net {
+      grid-column: 1 / -1;
+    }
+    .pearl-sales-invoice-dialog .pearl-sales-return-options button {
+      inline-size: 100%;
+    }
+    .pearl-sales .sales-summary-card {
+      padding: 16px;
+    }
+  }
+  @media (max-width: 430px) {
+    .pearl-sales-archive-filter-grid,
+    .pearl-sales-archive-dates {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .pearl-sales .sales-summary-card {
+      padding: 12px;
+    }
+    .pearl-sales .sales-summary-card > div > p {
+      font-size: 15px;
+    }
+    .pearl-sales-mobile-parties {
+      gap: 12px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pearl-sales *,
+    .pearl-sales-invoice-dialog * {
+      transition-duration: 0s;
+      animation-duration: 0s;
+    }
+    .pearl-sales-spinner {
+      animation: none;
+    }
+  }
+}

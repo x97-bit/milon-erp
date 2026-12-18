@@ -1,0 +1,142 @@
+/* Pearl Precision · debt accounts and installments. Module-scoped only. */
+.pearl-08-finance,
+.pearl-08-dialog,
+.pearl-08-account-picker {
+  --pearl-08-ground: #F5F6F8;
+  --pearl-08-surface: #FFFFFF;
+  --pearl-08-line: #DCE1E7;
+  --pearl-08-ink: #18283E;
+  --pearl-08-muted: #5D6A7A;
+  --pearl-08-success: #25634A;
+  --pearl-08-warning: #815800;
+  --pearl-08-danger: #9C3542;
+  color: var(--pearl-08-ink);
+  font-family: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  font-size: 17px;
+  line-height: 1.7;
+  text-align: start;
+}
+.pearl-08-finance { min-inline-size: 0; padding-block-end: max(24px, env(safe-area-inset-bottom)); }
+.pearl-08-finance > * + * { margin-block-start: 24px; }
+.pearl-08-finance .text-xs,
+.pearl-08-dialog .text-xs,
+.pearl-08-account-picker .text-xs { font-size: 14px; line-height: 1.65; }
+.pearl-08-finance .text-sm,
+.pearl-08-dialog .text-sm,
+.pearl-08-account-picker .text-sm { font-size: 15px; line-height: 1.65; }
+.pearl-08-finance :is(button, input, select, [role="combobox"]),
+.pearl-08-dialog :is(button, input, select, [role="combobox"]),
+.pearl-08-account-picker :is(button, input, select) {
+  min-block-size: 44px;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.pearl-08-finance :is(button, input, select, [role="combobox"]):focus-visible,
+.pearl-08-dialog :is(button, input, select, [role="combobox"]):focus-visible,
+.pearl-08-account-picker :is(button, input, select):focus-visible {
+  outline: 2px solid var(--pearl-08-ink);
+  outline-offset: 3px;
+}
+.pearl-08-finance :is(input[type="number"], input[type="date"], input[type="tel"]),
+.pearl-08-dialog :is(input[type="number"], input[type="date"], input[type="tel"]) { direction: ltr; text-align: start; font-variant-numeric: tabular-nums; }
+.pearl-08-finance .counter-num,
+.pearl-08-dialog .counter-num { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+.pearl-08-finance .counter-status { border-radius: 8px; gap: 6px; padding-block: 4px; padding-inline: 8px; white-space: normal; }
+.pearl-08-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; gap: 0; background: var(--pearl-08-surface); }
+.pearl-08-summary > div { padding: 24px; border: 0; min-inline-size: 0; }
+.pearl-08-summary > div + div { border-inline-start: 1px solid var(--pearl-08-line); }
+.pearl-08-summary > div > p:first-child { font-size: 15px; }
+.pearl-08-summary > div > p:nth-child(2) { font-size: clamp(21px, 2vw, 27px); }
+.pearl-08-filter-region { min-inline-size: 0; }
+.pearl-08-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-block-end: 1px solid var(--pearl-08-line); padding-block-end: 8px; }
+.pearl-08-tabs > button { background: transparent; color: var(--pearl-08-muted); border: 0; padding-block: 10px; padding-inline: 16px; min-inline-size: 88px; border-radius: 8px 8px 0 0; }
+.pearl-08-tabs > button[aria-pressed="true"] { color: var(--pearl-08-ink); background: transparent; box-shadow: inset 0 -2px 0 var(--pearl-08-ink); font-weight: 600; }
+.pearl-08-tabs > button:hover { background: var(--pearl-08-ground); color: var(--pearl-08-ink); }
+.pearl-08-filter-body { padding-block-start: 16px; }
+.pearl-08-filter-body .counter-toolbar { border: 0; padding: 0; background: transparent; }
+.pearl-08-account-list { border: 0; border-radius: 0; }
+.pearl-08-debts .counter-panel:has(.pearl-08-account-list) > .counter-panel-body { padding: 0; }
+.pearl-08-account-row { border-block-end: 1px solid var(--pearl-08-line); background: var(--pearl-08-surface); padding: 24px; transition: background-color 140ms ease; }
+.pearl-08-account-row:last-child { border-block-end: 0; }
+.pearl-08-account-row:hover { background: var(--pearl-08-ground); }
+.pearl-08-account-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(220px, .9fr); gap: 20px; align-items: start; }
+.pearl-08-account-money { display: flex; flex-direction: column; gap: 8px; border-inline-start: 1px solid var(--pearl-08-line); padding-inline-start: 24px; min-inline-size: 0; }
+.pearl-08-account-money > div:nth-child(2) { font-size: 17px; }
+.pearl-08-account-money > div:nth-child(2) > span { font-size: 21px; }
+.pearl-08-row-actions { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; padding-block-start: 12px; }
+.pearl-08-row-actions > button { flex-shrink: 0; gap: 6px; }
+.pearl-08-customer-name { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; min-inline-size: 0; }
+.pearl-08-reference { font-size: 14px; color: var(--pearl-08-muted); margin-block-start: 6px; overflow-wrap: anywhere; }
+.pearl-08-wrap { overflow-wrap: anywhere; text-wrap: pretty; }
+.pearl-08-installment-summary { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(180px, 1fr)); gap: 0; padding: 0; }
+.pearl-08-contract-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 24px; }
+.pearl-08-contract-counts > div { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 15px; }
+.pearl-08-contract-counts svg, .pearl-08-currency-total > svg { inline-size: 18px; block-size: 18px; color: var(--pearl-08-muted); }
+.pearl-08-contract-counts strong { font-size: 21px; font-weight: 600; }
+.pearl-08-currency-total { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-content: center; column-gap: 8px; row-gap: 8px; padding: 24px; border-inline-start: 1px solid var(--pearl-08-line); }
+.pearl-08-currency-total > strong { grid-column: 1 / -1; font-size: 21px; white-space: normal; overflow-wrap: anywhere; }
+.pearl-08-success { color: var(--pearl-08-success); }
+.pearl-08-danger { color: var(--pearl-08-danger); }
+.pearl-08-installment-tabs { flex: 0 1 auto; }
+.pearl-08-installment-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; background: var(--pearl-08-surface); padding: 24px; }
+.pearl-08-installment-row:hover { background: var(--pearl-08-ground); }
+.pearl-08-installment-head { display: none; }
+.pearl-08-installment-progress { grid-column: 1 / -1; border-block-start: 1px solid var(--pearl-08-line); padding-block-start: 12px; }
+.pearl-08-finance [style*="width"] { border-radius: 4px; }
+.pearl-08-dialog { inline-size: min(640px, calc(100vw - 32px)); max-block-size: calc(100dvh - 32px); overflow-y: auto; border: 1px solid var(--pearl-08-line); border-radius: 16px; background: var(--pearl-08-surface); padding: 24px; scroll-padding-block: 24px; }
+.pearl-08-dialog > header, .pearl-08-dialog > [data-slot="dialog-header"] { padding-block-end: 16px; border-block-end: 1px solid var(--pearl-08-line); background: var(--pearl-08-surface); }
+.pearl-08-dialog > [data-slot="dialog-close"] { min-inline-size: 44px; min-block-size: 44px; inset-inline-start: auto; inset-inline-end: 8px; inset-block-start: 8px; }
+.pearl-08-dialog [data-slot="dialog-title"] { padding-inline-end: 28px; font-size: 23px; line-height: 1.5; text-align: start; }
+.pearl-08-dialog [data-slot="dialog-description"] { font-size: 15px; line-height: 1.8; }
+.pearl-08-dialog [data-slot="dialog-footer"] { border-block-start: 1px solid var(--pearl-08-line); padding-block-start: 16px; margin-block-start: 16px; gap: 8px; }
+.pearl-08-dialog :is(label, legend) { font-size: 15px; }
+.pearl-08-dialog p { text-wrap: pretty; }
+.pearl-08-selected-account { padding: 16px; border-block: 1px solid var(--pearl-08-line); background: var(--pearl-08-ground); overflow-wrap: anywhere; }
+.pearl-08-account-picker { border-block: 1px solid var(--pearl-08-line); background: var(--pearl-08-ground); padding: 16px; }
+.pearl-08-account-picker select { background: var(--pearl-08-surface); font-size: 16px; }
+.pearl-08-dialog .flex.items-center.justify-between { gap: 12px; align-items: start; flex-wrap: wrap; }
+.pearl-08-dialog [role="radiogroup"] button { text-align: start; border-radius: 12px; }
+@media (min-width: 1400px) {
+  .pearl-08-installment-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(240px, .85fr); }
+  .pearl-08-installment-row .pearl-08-row-actions { grid-column: auto; justify-content: flex-end; padding-block-start: 0; }
+}
+@media (max-width: 900px) {
+  .pearl-08-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pearl-08-summary > div { padding: 16px; }
+  .pearl-08-summary > div:nth-child(3) { border-inline-start: 0; }
+  .pearl-08-summary > div:nth-child(n + 3) { border-block-start: 1px solid var(--pearl-08-line); }
+  .pearl-08-installment-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pearl-08-contract-counts { grid-column: 1 / -1; }
+  .pearl-08-currency-total { border-block-start: 1px solid var(--pearl-08-line); }
+  .pearl-08-currency-total:nth-child(2) { border-inline-start: 0; }
+  .pearl-08-installment-row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .pearl-08-finance > * + * { margin-block-start: 16px; }
+  .pearl-08-summary { grid-template-columns: minmax(0, 1fr); }
+  .pearl-08-summary > div + div { border-inline-start: 0; border-block-start: 1px solid var(--pearl-08-line); }
+  .pearl-08-account-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .pearl-08-account-row, .pearl-08-installment-row { padding: 16px; }
+  .pearl-08-account-money { border-inline-start: 0; padding-inline-start: 0; padding-block-start: 16px; border-block-start: 1px solid var(--pearl-08-line); }
+  .pearl-08-row-actions > button { flex: 1 1 auto; min-inline-size: 112px; }
+  .pearl-08-dialog { padding: 16px; max-block-size: calc(100dvh - 24px); inline-size: calc(100vw - 24px); padding-block-end: max(16px, env(safe-area-inset-bottom)); }
+  .pearl-08-dialog [data-slot="dialog-footer"] > button { inline-size: 100%; }
+  .pearl-08-contract-counts, .pearl-08-currency-total { padding: 16px; }
+  .pearl-08-tabs > button { flex: 1 1 auto; padding-inline: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pearl-08-finance *, .pearl-08-dialog * { transition: none !important; animation: none !important; }
+}
+
+.pearl-08-load-error { display: grid; gap: 16px; justify-items: start; padding: 24px; color: var(--pearl-08-danger); }
+.pearl-08-load-error > p { text-wrap: pretty; }
+.pearl-08-finance .counter-num { overflow-wrap: anywhere; }
+.pearl-08-finance .counter-toolbar > .relative { min-inline-size: 0; }
+.pearl-08-account-picker [aria-invalid="true"] { border-color: var(--pearl-08-danger); }
+.pearl-08-account-picker [role="alert"] { color: var(--pearl-08-danger); }
+
+/* Keep the financial strips flush even when shared Counter padding evolves. */
+.pearl-08-finance .counter-summary.pearl-08-summary,
+.pearl-08-finance .counter-summary.pearl-08-installment-summary { padding: 0; gap: 0; align-items: stretch; }
+.pearl-08-finance .pearl-08-filter-body .counter-toolbar { padding: 0; border: 0; background: transparent; }
+.pearl-08-debts .counter-panel:has(.pearl-08-account-list) > .counter-panel-body { padding: 0; }

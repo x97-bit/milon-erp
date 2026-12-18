@@ -1,0 +1,135 @@
+/* Isolated POS presentation only. Declare precision before existing layers when
+   injecting: important declarations in the earliest layer take precedence.
+   No navigation, hidden-state, direction, validation or print overrides. */
+@layer precision {
+  @media screen and (max-width: 1024px) {
+    .milon-pos[data-testid="pos-screen"] {
+      padding-inline: 0 !important;
+      padding-block-start: 8px !important;
+    }
+    .milon-pos .pos-titlebar {
+      display: grid !important;
+      grid-template-columns: 28px minmax(0, 1fr) auto !important;
+      align-items: center !important;
+      gap: 6px 8px !important;
+      margin-block-end: 12px !important;
+    }
+    .milon-pos .pos-titlebar > .pos-title {
+      min-inline-size: 0 !important;
+      margin: 0 !important;
+    }
+    .milon-pos .pos-titlebar > .pos-meta {
+      grid-column: 3 !important;
+      grid-row: 1 !important;
+      margin: 0 !important;
+    }
+    .milon-pos .pos-titlebar > .pos-till {
+      grid-column: 1 / -1 !important;
+      grid-row: 2 !important;
+      margin: 0 !important;
+      padding: 8px 12px !important;
+      font-size: 14px !important;
+      line-height: 22px !important;
+    }
+    .milon-pos .pos-workspace {
+      gap: 12px !important;
+    }
+    .milon-pos :is(.pos-header.pos-customer-workflow, .pos-items) {
+      padding: 12px !important;
+      border-radius: 14px !important;
+    }
+    .milon-pos .pos-header.pos-customer-workflow {
+      gap: 10px !important;
+    }
+    .milon-pos .pos-customer-workflow > .frow {
+      margin-block: 0 !important;
+      gap: 10px 12px !important;
+    }
+    .milon-pos .pos-customer-workflow > :is(.pos-primary-row, .pos-secondary-row) {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+    .milon-pos .pos-primary-row > .pos-customer-control,
+    .milon-pos .pos-primary-row > .f:nth-child(n+4),
+    .milon-pos .pos-secondary-row > .f:nth-child(n+3) {
+      grid-column: 1 / -1 !important;
+    }
+    .milon-pos .pos-customer-workflow .f {
+      min-inline-size: 0 !important;
+      gap: 4px !important;
+    }
+    .milon-pos .pos-customer-workflow :is(input:not([type="checkbox"]), select, textarea) {
+      min-inline-size: 0 !important;
+      max-inline-size: 100% !important;
+      font-size: 16px !important;
+      min-block-size: 48px !important;
+    }
+    .milon-pos .pos-customer-workflow :is(input:not([type="checkbox"]), select) {
+      block-size: 48px !important;
+    }
+    .milon-pos .pos-customer-control .xm-customer-heading {
+      margin-block: 0 4px !important;
+    }
+    .milon-pos .pos-customer-control .xm-customer-hint {
+      margin-block: 4px 0 !important;
+      font-size: 14px !important;
+      line-height: 20px !important;
+    }
+    .milon-pos .pos-customer-workflow .xm-customer-control > :is(input, button) {
+      min-block-size: 52px !important;
+      block-size: 52px !important;
+      font-size: 16px !important;
+    }
+    .milon-pos :is(.pos-header, .pos-items) > .pos-section-title {
+      margin-block: 0 8px !important;
+      font-size: 18px !important;
+      line-height: 26px !important;
+    }
+    .milon-pos .pos-header.pos-customer-workflow > .pos-section-title {
+      margin-block: 0 !important;
+    }
+    .milon-pos .pos-items .searchrow {
+      margin-block-end: 12px !important;
+    }
+    .milon-pos .pos-items #pos-q {
+      min-block-size: 48px !important;
+      font-size: 16px !important;
+    }
+  }
+  @media screen and (min-width: 640px) and (max-width: 1024px) {
+    /* Tablet field pairs have enough space for the warranty's days editor. */
+    .milon-pos .pos-secondary-row > .f:nth-child(n+3) {
+      grid-column: auto !important;
+    }
+  }
+  @media screen and (min-width: 360px) and (max-width: 1024px) {
+    /* Retain both customer controls and their text; avoid an extra full row. */
+    .milon-pos .pos-customer-control .xm-customer-control {
+      grid-template-columns: minmax(0, 1fr) max-content !important;
+      gap: 8px !important;
+    }
+    .milon-pos .pos-customer-control .xm-customer-control > button {
+      grid-column: 2 !important;
+      grid-row: 1 !important;
+      inline-size: auto !important;
+      padding-inline: 10px !important;
+    }
+  }
+  @media screen and (max-width: 359px) {
+    /* Native date editors need room at the narrowest widths. */
+    .milon-pos .pos-customer-workflow > .pos-secondary-row {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .milon-pos .pos-titlebar {
+      grid-template-columns: 28px minmax(0, 1fr) !important;
+    }
+    .milon-pos .pos-titlebar > .pos-meta {
+      grid-column: 1 / -1 !important;
+      grid-row: 3 !important;
+    }
+  }
+}
+
+@layer studio { @media screen {
+  /* Only the cashier owns its exit and the unsaved-cart confirmation. */
+  .pure-store-shell[data-pure-pos="true"] .pure-topbar[inert] { display: none !important; }
+} }

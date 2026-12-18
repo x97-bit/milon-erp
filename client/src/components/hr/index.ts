@@ -1,6 +1,6 @@
 export { HREmployees } from "./HREmployees";
 export { HRDepartments } from "./HRDepartments";
-export { HRAttendance } from "./HRAttendance";
+export { HRSmartAttendance } from "./HRSmartAttendance";
 export { HRLeaves } from "./HRLeaves";
 export { HRAdvances } from "./HRAdvances";
 export { HRPayroll } from "./HRPayroll";

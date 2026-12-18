@@ -16,6 +16,7 @@ import type { Request, Response } from "express";
 import { db, schema } from "./db";
 import { eq, and, gte, lte, sql, lt } from "drizzle-orm";
 import { createStoreNotification, isNotificationEnabled, getNotificationPreferences } from "./notificationRouter";
+import { businessDate, businessDayStartUtc, addBusinessDays } from "../shared/businessDate";
 
 /**
  * Main notification check handler
@@ -37,7 +38,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
 
       // 1. INSTALLMENT OVERDUE CHECK
       if (await isNotificationEnabled(store.id, "installment_overdue")) {
-        const today = new Date().toISOString().split("T")[0];
+        const today = businessDate();
         const overdueInstallments = await db.select()
           .from(schema.installments)
           .where(and(
@@ -96,7 +97,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
             .where(and(
               eq(schema.storeNotifications.storeId, store.id),
               eq(schema.storeNotifications.type, "low_stock"),
-              gte(schema.storeNotifications.createdAt, new Date(new Date().toISOString().split("T")[0]))
+              gte(schema.storeNotifications.createdAt, businessDayStartUtc(businessDate()))
             ))
             .limit(1);
 
@@ -119,10 +120,8 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
 
       // 3. WARRANTY EXPIRING CHECK
       if (await isNotificationEnabled(store.id, "warranty_expiring")) {
-        const today = new Date().toISOString().split("T")[0];
-        const sevenDaysLater = new Date();
-        sevenDaysLater.setDate(sevenDaysLater.getDate() + 7);
-        const sevenDaysStr = sevenDaysLater.toISOString().split("T")[0];
+        const today = businessDate();
+        const sevenDaysStr = addBusinessDays(today, 7);
 
         const expiringWarranties = await db.select()
           .from(schema.warranties)
@@ -165,7 +164,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
 
       // 4. DEBT OVERDUE CHECK
       if (await isNotificationEnabled(store.id, "debt_overdue")) {
-        const today = new Date().toISOString().split("T")[0];
+        const today = businessDate();
         const overdueDebts = await db.select()
           .from(schema.debts)
           .where(and(
@@ -192,8 +191,12 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
               storeId: store.id,
               type: "debt_overdue",
               category: "finance",
-              title: `دين متأخر: ${debt.customerName}`,
-              message: `المبلغ: ${debt.totalAmount} ${debt.currency} - متأخر ${daysOverdue} يوم`,
+              title: debt.direction === "payable"
+                ? `دين علينا مستحق: ${debt.customerName}`
+                : `دين متأخر: ${debt.customerName}`,
+              message: debt.direction === "payable"
+                ? `المتبقي علينا: ${debt.remainingAmount} ${debt.currency} - تجاوز موعده ${daysOverdue} يوم`
+                : `المتبقي: ${debt.remainingAmount} ${debt.currency} - متأخر ${daysOverdue} يوم`,
               relatedEntityId: debt.id,
               relatedEntityType: "debt",
               actionUrl: "/debts",
@@ -225,7 +228,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
             .where(and(
               eq(schema.storeNotifications.storeId, store.id),
               eq(schema.storeNotifications.type, "subscription_expiring"),
-              gte(schema.storeNotifications.createdAt, new Date(new Date().toISOString().split("T")[0]))
+              gte(schema.storeNotifications.createdAt, businessDayStartUtc(businessDate()))
             ))
             .limit(1);
 
@@ -249,7 +252,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
 
       // 6. DAILY SUMMARY
       if (await isNotificationEnabled(store.id, "daily_summary")) {
-        const today = new Date().toISOString().split("T")[0];
+        const today = businessDate();
 
         // Check if already sent today
         const existingSummary = await db.select({ id: schema.storeNotifications.id })
@@ -267,6 +270,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
             .from(schema.sales)
             .where(and(
               eq(schema.sales.storeId, store.id),
+              eq(schema.sales.status, "posted"),
               eq(schema.sales.saleDate, today)
             ));
 
@@ -275,6 +279,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
             .from(schema.sales)
             .where(and(
               eq(schema.sales.storeId, store.id),
+              eq(schema.sales.status, "posted"),
               eq(schema.sales.saleDate, today)
             ));
 
@@ -282,6 +287,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
             .from(schema.sales)
             .where(and(
               eq(schema.sales.storeId, store.id),
+              eq(schema.sales.status, "posted"),
               eq(schema.sales.saleDate, today)
             ));
 
@@ -315,7 +321,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
     console.error("[NotificationCheck] Error:", error?.message || error);
     res.status(500).json({
       success: false,
-      error: error?.message || "Unknown error",
+      error: "تعذر إكمال الفحص الدوري. راجع سجل الخادم.",
     });
   }
 }

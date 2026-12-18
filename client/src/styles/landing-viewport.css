@@ -1,0 +1,56 @@
+/* Public home only. iOS owns the status-bar reservation (default policy in
+   index.html); a zero safe-top is valid when that area is already reserved.
+   Keep physical left/right insets in RTL and these rules in Landing's bundle. */
+.milon-landing {
+  --landing-safe-top: env(safe-area-inset-top, 0px);
+  --landing-safe-left: env(safe-area-inset-left, 0px);
+  --landing-safe-right: env(safe-area-inset-right, 0px);
+  --landing-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --landing-header-clearance: 0px;
+  --landing-header-top: calc(var(--landing-safe-top) + var(--landing-header-clearance));
+  --landing-hero-top: 8rem;
+}
+.milon-landing .landing-header { padding-top: var(--landing-header-top); }
+.milon-landing .landing-header-row {
+  padding-left: max(1rem, var(--landing-safe-left));
+  padding-right: max(1rem, var(--landing-safe-right));
+}
+.milon-landing .landing-hero {
+  padding-top: calc(var(--landing-hero-top) + var(--landing-header-top));
+}
+.milon-landing .landing-mobile-menu {
+  top: calc(78px + var(--landing-header-top));
+  left: max(0.75rem, var(--landing-safe-left));
+  right: max(0.75rem, var(--landing-safe-right));
+  max-height: calc(100vh - 90px - var(--landing-header-top) - var(--landing-safe-bottom));
+  max-height: calc(100dvh - 90px - var(--landing-header-top) - var(--landing-safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.milon-landing .landing-mobile-menu > * { flex-shrink: 0; min-height: 44px; }
+@media (max-width: 767px) {
+  .milon-landing { --landing-header-clearance: 8px; }
+  .milon-landing .landing-header {
+    background-color: #fbfaf8;
+    border-bottom-color: rgb(17 43 79 / 0.07);
+  }
+}
+@media (min-width: 640px) {
+  .milon-landing { --landing-hero-top: 9rem; }
+  .milon-landing .landing-header-row {
+    padding-left: max(1.5rem, var(--landing-safe-left));
+    padding-right: max(1.5rem, var(--landing-safe-right));
+  }
+}
+@media (min-width: 768px) {
+  .milon-landing { --landing-hero-top: 10rem; }
+}
+
+@media (min-width: 768px) {
+  .milon-landing .landing-mobile-menu {
+    width: 280px;
+    left: max(1.5rem, var(--landing-safe-left));
+    right: auto;
+  }
+}

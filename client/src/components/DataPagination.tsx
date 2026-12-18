@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Milon ERP: Reusable Pagination Component
  * 
@@ -39,6 +40,7 @@ export function DataPagination({
   showLimitSelector = true,
   limitOptions = [25, 50, 100],
 }: DataPaginationProps) {
+  const uiCopy = useDisplayCopy();
   const { page, limit, total, totalPages, hasNext, hasPrev } = pagination;
 
   if (total === 0) return null;
@@ -49,8 +51,7 @@ export function DataPagination({
   return (
     <div className="flex items-center justify-between px-4 py-3 border-t border-border/50 bg-muted/30 rounded-b-xl" dir="rtl">
       {/* Right side: Item range info */}
-      <p className="text-sm text-muted-foreground">
-        عرض {startItem} - {endItem} من {total}
+      <p className="text-sm text-muted-foreground">{uiCopy("عرض ")}{startItem} - {endItem}{uiCopy(" من ")}{total}
       </p>
 
       {/* Center: Page controls */}
@@ -81,7 +82,7 @@ export function DataPagination({
       {/* Left side: Limit selector */}
       {showLimitSelector && onLimitChange ? (
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">لكل صفحة:</span>
+          <span className="text-xs text-muted-foreground">{uiCopy("لكل صفحة:")}</span>
           <Select
             value={String(limit)}
             onValueChange={(val) => {

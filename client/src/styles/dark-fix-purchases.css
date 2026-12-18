@@ -1,0 +1,54 @@
+/* Purchases: measured against the compiled 3c93cb6 parent cascade.
+ * AppLayout owns milon-workspace-active; page IDs also identify body Portals.
+ * Paint only. Preserve charcoal/brand tokens, status meaning, forms and print.
+ */
+@media screen {
+  /* Pearl's 7% washes used white even after dark semantic text was applied. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active [data-milon-page="SupplierPurchases"] .pearl05 [data-availability-state="available"] {
+    background-color: color-mix(in srgb, var(--p05-success) 7%, var(--p05-surface));
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active [data-milon-page="SupplierPurchases"] .pearl05 [data-availability-state="depleted"] {
+    background-color: color-mix(in srgb, var(--p05-danger) 7%, var(--p05-surface));
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active [data-milon-page="SupplierPurchases"] .pearl05 :is([data-availability-state="unavailable"], [data-availability-state="review"]) {
+    background-color: color-mix(in srgb, var(--p05-warning) 7%, var(--p05-surface));
+  }
+
+  /* Shared supplier/customer payment summary: use existing dark status ink. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"] .ppay-summary dd.text-emerald-700 {
+    color: var(--milon-success);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"] .ppay-summary dd.text-amber-700 {
+    color: var(--milon-warning);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"] .ppay-section p[role="alert"].text-destructive {
+    color: var(--milon-danger);
+  }
+
+  /* Customer-only IMEI states: same semantics, no light status panels. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"][data-purchase-source="customer"] [data-imei-state="clear"] {
+    color: var(--milon-success);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"][data-purchase-source="customer"] [data-imei-state="blocked"] {
+    color: var(--milon-danger);
+    border-color: var(--milon-danger);
+    background-color: color-mix(in srgb, var(--milon-danger) 7%, var(--milon-surface));
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"][data-purchase-source="customer"] [data-imei-state="history"] {
+    color: var(--milon-warning);
+    border-color: var(--milon-warning);
+    background-color: color-mix(in srgb, var(--milon-warning) 7%, var(--milon-surface));
+  }
+
+  /* Created receipt box had dark-theme white text on literal pale green. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"][data-purchase-source="customer"] [data-cpur-state="created"] > .bg-\[\#f0fdf4\] {
+    border-color: var(--milon-success);
+    background-color: color-mix(in srgb, var(--milon-success) 7%, var(--milon-surface));
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"][data-purchase-source="customer"] [data-cpur-state="created"] > .bg-\[\#f0fdf4\] > .text-\[\#16a34a\] {
+    color: var(--milon-success);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl05-modal.workspace-v7-purchase-dialog[data-milon-page="SupplierPurchases"][data-purchase-source="customer"] [data-cpur-state="created"] > .bg-\[\#f0fdf4\] > .text-\[\#7a4b00\] {
+    color: var(--milon-warning);
+  }
+}

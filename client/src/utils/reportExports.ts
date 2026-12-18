@@ -1,9 +1,11 @@
+import { merchandiseRows } from "@/lib/merchandiseRows";
 /**
  * Report Export Utilities
  * Professional Arabic PDF (HTML-based with Cairo font) and Excel exports
  * Supports: Comprehensive report + Individual per-tab reports
  */
 import { CAIRO_FONT_BASE64 } from "@/utils/cairoFont";
+import { createExcelJsFacade } from "@/utils/excelWorkbook";
 
 // ===== TYPES =====
 export interface ExportData {
@@ -105,20 +107,28 @@ const getPDFStyles = () => `
 `;
 
 // ===== HTML HELPERS =====
+const escapeHTML = (value: unknown) => String(value ?? "")
+  .replaceAll("&", "&amp;")
+  .replaceAll("<", "&lt;")
+  .replaceAll(">", "&gt;")
+  .replaceAll('"', "&quot;")
+  .replaceAll("'", "&#039;");
+
 const wrapHTML = (title: string, subtitle: string, storeName: string, period: string, body: string) => `<!DOCTYPE html>
 <html dir="rtl" lang="ar">
 <head><meta charset="UTF-8"><style>${getPDFStyles()}</style></head>
 <body>
   <div class="header">
-    <h1>ميلون</h1>
-    <h2>${title}</h2>
-    <p>${subtitle}</p>
-    <p>الفترة: ${period}</p>
-    ${storeName ? `<p style="margin-top:3px;">المتجر: ${storeName}</p>` : ''}
+    ${storeName ? `<h1>${escapeHTML(storeName)}</h1>` : ''}
+    <p dir="ltr">Powered by X-Milon</p>
+    <h2>${escapeHTML(title)}</h2>
+    <p>${escapeHTML(subtitle)}</p>
+    <p>الفترة: ${escapeHTML(period)}</p>
+    ${storeName ? `<p style="margin-top:3px;">المتجر: ${escapeHTML(storeName)}</p>` : ''}
   </div>
   ${body}
   <div class="footer">
-    <p>تم إنشاء هذا التقرير تلقائياً بواسطة نظام ميلون لإدارة المبيعات | ${new Date().toLocaleString('ar-IQ')}</p>
+    <p>تم إنشاء هذا التقرير تلقائياً بواسطة نظام ميلون لإدارة المبيعات | ${escapeHTML(new Date().toLocaleString('ar-IQ-u-nu-latn'))}</p>
   </div>
 </body>
 </html>`;
@@ -149,27 +159,27 @@ function buildFinancialSummarySection(d: ExportData): string {
   return `
   <div class="profit-box" style="background:${profitColor}08; border-color:${profitColor};">
     <div class="label">صافي الربح الإجمالي</div>
-    <div class="value" style="color:${profitColor};">${d.overallProfit.netProfitDinar.toLocaleString()} IQD</div>
+    <div class="value" style="color:${profitColor};">${d.overallProfit.netProfitDinar.toLocaleString("en-US")} IQD</div>
     <div style="font-size:11px; color:#6b7280; margin-top:3px;">هامش الربح: ${d.overallProfit.profitMargin.toFixed(1)}%</div>
   </div>
   <div class="summary-grid">
-    <div class="summary-card"><div class="label">إجمالي المبيعات (دينار)</div><div class="value" style="color:#2563eb;">${d.salesCalc.totalDinar.toLocaleString()} IQD</div></div>
-    <div class="summary-card"><div class="label">إجمالي المبيعات (دولار)</div><div class="value" style="color:#059669;">$${d.salesCalc.totalUSD.toLocaleString()}</div></div>
+    <div class="summary-card"><div class="label">إجمالي المبيعات (دينار)</div><div class="value" style="color:#2563eb;">${d.salesCalc.totalDinar.toLocaleString("en-US")} IQD</div></div>
+    <div class="summary-card"><div class="label">إجمالي المبيعات (دولار)</div><div class="value" style="color:#059669;">$${d.salesCalc.totalUSD.toLocaleString("en-US")}</div></div>
     <div class="summary-card"><div class="label">عدد المبيعات</div><div class="value" style="color:#7c3aed;">${d.salesCalc.count} (${d.salesCalc.itemsCount} قطعة)</div></div>
-    <div class="summary-card"><div class="label">أرباح الصيانة</div><div class="value" style="color:#ea580c;">${d.maintenanceCalc.totalProfit.toLocaleString()} IQD</div></div>
+    <div class="summary-card"><div class="label">أرباح الصيانة</div><div class="value" style="color:#ea580c;">${d.maintenanceCalc.totalProfit.toLocaleString("en-US")} IQD</div></div>
   </div>
   <div class="section">
     <div class="section-title">الملخص المالي</div>
     <table>
       <thead><tr><th style="text-align:right;">البند</th><th>المبلغ (دينار)</th><th>المبلغ (دولار)</th><th>العدد</th></tr></thead>
       <tbody>
-        <tr><td style="text-align:right; font-weight:600;">مبيعات الهواتف والأجهزة</td><td style="text-align:center; direction:ltr; color:#2563eb;">${d.salesCalc.totalDinar.toLocaleString()} IQD</td><td style="text-align:center; direction:ltr; color:#059669;">$${d.salesCalc.totalUSD.toLocaleString()}</td><td style="text-align:center;">${d.salesCalc.count}</td></tr>
-        <tr><td style="text-align:right; font-weight:600; color:#dc2626;">المرتجعات</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${d.salesCalc.totalRefundsDinar.toLocaleString()} IQD</td><td style="text-align:center; direction:ltr; color:#dc2626;">-$${d.salesCalc.totalRefundsUSD.toLocaleString()}</td><td style="text-align:center;">${d.salesCalc.returnsCount}</td></tr>
-        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي المبيعات</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${d.salesCalc.netDinar.toLocaleString()} IQD</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">$${d.salesCalc.netUSD.toLocaleString()}</td><td style="text-align:center;">-</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">المشتريات (دينار)</td><td style="text-align:center; direction:ltr;">${d.purchasesCalc.totalDinar.toLocaleString()} IQD</td><td style="text-align:center;">-</td><td style="text-align:center;">${d.purchasesCalc.countDinar}</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">المشتريات (دولار)</td><td style="text-align:center;">-</td><td style="text-align:center; direction:ltr;">$${d.purchasesCalc.totalUSD.toLocaleString()}</td><td style="text-align:center;">${d.purchasesCalc.countUSD}</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">إيرادات الصيانة الخارجية</td><td style="text-align:center; direction:ltr;">${d.maintenanceCalc.totalRevenue.toLocaleString()} IQD</td><td style="text-align:center;">-</td><td style="text-align:center;">${d.maintenanceCalc.completedCount}</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">ربح الصيانة</td><td style="text-align:center; direction:ltr; color:#059669;">${d.maintenanceCalc.totalProfit.toLocaleString()} IQD</td><td style="text-align:center;">-</td><td style="text-align:center;">-</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">مبيعات الهواتف والأجهزة</td><td style="text-align:center; direction:ltr; color:#2563eb;">${d.salesCalc.totalDinar.toLocaleString("en-US")} IQD</td><td style="text-align:center; direction:ltr; color:#059669;">$${d.salesCalc.totalUSD.toLocaleString("en-US")}</td><td style="text-align:center;">${d.salesCalc.count}</td></tr>
+        <tr><td style="text-align:right; font-weight:600; color:#dc2626;">المرتجعات</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${d.salesCalc.totalRefundsDinar.toLocaleString("en-US")} IQD</td><td style="text-align:center; direction:ltr; color:#dc2626;">-$${d.salesCalc.totalRefundsUSD.toLocaleString("en-US")}</td><td style="text-align:center;">${d.salesCalc.returnsCount}</td></tr>
+        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي المبيعات</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${d.salesCalc.netDinar.toLocaleString("en-US")} IQD</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">$${d.salesCalc.netUSD.toLocaleString("en-US")}</td><td style="text-align:center;">-</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">المشتريات (دينار)</td><td style="text-align:center; direction:ltr;">${d.purchasesCalc.totalDinar.toLocaleString("en-US")} IQD</td><td style="text-align:center;">-</td><td style="text-align:center;">${d.purchasesCalc.countDinar}</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">المشتريات (دولار)</td><td style="text-align:center;">-</td><td style="text-align:center; direction:ltr;">$${d.purchasesCalc.totalUSD.toLocaleString("en-US")}</td><td style="text-align:center;">${d.purchasesCalc.countUSD}</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">إيرادات الصيانة الخارجية</td><td style="text-align:center; direction:ltr;">${d.maintenanceCalc.totalRevenue.toLocaleString("en-US")} IQD</td><td style="text-align:center;">-</td><td style="text-align:center;">${d.maintenanceCalc.completedCount}</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">ربح الصيانة</td><td style="text-align:center; direction:ltr; color:#059669;">${d.maintenanceCalc.totalProfit.toLocaleString("en-US")} IQD</td><td style="text-align:center;">-</td><td style="text-align:center;">-</td></tr>
       </tbody>
     </table>
   </div>`;
@@ -182,11 +192,11 @@ function buildSellersSection(d: ExportData): string {
   const rows = sellers.map(([name, data], i) => `
     <tr>
       <td style="text-align:center;">${i + 1}</td>
-      <td style="text-align:right; font-weight:600;">${name}</td>
+      <td style="text-align:right; font-weight:600;">${escapeHTML(name)}</td>
       <td style="text-align:center;">${data.count}</td>
       <td style="text-align:center;">${totalSales > 0 ? ((data.count / totalSales) * 100).toFixed(0) : 0}%</td>
-      <td style="text-align:center; direction:ltr;">${data.dinar.toLocaleString()} IQD</td>
-      <td style="text-align:center; direction:ltr;">$${data.usd.toLocaleString()}</td>
+      <td style="text-align:center; direction:ltr;">${data.dinar.toLocaleString("en-US")} IQD</td>
+      <td style="text-align:center; direction:ltr;">$${data.usd.toLocaleString("en-US")}</td>
     </tr>`).join('');
   return `
   <div class="section">
@@ -204,10 +214,10 @@ function buildSuppliersSection(d: ExportData): string {
   const rows = suppliers.map(([name, data], i) => `
     <tr>
       <td style="text-align:center;">${i + 1}</td>
-      <td style="text-align:right; font-weight:600;">${name}</td>
+      <td style="text-align:right; font-weight:600;">${escapeHTML(name)}</td>
       <td style="text-align:center;">${data.count}</td>
-      <td style="text-align:center; direction:ltr;">${data.dinar.toLocaleString()} IQD</td>
-      <td style="text-align:center; direction:ltr;">$${data.usd.toLocaleString()}</td>
+      <td style="text-align:center; direction:ltr;">${data.dinar.toLocaleString("en-US")} IQD</td>
+      <td style="text-align:center; direction:ltr;">$${data.usd.toLocaleString("en-US")}</td>
     </tr>`).join('');
   return `
   <div class="section">
@@ -216,14 +226,14 @@ function buildSuppliersSection(d: ExportData): string {
       <thead><tr><th class="purple">#</th><th class="purple" style="text-align:right;">المورد</th><th class="purple">عدد القطع</th><th class="purple">المبلغ (دينار)</th><th class="purple">المبلغ (دولار)</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
-    <p style="text-align:center; font-size:10px; color:#6b7280; margin-top:4px;">${d.purchasesCalc.totalCount} عملية شراء | إجمالي: ${d.purchasesCalc.totalDinar.toLocaleString()} IQD + $${d.purchasesCalc.totalUSD.toLocaleString()}</p>
+    <p style="text-align:center; font-size:10px; color:#6b7280; margin-top:4px;">${d.purchasesCalc.totalCount} عملية شراء | إجمالي: ${d.purchasesCalc.totalDinar.toLocaleString("en-US")} IQD + $${d.purchasesCalc.totalUSD.toLocaleString("en-US")}</p>
   </div>`;
 }
 
 function buildInventorySection(d: ExportData): string {
   const typeRows = Object.entries(d.inventoryCalc.byType).map(([type, count]) => `
     <tr>
-      <td style="text-align:right; font-weight:600;">${d.productTypeLabels[type] || type}</td>
+      <td style="text-align:right; font-weight:600;">${escapeHTML(d.productTypeLabels[type] || type)}</td>
       <td style="text-align:center;">${count}</td>
     </tr>`).join('');
   return `
@@ -232,8 +242,8 @@ function buildInventorySection(d: ExportData): string {
     <div class="summary-grid">
       <div class="summary-card"><div class="label">قطع متوفرة</div><div class="value" style="color:#2563eb;">${d.inventoryCalc.totalQuantity}</div></div>
       <div class="summary-card"><div class="label">قطع مباعة</div><div class="value" style="color:#059669;">${d.inventoryCalc.soldCount}</div></div>
-      <div class="summary-card"><div class="label">قيمة المخزون (دينار)</div><div class="value" style="color:#7c3aed;">${d.inventoryCalc.stockValueDinar.toLocaleString()}</div></div>
-      <div class="summary-card"><div class="label">قيمة المخزون (دولار)</div><div class="value" style="color:#ea580c;">$${d.inventoryCalc.stockValueUSD.toLocaleString()}</div></div>
+      <div class="summary-card"><div class="label">قيمة المخزون (دينار)</div><div class="value" style="color:#7c3aed;">${d.inventoryCalc.stockValueDinar.toLocaleString("en-US")}</div></div>
+      <div class="summary-card"><div class="label">قيمة المخزون (دولار)</div><div class="value" style="color:#ea580c;">$${d.inventoryCalc.stockValueUSD.toLocaleString("en-US")}</div></div>
     </div>
     ${Object.keys(d.inventoryCalc.byType).length > 0 ? `
     <table>
@@ -250,10 +260,10 @@ function buildMaintenanceSection(d: ExportData): string {
     <table>
       <thead><tr><th class="amber" style="text-align:right;">البند</th><th class="amber">المبلغ (دينار)</th></tr></thead>
       <tbody>
-        <tr><td style="text-align:right; font-weight:600;">إيرادات الصيانة</td><td style="text-align:center; direction:ltr; color:#2563eb;">+${d.maintenanceCalc.totalRevenue.toLocaleString()} IQD</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">تكلفة القطع</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${d.maintenanceCalc.totalPartsCost.toLocaleString()} IQD</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">تكلفة العمل</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${d.maintenanceCalc.totalLaborCost.toLocaleString()} IQD</td></tr>
-        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي ربح الصيانة</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${d.maintenanceCalc.totalProfit.toLocaleString()} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">إيرادات الصيانة</td><td style="text-align:center; direction:ltr; color:#2563eb;">+${d.maintenanceCalc.totalRevenue.toLocaleString("en-US")} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">تكلفة القطع</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${d.maintenanceCalc.totalPartsCost.toLocaleString("en-US")} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">تكلفة العمل</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${d.maintenanceCalc.totalLaborCost.toLocaleString("en-US")} IQD</td></tr>
+        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي ربح الصيانة</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${d.maintenanceCalc.totalProfit.toLocaleString("en-US")} IQD</td></tr>
       </tbody>
     </table>
     <p style="text-align:center; font-size:10px; color:#6b7280; margin-top:4px;">${d.maintenanceCalc.completedCount} عملية صيانة مكتملة</p>
@@ -266,8 +276,8 @@ function buildExpensesSection(d: ExportData): string {
   const rows = d.expensesChartData.map((e, i) => `
     <tr>
       <td style="text-align:center;">${i + 1}</td>
-      <td style="text-align:right; font-weight:600;">${e.name}</td>
-      <td style="text-align:center; direction:ltr;">${e.value.toLocaleString()} IQD</td>
+      <td style="text-align:right; font-weight:600;">${escapeHTML(e.name)}</td>
+      <td style="text-align:center; direction:ltr;">${e.value.toLocaleString("en-US")} IQD</td>
       <td style="text-align:center;">${e.count}</td>
       <td style="text-align:center;">${totalExpenses > 0 ? ((e.value / totalExpenses) * 100).toFixed(1) : 0}%</td>
     </tr>`).join('');
@@ -275,7 +285,7 @@ function buildExpensesSection(d: ExportData): string {
   <div class="section">
     <div class="section-title red">المصاريف</div>
     <div class="summary-grid-3">
-      <div class="summary-card"><div class="label">إجمالي المصاريف</div><div class="value" style="color:#dc2626;">${totalExpenses.toLocaleString()} IQD</div></div>
+      <div class="summary-card"><div class="label">إجمالي المصاريف</div><div class="value" style="color:#dc2626;">${totalExpenses.toLocaleString("en-US")} IQD</div></div>
       <div class="summary-card"><div class="label">عدد العمليات</div><div class="value" style="color:#7c3aed;">${d.expensesChartData.reduce((s, e) => s + e.count, 0)}</div></div>
       <div class="summary-card"><div class="label">عدد الفئات</div><div class="value" style="color:#0284c7;">${d.expensesChartData.length}</div></div>
     </div>
@@ -303,8 +313,8 @@ function buildInstallmentsSection(d: ExportData): string {
     <table>
       <thead><tr><th class="sky" style="text-align:right;">البند</th><th class="sky">المبلغ (دينار)</th></tr></thead>
       <tbody>
-        <tr><td style="text-align:right; font-weight:600;">إجمالي المحصّل</td><td style="text-align:center; direction:ltr; color:#059669;">${stats.totalCollected.toLocaleString()} IQD</td></tr>
-        <tr><td style="text-align:right; font-weight:600;">المتبقي</td><td style="text-align:center; direction:ltr; color:#d97706;">${stats.totalRemaining.toLocaleString()} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">إجمالي المحصّل</td><td style="text-align:center; direction:ltr; color:#059669;">${stats.totalCollected.toLocaleString("en-US")} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600;">المتبقي</td><td style="text-align:center; direction:ltr; color:#d97706;">${stats.totalRemaining.toLocaleString("en-US")} IQD</td></tr>
         <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">نسبة التحصيل</td><td style="text-align:center; font-weight:700; color:#059669;">${collectionRate.toFixed(1)}%</td></tr>
       </tbody>
     </table>
@@ -329,8 +339,8 @@ function buildDebtsSection(d: ExportData): string {
     <table>
       <thead><tr><th class="amber" style="text-align:right;">العملة</th><th class="amber">الإجمالي</th><th class="amber">المدفوع</th><th class="amber">المتبقي</th><th class="amber">نسبة التحصيل</th></tr></thead>
       <tbody>
-        ${stats.totalIQD > 0 ? `<tr><td style="text-align:right; font-weight:600;">دينار عراقي</td><td style="text-align:center; direction:ltr;">${stats.totalIQD.toLocaleString()} IQD</td><td style="text-align:center; direction:ltr; color:#059669;">${stats.paidIQD.toLocaleString()} IQD</td><td style="text-align:center; direction:ltr; color:#dc2626;">${stats.remainingIQD.toLocaleString()} IQD</td><td style="text-align:center; font-weight:600;">${rateIQD.toFixed(1)}%</td></tr>` : ''}
-        ${stats.totalUSD > 0 ? `<tr><td style="text-align:right; font-weight:600;">دولار أمريكي</td><td style="text-align:center; direction:ltr;">$${stats.totalUSD.toLocaleString()}</td><td style="text-align:center; direction:ltr; color:#059669;">$${stats.paidUSD.toLocaleString()}</td><td style="text-align:center; direction:ltr; color:#dc2626;">$${stats.remainingUSD.toLocaleString()}</td><td style="text-align:center; font-weight:600;">${rateUSD.toFixed(1)}%</td></tr>` : ''}
+        ${stats.totalIQD > 0 ? `<tr><td style="text-align:right; font-weight:600;">دينار عراقي</td><td style="text-align:center; direction:ltr;">${stats.totalIQD.toLocaleString("en-US")} IQD</td><td style="text-align:center; direction:ltr; color:#059669;">${stats.paidIQD.toLocaleString("en-US")} IQD</td><td style="text-align:center; direction:ltr; color:#dc2626;">${stats.remainingIQD.toLocaleString("en-US")} IQD</td><td style="text-align:center; font-weight:600;">${rateIQD.toFixed(1)}%</td></tr>` : ''}
+        ${stats.totalUSD > 0 ? `<tr><td style="text-align:right; font-weight:600;">دولار أمريكي</td><td style="text-align:center; direction:ltr;">$${stats.totalUSD.toLocaleString("en-US")}</td><td style="text-align:center; direction:ltr; color:#059669;">$${stats.paidUSD.toLocaleString("en-US")}</td><td style="text-align:center; direction:ltr; color:#dc2626;">$${stats.remainingUSD.toLocaleString("en-US")}</td><td style="text-align:center; font-weight:600;">${rateUSD.toFixed(1)}%</td></tr>` : ''}
       </tbody>
     </table>
     ${stats.totalIQD > 0 ? `<div class="progress-bar"><div class="progress-fill" style="width:${rateIQD}%; background:#059669;"></div></div>` : ''}
@@ -349,18 +359,18 @@ function buildTurnoverSection(d: ExportData): string {
     <div class="summary-grid">
       <div class="summary-card"><div class="label">أصناف مباعة</div><div class="value" style="color:#2563eb;">${Number(stats.uniqueProducts || 0)}</div></div>
       <div class="summary-card"><div class="label">وحدة مباعة</div><div class="value" style="color:#059669;">${Number(stats.totalUnitsSold || 0)}</div></div>
-      <div class="summary-card"><div class="label">إجمالي الإيرادات</div><div class="value" style="color:#0284c7;">${Number(stats.totalRevenueDinar || 0).toLocaleString()} IQD</div></div>
-      <div class="summary-card"><div class="label">إجمالي الأرباح</div><div class="value" style="color:#059669;">${Number(stats.totalProfitDinar || 0).toLocaleString()} IQD</div></div>
+      <div class="summary-card"><div class="label">إجمالي الإيرادات</div><div class="value" style="color:#0284c7;">${Number(stats.totalRevenueDinar || 0).toLocaleString("en-US")} IQD</div></div>
+      <div class="summary-card"><div class="label">إجمالي الأرباح</div><div class="value" style="color:#059669;">${Number(stats.totalProfitDinar || 0).toLocaleString("en-US")} IQD</div></div>
     </div>`;
 
   if (topSellers.length > 0) {
     const rows = topSellers.slice(0, 10).map((item: any, i: number) => `
       <tr>
         <td style="text-align:center;">${i + 1}</td>
-        <td style="text-align:right; font-weight:600;">${item.productName}</td>
-        <td style="text-align:center;">${item.productType === 'phone' ? 'هاتف' : item.productType === 'accessory' ? 'إكسسوار' : item.productType === 'spare_part' ? 'قطعة غيار' : item.productType}</td>
+        <td style="text-align:right; font-weight:600;">${escapeHTML(item.productName)}</td>
+        <td style="text-align:center;">${escapeHTML(item.productType === 'phone' ? 'هاتف' : item.productType === 'accessory' ? 'إكسسوار' : item.productType === 'spare_part' ? 'قطعة غيار' : item.productType)}</td>
         <td style="text-align:center;">${Number(item.totalQuantitySold)}</td>
-        <td style="text-align:center; direction:ltr;">${Number(item.totalRevenueDinar || 0).toLocaleString()} IQD</td>
+        <td style="text-align:center; direction:ltr;">${Number(item.totalRevenueDinar || 0).toLocaleString("en-US")} IQD</td>
       </tr>`).join('');
     html += `
     <p style="font-weight:600; margin-bottom:6px; font-size:12px;">أكثر الأصناف مبيعاً</p>
@@ -374,10 +384,10 @@ function buildTurnoverSection(d: ExportData): string {
     const rows = topProfit.slice(0, 10).map((item: any, i: number) => `
       <tr>
         <td style="text-align:center;">${i + 1}</td>
-        <td style="text-align:right; font-weight:600;">${item.productName}</td>
-        <td style="text-align:center; direction:ltr;">${Number(item.totalRevenueDinar || 0).toLocaleString()} IQD</td>
-        <td style="text-align:center; direction:ltr; color:#dc2626;">${Number(item.totalCostDinar || 0).toLocaleString()} IQD</td>
-        <td style="text-align:center; direction:ltr; color:#059669; font-weight:700;">${Number(item.totalProfitDinar || 0).toLocaleString()} IQD</td>
+        <td style="text-align:right; font-weight:600;">${escapeHTML(item.productName)}</td>
+        <td style="text-align:center; direction:ltr;">${Number(item.totalRevenueDinar || 0).toLocaleString("en-US")} IQD</td>
+        <td style="text-align:center; direction:ltr; color:#dc2626;">${Number(item.totalCostDinar || 0).toLocaleString("en-US")} IQD</td>
+        <td style="text-align:center; direction:ltr; color:#059669; font-weight:700;">${Number(item.totalProfitDinar || 0).toLocaleString("en-US")} IQD</td>
         <td style="text-align:center; font-weight:600;">${Number(item.profitMarginPercent || 0).toFixed(1)}%</td>
       </tr>`).join('');
     html += `
@@ -395,25 +405,30 @@ function buildTurnoverSection(d: ExportData): string {
 function buildDailyReportSection(d: ExportData): string {
   if (!d.dailyReport) return '';
   const r = d.dailyReport;
+  const extras = merchandiseRows(r);
   return `
   <div class="section">
-    <div class="section-title">التقرير اليومي - ${d.dailyReportDate}</div>
+    <div class="section-title">التقرير اليومي - ${escapeHTML(d.dailyReportDate)}</div>
     <div class="summary-grid">
-      <div class="summary-card"><div class="label">إيرادات الهواتف</div><div class="value" style="color:#2563eb;">${r.revenue.phoneSales.toLocaleString()} IQD</div><div style="font-size:9px; color:#6b7280;">${r.counts.phoneSales} عملية</div></div>
-      <div class="summary-card"><div class="label">إيرادات الإكسسوارات</div><div class="value" style="color:#7c3aed;">${r.revenue.accessories.toLocaleString()} IQD</div><div style="font-size:9px; color:#6b7280;">${r.counts.accessories} عملية</div></div>
-      <div class="summary-card"><div class="label">إيرادات الصيانة</div><div class="value" style="color:#ea580c;">${r.revenue.externalMaintenance.toLocaleString()} IQD</div><div style="font-size:9px; color:#6b7280;">${r.counts.externalMaintenance} عملية</div></div>
-      <div class="summary-card"><div class="label">إجمالي الإيرادات</div><div class="value" style="color:#059669;">${r.revenue.total.toLocaleString()} IQD</div></div>
+      <div class="summary-card"><div class="label">إيرادات الهواتف</div><div class="value" style="color:#2563eb;">${r.revenue.phoneSales.toLocaleString("en-US")} IQD</div><div style="font-size:9px; color:#6b7280;">${r.counts.phoneSales} عملية</div></div>
+      <div class="summary-card"><div class="label">إيرادات الإكسسوارات</div><div class="value" style="color:#7c3aed;">${r.revenue.accessories.toLocaleString("en-US")} IQD</div><div style="font-size:9px; color:#6b7280;">${r.counts.accessories} عملية</div></div>
+      ${extras.map(item => `<div class="summary-card"><div class="label">${item.ar}</div><div class="value">${item.revenue.toLocaleString("en-US")} IQD</div></div>`).join("")}
+      <div class="summary-card"><div class="label">إيرادات الصيانة</div><div class="value" style="color:#ea580c;">${r.revenue.externalMaintenance.toLocaleString("en-US")} IQD</div><div style="font-size:9px; color:#6b7280;">${r.counts.externalMaintenance} عملية</div></div>
+      <div class="summary-card"><div class="label">إجمالي الإيرادات</div><div class="value" style="color:#059669;">${r.revenue.total.toLocaleString("en-US")} IQD</div></div>
     </div>
     <table>
       <thead><tr><th style="text-align:right;">البند</th><th>المبلغ (دينار)</th></tr></thead>
       <tbody>
-        <tr><td style="text-align:right; font-weight:600; color:#2563eb;">إجمالي الإيرادات</td><td style="text-align:center; direction:ltr; color:#2563eb;">+${r.revenue.total.toLocaleString()} IQD</td></tr>
-        <tr><td style="text-align:right; font-weight:600; color:#dc2626;">تكلفة شراء الهواتف</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${r.costs.phonePurchase.toLocaleString()} IQD</td></tr>
-        ${r.costs.accessories > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#dc2626;">تكلفة الإكسسوارات</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${r.costs.accessories.toLocaleString()} IQD</td></tr>` : ''}
-        ${r.costs.externalMaintenance > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#dc2626;">تكلفة الصيانة</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${r.costs.externalMaintenance.toLocaleString()} IQD</td></tr>` : ''}
-        ${r.costs.expenses > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">المصاريف</td><td style="text-align:center; direction:ltr; color:#d97706;">-${r.costs.expenses.toLocaleString()} IQD</td></tr>` : ''}
-        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">إجمالي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${r.profit.gross.toLocaleString()} IQD</td></tr>
-        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:${r.profit.net >= 0 ? '#059669' : '#dc2626'};">${r.profit.net.toLocaleString()} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600; color:#2563eb;">إجمالي الإيرادات</td><td style="text-align:center; direction:ltr; color:#2563eb;">+${r.revenue.total.toLocaleString("en-US")} IQD</td></tr>
+        <tr><td style="text-align:right; font-weight:600; color:#dc2626;">تكلفة شراء الهواتف</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${r.costs.phonePurchase.toLocaleString("en-US")} IQD</td></tr>
+        ${r.costs.accessories > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#dc2626;">تكلفة الإكسسوارات</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${r.costs.accessories.toLocaleString("en-US")} IQD</td></tr>` : ''}
+        ${extras.map(item => `<tr><td>${item.ar}</td><td dir="ltr">${(-item.cost).toLocaleString("en-US")} IQD</td></tr>`).join("")}
+        ${r.costs.externalMaintenance > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#dc2626;">تكلفة الصيانة</td><td style="text-align:center; direction:ltr; color:#dc2626;">-${r.costs.externalMaintenance.toLocaleString("en-US")} IQD</td></tr>` : ''}
+        ${r.costs.expenses > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">المصاريف</td><td style="text-align:center; direction:ltr; color:#d97706;">-${r.costs.expenses.toLocaleString("en-US")} IQD</td></tr>` : ''}
+        ${(r.costs.payroll || 0) > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">الرواتب المصروفة</td><td style="text-align:center; direction:ltr; color:#d97706;">-${(r.costs.payroll || 0).toLocaleString("en-US")} IQD</td></tr>` : ''}
+        ${((r.costs.warrantyRefunds || 0) + (r.costs.warrantyReplacements || 0)) > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">تكاليف الضمان</td><td style="text-align:center; direction:ltr; color:#d97706;">-${((r.costs.warrantyRefunds || 0) + (r.costs.warrantyReplacements || 0)).toLocaleString("en-US")} IQD</td></tr>` : ''}
+        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">إجمالي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${r.profit.gross.toLocaleString("en-US")} IQD</td></tr>
+        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:${r.profit.net >= 0 ? '#059669' : '#dc2626'};">${r.profit.net.toLocaleString("en-US")} IQD</td></tr>
         <tr><td style="text-align:right;">هامش الربح</td><td style="text-align:center; font-weight:600;">${r.profit.margin}%</td></tr>
       </tbody>
     </table>
@@ -520,7 +535,7 @@ export function exportDailyPDF(d: ExportData) {
 
 /** Comprehensive Excel - All sheets */
 export async function exportComprehensiveExcel(d: ExportData) {
-  const XLSX = await import("xlsx");
+  const XLSX = await createExcelJsFacade();
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: Financial Summary
@@ -694,12 +709,12 @@ export async function exportComprehensiveExcel(d: ExportData) {
     XLSX.utils.book_append_sheet(wb, ws9, "حركة المنتجات");
   }
 
-  XLSX.writeFile(wb, `ميلون-تقرير-شامل-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
+  await XLSX.writeFile(wb, `ميلون-تقرير-شامل-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
 }
 
 /** Individual Excel - Sales only */
 export async function exportSalesExcel(d: ExportData) {
-  const XLSX = await import("xlsx");
+  const XLSX = await createExcelJsFacade();
   const wb = XLSX.utils.book_new();
   const data = [
     ["تقرير المبيعات والأرباح", "", "", ""],
@@ -716,12 +731,12 @@ export async function exportSalesExcel(d: ExportData) {
   const ws = XLSX.utils.aoa_to_sheet(data);
   ws["!cols"] = [{ wch: 25 }, { wch: 18 }, { wch: 18 }, { wch: 12 }];
   XLSX.utils.book_append_sheet(wb, ws, "المبيعات");
-  XLSX.writeFile(wb, `ميلون-المبيعات-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
+  await XLSX.writeFile(wb, `ميلون-المبيعات-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
 }
 
 /** Individual Excel - Sellers only */
 export async function exportSellersExcel(d: ExportData) {
-  const XLSX = await import("xlsx");
+  const XLSX = await createExcelJsFacade();
   const wb = XLSX.utils.book_new();
   const totalSales = Object.values(d.salesCalc.bySeller).reduce((s, v) => s + v.count, 0);
   const data = [
@@ -734,12 +749,12 @@ export async function exportSellersExcel(d: ExportData) {
   const ws = XLSX.utils.aoa_to_sheet(data);
   ws["!cols"] = [{ wch: 20 }, { wch: 15 }, { wch: 12 }, { wch: 18 }, { wch: 18 }];
   XLSX.utils.book_append_sheet(wb, ws, "البائعين");
-  XLSX.writeFile(wb, `ميلون-البائعين-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
+  await XLSX.writeFile(wb, `ميلون-البائعين-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
 }
 
 /** Individual Excel - Expenses only */
 export async function exportExpensesExcel(d: ExportData) {
-  const XLSX = await import("xlsx");
+  const XLSX = await createExcelJsFacade();
   const wb = XLSX.utils.book_new();
   const totalExp = d.expensesChartData.reduce((s, e) => s + e.value, 0);
   const data = [
@@ -752,5 +767,5 @@ export async function exportExpensesExcel(d: ExportData) {
   const ws = XLSX.utils.aoa_to_sheet(data);
   ws["!cols"] = [{ wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
   XLSX.utils.book_append_sheet(wb, ws, "المصاريف");
-  XLSX.writeFile(wb, `ميلون-المصاريف-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
+  await XLSX.writeFile(wb, `ميلون-المصاريف-${d.periodStartDate}-${d.periodEndDate}.xlsx`);
 }

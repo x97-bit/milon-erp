@@ -1,0 +1,20 @@
+/* Scoped paint for the few controls that use literal colours instead of shared tokens. */
+@layer studio {
+ @media screen {
+  .counter-drawer-overlay.pearl-apps-overlay {background:rgb(17 17 19 / 44%)!important}
+  .studio-cover {background:rgb(17 17 19 / 48%)!important}
+  :root.dark .pure-topbar,:root.dark .tp-admin-shell .xm-admin-mast {box-shadow:inset 0 -1px 0 #39393c!important}
+  :root.dark .launcher-container .launcher-grid .launcher-tile[data-featured] {background:linear-gradient(133deg,#424245,#161618)!important;border-color:#636367!important}
+  [data-milon-page="Inventory"] :is(.counter-summary .counter-num,.inventory-focus-values dd) {color:var(--tp-ink)!important}
+  [data-milon-page="Inventory"] :is(.counter-summary>div>div,.inventory-focus-values dt) {color:var(--tp-muted)!important}
+  [data-milon-page="Inventory"] .counter-summary>div {background:var(--tp-paper)!important;border-color:var(--tp-edge)!important}
+  [data-milon-page="Inventory"] .counter-summary svg {color:var(--tp-muted)!important}
+  .milon-pos .results {box-shadow:0 8px 24px #11111312!important}
+  .milon-pos-dialog.pos-dlg {box-shadow:0 16px 48px #1111131f!important}
+  html.dark [data-milon-page="AgentDashboard"] header button[aria-controls="agent-active-section"]>span.text-white {color:#19191b!important}
+ }
+}
+@layer studio { @media screen {
+ [data-milon-page="Inventory"] [class*="text-[#18283E]"] {color:var(--tp-ink)!important}
+ [data-milon-page="Inventory"] [class*="text-[#5D6A7A]"] {color:var(--tp-muted)!important}
+}}

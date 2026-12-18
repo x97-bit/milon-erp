@@ -2,11 +2,12 @@
  * Scheduled Warranty Expiry Check
  * 
  * Checks for warranties expiring within the next 7 days and sends
- * a notification to the project owner with a summary.
+ * the project owner an aggregate-only operational summary.
  * 
  * Route: POST /api/scheduled/warranty-check
  * Triggered daily at 8:00 AM UTC via Heartbeat cron.
  */
+import { businessDate, addBusinessDays } from "../shared/businessDate";
 import type { Request, Response } from "express";
 import { db, schema } from "./db";
 import { eq, and, gte, lte, sql } from "drizzle-orm";
@@ -56,11 +57,8 @@ export async function warrantyCheckHandler(req: Request, res: Response): Promise
     console.log(`[WarrantyCheck] Starting scheduled warranty check at ${new Date().toISOString()}`);
     
     // Calculate date range: today to 7 days from now
-    const today = new Date();
-    const todayStr = today.toISOString().split("T")[0];
-    const sevenDaysLater = new Date(today);
-    sevenDaysLater.setDate(sevenDaysLater.getDate() + 7);
-    const sevenDaysStr = sevenDaysLater.toISOString().split("T")[0];
+    const todayStr = businessDate();
+    const sevenDaysStr = addBusinessDays(todayStr, 7);
     
     // Find warranties expiring in the next 7 days
     const expiringWarranties = await db.select()
@@ -71,22 +69,23 @@ export async function warrantyCheckHandler(req: Request, res: Response): Promise
         lte(schema.warranties.endDate, sevenDaysStr)
       ));
     
-    // Find warranties that expired today (to auto-update status)
-    const expiredToday = await db.select()
+    // Warranties remain active through their end date, matching the router's
+    // claim and list behavior. Only dates strictly before the Baghdad business day expire.
+    const expiredWarranties = await db.select()
       .from(schema.warranties)
       .where(and(
         eq(schema.warranties.status, "active"),
-        lte(schema.warranties.endDate, todayStr)
+        sql`${schema.warranties.endDate} < ${todayStr}`
       ));
     
     // Auto-update expired warranties
     let updatedCount = 0;
-    if (expiredToday.length > 0) {
-      const expiredIds = expiredToday.map(w => w.id);
+    if (expiredWarranties.length > 0) {
+      const expiredIds = expiredWarranties.map(w => w.id);
       for (const id of expiredIds) {
         await db.update(schema.warranties)
           .set({ status: "expired" })
-          .where(eq(schema.warranties.id, id));
+          .where(and(eq(schema.warranties.id, id), eq(schema.warranties.status, "active")));
         updatedCount++;
       }
     }
@@ -99,37 +98,30 @@ export async function warrantyCheckHandler(req: Request, res: Response): Promise
     
     const duration = Date.now() - startTime;
     
-    // Build notification content
+    // This project-owner channel has no store-scoped recipient authority.
+    // Keep its useful health signal but never send customer, device, or store
+    // identifying fields from the cross-store scheduled query.
     if (expiringWarranties.length > 0 || updatedCount > 0 || openClaims > 0) {
       const lines: string[] = [];
-      lines.push(`📋 تقرير الضمان اليومي - ${todayStr}`);
+      lines.push(`تقرير الضمان اليومي - ${todayStr}`);
       lines.push("");
       
       if (expiringWarranties.length > 0) {
-        lines.push(`⚠️ ضمانات تنتهي خلال 7 أيام: ${expiringWarranties.length}`);
-        lines.push("");
-        for (const w of expiringWarranties.slice(0, 10)) {
-          const daysLeft = Math.ceil((new Date(w.endDate).getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-          lines.push(`• ${w.deviceName} - ${w.customerName} (${daysLeft} يوم متبقي)`);
-          if (w.customerPhone) lines.push(`  هاتف: ${w.customerPhone}`);
-        }
-        if (expiringWarranties.length > 10) {
-          lines.push(`  ... و ${expiringWarranties.length - 10} ضمان آخر`);
-        }
+        lines.push(`ضمانات تنتهي خلال 7 أيام: ${expiringWarranties.length}`);
         lines.push("");
       }
       
       if (updatedCount > 0) {
-        lines.push(`🔴 ضمانات انتهت اليوم: ${updatedCount}`);
+        lines.push(`ضمانات حُدّثت إلى منتهية: ${updatedCount}`);
         lines.push("");
       }
       
       if (openClaims > 0) {
-        lines.push(`🔧 مطالبات مفتوحة: ${openClaims}`);
+        lines.push(`مطالبات مفتوحة: ${openClaims}`);
         lines.push("");
       }
       
-      lines.push(`⏱️ تم الفحص في ${duration}ms`);
+      lines.push(`تم الفحص في ${duration}ms`);
       
       await notifyOwner(
         `تنبيه ضمانات: ${expiringWarranties.length} تنتهي قريباً`,
@@ -150,7 +142,7 @@ export async function warrantyCheckHandler(req: Request, res: Response): Promise
     console.error("[WarrantyCheck] Error:", error?.message || error);
     res.status(500).json({
       success: false,
-      error: error?.message || "Unknown error",
+      error: "تعذر إكمال فحص الضمان. راجع سجل الخادم.",
     });
   }
 }

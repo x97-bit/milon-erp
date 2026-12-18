@@ -15,8 +15,13 @@
 
 **لتطبيقها:**
 ```bash
-pnpm db:push
+# New empty database only (pinned journal + completion stage):
+node scripts/bootstrap-empty-database.mjs
+# Read-only readiness check (information_schema only):
+pnpm db:verify-schema
 ```
+
+`pnpm db:push` is limited to loopback `milon_*_test` databases. Existing stores change only through the reviewed `deploy/compatibility/*_DEPLOYMENT.md` runbooks.
 
 **التأثير المتوقع:** تحسين 5-20x في سرعة الاستعلامات.
 
@@ -606,3 +611,21 @@ function validateDataOwnership(data: any, expectedStoreId: string): void {
 3. **PM2** لا يعمل مع Manus Autoscale - يحتاج Reserved hosting أو VPS خارجي
 4. **BullMQ** يعتمد على Redis - يجب إعداد Redis أولاً
 5. جميع التحسينات متوافقة مع بعضها ويمكن تطبيقها تدريجياً
+
+## Backup encryption key lifecycle (DBP-08, Batch 9)
+
+Scheduled backups are encrypted by `server/backupEncryption.ts`.
+
+- `BACKUP_ENCRYPTION_SECRET` (optional, at least 32 characters). When set, new backups use the
+  envelope `v2:<kid>:<iv>:<ciphertext>:<tag>` (AES-256-GCM, HKDF-SHA256 key). `kid` is a one-way
+  fingerprint, not the key. Rotating `JWT_SECRET` no longer affects these backups.
+- `BACKUP_ENCRYPTION_PREVIOUS_SECRETS` (optional, comma-separated, decrypt-only). After rotating
+  `BACKUP_ENCRYPTION_SECRET`, keep the old value here for at least the backup retention period.
+- When `BACKUP_ENCRYPTION_SECRET` is unset, behaviour is unchanged: legacy `iv:ciphertext:tag`
+  payloads derived from `JWT_SECRET`. Legacy payloads stay restorable after a dedicated key is
+  introduced, but only while `JWT_SECRET` is unchanged — do not rotate `JWT_SECRET` until every
+  legacy backup inside the retention window has expired or been re-verified.
+- Restore preflight (`validateBackupForRestore`) throws on any authentication failure; it never
+  treats a tampered payload as plaintext. Error messages name only the envelope version / key id.
+- Activation on production is a configuration change and requires separate approval; never print,
+  log or commit the secret values.

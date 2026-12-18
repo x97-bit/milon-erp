@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Model Selection Combobox with Search
  * Searchable dropdown with iPhone models and manual input option
@@ -45,6 +46,7 @@ export function ModelCombobox({
   disabled = false,
   className,
 }: ModelComboboxProps) {
+  const uiCopy = useDisplayCopy();
   const [open, setOpen] = useState(false);
   const [isManual, setIsManual] = useState(false);
   const [manualValue, setManualValue] = useState("");
@@ -62,7 +64,7 @@ export function ModelCombobox({
             aria-expanded={open}
             disabled={disabled}
             className={cn(
-              "w-full justify-between bg-background border-border/60 text-foreground rounded-lg h-11 text-[13px] font-normal hover:bg-muted/50",
+              "w-full justify-between bg-background border-border/60 text-foreground rounded-lg h-11 text-[0.8125rem] font-normal hover:bg-muted/50",
               !value && "text-muted-foreground",
               className
             )}
@@ -75,7 +77,7 @@ export function ModelCombobox({
             ) : isManual ? (
               <div className="flex items-center gap-2 min-w-0">
                 <PenLine className="w-4 h-4 text-amber-500 shrink-0" />
-                <span className="truncate font-medium text-amber-600">إدخال يدوي</span>
+                <span className="truncate font-medium text-amber-600">{uiCopy("إدخال يدوي")}</span>
               </div>
             ) : (
               <span>{placeholder}</span>
@@ -85,11 +87,9 @@ export function ModelCombobox({
         </PopoverTrigger>
         <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0 bg-card border-border/50 max-h-[300px]" align="start">
           <Command className="bg-card" dir="rtl">
-            <CommandInput placeholder="ابحث عن موديل..." className="text-[13px] text-foreground" />
+            <CommandInput placeholder={uiCopy("ابحث عن موديل...")} className="text-[0.8125rem] text-foreground" />
             <CommandList className="max-h-[250px]">
-              <CommandEmpty className="text-muted-foreground text-[13px] py-4 text-center">
-                لا يوجد موديل مطابق
-              </CommandEmpty>
+              <CommandEmpty className="text-muted-foreground text-[0.8125rem] py-4 text-center">{uiCopy("لا يوجد موديل مطابق")}</CommandEmpty>
               <CommandGroup heading="الموديلات">
                 {models.map((model) => (
                   <CommandItem
@@ -103,7 +103,7 @@ export function ModelCombobox({
                     className="flex items-center gap-2 py-2 px-3 cursor-pointer rounded-lg"
                   >
                     <Smartphone className="w-4 h-4 text-primary shrink-0" />
-                    <span className="text-[13px] font-medium text-foreground flex-1">{model.name}</span>
+                    <span className="text-[0.8125rem] font-medium text-foreground flex-1">{model.name}</span>
                     <Check
                       className={cn(
                         "h-4 w-4 shrink-0",
@@ -125,7 +125,7 @@ export function ModelCombobox({
                   className="flex items-center gap-2 py-2 px-3 cursor-pointer rounded-lg text-amber-600"
                 >
                   <PenLine className="w-4 h-4 text-amber-500 shrink-0" />
-                  <span className="text-[13px] font-medium">إدخال يدوي</span>
+                  <span className="text-[0.8125rem] font-medium">{uiCopy("إدخال يدوي")}</span>
                 </CommandItem>
               </CommandGroup>
             </CommandList>
@@ -134,7 +134,7 @@ export function ModelCombobox({
       </Popover>
       {(isManual || value === "manual") && (
         <Input
-          placeholder="أدخل الموديل يدوياً"
+          placeholder={uiCopy("أدخل الموديل يدوياً")}
           value={manualValue}
           onChange={(e) => {
             setManualValue(e.target.value);

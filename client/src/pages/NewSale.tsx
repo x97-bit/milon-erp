@@ -1,54 +1,45 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 /**
- * New Sale Page — Standalone page for adding a new sale
- * Accessible from the sidebar as an independent navigation item
+ * New Sale Page — the full-screen cashier counter (Milon Counter).
+ * Accessible from the launcher as an independent navigation item.
+ *
+ * After a sale is recorded the screen stays open with a fresh invoice, so the
+ * seller can serve the next customer; the success dialog offers printing.
  */
-import { SalesForm } from "@/components/SalesForm";
+import { SalesForm, type SaleSubmitResult } from "@/components/SalesForm";
 import { useSalesStore } from "@/hooks/useSalesStore";
-import { useInventoryStore } from "@/hooks/useInventoryStore";
+import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import type { SalesFormData } from "@/types/sales";
 import { toast } from "sonner";
+import { useWorkspaceBack } from "@/contexts/WorkspaceBackMotion";
 import { useLocation } from "wouter";
 
 export default function NewSale() {
-  const { addEntry, addEntryAsync } = useSalesStore();
-  const { markAsSold } = useInventoryStore();
+  const uiCopy = useDisplayCopy();
+  const { text } = useWorkspaceLanguage();
+  const { addEntryAsync } = useSalesStore();
+  const { settings: businessSettings } = useBusinessSettings();
+  const { leave } = useWorkspaceBack();
   const [, setLocation] = useLocation();
 
-  const handleAddEntry = async (data: SalesFormData, inventoryIds: string[]) => {
-    try {
-      const newEntry = await addEntryAsync(data);
-      if (newEntry && inventoryIds.length > 0) {
-        inventoryIds.forEach((inventoryId) => {
-          markAsSold(inventoryId, newEntry.id);
-        });
-      }
-      const itemCount = inventoryIds.length || 1;
-      toast.success(`تم تسجيل ${itemCount} عنصر بنجاح`);
-      // Navigate to sales list after successful sale
-      setLocation("/dashboard");
-    } catch (error) {
-      // If addEntryAsync doesn't exist, use sync version
-      const newEntry = addEntry(data);
-      if (newEntry && inventoryIds.length > 0) {
-        inventoryIds.forEach((inventoryId) => {
-          markAsSold(inventoryId, newEntry.id);
-        });
-      }
-      const itemCount = inventoryIds.length || 1;
-      toast.success(`تم تسجيل ${itemCount} عنصر بنجاح`);
-      setLocation("/dashboard");
-    }
+  const handleAddEntry = async (data: SalesFormData, _inventoryIds: string[]): Promise<SaleSubmitResult> => {
+    const newEntry = await addEntryAsync(data);
+    // false keeps the cart: the error toast already explains why it failed.
+    if (!newEntry) return false;
+    const unitCount = (data.items || []).reduce((sum, item) => sum + (item.quantity || 1), 0);
+    toast.success(newEntry.invoiceNumber ? text(uiCopy`تم تسجيل الفاتورة ${newEntry.invoiceNumber} (${unitCount} وحدة)`, `Invoice ${newEntry.invoiceNumber} recorded (${unitCount} units)`) : text(uiCopy`تم تسجيل بيع ${unitCount} وحدة بنجاح`, `Sale of ${unitCount} units recorded successfully`));
+    const created = newEntry as typeof newEntry & { totalPriceDinar?: number | null; paidNowDinar?: number | null; remainingDinar?: number | null; linkedDebtId?: string | null };
+    return {
+      id: newEntry.id,
+      invoiceNumber: newEntry.invoiceNumber,
+      loyaltyPointsEarned: newEntry.loyaltyPointsEarned,
+      totalPriceDinar: typeof created.totalPriceDinar === "number" ? created.totalPriceDinar : null,
+      paidNowDinar: typeof created.paidNowDinar === "number" ? created.paidNowDinar : null,
+      remainingDinar: typeof created.remainingDinar === "number" ? created.remainingDinar : null,
+      linkedDebtId: created.linkedDebtId ?? null,
+    };
   };
 
-  return (
-    <div className="p-6 max-w-4xl mx-auto">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-foreground">بيع جديد</h1>
-        <p className="text-muted-foreground mt-1">تسجيل عملية بيع جديدة</p>
-      </div>
-      <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
-        <SalesForm onSubmit={handleAddEntry} isOpen={true} onClose={() => setLocation("/dashboard")} />
-      </div>
-    </div>
-  );
+  return <SalesForm storeNumber={businessSettings?.storeNumber || ""} onSubmit={handleAddEntry} isOpen={true} onClose={() => leave(() => setLocation("/dashboard"))} />;
 }

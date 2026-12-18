@@ -1,3 +1,4 @@
+import { formatInvoiceNumber } from "@/lib/invoiceNumber";
 /**
  * Helper to build QR data from a sales entry for use in generatePDFHTML calls
  */
@@ -20,14 +21,14 @@ function formatDateForQR(dateString: string): string {
 
 export async function generateInvoiceQR(entry: SalesEntry, storeName: string): Promise<string> {
   const qrData: InvoiceQRData = {
-    invoiceNumber: `SN${String(entry.invoiceNumber || 1).padStart(4, '0')}`,
+    invoiceNumber: formatInvoiceNumber(entry.invoiceNumber),
     date: formatDateForQR(entry.saleDate),
     customerName: entry.customerName,
     totalAmount: entry.priceDinar,
     currency: 'IQD',
-    storeName: storeName || 'متجر ميلون',
+    storeName: storeName || '',
     sellerName: entry.sellerName,
-    itemsCount: (entry.items || []).reduce((sum, item) => sum + (item.quantity || 1), 0) || 1,
+    itemsCount: entry.items?.length ? entry.items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.quantity || 1), 0) : 1,
   };
   return generateQRDataURL(qrData);
 }

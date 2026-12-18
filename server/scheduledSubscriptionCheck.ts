@@ -11,6 +11,8 @@ import type { Request, Response } from "express";
 import { db } from "./db";
 import { subscriptions, stores } from "../drizzle/schema";
 import { eq, and, gte, lte, sql } from "drizzle-orm";
+import { renewalRequestsEnabled } from "./renewalRequestsFlag";
+import { lockStoreFinance } from "./storeFinanceLock";
 
 /**
  * Send notification to project owner via Forge API
@@ -87,6 +89,19 @@ export async function subscriptionCheckHandler(req: Request, res: Response): Pro
     // Mark expired subscriptions as expired
     if (expiredSubscriptions.length > 0) {
       for (const sub of expiredSubscriptions) {
+        if (renewalRequestsEnabled()) {
+          await db.transaction(async tx => {
+            await lockStoreFinance(sub.storeId, tx);
+            // Natural expiry is not an admin freeze or a positive effect. Recheck
+            // the same row, date and status under the shared store lock; a stale
+            // scheduled snapshot must not undo a later suspension/extension.
+            await tx.update(subscriptions).set({ status: "expired" }).where(and(
+              eq(subscriptions.id, sub.id), eq(subscriptions.storeId, sub.storeId),
+              eq(subscriptions.status, "active"), lte(subscriptions.endDate, now),
+            ));
+          });
+          continue;
+        }
         await db
           .update(subscriptions)
           .set({ status: "expired" } as any)

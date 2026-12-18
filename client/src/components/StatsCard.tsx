@@ -47,9 +47,9 @@ export function StatsCard({
       style={{ animationDelay: `${delay * 1000}ms` }}
     >
       <div className="flex items-center justify-between mb-3">
-        <p className="text-[13px] font-medium text-muted-foreground">{title}</p>
+        <p className="text-[0.8125rem] font-medium text-muted-foreground">{title}</p>
         <div className={cn("w-9 h-9 rounded-lg flex items-center justify-center", iconColor)}>
-          <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} />
+          <Icon className="w-[1.125rem] h-[1.125rem]" strokeWidth={1.75} />
         </div>
       </div>
       <p className={cn(

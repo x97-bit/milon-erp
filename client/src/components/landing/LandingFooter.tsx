@@ -1,27 +1,29 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { Link } from "wouter";
-import { BrandLogo } from "@/components/BrandLogo";
+
+import { MilonBrand } from "@/components/branding/MilonBrand";
 
 export default function LandingFooter() {
+  const uiCopy = useDisplayCopy();
   return (
-    <footer className="border-t border-[#e67e22]/10 bg-[#fef9f4]">
+    <footer className="border-t border-white/[0.06] bg-[#0d2340] text-white">
       <div className="max-w-[1200px] mx-auto px-6 py-12">
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="text-center md:text-right">
-            <div className="flex items-center gap-2 justify-center md:justify-start">
-              <BrandLogo variant="mark" className="w-9 h-9" />
-              <span className="text-[16px] font-semibold text-black">Milon</span>
+            <div className="flex justify-center md:justify-start">
+              <MilonBrand inverted compact />
             </div>
-            <p className="text-[13px] text-black/40 mt-1">نظام إدارة متاجر الموبايل في العراق</p>
+            <p className="mt-3 text-[13px] font-medium text-white/45">{uiCopy("نظام إدارة متاجر الموبايل")}</p>
           </div>
-          <div className="flex items-center gap-6 text-[13px] text-black/45">
-            <Link href="/terms"><span className="hover:text-[#e67e22] transition-colors cursor-pointer">الشروط</span></Link>
-            <Link href="/privacy"><span className="hover:text-[#e67e22] transition-colors cursor-pointer">الخصوصية</span></Link>
-            <Link href="/about"><span className="hover:text-[#e67e22] transition-colors cursor-pointer">من نحن</span></Link>
-            <a href="https://wa.me/9647818853753" target="_blank" rel="noopener noreferrer" className="hover:text-[#e67e22] transition-colors">تواصل معنا</a>
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-[13px] font-bold text-white/50">
+            <Link href="/terms"><span className="cursor-pointer transition-colors hover:text-[#f0a15a]">{uiCopy("الشروط")}</span></Link>
+            <Link href="/privacy"><span className="cursor-pointer transition-colors hover:text-[#f0a15a]">{uiCopy("الخصوصية")}</span></Link>
+            <Link href="/about"><span className="cursor-pointer transition-colors hover:text-[#f0a15a]">{uiCopy("من نحن")}</span></Link>
+            <a href="https://wa.me/9647818853753" target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-[#f0a15a]">{uiCopy("تواصل معنا")}</a>
           </div>
         </div>
-        <div className="mt-8 pt-6 border-t border-[#e67e22]/10 text-center">
-          <p className="text-[12px] text-black/30">&copy; 2026 Milon. جميع الحقوق محفوظة.</p>
+        <div className="mt-8 border-t border-white/[0.07] pt-6 text-center">
+          <p className="text-[12px] font-medium text-white/30">{uiCopy("© 2026 Milon. جميع الحقوق محفوظة.")}</p>
         </div>
       </div>
     </footer>

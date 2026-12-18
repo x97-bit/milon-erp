@@ -1,0 +1,1 @@
+ALTER TABLE `user_permissions` ADD `cash_register_operate` boolean DEFAULT false;

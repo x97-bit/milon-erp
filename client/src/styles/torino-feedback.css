@@ -1,0 +1,19 @@
+/* Inherited only on the short-lived selected control. Older engines retain
+   the same stationary indicator without any animation dependency. */
+@property --xm-torino-edge-x {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* Preserve Radix Presence's named animation and focus restoration. No JS exit
+   timer. Keep POS, statements, drawers, printing and reduced motion unchanged. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  body.milon-unified-screen.milon-counter-active:is(.milon-workspace-active,.milon-admin-sizing)
+  :is([data-slot="popover-content"],[data-slot="select-content"],
+      [data-slot="dropdown-menu-content"],[data-slot="dropdown-menu-sub-content"],
+      [data-slot="context-menu-content"],[data-slot="context-menu-sub-content"]):not(.milon-pos *, .milon-pos-dialog *, .pearl-09-financial-dialog *, [data-slot="calendar"] *) {
+    --xm-trellis-enter: 105ms;
+    --xm-trellis-exit: 70ms;
+  }
+}

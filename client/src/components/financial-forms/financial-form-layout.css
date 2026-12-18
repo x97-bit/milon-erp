@@ -1,0 +1,106 @@
+/* UX09 opt-in only. No shared Dialog, page, table, or theme rules are changed. */
+[data-slot="dialog-content"].xm-financial-dialog.xm-financial-dialog {
+  display: block !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  overflow: hidden !important;
+  --xm-financial-inset: max(16px, env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px));
+  block-size: calc(var(--xm-financial-viewport-height, 100dvh) - 2 * var(--xm-financial-inset));
+  max-block-size: calc(var(--xm-financial-viewport-height, 100dvh) - 2 * var(--xm-financial-inset)) !important;
+  max-height: calc(var(--xm-financial-viewport-height, 100dvh) - 2 * var(--xm-financial-inset)) !important;
+  top: calc(var(--xm-financial-viewport-top, 0px) + var(--xm-financial-viewport-height, 100dvh) / 2) !important;
+}
+.xm-financial-dialog > .xm-financial-form {
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.xm-financial-dialog .xm-financial-layout {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--milon-ink, var(--foreground));
+  background: var(--milon-surface, var(--background));
+}
+.xm-financial-dialog .xm-financial-header {
+  padding: 1rem 1.25rem;
+  padding-inline-end: 3.5rem;
+  border-block-end: 1px solid var(--milon-line, var(--border));
+  background: var(--milon-header, var(--background));
+  min-inline-size: 0;
+}
+.xm-financial-dialog .xm-financial-header h2 { line-height: 1.5; text-align: start; }
+.xm-financial-dialog .xm-financial-header h2:focus-visible {
+  outline: 2px solid var(--milon-focus, var(--ring));
+  outline-offset: 3px;
+}
+.xm-financial-dialog .xm-financial-header p {
+  margin-block-start: .25rem;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.xm-financial-dialog .xm-financial-body {
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 1rem;
+  scrollbar-gutter: stable;
+}
+.xm-financial-dialog .xm-financial-fields { padding: 1rem 1.25rem; }
+.xm-financial-dialog .xm-financial-fields > * + * { margin-block-start: 1rem; }
+.xm-financial-dialog .xm-financial-footer {
+  position: static;
+  min-inline-size: 0;
+  padding: .75rem 1.25rem max(.75rem, env(safe-area-inset-bottom, 0px));
+  border-block-start: 1px solid var(--milon-line, var(--border));
+  background: var(--milon-header, var(--background));
+  box-shadow: 0 -4px 10px rgb(0 0 0 / .05);
+}
+.xm-financial-dialog .xm-financial-scroll-hint {
+  margin: 0 0 .5rem;
+  font-size: .875rem;
+  color: var(--milon-muted, var(--muted-foreground));
+}
+.xm-financial-dialog .xm-financial-summary { min-inline-size: 0; overflow-wrap: anywhere; }
+.xm-financial-dialog .xm-financial-summary label { display: block; line-height: 1.5; }
+.xm-financial-dialog .xm-financial-summary input { margin-block-start: .25rem; }
+.xm-financial-dialog .xm-financial-summary p { margin-block-start: .375rem; line-height: 1.5; }
+.xm-financial-dialog .xm-financial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-block-start: .75rem;
+}
+.xm-financial-dialog .xm-financial-actions > button {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  min-block-size: 3rem;
+  block-size: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: .625rem;
+}
+.xm-financial-dialog :is(input, textarea, button, [tabindex]) { scroll-margin-block: 1rem; }
+/* A short visual viewport or 200% text must not trap fields between tall chrome. */
+.xm-financial-dialog .xm-financial-layout[data-compact="true"] {
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4.5rem 1rem;
+}
+.xm-financial-dialog .xm-financial-layout[data-compact="true"] .xm-financial-body { overflow: visible; }
+/* Keep the existing close control in the heading, outside all scroll regions. */
+[data-slot="dialog-content"].xm-financial-dialog.xm-financial-dialog > [data-slot="dialog-close"] {
+  position: absolute !important;
+  inset: auto !important;
+  inset-block-start: .75rem !important;
+  inset-inline-end: .75rem !important;
+  margin: 0 !important;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}

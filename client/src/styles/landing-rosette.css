@@ -1,0 +1,204 @@
+:is(.landing-hero, .login-illustration) .xm-bloom {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  aspect-ratio: 1.7;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 60% 52% at 49% 57%,
+    #a6354938,
+    transparent 82%
+  );
+}
+@media (min-width: 1024px) {
+  .landing-hero > div:last-child:has(.xm-bloom) {
+    --extra: clamp(0px, calc((100vw - 1150px) / 2), 106px);
+    width: calc(100% + var(--extra) + 18px);
+    margin-inline-start: -18px;
+    margin-inline-end: calc(-1 * var(--extra));
+  }
+}
+.xm-bloom::after {
+  content: "";
+  position: absolute;
+  inset: 90% -3% 1%;
+  background: radial-gradient(ellipse at 50% 46%, #090609a3, transparent 70%);
+  z-index: -1;
+}
+:is(.landing-hero, .login-illustration) .xm-bloom img {
+  position: absolute;
+  display: block;
+  height: auto;
+  bottom: 5%;
+  filter: drop-shadow(0 6px 7px #10070c6b);
+  -webkit-box-reflect: below 1px
+    linear-gradient(to top, #0003 0%, transparent 10%);
+}
+:is(.landing-hero, .login-illustration) .xm-bloom img.xm-fold {
+  width: 39.1%;
+  left: 0.5%;
+}
+:is(.landing-hero, .login-illustration) .xm-bloom img.xm-lineup {
+  width: 55.7%;
+  right: 0.5%;
+  filter: saturate(0.86) brightness(0.96) drop-shadow(0 6px 7px #10070c6b);
+}
+.xm-bloom .xm-arc {
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 680 400' fill='none'%3E%3Cpath d='M73 93Q340 -26 607 93' stroke='%23ff8a9d' stroke-opacity='.34' stroke-width='1.1'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.xm-bloom .xm-petal {
+  --dx: 0%;
+  --dy: -201%;
+  --angle: 0deg;
+  --lag: 55ms;
+  position: absolute;
+  width: 8.15%;
+  aspect-ratio: 1;
+  top: 36%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  border-radius: 31%;
+  color: #ff9ba6;
+  background: linear-gradient(140deg, #402c31, #221e21 80%);
+  border: 1px solid #f5a3b54d;
+  box-shadow:
+    inset 0 1px 0 #ffffff17,
+    0 6px 18px #07050752;
+  transform: translate(-50%, -50%) translate(var(--dx), var(--dy))
+    rotate(var(--angle));
+}
+:is(.landing-hero, .login-illustration) .xm-petal svg {
+  display: block;
+  width: 52%;
+  height: 52%;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  fill: none;
+}
+.xm-bloom .xm-petal:nth-of-type(3) {
+  color: #fff6f6;
+  background: linear-gradient(145deg, #ed4356, #a21229);
+  border-color: #ff839699;
+  box-shadow:
+    inset 0 1px 1px #ffc8cc70,
+    0 5px 22px #dd1c3e40;
+}
+.xm-bloom .xm-petal:nth-of-type(2) {
+  --dx: -242%;
+  --dy: -172%;
+  --angle: -6deg;
+  --lag: 120ms;
+}
+.xm-bloom .xm-petal:nth-of-type(4) {
+  --dx: 242%;
+  --dy: -172%;
+  --angle: 6deg;
+  --lag: 120ms;
+}
+.xm-bloom .xm-petal:nth-of-type(1) {
+  --dx: -469%;
+  --dy: -96%;
+  --angle: -10deg;
+  --lag: 195ms;
+}
+.xm-bloom .xm-petal:nth-of-type(5) {
+  --dx: 469%;
+  --dy: -96%;
+  --angle: 10deg;
+  --lag: 195ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .xm-bloom .xm-petal {
+    animation: xm-petal-open 740ms cubic-bezier(0.24, 0.68, 0.28, 1) var(--lag)
+      both;
+  }
+  .xm-bloom .xm-arc {
+    animation: xm-trace 550ms ease 260ms both;
+  }
+}
+@keyframes xm-petal-open {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(0, -65%)
+      rotate(calc(-2 * var(--angle))) scale(0.52);
+  }
+  25% {
+    opacity: 1;
+  }
+  76% {
+    transform: translate(-50%, -50%)
+      translate(calc(var(--dx) * 1.012), calc(var(--dy) * 1.02))
+      rotate(calc(var(--angle) * 1.06)) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(var(--dx), var(--dy))
+      rotate(var(--angle)) scale(1);
+  }
+}
+@keyframes xm-trace {
+  from {
+    opacity: 0;
+    transform: scaleX(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+/* Keep the entrance transform and pointer target stationary during the lift. */
+:is(.landing-hero, .login-illustration) .xm-bloom .xm-petal {
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  border: none;
+  box-shadow: none;
+  background: none;
+}
+:is(.landing-hero, .login-illustration) .xm-bloom .xm-petal::before {
+  content: "";
+  position: absolute;
+  width: max(44px, 120%);
+  height: max(44px, 140%);
+}
+:is(.landing-hero, .login-illustration) .xm-bloom .xm-face {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  color: inherit;
+  border: 1px solid #f5a3b54d;
+  background: linear-gradient(140deg, #402c31, #221e21 80%);
+  box-shadow: inset 0 1px 0 #ffffff17, 0 6px 18px #07050752;
+  pointer-events: none;
+}
+:is(.landing-hero, .login-illustration) .xm-bloom .xm-petal:nth-of-type(3) .xm-face {
+  background: linear-gradient(145deg, #ed4356, #a21229);
+  border-color: #ff839699;
+  box-shadow: inset 0 1px 1px #ffc8cc70, 0 5px 22px #dd1c3e40;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.landing-hero, .login-illustration) .xm-bloom .xm-face {
+    transition: transform 270ms cubic-bezier(.2,.75,.25,1), filter 230ms ease, color 200ms ease;
+  }
+  :is(.landing-hero, .login-illustration) .xm-bloom .xm-petal[data-pressed] .xm-face {
+    transform: translateY(-3px) scale(1.08);
+    filter: brightness(1.2) drop-shadow(0 3px 8px #ec36575c);
+    color: #fff6f6;
+    transition-duration: 90ms;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.landing-hero, .login-illustration) .xm-bloom .xm-petal:hover .xm-face {
+    transform: translateY(-6px) rotate(calc(-1 * var(--angle))) scale(1.12);
+    filter: brightness(1.22) drop-shadow(0 4px 10px #ec36575c);
+    color: #fff6f6;
+  }
+}

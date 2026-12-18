@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * DESIGN: DAN ERP - Professional Wholesale Invoice
  * Clean bordered table-based layout with info grid boxes
@@ -12,17 +13,23 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import { Invoice } from "./Invoice";
-import { Printer, RotateCcw, Share2 } from "lucide-react";
+import { Printer, RotateCcw, Share2, Phone, FileText } from "lucide-react";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import "@/styles/pearl-02-sales.css";
 import type { SalesEntry, SaleItem, WarrantyPeriod } from "@/types/sales";
 import { getWarrantyDisplayText, calculateWarrantyEndDate } from "@/types/sales";
 import type { BusinessSettings } from "@/hooks/useBusinessSettings";
-import html2canvas from "html2canvas";
+import { resolveStoreLogoUrl } from "@shared/brand";
 import { toast } from "sonner";
 import { generateInvoiceQR } from "@/utils/invoiceQRHelper";
-import { CAIRO_FONT_BASE64 } from "@/utils/cairoFont";
-import { BRAND_LOGO_URL, resolveStoreLogoUrl } from "@shared/brand";
+import { EXPORT_DOCUMENT_CSP, escapeHtml, hardenExportFrame, safeBase64, safeImageSrc } from "@/utils/htmlSafety";
+import { formatInvoiceNumber } from "@/lib/invoiceNumber";
+// The embedded Cairo font (~120KB) and html2canvas are needed only when an invoice
+// is printed, shared or saved, so they load on that action, not with the sales page.
+const loadCairoFont = () => import("@/utils/cairoFont").then(m => m.CAIRO_FONT_BASE64);
 
 interface InvoiceModalProps {
   entry: SalesEntry | null;
@@ -34,15 +41,15 @@ interface InvoiceModalProps {
 }
 
 const defaultSettings: BusinessSettings = {
-  storeNameArabic: "متجر ميلون",
-  storeNameEnglish: "Milon Store",
-  businessName: "ميلون ستور",
+  storeNameArabic: "",
+  storeNameEnglish: "",
+  businessName: "",
   tagline: "",
   address: "",
   phone: "",
   email: "",
   website: "",
-  logoUrl: BRAND_LOGO_URL,
+  logoUrl: "",
   storeNumber: "",
 };
 
@@ -93,8 +100,8 @@ function formatWarrantyEndDate(saleDate: string, period: WarrantyPeriod | undefi
 }
 
 // DAN ERP Style - Professional Wholesale Invoice HTML
-function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUrl?: string): string {
-  const invoiceNumber = `SN${String(entry.invoiceNumber || 1).padStart(4, '0')}`;
+export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, cairoFontBase64: string, qrDataUrl?: string, _legacyPlatformLogo = false): string {
+  const invoiceNumber = escapeHtml(formatInvoiceNumber(entry.invoiceNumber));
   const items: SaleItem[] = entry.items || [
     {
       inventoryId: "",
@@ -109,6 +116,34 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
 
   const hasQuantityColumn = items.some(item => (item.quantity || 1) > 1);
   const hasIMEI = items.some(item => item.imei);
+  // UIX-06: show each recorded currency separately. IQD and USD are never converted or added.
+  const itemsUsdTotal = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.priceUSD || 0) * (item.quantity || 1), 0);
+  const hasUsd = (entry.priceUSD || 0) > 0 || itemsUsdTotal > 0;
+  const hasIqd = (entry.priceDinar || 0) > 0 || items.some(item => (item.priceDinar || 0) > 0) || !hasUsd;
+  const bothCurrencies = hasIqd && hasUsd;
+  const usdTotal = (entry.priceUSD || 0) > 0 ? entry.priceUSD : itemsUsdTotal;
+  const fmtIqd = (value: number) => `${new Intl.NumberFormat('en-US').format(value)} IQD`;
+  const fmtUsd = (value: number) => `$${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)}`;
+  const priceTh = (label: string, last: boolean) => `<th style="padding: 10px 12px; font-weight: 700; color: #ffffff; text-align: center; font-size: 12px;${last ? '' : ' border-left: 1px solid rgba(255,255,255,0.1);'}">${label}</th>`;
+  const priceHeadersHTML = [
+    hasIqd ? priceTh(bothCurrencies ? 'سعر الوحدة (IQD)' : 'سعر الوحدة', false) : '',
+    hasUsd ? priceTh(bothCurrencies ? 'سعر الوحدة (USD)' : 'سعر الوحدة', false) : '',
+    hasIqd ? priceTh(bothCurrencies ? 'المبلغ الكلي (IQD)' : 'المبلغ الكلي', !hasUsd) : '',
+    hasUsd ? priceTh(bothCurrencies ? 'المبلغ الكلي (USD)' : 'المبلغ الكلي', true) : '',
+  ].join('');
+  const priceCellsHTML = (item: SaleItem, qty: number, _isLast: boolean) => {
+    const cellStyle = (strong: boolean, last: boolean) => `padding: 9px 12px; border-bottom: 1px solid ${borderColor};${last ? '' : ` border-left: 1px solid ${borderColor};`} text-align: center; font-size: ${strong ? 13 : 12}px; direction: ltr; font-weight: ${strong ? 700 : 600};`;
+    const iqd = (value: number) => (bothCurrencies && !value ? '—' : fmtIqd(value));
+    const usdText = (value: number) => (bothCurrencies && !value ? '—' : fmtUsd(value));
+    const unitIqd = item.priceDinar || 0;
+    const unitUsd = item.priceUSD || 0;
+    return [
+      hasIqd ? `<td style="${cellStyle(false, false)}">${item.exchangedOut === true ? '—' : iqd(unitIqd)}</td>` : '',
+      hasUsd ? `<td style="${cellStyle(false, false)}">${item.exchangedOut === true ? '—' : usdText(unitUsd)}</td>` : '',
+      hasIqd ? `<td style="${cellStyle(true, !hasUsd)}">${item.exchangedOut === true ? '—' : iqd(unitIqd * qty)}</td>` : '',
+      hasUsd ? `<td style="${cellStyle(true, true)}">${item.exchangedOut === true ? '—' : usdText(unitUsd * qty)}</td>` : '',
+    ].join('\n      ');
+  };
 
   // Premium Color Palette (matching on-screen preview)
   const primaryColor = '#0f172a';
@@ -125,29 +160,32 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
     const unitPrice = item.priceDinar;
     const totalPrice = unitPrice * qty;
     const bgColor = index % 2 === 0 ? '' : `background: ${headerBg};`;
-    return `<tr style="${bgColor}">
+    return `<tr${item.exchangedOut === true ? ' data-exchanged-out="true"' : ''} style="${bgColor}">
       <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 12px; font-weight: 600; color: ${textSecondary};">${index + 1}</td>
-      <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: right; font-size: 13px; font-weight: 600;">${item.name || item.model || '-'}</td>
-      ${hasIMEI ? `<td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 10px; font-family: 'Courier New', monospace; direction: ltr; color: ${textSecondary};">${item.imei || '-'}</td>` : ''}
-      <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 12px;">${item.color || '-'}</td>
-      ${hasQuantityColumn ? `<td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 13px; font-weight: 700;">${qty}</td>` : ''}
-      <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 12px; direction: ltr; font-weight: 600;">${new Intl.NumberFormat('en-US').format(unitPrice)} IQD</td>
-      <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; text-align: center; font-size: 13px; direction: ltr; font-weight: 700;">${new Intl.NumberFormat('en-US').format(totalPrice)} IQD</td>
+      <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: right; font-size: 13px; font-weight: 600;">${escapeHtml(item.name || item.model || '-')}${item.exchangedOut === true ? '<div style="font-size: 11px; font-weight: 400;">مستبدل — للتوثيق فقط (ليس بيعاً جديداً)</div>' : ''}</td>
+      ${hasIMEI ? `<td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 10px; font-family: 'Courier New', monospace; direction: ltr; color: ${textSecondary};">${escapeHtml(item.imei || '-')}</td>` : ''}
+      <td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 12px;">${escapeHtml(item.color || '-')}</td>
+      ${hasQuantityColumn ? `<td style="padding: 9px 12px; border-bottom: 1px solid ${borderColor}; border-left: 1px solid ${borderColor}; text-align: center; font-size: 13px; font-weight: 700;">${escapeHtml(qty)}</td>` : ''}
+      ${priceCellsHTML(item, qty, index === items.length - 1)}
     </tr>`;
   }).join('');
 
   // Discount computation
-  const itemsSubtotal = items.reduce((sum, item) => sum + (item.priceDinar || 0) * (item.quantity || 1), 0);
+  const itemsSubtotal = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.priceDinar || 0) * (item.quantity || 1), 0);
   const subtotal = entry.subtotalDinar || itemsSubtotal;
   const finalTotal = entry.priceDinar;
   const discountAmount = entry.discountAmount || (subtotal - finalTotal);
   const hasDiscount = discountAmount > 0;
   const discountTypeLabel = entry.discountType === "percentage" 
-    ? `${entry.discountValue || 0}%` 
+    ? `${escapeHtml(entry.discountValue || 0)}%` 
     : entry.discountType === "fixed" 
-      ? `${new Intl.NumberFormat('en-US').format(entry.discountValue || 0)} IQD` 
+      ? `${escapeHtml(new Intl.NumberFormat('en-US').format(entry.discountValue || 0))} IQD` 
       : "";
-  const totalQty = items.reduce((sum, item) => sum + (item.quantity || 1), 0);
+  const totalQty = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.quantity || 1), 0);
+  const showPartial = entry.saleType === "partial" && (entry.paidNowDinar || 0) > 0 && (entry.remainingDinar || 0) > 0;
+  const partialHTML = showPartial
+    ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid ${borderColor};"><span style="font-size: 12px; font-weight: 700;">الدفعة المقدمة عند البيع</span><span style="font-size: 13px; font-weight: 700; direction: ltr;">${new Intl.NumberFormat('en-US').format(entry.paidNowDinar || 0)} IQD</span></div><div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid ${borderColor}; background: ${headerBg};"><span style="font-size: 12px; font-weight: 700;">صافي المسجل على حساب الدين</span><span style="font-size: 13px; font-weight: 800; direction: ltr;">${new Intl.NumberFormat('en-US').format(entry.remainingDinar || 0)} IQD</span></div>`
+    : '';
 
   // Warranty HTML
   let warrantyHTML = '';
@@ -164,14 +202,14 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
           <div>
             <span style="font-size: 10px; color: ${textSecondary}; display: block;">فترة الضمان</span>
-            <span style="font-size: 13px; font-weight: 700;">${getWarrantyDisplayText(entry.warrantyPeriod, entry.warrantyDays)}</span>
+            <span style="font-size: 13px; font-weight: 700;">${escapeHtml(getWarrantyDisplayText(entry.warrantyPeriod, entry.warrantyDays))}</span>
           </div>
           <div>
             <span style="font-size: 10px; color: ${textSecondary}; display: block;">تاريخ الانتهاء</span>
-            <span style="font-size: 13px; font-weight: 700; direction: ltr; display: inline-block;">${formatWarrantyEndDate(entry.saleDate, entry.warrantyPeriod, entry.warrantyDays)}</span>
+            <span style="font-size: 13px; font-weight: 700; direction: ltr; display: inline-block;">${escapeHtml(formatWarrantyEndDate(entry.saleDate, entry.warrantyPeriod, entry.warrantyDays))}</span>
           </div>
         </div>
-        ${entry.warrantyNotes ? `<div style="font-size: 11px; color: ${textSecondary}; padding: 6px 0; border-top: 1px dashed ${borderColor};"><strong>ملاحظات:</strong> ${entry.warrantyNotes}</div>` : ''}
+        ${entry.warrantyNotes ? `<div style="font-size: 11px; color: ${textSecondary}; padding: 6px 0; border-top: 1px dashed ${borderColor};"><strong>ملاحظات:</strong> ${escapeHtml(entry.warrantyNotes)}</div>` : ''}
         <div style="font-size: 10px; color: ${textSecondary}; border-top: 1px dashed ${borderColor}; padding-top: 6px; line-height: 1.6;">
           • الضمان لا يشمل الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء<br/>
           • يجب إحضار هذه الفاتورة عند طلب خدمة الضمان
@@ -184,31 +222,35 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
   const labelStyle = `font-weight: bold; font-size: 12px; color: #374151; background: ${headerBg}; padding: 6px 10px; border: 1px solid ${borderColor}; white-space: nowrap;`;
   const valueStyle = `padding: 6px 10px; border: 1px solid ${borderColor}; font-size: 13px;`;
 
+  const safeFont = safeBase64(cairoFontBase64);
+  const safeLogo = safeImageSrc(resolveStoreLogoUrl(settings.logoUrl));
+  const safeQr = safeImageSrc(qrDataUrl);
   return `<!DOCTYPE html>
 <html dir="rtl" lang="ar">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="${EXPORT_DOCUMENT_CSP}">
   <style>
     @font-face {
       font-family: 'Cairo';
       font-style: normal;
       font-weight: 400;
       font-display: block;
-      src: url(data:font/truetype;base64,${CAIRO_FONT_BASE64}) format('truetype');
+      src: url(data:font/truetype;base64,${safeFont}) format('truetype');
     }
     @font-face {
       font-family: 'Cairo';
       font-style: normal;
       font-weight: 600;
       font-display: block;
-      src: url(data:font/truetype;base64,${CAIRO_FONT_BASE64}) format('truetype');
+      src: url(data:font/truetype;base64,${safeFont}) format('truetype');
     }
     @font-face {
       font-family: 'Cairo';
       font-style: normal;
       font-weight: 700;
       font-display: block;
-      src: url(data:font/truetype;base64,${CAIRO_FONT_BASE64}) format('truetype');
+      src: url(data:font/truetype;base64,${safeFont}) format('truetype');
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -240,12 +282,12 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
     <!-- Header -->
     <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; border-bottom: 3px solid ${accentColor}; margin-bottom: 16px;">
       <div style="display: flex; align-items: center; gap: 16px;">
-        ${settings.logoUrl ? `<div style="width: 80px; height: 80px; border-radius: 12px; overflow: hidden; border: 2px solid ${borderColor}; display: flex; align-items: center; justify-content: center; background: ${headerBg}; flex-shrink: 0;"><img src="${settings.logoUrl}" alt="Logo" style="max-height: 72px; max-width: 72px; object-fit: contain;" crossorigin="anonymous" onerror="this.parentElement.style.display='none'" /></div>` : ''}
+        ${safeLogo ? `<div style="width: 80px; height: 80px; border-radius: 12px; overflow: hidden; border: 2px solid ${borderColor}; display: flex; align-items: center; justify-content: center; background: ${headerBg}; flex-shrink: 0;"><img src="${safeLogo}" alt="Store logo" style="max-height: 72px; max-width: 72px; object-fit: contain;" crossorigin="anonymous" /></div>` : ''}
         <div>
-          <div style="font-size: 24px; font-weight: 800; color: ${primaryColor}; line-height: 1.2;">${settings.storeNameArabic || 'متجر ميلون'}</div>
-          <div style="font-size: 12px; font-weight: 600; color: ${textSecondary}; letter-spacing: 3px; direction: ltr; text-align: right; margin-top: 2px;">${(settings.storeNameEnglish || 'MILON STORE').toUpperCase()}</div>
-          ${settings.phone ? `<div style="font-size: 11px; color: ${textSecondary}; direction: ltr; margin-top: 4px;">Tel: ${settings.phone}</div>` : ''}
-          ${settings.address ? `<div style="font-size: 11px; color: ${textSecondary}; margin-top: 2px;">${settings.address}</div>` : ''}
+          <div style="font-size: 24px; font-weight: 800; color: ${primaryColor}; line-height: 1.2;">${escapeHtml(settings.storeNameArabic || '')}</div>
+          <div style="font-size: 12px; font-weight: 600; color: ${textSecondary}; letter-spacing: 3px; direction: ltr; text-align: right; margin-top: 2px;">${escapeHtml((settings.storeNameEnglish || '').toUpperCase())}</div>
+          ${settings.phone ? `<div style="font-size: 11px; color: ${textSecondary}; direction: ltr; margin-top: 4px;">Tel: ${escapeHtml(settings.phone)}</div>` : ''}
+          ${settings.address ? `<div style="font-size: 11px; color: ${textSecondary}; margin-top: 2px;">${escapeHtml(settings.address)}</div>` : ''}
         </div>
       </div>
       <div style="text-align: center;">
@@ -266,13 +308,13 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
           </tr>
           <tr>
             <td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600; border-bottom: 1px solid ${borderColor};">التاريخ</td>
-            <td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: center; border-bottom: 1px solid ${borderColor};">${formatDate(entry.saleDate)}</td>
+            <td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: center; border-bottom: 1px solid ${borderColor};">${escapeHtml(formatDate(entry.saleDate))}</td>
           </tr>
           <tr>
             <td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600;">الوقت</td>
-            <td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: center;">${formatTime(entry.saleDate)}</td>
+            <td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: center;">${escapeHtml(formatTime(entry.saleDate))}</td>
           </tr>
-          ${settings.storeNumber ? `<tr><td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600; border-top: 1px solid ${borderColor};">رقم المحل</td><td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: center; border-top: 1px solid ${borderColor};">${settings.storeNumber}</td></tr>` : ''}
+          ${settings.storeNumber ? `<tr><td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600; border-top: 1px solid ${borderColor};">رقم المحل</td><td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: center; border-top: 1px solid ${borderColor};">${escapeHtml(settings.storeNumber)}</td></tr>` : ''}
         </table>
       </div>
       <!-- Customer & Seller Card -->
@@ -281,13 +323,13 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
             <td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600; width: 35%; border-bottom: 1px solid ${borderColor};">منظم الفاتورة</td>
-            <td style="padding: 7px 12px; font-size: 13px; font-weight: 600; border-bottom: 1px solid ${borderColor};">${entry.sellerName}</td>
+            <td style="padding: 7px 12px; font-size: 13px; font-weight: 600; border-bottom: 1px solid ${borderColor};">${escapeHtml(entry.sellerName)}</td>
           </tr>
           <tr>
             <td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600; border-bottom: 1px solid ${borderColor};">اسم العميل</td>
-            <td style="padding: 7px 12px; font-size: 13px; font-weight: 700; border-bottom: 1px solid ${borderColor};">${entry.customerName}</td>
+            <td style="padding: 7px 12px; font-size: 13px; font-weight: 700; border-bottom: 1px solid ${borderColor};">${escapeHtml(entry.customerName)}</td>
           </tr>
-          ${entry.customerPhone ? `<tr><td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600;">هاتف العميل</td><td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: right;">${entry.customerPhone}</td></tr>` : `<tr><td style="padding: 7px 12px;"></td><td style="padding: 7px 12px;"></td></tr>`}
+          ${entry.customerPhone ? `<tr><td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600;">هاتف العميل</td><td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: right;">${escapeHtml(entry.customerPhone)}</td></tr>` : `<tr><td style="padding: 7px 12px;"></td><td style="padding: 7px 12px;"></td></tr>`}
         </table>
       </div>
     </div>
@@ -302,8 +344,7 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
             ${hasIMEI ? `<th style="padding: 10px 12px; font-weight: 700; color: #ffffff; text-align: center; font-size: 12px; border-left: 1px solid rgba(255,255,255,0.1);">IMEI</th>` : ''}
             <th style="padding: 10px 12px; font-weight: 700; color: #ffffff; text-align: center; font-size: 12px; border-left: 1px solid rgba(255,255,255,0.1);">اللون</th>
             ${hasQuantityColumn ? `<th style="padding: 10px 12px; font-weight: 700; color: #ffffff; text-align: center; font-size: 12px; border-left: 1px solid rgba(255,255,255,0.1);">الكمية</th>` : ''}
-            <th style="padding: 10px 12px; font-weight: 700; color: #ffffff; text-align: center; font-size: 12px; border-left: 1px solid rgba(255,255,255,0.1);">سعر الوحدة</th>
-            <th style="padding: 10px 12px; font-weight: 700; color: #ffffff; text-align: center; font-size: 12px;">المبلغ الكلي</th>
+            ${priceHeadersHTML}
           </tr>
         </thead>
         <tbody>
@@ -317,19 +358,24 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
       <!-- Quantity Summary -->
       <div style="border: 1.5px solid ${borderColor}; border-radius: 8px; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; background: ${headerBg};">
         <span style="font-size: 12px; font-weight: 600; color: ${textSecondary};">إجمالي الكمية</span>
-        <span style="font-size: 18px; font-weight: 800; color: ${primaryColor};">${totalQty}</span>
+        <span style="font-size: 18px; font-weight: 800; color: ${primaryColor};">${escapeHtml(totalQty)}</span>
       </div>
       <!-- Financial Summary -->
       <div style="border: 1.5px solid ${borderColor}; border-radius: 8px; overflow: hidden;">
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-bottom: 1px solid ${borderColor}; background: ${headerBg};">
+        ${hasIqd ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-bottom: 1px solid ${borderColor}; background: ${headerBg};">
           <span style="font-size: 11px; font-weight: 600; color: ${textSecondary};">المجموع الفرعي</span>
           <span style="font-size: 13px; font-weight: 700; direction: ltr;">${new Intl.NumberFormat('en-US').format(subtotal)} IQD</span>
-        </div>
-        ${hasDiscount ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-bottom: 1px solid ${borderColor}; background: #fef2f2;"><span style="font-size: 11px; font-weight: 600; color: #dc2626;">الخصم ${discountTypeLabel ? '(' + discountTypeLabel + ')' : ''}</span><span style="font-size: 13px; font-weight: 700; color: #dc2626; direction: ltr;">- ${new Intl.NumberFormat('en-US').format(discountAmount)} IQD</span></div>` : ''}
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: ${darkHeaderBg};">
-          <span style="font-size: 14px; font-weight: 800; color: #ffffff;">الإجمالي النهائي</span>
+        </div>` : ''}
+        ${hasIqd && hasDiscount ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-bottom: 1px solid ${borderColor}; background: #fef2f2;"><span style="font-size: 11px; font-weight: 600; color: #dc2626;">الخصم ${discountTypeLabel ? '(' + discountTypeLabel + ')' : ''}</span><span style="font-size: 13px; font-weight: 700; color: #dc2626; direction: ltr;">- ${new Intl.NumberFormat('en-US').format(discountAmount)} IQD</span></div>` : ''}
+        ${hasIqd ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: ${darkHeaderBg};">
+          <span style="font-size: 14px; font-weight: 800; color: #ffffff;">${bothCurrencies ? 'الإجمالي النهائي (IQD)' : 'الإجمالي النهائي'}</span>
           <span style="font-size: 18px; font-weight: 800; color: #ffffff; direction: ltr;">${new Intl.NumberFormat('en-US').format(finalTotal)} IQD</span>
-        </div>
+        </div>` : ''}
+        ${hasUsd ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: ${darkHeaderBg};${bothCurrencies ? ' border-top: 1px solid rgba(255,255,255,0.15);' : ''}">
+          <span style="font-size: 14px; font-weight: 800; color: #ffffff;">${bothCurrencies ? 'الإجمالي النهائي (USD)' : 'الإجمالي النهائي'}</span>
+          <span style="font-size: 18px; font-weight: 800; color: #ffffff; direction: ltr;">${fmtUsd(usdTotal)}</span>
+        </div>` : ''}
+        ${partialHTML}
       </div>
     </div>
 
@@ -343,9 +389,9 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
         <div style="font-size: 12px; color: ${textSecondary}; font-weight: 700;">توقيع البائع</div>
         <div style="font-size: 9px; color: #94a3b8; margin-top: 2px;">Seller Signature</div>
       </div>
-      ${qrDataUrl ? `
+      ${safeQr ? `
       <div style="flex-shrink: 0; text-align: center;">
-        <img src="${qrDataUrl}" style="width: 100px; height: 100px; border-radius: 6px; border: 1px solid #e2e8f0;" />
+        <img src="${safeQr}" style="width: 100px; height: 100px; border-radius: 6px; border: 1px solid #e2e8f0;" />
         <div style="font-size: 8px; color: #94a3b8; font-weight: 600; letter-spacing: 0.5px; margin-top: 4px;">QR VERIFICATION</div>
       </div>
       ` : ''}
@@ -359,7 +405,7 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
     <!-- Footer -->
     <div style="border-top: 2px solid ${accentColor}; padding-top: 12px; text-align: center; margin-top: 16px;">
       <div style="font-size: 14px; color: ${primaryColor}; font-weight: 700;">شكراً لتعاملكم معنا</div>
-      <div style="font-size: 10px; color: ${textSecondary}; margin-top: 4px; direction: ltr; letter-spacing: 0.5px;">${(settings.storeNameEnglish || 'Milon Store').toUpperCase()} ${settings.phone ? '| ' + settings.phone : ''} ${settings.address ? '| ' + settings.address : ''}</div>
+      <div style="font-size: 10px; color: ${textSecondary}; margin-top: 4px; direction: ltr; letter-spacing: 0.5px;">${escapeHtml((settings.storeNameEnglish || '').toUpperCase())} ${settings.phone ? '| ' + escapeHtml(settings.phone) : ''} ${settings.address ? '| ' + escapeHtml(settings.address) : ''}</div>
     </div>
   </div>
 </body>
@@ -367,6 +413,8 @@ function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, qrDataUr
 }
 
 export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnExchange, showReturnExchange = false }: InvoiceModalProps) {
+  const uiCopy = useDisplayCopy();
+  const { text, isRtl } = useWorkspaceLanguage();
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [businessSettings, setBusinessSettings] = useState<BusinessSettings>(defaultSettings);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
@@ -387,8 +435,9 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
         storeNameEnglish: cloudSettings.storeNameEnglish || defaultSettings.storeNameEnglish,
         phone: cloudSettings.storePhone || defaultSettings.phone,
         address: cloudSettings.storeAddress || defaultSettings.address,
-        logoUrl: resolveStoreLogoUrl(cloudSettings.storeLogoUrl),
+        logoUrl: cloudSettings.storeLogoUrl || defaultSettings.logoUrl,
         tagline: cloudSettings.storeTagline || defaultSettings.tagline,
+        storeNumber: cloudSettings.storeNumber || defaultSettings.storeNumber,
       });
     }
   }, [cloudSettings]);
@@ -403,21 +452,21 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
 
   if (!entry) return null;
 
-  const invoiceNumber = `SN${String(entry.invoiceNumber || 1).padStart(4, '0')}`;
+  const invoiceNumber = formatInvoiceNumber(entry.invoiceNumber);
 
   const handleSavePhone = () => {
     if (onUpdatePhone && entry) {
       onUpdatePhone(entry.id, editedPhone);
       setIsEditingPhone(false);
-      toast.success("تم حفظ رقم الهاتف");
+      toast.success(uiCopy("تم حفظ رقم الهاتف"));
     }
   };
 
   const handlePrint = async () => {
     if (!entry) return;
-    const pdfSettings = { ...businessSettings };
+    const pdfSettings = { ...businessSettings, logoUrl: resolveStoreLogoUrl(businessSettings.logoUrl) };
 
-    // Pre-fetch logo as base64 to ensure it appears in print iframe
+    // Preserve the existing custom-image conversion; missing/platform logos stay omitted.
     if (pdfSettings.logoUrl && (pdfSettings.logoUrl.startsWith('http') || pdfSettings.logoUrl.startsWith('/'))) {
       try {
         const logoSrc = pdfSettings.logoUrl.startsWith('/') 
@@ -437,9 +486,9 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
     }
 
     const qrDataUrl = await generateInvoiceQR(entry, pdfSettings.storeNameArabic || '');
-    const htmlContent = generatePDFHTML(entry, pdfSettings, qrDataUrl);
+    const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl);
     
-    const iframe = document.createElement('iframe');
+    const iframe = hardenExportFrame(document.createElement('iframe'));
     iframe.style.position = 'absolute';
     iframe.style.left = '-9999px';
     iframe.style.top = '0';
@@ -503,12 +552,12 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
   const handleShareWhatsApp = async () => {
     if (!entry) return;
     try {
-      toast.info("جاري تجهيز الصورة...");
+      toast.info(uiCopy("جاري تجهيز الصورة..."));
       
       // Use generatePDFHTML which has all inline hex colors (no oklch/Tailwind)
-      const pdfSettings = { ...businessSettings };
+      const pdfSettings = { ...businessSettings, logoUrl: resolveStoreLogoUrl(businessSettings.logoUrl) };
       
-      // Pre-fetch logo as base64
+      // Preserve the existing custom-image conversion; missing/platform logos stay omitted.
       if (pdfSettings.logoUrl && (pdfSettings.logoUrl.startsWith('http') || pdfSettings.logoUrl.startsWith('/'))) {
         try {
           const logoSrc = pdfSettings.logoUrl.startsWith('/') 
@@ -525,10 +574,10 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
       const qrDataUrl = await generateInvoiceQR(entry, pdfSettings.storeNameArabic || '');
       
       // Generate self-contained HTML with all inline styles (hex colors only, no oklch)
-      const htmlContent = generatePDFHTML(entry, pdfSettings, qrDataUrl);
+      const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl);
       
       // Create a hidden iframe to render the HTML in isolation
-      const iframe = document.createElement('iframe');
+      const iframe = hardenExportFrame(document.createElement('iframe'));
       iframe.style.position = 'fixed';
       iframe.style.left = '-9999px';
       iframe.style.top = '0';
@@ -563,6 +612,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
       const captureWidth = 794;
       const captureHeight = iframeBody.scrollHeight || 1123;
       
+      const { default: html2canvas } = await import("html2canvas");
       const canvas = await html2canvas(iframeBody, {
         scale: 2,
         useCORS: true,
@@ -578,7 +628,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
       
       canvas.toBlob(async (blob) => {
         if (!blob) {
-          toast.error("خطأ في تحويل الفاتورة");
+          toast.error(uiCopy("خطأ في تحويل الفاتورة"));
           return;
         }
         
@@ -588,10 +638,10 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
           try {
             await navigator.share({
               files: [file],
-              title: `فاتورة ${entry.customerName}`,
+              title: uiCopy`فاتورة ${entry.customerName}`,
               text: `فاتورة رقم ${entry.invoiceNumber || ''} - ${entry.customerName}`,
             });
-            toast.success("تم المشاركة بنجاح");
+            toast.success(uiCopy("تم المشاركة بنجاح"));
           } catch (shareErr: any) {
             if (shareErr.name !== 'AbortError') {
               const url = URL.createObjectURL(blob);
@@ -600,7 +650,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
               a.download = `invoice-${entry.invoiceNumber || 'sale'}.png`;
               a.click();
               URL.revokeObjectURL(url);
-              toast.success("تم تحميل صورة الفاتورة");
+              toast.success(uiCopy("تم تحميل صورة الفاتورة"));
             }
           }
         } else {
@@ -610,12 +660,12 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
           a.download = `invoice-${entry.invoiceNumber || 'sale'}.png`;
           a.click();
           URL.revokeObjectURL(url);
-          toast.success("تم تحميل صورة الفاتورة");
+          toast.success(uiCopy("تم تحميل صورة الفاتورة"));
         }
       }, 'image/png', 0.95);
     } catch (error) {
       console.error('WhatsApp share error:', error);
-      toast.error("حدث خطأ أثناء تجهيز الصورة");
+      toast.error(uiCopy("حدث خطأ أثناء تجهيز الصورة"));
     }
   };
 
@@ -623,11 +673,11 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
     if (!entry) return;
     setIsGeneratingPDF(true);
     try {
-      toast.info("جاري تجهيز PDF... اختر 'Save as PDF' أو 'حفظ كـ PDF' من نافذة الطباعة");
+      toast.info(uiCopy("جاري تجهيز PDF... اختر 'Save as PDF' أو 'حفظ كـ PDF' من نافذة الطباعة"));
       
-      const pdfSettings = { ...businessSettings };
+      const pdfSettings = { ...businessSettings, logoUrl: resolveStoreLogoUrl(businessSettings.logoUrl) };
       
-      // Pre-fetch logo as base64 to ensure it appears in print
+      // Preserve the existing custom-image conversion; missing/platform logos stay omitted.
       if (pdfSettings.logoUrl && (pdfSettings.logoUrl.startsWith('http') || pdfSettings.logoUrl.startsWith('/'))) {
         try {
           const logoSrc = pdfSettings.logoUrl.startsWith('/') 
@@ -644,11 +694,11 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
       const qrDataUrl = await generateInvoiceQR(entry, pdfSettings.storeNameArabic || '');
       
       // Generate self-contained HTML with all inline styles
-      const htmlContent = generatePDFHTML(entry, pdfSettings, qrDataUrl);
+      const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl);
       
       // Create iframe and use browser's native print-to-PDF
       // This is the ONLY reliable way to render Arabic fonts correctly
-      const iframe = document.createElement('iframe');
+      const iframe = hardenExportFrame(document.createElement('iframe'));
       iframe.style.position = 'absolute';
       iframe.style.left = '-9999px';
       iframe.style.top = '0';
@@ -670,11 +720,11 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
         }, 500);
       };
       
-      toast.success("تم فتح نافذة الطباعة - اختر 'Save as PDF'");
+      toast.success(uiCopy("تم فتح نافذة الطباعة - اختر 'Save as PDF'"));
     } catch (error) {
       console.error('PDF generation error:', error);
       const errMsg = error instanceof Error ? error.message : String(error);
-      toast.error(`حدث خطأ أثناء تجهيز PDF: ${errMsg}`);
+      toast.error(uiCopy`حدث خطأ أثناء تجهيز PDF: ${errMsg}`);
     } finally {
       setIsGeneratingPDF(false);
     }
@@ -682,76 +732,96 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-[95vw] w-[1000px] h-[95vh] flex flex-col p-4 md:p-6" dir="rtl">
-        <DialogHeader>
-          <DialogTitle className="text-lg font-bold text-right">
-            فاتورة {invoiceNumber} - {entry.customerName}
+      <DialogContent className="pearl-sales-invoice-dialog" dir={isRtl ? "rtl" : "ltr"}>
+        <DialogHeader className="pearl-sales-invoice-heading">
+          <DialogTitle>
+            {text("مراجعة الفاتورة", "Invoice review")} <bdi dir="ltr">{invoiceNumber}</bdi>
           </DialogTitle>
+          <DialogDescription>{text("راجع بيانات الفاتورة المسجلة. الطباعة والمشاركة لا تغيّران سجل البيع أو تنفذان تحصيلاً.", "Review the recorded invoice. Printing and sharing do not change the sale or collect funds.")}</DialogDescription>
         </DialogHeader>
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap gap-2 mb-4 justify-end">
+        <div className="pearl-sales-invoice-actions">
           {/* Phone Edit */}
           {onUpdatePhone && (
-            <div className="flex items-center gap-2 ml-auto">
+            <div className="pearl-sales-phone-edit">
               {isEditingPhone ? (
                 <>
                   <input
-                    type="text"
+                    type="tel"
                     value={editedPhone}
                     onChange={(e) => setEditedPhone(e.target.value)}
-                    className="border rounded px-2 py-1 text-sm w-36 direction-ltr"
+                    className="pearl-sales-phone-input"
                     dir="ltr"
-                    placeholder="رقم الهاتف"
+                    aria-label={text("رقم هاتف الزبون", "Customer phone number")}
+                    placeholder={text("رقم الهاتف", "Phone number")}
                   />
-                  <Button size="sm" variant="default" onClick={handleSavePhone}>حفظ</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setIsEditingPhone(false)}>إلغاء</Button>
+                  <Button size="sm" variant="default" onClick={handleSavePhone}>{text("حفظ", "Save")}</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setIsEditingPhone(false)}>{text("إلغاء", "Cancel")}</Button>
                 </>
               ) : (
                 <Button size="sm" variant="outline" onClick={() => setIsEditingPhone(true)}>
-                  {entry.customerPhone ? `📞 ${entry.customerPhone}` : "إضافة رقم هاتف"}
+                  <Phone aria-hidden="true" />{entry.customerPhone ? <bdi dir="ltr">{entry.customerPhone}</bdi> : text("إضافة رقم هاتف", "Add phone number")}
                 </Button>
               )}
             </div>
           )}
 
           <Button size="sm" variant="outline" onClick={handleShareWhatsApp}>
-            <Share2 className="w-4 h-4 ml-1" />
-            مشاركة
+            <Share2 aria-hidden="true" />
+            {text("مشاركة", "Share")}
           </Button>
-          <Button size="sm" variant="default" onClick={handleDownloadPDF} disabled={isGeneratingPDF}>
-            <Printer className="w-4 h-4 ml-1" />
-            {isGeneratingPDF ? "جاري..." : "طباعة / PDF"}
+          <Button size="sm" variant="default" className="pearl-sales-primary" onClick={handleDownloadPDF} disabled={isGeneratingPDF}>
+            <Printer aria-hidden="true" />
+            {isGeneratingPDF ? text("جاري التجهيز…", "Preparing…") : text("طباعة / PDF", "Print / PDF")}
           </Button>
         </div>
 
+        <div className="pearl-sales-invoice-body">
+        <aside className="pearl-sales-invoice-context" aria-label={text("بيانات الفاتورة المسجلة", "Recorded invoice context")}>
+          <h3>{entry.customerName}</h3>
+          <dl>
+            <div><dt>{text("منظم الفاتورة", "Seller")}</dt><dd>{entry.sellerName}</dd></div>
+            <div><dt>{text("التاريخ", "Date")}</dt><dd><bdi dir="ltr">{entry.saleDate}</bdi></dd></div>
+            {entry.customerPhone && <div><dt>{text("الهاتف", "Phone")}</dt><dd><bdi dir="ltr">{entry.customerPhone}</bdi></dd></div>}
+            <div className="is-net"><dt>{text("صافي الفاتورة المحفوظ", "Stored invoice net")}</dt><dd><bdi dir="ltr">{entry.priceDinar.toLocaleString("en-US")} IQD</bdi></dd></div>
+            {(entry.priceUSD || 0) > 0 && <div className="is-net"><dt>{text("صافي الفاتورة بالدولار", "Stored invoice net (USD)")}</dt><dd><bdi dir="ltr">{formatUSD(entry.priceUSD)}</bdi></dd></div>}
+            {entry.discountAmount != null && entry.discountAmount > 0 && <div><dt>{text("الخصم المسجل", "Recorded discount")}</dt><dd><bdi dir="ltr">−{entry.discountAmount.toLocaleString("en-US")} IQD</bdi></dd></div>}
+          </dl>
+          <p className="pearl-sales-review-note">{text("نسخة العميل تحتفظ بتنسيقها الأصلي. على الشاشة الصغيرة، مرّر المعاينة أفقياً لرؤية الورقة كاملة.", "The customer copy retains its original layout. On small screens, scroll horizontally to inspect the complete paper.")}</p>
+
         {/* Return/Exchange Actions */}
         {showReturnExchange && onReturnExchange && entry.items && entry.items.length > 0 && (
-          <div className="mb-4 p-3 bg-muted/50 rounded-lg">
-            <div className="text-sm font-medium mb-2">إرجاع / استبدال:</div>
+          <div className="pearl-sales-return-options">
+            <h4>{text("إرجاع / استبدال", "Return / exchange")}</h4>
+            <p>{text("اختر العنصر للمتابعة في الإجراء المستقل.", "Choose an item to continue in the separate workflow.")}</p>
             <div className="flex flex-wrap gap-2">
               {entry.items.map((item, idx) => (
                 <Button
                   key={idx}
                   size="sm"
                   variant="outline"
-                  className="text-xs"
                   onClick={() => onReturnExchange(entry, idx, item)}
                   disabled={item.status === "returned"}
                 >
-                  <RotateCcw className="w-3 h-3 ml-1" />
-                  {item.status === "returned" ? "تم الإرجاع" : (item.name || item.model || `منتج ${idx + 1}`)}
+                  <RotateCcw aria-hidden="true" />
+                  {item.status === "returned" ? text("تم الإرجاع", "Returned") : (item.name || item.model || `${text("منتج", "Product")} ${idx + 1}`)}
                 </Button>
               ))}
             </div>
           </div>
         )}
+        </aside>
 
         {/* Invoice Preview */}
-        <div className="flex-1 rounded-xl bg-gray-100 shadow-inner overflow-y-auto overflow-x-auto" style={{ padding: '12px', minHeight: 0 }}>
-          <div className="mx-auto shadow-xl rounded-lg bg-white" style={{ transform: 'scale(0.48)', transformOrigin: 'top center', width: '208%', marginLeft: '-54%', marginRight: '-54%' }}>
+        <section className="pearl-sales-document-section" aria-label={text("معاينة نسخة العميل", "Customer copy preview")}>
+          <h3><FileText aria-hidden="true" />{text("نسخة العميل — معاينة فقط", "Customer copy — preview only")}</h3>
+          <div className="pearl-sales-document-scroll" tabIndex={0} role="region" aria-label={text("ورقة الفاتورة — قابلة للتمرير", "Invoice paper — scrollable")}>
+          <div className="pearl-sales-document-paper" dir="rtl">
             <Invoice ref={invoiceRef} entry={entry} businessSettings={businessSettings} />
           </div>
+          </div>
+        </section>
         </div>
       </DialogContent>
     </Dialog>

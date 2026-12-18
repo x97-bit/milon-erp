@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { sanitizeInput } from "./schemas";
 import jwt from "jsonwebtoken";
+import { readFileSync } from "node:fs";
+
+const serverSource = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const helmetBlock = serverSource.slice(serverSource.indexOf("app.use(helmet({"), serverSource.indexOf("// Remove infrastructure headers"));
+const actualCsp = Object.fromEntries([...helmetBlock.matchAll(/(\w+):\s*(\[[^\]]*\])/g)].map(match => [match[1], JSON.parse(match[2]) as string[]]));
 
 describe("Security Fixes", () => {
   describe("XSS Sanitization", () => {
@@ -166,14 +171,29 @@ describe("Security Fixes", () => {
 
   describe("CSP Policy Hardening", () => {
     it("should not allow unsafe-eval in script-src", () => {
-      // CSP scriptSrc should NOT contain 'unsafe-eval'
-      const scriptSrc = ["'self'", "'unsafe-inline'"];
-      expect(scriptSrc).not.toContain("'unsafe-eval'");
+      expect(actualCsp.scriptSrc).not.toContain("'unsafe-eval'");
+      expect(actualCsp.scriptSrcElem).not.toContain("'unsafe-eval'");
     });
 
-    it("should block framing with frame-src none", () => {
-      const frameSrc = ["'none'"];
-      expect(frameSrc).toContain("'none'");
+    it("blocks third-party frames while permitting only the internal PDF document", () => {
+      expect(actualCsp.frameSrc).toEqual(["'self'"]);
+      expect(actualCsp.objectSrc).toEqual(["'none'"]);
+      expect(actualCsp.baseUri).toEqual(["'self'"]);
+      expect(actualCsp.formAction).toEqual(["'self'"]);
+    });
+
+    it("permits only the exact logo storage distribution, not general HTTPS or CloudFront fetches", () => {
+      expect(actualCsp.connectSrc).toContain("https://d36hbw14aib5lz.cloudfront.net");
+      expect(actualCsp.connectSrc).not.toContain("https:");
+      expect(actualCsp.connectSrc.some(source => source.includes("*"))).toBe(false);
+      expect(actualCsp.connectSrc.filter(source => source.includes("cloudfront.net"))).toEqual(["https://d36hbw14aib5lz.cloudfront.net"]);
+    });
+
+    it("permits the embedded Cairo font without expanding script or frame schemes", () => {
+      expect(actualCsp.fontSrc).toEqual(["'self'", "data:", "https://fonts.gstatic.com"]);
+      expect(actualCsp.scriptSrc).not.toContain("data:");
+      expect(actualCsp.scriptSrcElem).not.toContain("data:");
+      expect(actualCsp.frameSrc).not.toContain("data:");
     });
   });
 });

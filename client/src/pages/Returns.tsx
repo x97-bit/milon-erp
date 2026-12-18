@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { useState, useMemo } from "react";
 import { TableSkeleton } from "@/components/TableSkeleton";
 import {
@@ -40,6 +41,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { trpc } from "@/lib/trpc";
+import { usePermissions } from "@/hooks/usePermissions";
+import { usePermissionLanguage } from "@/hooks/usePermissionLanguage";
 import { toast } from "sonner";
 
 type ReturnStatus = "pending" | "completed" | "cancelled";
@@ -51,26 +54,40 @@ const statusConfig: Record<ReturnStatus, { label: string; color: string; icon: R
 };
 
 export default function Returns() {
+  const uiCopy = useDisplayCopy();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [activeTab, setActiveTab] = useState("returns");
   
   const utils = trpc.useUtils();
+  const { canManage } = usePermissions();
+  const { text, isRtl } = usePermissionLanguage();
+  const canManageReturns = canManage("returns");
   const { data: returns = [], isLoading: returnsLoading } = trpc.returns.list.useQuery();
   const { data: exchanges = [], isLoading: exchangesLoading } = trpc.exchanges.list.useQuery();
-  const { data: salesResponse } = trpc.sales.list.useQuery();
-  const sales: any[] = useMemo(() => {
-    if (!salesResponse) return [];
-    if ('items' in salesResponse) return (salesResponse as any).items;
-    return salesResponse as any[];
-  }, [salesResponse]);
+  const saleIds = useMemo(
+    () => Array.from(new Set([...returns, ...exchanges].map((record) => record.saleId))),
+    [returns, exchanges],
+  );
+  const { data: saleSummaries = [] } = trpc.returns.saleSummaries.useQuery(
+    { saleIds },
+    { enabled: saleIds.length > 0 },
+  );
+  const salesById = useMemo(
+    () => new Map(saleSummaries.map((sale) => [sale.id, sale])),
+    [saleSummaries],
+  );
 
   const updateReturnStatus = trpc.returns.updateStatus.useMutation({
     onSuccess: () => {
-      toast.success("تم تحديث الحالة بنجاح");
+      toast.success(uiCopy("تم تحديث الحالة بنجاح"));
       utils.returns.list.invalidate();
+      void utils.sales?.getById?.invalidate?.();
+      void utils.customerView?.invalidate?.();
+      void utils.accounting?.statements?.invalidate?.();
+      void utils.installments?.invalidate?.();
+      void utils.warranties?.invalidate?.();
       utils.inventory.list.invalidate();
-      utils.sales.list.invalidate();
     },
     onError: (error) => {
       toast.error("فشل في تحديث الحالة: " + error.message);
@@ -79,18 +96,13 @@ export default function Returns() {
 
   const deleteReturn = trpc.returns.delete.useMutation({
     onSuccess: () => {
-      toast.success("تم حذف سجل المرتجع");
+      toast.success(uiCopy("تم حذف سجل المرتجع"));
       utils.returns.list.invalidate();
-    },
-    onError: (error) => {
-      toast.error("فشل في الحذف: " + error.message);
-    },
-  });
-
-  const deleteExchange = trpc.exchanges.delete.useMutation({
-    onSuccess: () => {
-      toast.success("تم حذف سجل التبديل");
-      utils.exchanges.list.invalidate();
+      void utils.sales?.getById?.invalidate?.();
+      void utils.customerView?.invalidate?.();
+      void utils.accounting?.statements?.invalidate?.();
+      void utils.installments?.invalidate?.();
+      void utils.warranties?.invalidate?.();
     },
     onError: (error) => {
       toast.error("فشل في الحذف: " + error.message);
@@ -98,7 +110,7 @@ export default function Returns() {
   });
 
   const getSaleInfo = (saleId: string) => {
-    return sales.find((s: any) => s.id === saleId);
+    return salesById.get(saleId);
   };
 
   const filteredReturns = useMemo(() => {
@@ -114,7 +126,7 @@ export default function Returns() {
       const matchesStatus = statusFilter === "all" || r.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
-  }, [returns, searchTerm, statusFilter, sales]);
+  }, [returns, searchTerm, statusFilter, salesById]);
 
   const filteredExchanges = useMemo(() => {
     return exchanges.filter(e => {
@@ -129,7 +141,7 @@ export default function Returns() {
       const matchesStatus = statusFilter === "all" || e.status === statusFilter;
       return matchesSearch && matchesStatus;
     });
-  }, [exchanges, searchTerm, statusFilter, sales]);
+  }, [exchanges, searchTerm, statusFilter, salesById]);
 
   // Stats
   const completedReturns = returns.filter(r => r.status === "completed");
@@ -138,17 +150,26 @@ export default function Returns() {
   const pendingCount = returns.filter(r => r.status === "pending").length + exchanges.filter(e => e.status === "pending").length;
 
   const handleStatusChange = (returnId: string, newStatus: ReturnStatus) => {
+    if (!canManageReturns) return;
     updateReturnStatus.mutate({ id: returnId, status: newStatus });
+  };
+
+  const handleDeleteReturn = (returnId: string) => {
+    if (!canManageReturns) return;
+    deleteReturn.mutate(returnId);
   };
 
   return (
     <>
       {/* Page Header */}
       <div className="page-header">
-        <h1 className="page-title">المرتجعات والتبديل</h1>
-        <p className="page-subtitle">
-          سجل جميع عمليات الإرجاع والتبديل • لإرجاع منتج اذهب إلى صفحة المبيعات واضغط على زر الإرجاع بجانب المنتج
-        </p>
+        <h1 className="page-title">{uiCopy("المرتجعات والتبديل")}</h1>
+        <p className="page-subtitle">{uiCopy("سجل جميع عمليات الإرجاع والتبديل • لإرجاع منتج اذهب إلى صفحة المبيعات واضغط على زر الإرجاع بجانب المنتج")}</p>
+        {!canManageReturns && (
+          <p className="mt-2 text-sm text-muted-foreground" dir={isRtl ? "rtl" : "ltr"}>
+            {text("لديك صلاحية عرض السجل فقط؛ لا يمكن تغيير عمليات المرتجعات أو التبديل من هذه الصفحة.", "You have view-only access to this record; returns and exchanges cannot be changed from this page.")}
+          </p>
+        )}
       </div>
 
       <div className="space-y-6">
@@ -160,7 +181,7 @@ export default function Returns() {
                 <RotateCcw className="h-5 w-5 text-red-600 dark:text-red-400" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs text-muted-foreground truncate">المرتجعات</p>
+                <p className="text-xs text-muted-foreground truncate">{uiCopy("المرتجعات")}</p>
                 <p className="text-xl font-bold">{returns.length}</p>
               </div>
             </CardContent>
@@ -172,7 +193,7 @@ export default function Returns() {
                 <RefreshCw className="h-5 w-5 text-amber-600 dark:text-amber-400" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs text-muted-foreground truncate">التبديلات</p>
+                <p className="text-xs text-muted-foreground truncate">{uiCopy("التبديلات")}</p>
                 <p className="text-xl font-bold">{exchanges.length}</p>
               </div>
             </CardContent>
@@ -184,7 +205,7 @@ export default function Returns() {
                 <Clock className="h-5 w-5 text-yellow-600 dark:text-yellow-400" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs text-muted-foreground truncate">قيد المعالجة</p>
+                <p className="text-xs text-muted-foreground truncate">{uiCopy("قيد المعالجة")}</p>
                 <p className="text-xl font-bold">{pendingCount}</p>
               </div>
             </CardContent>
@@ -196,8 +217,8 @@ export default function Returns() {
                 <DollarSign className="h-5 w-5 text-blue-600 dark:text-primary" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs text-muted-foreground truncate">مسترد (دينار)</p>
-                <p className="text-lg font-bold">{totalRefundsDinar.toLocaleString()}</p>
+                <p className="text-xs text-muted-foreground truncate">{uiCopy("مسترد (دينار)")}</p>
+                <p className="text-lg font-bold">{totalRefundsDinar.toLocaleString("en-US")}</p>
               </div>
             </CardContent>
           </Card>
@@ -208,8 +229,8 @@ export default function Returns() {
                 <DollarSign className="h-5 w-5 text-green-600 dark:text-green-400" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs text-muted-foreground truncate">مسترد (دولار)</p>
-                <p className="text-lg font-bold">${totalRefundsUSD.toLocaleString()}</p>
+                <p className="text-xs text-muted-foreground truncate">{uiCopy("مسترد (دولار)")}</p>
+                <p className="text-lg font-bold">${totalRefundsUSD.toLocaleString("en-US")}</p>
               </div>
             </CardContent>
           </Card>
@@ -220,7 +241,7 @@ export default function Returns() {
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="بحث بالاسم، رقم الفاتورة، أو السبب..."
+              placeholder={uiCopy("بحث بالاسم، رقم الفاتورة، أو السبب...")}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="pl-10 h-9"
@@ -229,13 +250,13 @@ export default function Returns() {
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-[160px] h-9">
               <Filter className="h-3.5 w-3.5 mr-2 text-muted-foreground" />
-              <SelectValue placeholder="الحالة" />
+              <SelectValue placeholder={uiCopy("الحالة")} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">جميع الحالات</SelectItem>
-              <SelectItem value="pending">قيد المعالجة</SelectItem>
-              <SelectItem value="completed">مكتمل</SelectItem>
-              <SelectItem value="cancelled">ملغي</SelectItem>
+              <SelectItem value="all">{uiCopy("جميع الحالات")}</SelectItem>
+              <SelectItem value="pending">{uiCopy("قيد المعالجة")}</SelectItem>
+              <SelectItem value="completed">{uiCopy("مكتمل")}</SelectItem>
+              <SelectItem value="cancelled">{uiCopy("ملغي")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -244,12 +265,10 @@ export default function Returns() {
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="grid w-full max-w-md grid-cols-2">
             <TabsTrigger value="returns" className="gap-2">
-              <RotateCcw className="h-3.5 w-3.5" />
-              المرتجعات ({filteredReturns.length})
+              <RotateCcw className="h-3.5 w-3.5" />{uiCopy("المرتجعات (")}{filteredReturns.length})
             </TabsTrigger>
             <TabsTrigger value="exchanges" className="gap-2">
-              <RefreshCw className="h-3.5 w-3.5" />
-              التبديلات ({filteredExchanges.length})
+              <RefreshCw className="h-3.5 w-3.5" />{uiCopy("التبديلات (")}{filteredExchanges.length})
             </TabsTrigger>
           </TabsList>
 
@@ -266,10 +285,8 @@ export default function Returns() {
                 <CardContent className="p-12">
                   <div className="text-center text-muted-foreground">
                     <RotateCcw className="h-12 w-12 mx-auto mb-4 opacity-20" />
-                    <p className="font-medium">لا توجد مرتجعات</p>
-                    <p className="text-sm mt-1">
-                      لإرجاع منتج، اذهب إلى صفحة المبيعات واضغط على زر الإرجاع (↺) بجانب المنتج المراد إرجاعه
-                    </p>
+                    <p className="font-medium">{uiCopy("لا توجد مرتجعات")}</p>
+                    <p className="text-sm mt-1">{uiCopy("لإرجاع منتج، اذهب إلى صفحة المبيعات واضغط على زر الإرجاع (↺) بجانب المنتج المراد إرجاعه")}</p>
                   </div>
                 </CardContent>
               </Card>
@@ -288,9 +305,8 @@ export default function Returns() {
                               <RotateCcw className="h-4 w-4 text-red-600 dark:text-red-400" />
                             </div>
                             <div className="min-w-0">
-                              <p className="font-semibold text-sm">{sale?.customerName || "غير معروف"}</p>
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                فاتورة: {sale?.invoiceNumber || "-"} • الكمية: {ret.quantity || 1}
+                              <p className="font-semibold text-sm">{sale?.customerName || uiCopy("غير معروف")}</p>
+                              <p className="text-xs text-muted-foreground mt-0.5">{uiCopy("فاتورة: ")}{sale?.invoiceNumber || "-"}{uiCopy(" • الكمية: ")}{ret.quantity || 1}
                               </p>
                               {ret.reason && (
                                 <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
@@ -299,8 +315,7 @@ export default function Returns() {
                                 </p>
                               )}
                               {ret.notes && (
-                                <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                                  ملاحظات: {ret.notes}
+                                <p className="text-xs text-muted-foreground mt-0.5 truncate">{uiCopy("ملاحظات: ")}{ret.notes}
                                 </p>
                               )}
                             </div>
@@ -313,31 +328,32 @@ export default function Returns() {
                               {config.label}
                             </Badge>
                             
-                            {/* Status Change */}
-                            <Select
-                              value={status}
-                              onValueChange={(value) => handleStatusChange(ret.id, value as ReturnStatus)}
-                              disabled={updateReturnStatus.isPending}
-                            >
-                              <SelectTrigger className="w-[130px] h-8 text-xs">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="pending">قيد المعالجة</SelectItem>
-                                <SelectItem value="completed">مكتمل</SelectItem>
-                                <SelectItem value="cancelled">ملغي</SelectItem>
-                              </SelectContent>
-                            </Select>
+                            {canManageReturns && status !== "completed" && (
+                              <Select
+                                value={status}
+                                onValueChange={(value) => handleStatusChange(ret.id, value as ReturnStatus)}
+                                disabled={updateReturnStatus.isPending}
+                              >
+                                <SelectTrigger className="w-[130px] h-8 text-xs">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="pending">{uiCopy("قيد المعالجة")}</SelectItem>
+                                  <SelectItem value="completed">{uiCopy("اعتماد المرتجع")}</SelectItem>
+                                  <SelectItem value="cancelled">{uiCopy("ملغي")}</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            )}
                             
                             <div className="text-left min-w-[100px]">
                               {(ret.refundAmountDinar || 0) > 0 && (
                                 <p className="text-sm font-semibold text-red-600 dark:text-red-400">
-                                  -{(ret.refundAmountDinar || 0).toLocaleString()} IQD
+                                  -{(ret.refundAmountDinar || 0).toLocaleString("en-US")} IQD
                                 </p>
                               )}
                               {(ret.refundAmountUSD || 0) > 0 && (
                                 <p className="text-xs text-muted-foreground">
-                                  -${(ret.refundAmountUSD || 0).toLocaleString()}
+                                  -${(ret.refundAmountUSD || 0).toLocaleString("en-US")}
                                 </p>
                               )}
                               <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
@@ -346,33 +362,26 @@ export default function Returns() {
                               </p>
                             </div>
 
-                            {/* Delete */}
-                            <AlertDialog>
+                            {canManageReturns && status !== "completed" ? <AlertDialog>
                               <AlertDialogTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-red-500">
+                                <Button aria-label={uiCopy("حذف المرتجع")} variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-red-500">
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
                               </AlertDialogTrigger>
                               <AlertDialogContent>
                                 <AlertDialogHeader>
-                                  <AlertDialogTitle>حذف سجل المرتجع</AlertDialogTitle>
-                                  <AlertDialogDescription>
-                                    هل أنت متأكد من حذف هذا السجل؟ لن يتم التراجع عن هذا الإجراء.
-                                    <br />
-                                    <strong className="text-amber-600">ملاحظة:</strong> الحذف لن يعيد المنتج للحالة السابقة تلقائياً.
-                                  </AlertDialogDescription>
+                                  <AlertDialogTitle>{uiCopy("حذف مسودة المرتجع")}</AlertDialogTitle>
+                                  <AlertDialogDescription>{uiCopy("هل أنت متأكد من حذف مسودة المرتجع؟ لن يتم التراجع عن هذا الإجراء.")}</AlertDialogDescription>
                                 </AlertDialogHeader>
                                 <AlertDialogFooter>
-                                  <AlertDialogCancel>إلغاء</AlertDialogCancel>
+                                  <AlertDialogCancel>{uiCopy("إلغاء")}</AlertDialogCancel>
                                   <AlertDialogAction
                                     className="bg-red-600 hover:bg-red-700"
-                                    onClick={() => deleteReturn.mutate(ret.id)}
-                                  >
-                                    حذف
-                                  </AlertDialogAction>
+                                    onClick={() => handleDeleteReturn(ret.id)}
+                                  >{uiCopy("حذف")}</AlertDialogAction>
                                 </AlertDialogFooter>
                               </AlertDialogContent>
-                            </AlertDialog>
+                            </AlertDialog> : <span className="text-xs text-muted-foreground max-w-28 text-center">{uiCopy("عملية مثبتة مالياً ومخزنياً")}</span>}
                           </div>
                         </div>
                       </CardContent>
@@ -396,10 +405,8 @@ export default function Returns() {
                 <CardContent className="p-12">
                   <div className="text-center text-muted-foreground">
                     <RefreshCw className="h-12 w-12 mx-auto mb-4 opacity-20" />
-                    <p className="font-medium">لا توجد تبديلات</p>
-                    <p className="text-sm mt-1">
-                      لتبديل منتج، اذهب إلى صفحة المبيعات واضغط على زر الإرجاع (↺) بجانب المنتج ثم اختر "تبديل"
-                    </p>
+                    <p className="font-medium">{uiCopy("لا توجد تبديلات")}</p>
+                    <p className="text-sm mt-1">{uiCopy("لتبديل منتج، اذهب إلى صفحة المبيعات واضغط على زر الإرجاع (↺) بجانب المنتج ثم اختر \"تبديل\"")}</p>
                   </div>
                 </CardContent>
               </Card>
@@ -418,9 +425,8 @@ export default function Returns() {
                               <RefreshCw className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                             </div>
                             <div className="min-w-0">
-                              <p className="font-semibold text-sm">{sale?.customerName || "غير معروف"}</p>
-                              <p className="text-xs text-muted-foreground mt-0.5">
-                                فاتورة: {sale?.invoiceNumber || "-"}
+                              <p className="font-semibold text-sm">{sale?.customerName || uiCopy("غير معروف")}</p>
+                              <p className="text-xs text-muted-foreground mt-0.5">{uiCopy("فاتورة: ")}{sale?.invoiceNumber || "-"}
                               </p>
                               {exc.reason && (
                                 <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
@@ -429,8 +435,7 @@ export default function Returns() {
                                 </p>
                               )}
                               {exc.notes && (
-                                <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                                  ملاحظات: {exc.notes}
+                                <p className="text-xs text-muted-foreground mt-0.5 truncate">{uiCopy("ملاحظات: ")}{exc.notes}
                                 </p>
                               )}
                             </div>
@@ -446,12 +451,12 @@ export default function Returns() {
                             <div className="text-left min-w-[100px]">
                               {(exc.priceDifferenceDinar ?? 0) !== 0 && (
                                 <p className={`text-sm font-semibold ${(exc.priceDifferenceDinar ?? 0) > 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
-                                  {(exc.priceDifferenceDinar ?? 0) > 0 ? "+" : ""}{(exc.priceDifferenceDinar ?? 0).toLocaleString()} IQD
+                                  {(exc.priceDifferenceDinar ?? 0) > 0 ? "+" : ""}{(exc.priceDifferenceDinar ?? 0).toLocaleString("en-US")} IQD
                                 </p>
                               )}
                               {(exc.priceDifferenceUSD ?? 0) !== 0 && (
                                 <p className={`text-xs ${(exc.priceDifferenceUSD ?? 0) > 0 ? "text-green-600" : "text-red-600"}`}>
-                                  {(exc.priceDifferenceUSD ?? 0) > 0 ? "+" : ""}${(exc.priceDifferenceUSD ?? 0).toLocaleString()}
+                                  {(exc.priceDifferenceUSD ?? 0) > 0 ? "+" : ""}${(exc.priceDifferenceUSD ?? 0).toLocaleString("en-US")}
                                 </p>
                               )}
                               <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
@@ -460,31 +465,7 @@ export default function Returns() {
                               </p>
                             </div>
 
-                            {/* Delete */}
-                            <AlertDialog>
-                              <AlertDialogTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-red-500">
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              </AlertDialogTrigger>
-                              <AlertDialogContent>
-                                <AlertDialogHeader>
-                                  <AlertDialogTitle>حذف سجل التبديل</AlertDialogTitle>
-                                  <AlertDialogDescription>
-                                    هل أنت متأكد من حذف هذا السجل؟ لن يتم التراجع عن هذا الإجراء.
-                                  </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                  <AlertDialogCancel>إلغاء</AlertDialogCancel>
-                                  <AlertDialogAction
-                                    className="bg-red-600 hover:bg-red-700"
-                                    onClick={() => deleteExchange.mutate(exc.id)}
-                                  >
-                                    حذف
-                                  </AlertDialogAction>
-                                </AlertDialogFooter>
-                              </AlertDialogContent>
-                            </AlertDialog>
+                            <span className="text-xs text-muted-foreground max-w-28 text-center">{uiCopy("عملية مثبتة مالياً ومخزنياً")}</span>
                           </div>
                         </div>
                       </CardContent>

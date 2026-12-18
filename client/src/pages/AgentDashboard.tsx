@@ -1,40 +1,137 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Agent Dashboard
  * Shows agent's stats, recent activity, and quick actions
  */
-import { useState, useEffect } from "react";
-import { useLocation } from "wouter";
+import "@/styles/public-secondary.css";
+import "@/styles/dark-fix-agent.css";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { useLocation, useSearch } from "wouter";
+import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
+import { subscribeToSessionChanges } from "@/lib/sessionEvents";
 import {
-  Store, DollarSign, Clock, CheckCircle, Plus, Users,
-  LogOut, Key, ChevronLeft, TrendingUp, Wallet, RefreshCw,
-  Bell, History
+  DollarSign,
+  Clock,
+  CheckCircle,
+  Plus,
+  Users,
+  LogOut,
+  Key,
+  TrendingUp,
+  Wallet,
+  RefreshCw,
+  Bell,
+  History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { motion } from "framer-motion";
-import { BrandLogo } from "@/components/BrandLogo";
+import { BrandLogo } from "@/components/branding/BrandLogo";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { LanguageChoice } from "@/components/LanguageChoice";
+import { MIN_PASSWORD_LENGTH } from "@shared/passwordPolicy";
+import { OperatorRenewals } from "@/components/renewals/OperatorRenewals";
+
+/** Same comfortable root scale as the store and admin workspaces, applied only while this page is open. */
+export const AGENT_SCALE_CLASS = "milon-agent-scale";
+
+type AgentTab =
+  | "dashboard"
+  | "create"
+  | "clients"
+  | "commissions"
+  | "settlements"
+  | "notifications"
+  | "password";
+const agentTabs: {
+  id: AgentTab;
+  label: string;
+  labelEn: string;
+  icon: typeof TrendingUp;
+}[] = [
+  {
+    id: "dashboard",
+    label: "لوحة التحكم",
+    labelEn: "Overview",
+    icon: TrendingUp,
+  },
+  { id: "create", label: "متجر جديد", labelEn: "New store", icon: Plus },
+  { id: "clients", label: "عملائي", labelEn: "My clients", icon: Users },
+  {
+    id: "commissions",
+    label: "العمولات",
+    labelEn: "Commissions",
+    icon: Wallet,
+  },
+  {
+    id: "settlements",
+    label: "التسويات",
+    labelEn: "Settlements",
+    icon: History,
+  },
+  {
+    id: "notifications",
+    label: "الإشعارات",
+    labelEn: "Notifications",
+    icon: Bell,
+  },
+  { id: "password", label: "كلمة المرور", labelEn: "Password", icon: Key },
+];
 
 export default function AgentDashboard() {
   const [, setLocation] = useLocation();
-  const [activeTab, setActiveTab] = useState<"dashboard" | "create" | "clients" | "commissions" | "settlements" | "notifications" | "password">("dashboard");
+  const search = useSearch();
+  const linkedSection = new URLSearchParams(search).get("section");
+  const activeTab: AgentTab = agentTabs.some(tab => tab.id === linkedSection) ? linkedSection as AgentTab : "dashboard";
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const [signOutApproved, setSignOutApproved] = useState(false);
+  const [formState, setFormState] = useState({ create: { dirty: false, pending: false }, password: { dirty: false, pending: false } });
+  const [visitedForms, setVisitedForms] = useState({ create: false, password: false });
+  const activeSection = useRef(activeTab);
+  activeSection.current = activeTab;
+  const setActiveTab = (tab: AgentTab) => {
+    if (tab === activeTab) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", tab);
+    setLocation(`${url.pathname}${url.search}${url.hash}`);
+  };
+  const { text, locale, isRtl, setLanguage } = useWorkspaceLanguage();
+
+  useEffect(() => {
+    document.documentElement.classList.add(AGENT_SCALE_CLASS);
+    return () => document.documentElement.classList.remove(AGENT_SCALE_CLASS);
+  }, []);
 
   // Check if agent is logged in (server enforces auth via HttpOnly cookie)
   useEffect(() => {
-    const loggedIn = localStorage.getItem("agent-logged-in") || localStorage.getItem("agent-token");
-    if (!loggedIn) {
-      setLocation("/agent/login");
-    }
+    const loggedIn =
+      localStorage.getItem("agent-logged-in") ||
+      localStorage.getItem("agent-token");
+    if (!loggedIn) setLocation("/agent/login");
   }, [setLocation]);
 
-  const { data: agentInfo, error: meError } = trpc.agent.me.useQuery(undefined, {
-    retry: false,
-  });
+  const { data: agentInfo, error: meError } = trpc.agent.me.useQuery(
+    undefined,
+    { retry: false }
+  );
 
-  // Handle auth error - redirect to login
+  const identityScope = agentInfo?.id && !meError ? JSON.stringify([agentInfo.id, agentInfo.username, sessionRevision]) : null;
+  useEffect(() => subscribeToSessionChanges(() => setSessionRevision(value => value + 1)), []);
+  useEffect(() => { setFormState({ create: { dirty: false, pending: false }, password: { dirty: false, pending: false } }); setVisitedForms({ create: false, password: false }); }, [identityScope]);
+  useEffect(() => { if (identityScope && (activeTab === "create" || activeTab === "password")) setVisitedForms(value => ({ ...value, [activeTab]: true })); }, [activeTab, identityScope]);
+  const currentIdentity = useRef(identityScope);
+  currentIdentity.current = identityScope;
+  const operationPending = formState.create.pending || formState.password.pending;
+  useWorkspaceLeaveGuard(!signOutApproved && (formState.create.dirty || formState.password.dirty || operationPending), text("يوجد نموذج غير محفوظ أو طلب قيد التنفيذ. هل تريد المغادرة؟", "There is an unsaved form or a request in progress. Leave this workspace?"), operationPending);
+
+  // Preserve the existing auth contract; network/auth classification belongs to its owner.
   useEffect(() => {
     if (meError) {
       localStorage.removeItem("agent-token");
@@ -44,588 +141,1131 @@ export default function AgentDashboard() {
     }
   }, [meError, setLocation]);
 
-  const { data: dashboard, isLoading, refetch } = trpc.agent.dashboard.useQuery(undefined, {
-    retry: false,
-  });
-
+  const {
+    data: dashboard,
+    isLoading,
+    isFetching,
+    error: dashboardError,
+    refetch,
+  } = trpc.agent.dashboard.useQuery(undefined, { retry: false });
   const logoutMutation = trpc.agent.logout.useMutation({
     onSuccess: () => {
       localStorage.removeItem("agent-token");
       localStorage.removeItem("agent-logged-in");
       localStorage.removeItem("agent-info");
-      toast.success("تم تسجيل الخروج");
+      toast.success(text("تم تسجيل الخروج", "Signed out"));
       setLocation("/agent/login");
     },
+    onError: () => { setSignOutApproved(false); toast.error(text("تعذر تسجيل الخروج", "Unable to sign out")); },
   });
-
-  const handleLogout = () => {
-    logoutMutation.mutate();
-  };
+  const activeTabInfo =
+    agentTabs.find(tab => tab.id === activeTab) || agentTabs[0];
+  const activeTabLabel = text(activeTabInfo.label, activeTabInfo.labelEn);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100" dir="rtl">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
-        <div className="container mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <BrandLogo
-              variant="mark"
-              alt="Milon - نظام إدارة شركات الموبايل"
-              className="w-[52px] h-[52px]"
-            />
-            <div>
-              <h1 className="text-lg font-bold text-slate-800">بوابة الوكلاء</h1>
-              <p className="text-xs text-slate-500">{agentInfo?.name || "..."}</p>
+    <div
+      data-milon-page="AgentDashboard"
+      className="milon-v8-page"
+      dir={isRtl ? "rtl" : "ltr"}
+      lang={locale}
+    >
+      <CounterPage
+        page="agent-dashboard"
+        className="min-h-screen bg-[var(--milon-ground)] text-[var(--milon-ink)]"
+      >
+        <header className="sticky top-0 z-40 border-b border-[var(--milon-line)] bg-[var(--milon-header)] pt-[env(safe-area-inset-top)]">
+          <div className="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-4 py-2 md:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <BrandLogo
+                variant="mark"
+                alt={text(
+                  "X-Milon - نظام إدارة شركات الموبايل",
+                  "X-Milon - Mobile store management"
+                )}
+                className="h-11 w-11 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-[14px] font-extrabold text-[var(--milon-muted)]">
+                  {text("حساب الوكيل", "Agent account")}
+                </p>
+                <p
+                  className="break-words text-[17px] font-extrabold text-[var(--milon-ink)]"
+                  dir="auto"
+                >
+                  {agentInfo?.name || "..."}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <LanguageChoice locale={locale} onChange={setLanguage} className="h-11 rounded-md px-2 text-sm font-medium hover:bg-accent hover:text-accent-foreground" label={text("لغة مساحة العمل", "Workspace language")} compact />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={text("الإشعارات", "Notifications")}
+                aria-pressed={activeTab === "notifications"}
+                aria-controls="agent-active-section"
+                disabled={operationPending}
+                onClick={() => setActiveTab("notifications")}
+                className="counter-action-secondary relative size-11"
+              >
+                <Bell className="size-5" aria-hidden="true" />
+                <NotificationBadge />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => { if (!operationPending && (!(formState.create.dirty || formState.password.dirty) || window.confirm(text("يوجد نموذج غير محفوظ. هل تريد الخروج؟", "There is an unsaved form. Sign out?")))) { setSignOutApproved(true); logoutMutation.mutate(); } }}
+                disabled={logoutMutation.isPending || operationPending}
+                aria-busy={logoutMutation.isPending}
+                className="counter-action-secondary h-11 px-3 text-[var(--milon-danger)]"
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+                {logoutMutation.isPending
+                  ? text("جارٍ الخروج…", "Signing out…")
+                  : text("خروج", "Sign out")}
+              </Button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setActiveTab("notifications")}
-              className="relative text-slate-500 hover:text-primary"
+        </header>
+        <main className="mx-auto min-w-0 max-w-7xl px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-6 md:py-6">
+          <CounterPageHeader
+            eyebrow={text("بوابة الوكلاء", "Agent portal")}
+            icon={activeTabInfo.icon}
+            title={activeTabLabel}
+            subtitle={text(
+              "إدارة العملاء والعمولات والتسويات من حساب الوكيل.",
+              "Manage clients, commissions and settlements from your agent account."
+            )}
+          />
+          {operationPending && <p role="status">{text("طلب قيد التنفيذ؛ انتظر نتيجة الخادم قبل الخروج أو إرسال طلب آخر.", "A request is in progress; wait for the server result before signing out or submitting another request.")}</p>}
+          {logoutMutation.error && (
+            <p
+              role="alert"
+              className="milon-v8-state mt-3 text-[var(--milon-danger)]"
             >
-              <Bell className="w-5 h-5" />
-              <NotificationBadge />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={handleLogout} className="text-slate-500 hover:text-red-500">
-              <LogOut className="w-4 h-4 ml-1" />
-              خروج
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      {/* Navigation Tabs */}
-      <nav className="bg-white border-b border-slate-200 sticky top-[61px] z-30">
-        <div className="container mx-auto px-4 flex gap-1 overflow-x-auto py-2">
-          {[
-            { id: "dashboard" as const, label: "لوحة التحكم", icon: TrendingUp },
-            { id: "create" as const, label: "متجر جديد", icon: Plus },
-            { id: "clients" as const, label: "عملائي", icon: Users },
-            { id: "commissions" as const, label: "العمولات", icon: Wallet },
-            { id: "settlements" as const, label: "التسويات", icon: History },
-            { id: "notifications" as const, label: "الإشعارات", icon: Bell },
-            { id: "password" as const, label: "كلمة المرور", icon: Key },
-          ].map((tab) => (
-            <Button
-              key={tab.id}
-              variant={activeTab === tab.id ? "default" : "ghost"}
-              size="sm"
-              onClick={() => setActiveTab(tab.id)}
-              className={`shrink-0 ${activeTab === tab.id ? "bg-primary hover:bg-primary text-white" : "text-slate-600"}`}
-            >
-              <tab.icon className="w-4 h-4 ml-1" />
-              {tab.label}
-            </Button>
-          ))}
-        </div>
-      </nav>
-
-      {/* Content */}
-      <main className="container mx-auto px-4 py-6">
-        {activeTab === "dashboard" && (
-          <DashboardView dashboard={dashboard} isLoading={isLoading} refetch={refetch} />
-        )}
-        {activeTab === "create" && <CreateStoreView onSuccess={() => { setActiveTab("clients"); refetch(); }} />}
-        {activeTab === "clients" && <ClientsView />}
-        {activeTab === "commissions" && <CommissionsView />}
-        {activeTab === "settlements" && <SettlementsView />}
-        {activeTab === "notifications" && <NotificationsView />}
-        {activeTab === "password" && <ChangePasswordView />}
-      </main>
+              {text(
+                "تعذر تسجيل الخروج. لم تتغير الجلسة.",
+                "Sign out failed. Your session has not changed."
+              )}
+            </p>
+          )}
+          <CounterToolbar
+            className="milon-v8-toolbar mt-4"
+            label={text("أقسام حساب الوكيل", "Agent account sections")}
+          >
+            {agentTabs.map(tab => {
+              const TabIcon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <Button
+                  key={tab.id}
+                  id={`agent-section-${tab.id}`}
+                  type="button"
+                  variant={isActive ? "default" : "ghost"}
+                  size="sm"
+                  aria-pressed={isActive}
+                  aria-controls="agent-active-section"
+                  disabled={operationPending}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`h-11 shrink-0 px-3 ${isActive ? "counter-action-primary" : "counter-action-secondary"}`}
+                >
+                  <TabIcon className="size-4" aria-hidden="true" />
+                  {text(tab.label, tab.labelEn)}
+                </Button>
+              );
+            })}
+          </CounterToolbar>
+          <section
+            id="agent-active-section"
+            role="region"
+            aria-labelledby={`agent-section-${activeTab}`}
+            className="mt-4 min-w-0"
+          >
+            {activeTab === "dashboard" && <OperatorRenewals role="agent" />}
+            {activeTab === "dashboard" && (
+              <DashboardView
+                dashboard={dashboard}
+                isLoading={isLoading}
+                isFetching={isFetching}
+                error={dashboardError}
+                refetch={refetch}
+              />
+            )}
+            {identityScope && visitedForms.create && <div key={`create:${identityScope}`} hidden={activeTab !== "create"}>
+              <CreateStoreView onStateChange={state => setFormState(value => ({ ...value, create: state }))} onSuccess={() => {
+                if (currentIdentity.current !== identityScope) return;
+                if (activeSection.current === "create") setActiveTab("clients");
+                refetch();
+              }} />
+            </div>}
+            {activeTab === "clients" && <ClientsView />}
+            {activeTab === "commissions" && <CommissionsView />}
+            {activeTab === "settlements" && <SettlementsView />}
+            {activeTab === "notifications" && <NotificationsView />}
+            {identityScope && visitedForms.password && <div key={`password:${identityScope}`} hidden={activeTab !== "password"}>
+              <ChangePasswordView onStateChange={state => setFormState(value => ({ ...value, password: state }))} />
+            </div>}
+          </section>
+        </main>
+      </CounterPage>
     </div>
   );
 }
 
 // ==================== DASHBOARD VIEW ====================
-function DashboardView({ dashboard, isLoading, refetch }: { dashboard: any; isLoading: boolean; refetch: () => void }) {
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-28 bg-white rounded-xl animate-pulse" />
-        ))}
-      </div>
-    );
+function DashboardView({
+  dashboard,
+  isLoading,
+  isFetching,
+  error,
+  refetch,
+}: {
+  dashboard: any;
+  isLoading: boolean;
+  isFetching: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}) {
+  const { text, language, locale: dateLanguage } = useWorkspaceLanguage();
+  const [isCopying, setIsCopying] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const currency = text("د.ع", "IQD");
+  if (!dashboard) {
+    if (isLoading) return <LoadingRows rows={4} />;
+    return <ReadError onRetry={refetch} busy={isFetching} />;
   }
-
   const stats = [
     {
-      title: "عدد العملاء",
+      title: text("عدد العملاء", "Clients"),
       value: dashboard?.totalClients || 0,
       icon: Users,
-      color: "from-blue-400 to-blue-600",
-      shadow: "shadow-blue-500/20",
+      iconClass: "text-[var(--milon-muted)]",
     },
     {
-      title: "العمولات المستحقة",
-      value: `${Number(dashboard?.pendingCommissions || 0).toLocaleString()} د.ع`,
+      title: text("العمولات المستحقة", "Pending commissions"),
+      value: `${Number(dashboard?.pendingCommissions || 0).toLocaleString("en-US")} ${currency}`,
       icon: Clock,
-      color: "from-amber-400 to-amber-600",
-      shadow: "shadow-amber-500/20",
+      iconClass: "text-[var(--milon-warning)]",
     },
     {
-      title: "العمولات المستلمة",
-      value: `${Number(dashboard?.settledCommissions || 0).toLocaleString()} د.ع`,
+      title: text("العمولات المستلمة", "Received commissions"),
+      value: `${Number(dashboard?.settledCommissions || 0).toLocaleString("en-US")} ${currency}`,
       icon: CheckCircle,
-      color: "from-emerald-400 to-emerald-600",
-      shadow: "shadow-emerald-500/20",
+      iconClass: "text-[var(--milon-success)]",
     },
     {
-      title: "إجمالي المبيعات",
-      value: `${Number(dashboard?.totalSalesAmount || 0).toLocaleString()} د.ع`,
+      title: text("إجمالي المبيعات", "Total sales"),
+      value: `${Number(dashboard?.totalSalesAmount || 0).toLocaleString("en-US")} ${currency}`,
       icon: DollarSign,
-      color: "from-purple-400 to-purple-600",
-      shadow: "shadow-purple-500/20",
+      iconClass: "text-[var(--milon-muted)]",
     },
   ];
-
   return (
-    <div className="space-y-6">
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {stats.map((stat, i) => (
-          <motion.div
+    <div className="space-y-4" aria-busy={isFetching}>
+      <ReadNotice error={error} busy={isFetching} onRetry={refetch} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map(stat => (
+          <section
             key={stat.title}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.05 }}
+            className="milon-v8-panel min-w-0 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4"
           >
-            <Card className="border-0 shadow-lg">
-              <CardContent className="p-4">
-                <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${stat.color} ${stat.shadow} shadow-lg flex items-center justify-center mb-3`}>
-                  <stat.icon className="w-5 h-5 text-white" />
-                </div>
-                <p className="text-xs text-slate-500 mb-1">{stat.title}</p>
-                <p className="text-lg font-bold text-slate-800">{stat.value}</p>
-              </CardContent>
-            </Card>
-          </motion.div>
-        ))}
-      </div>
-
-      {/* Referral Link Card */}
-      {dashboard?.referralCode && (
-        <Card className="border-0 shadow-lg bg-gradient-to-r from-indigo-50 to-blue-50">
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <p className="text-sm text-indigo-600 font-medium mb-1">رابط الإحالة الخاص بك</p>
-                <p className="text-xs text-slate-500">شارك هذا الرابط مع العملاء للتسجيل تلقائياً باسمك</p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[16px] font-semibold text-[var(--milon-muted)]">
+                  {stat.title}
+                </p>
+                <p className="counter-num milon-v8-number mt-2 break-words text-[26px] font-extrabold leading-tight text-[var(--milon-ink)]">
+                  {stat.value}
+                </p>
               </div>
-              <div className="w-12 h-12 bg-indigo-100 rounded-full flex items-center justify-center">
-                <TrendingUp className="w-6 h-6 text-indigo-500" />
+              <div
+                className={`flex size-11 shrink-0 items-center justify-center rounded-xl bg-[var(--milon-hover)] ${stat.iconClass}`}
+              >
+                <stat.icon className="size-5" aria-hidden="true" />
               </div>
             </div>
-            <div className="flex items-center gap-2 bg-white rounded-lg p-3 border border-indigo-100">
-              <code className="text-sm text-indigo-700 flex-1 truncate" dir="ltr">
+          </section>
+        ))}
+      </div>
+      {dashboard?.referralCode && (
+        <CounterPanel
+          title={text("رابط الإحالة الخاص بك", "Your referral link")}
+        >
+          <div className="space-y-3">
+            <p className="text-[16px] leading-7 text-[var(--milon-muted)]">
+              {text(
+                "شارك هذا الرابط مع العملاء للتسجيل تلقائياً باسمك.",
+                "Share this link with clients to register under your referral."
+              )}
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <code
+                className="counter-num min-w-0 flex-1 break-all rounded-xl border border-[var(--milon-line)] bg-[var(--milon-header)] px-3 py-3 text-[16px] font-semibold text-[var(--milon-ink)]"
+                dir="ltr"
+              >
                 {window.location.origin}/ref/{dashboard.referralCode}
               </code>
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
-                className="shrink-0 text-indigo-600 border-indigo-200 hover:bg-indigo-50"
-                onClick={() => {
-                  navigator.clipboard.writeText(`${window.location.origin}/ref/${dashboard.referralCode}`);
-                  toast.success("تم نسخ الرابط!");
+                disabled={isCopying}
+                aria-busy={isCopying}
+                className="counter-action-secondary h-11 shrink-0 px-4"
+                onClick={async () => {
+                  if (isCopying) return;
+                  setIsCopying(true);
+                  setCopyError(false);
+                  try {
+                    await navigator.clipboard.writeText(
+                      `${window.location.origin}/ref/${dashboard.referralCode}`
+                    );
+                    toast.success(text("تم نسخ الرابط!", "Link copied!"));
+                  } catch {
+                    setCopyError(true);
+                    toast.error(
+                      text(
+                        "تعذر نسخ الرابط؛ يمكنك تحديده ونسخه يدويًا.",
+                        "Unable to copy the link; select it and copy it manually."
+                      )
+                    );
+                  } finally {
+                    setIsCopying(false);
+                  }
                 }}
               >
-                نسخ
+                {isCopying
+                  ? text("جارٍ النسخ…", "Copying…")
+                  : text("نسخ الرابط", "Copy link")}
               </Button>
             </div>
-            {dashboard.maxStores && (
-              <p className="text-xs text-slate-500 mt-2">
-                الحد الأقصى للمتاجر: {dashboard.totalClients} / {dashboard.maxStores}
+            {copyError && (
+              <p
+                role="alert"
+                className="text-[16px] text-[var(--milon-danger)]"
+              >
+                {text(
+                  "تعذر نسخ الرابط؛ يمكنك تحديده ونسخه يدويًا.",
+                  "Unable to copy the link; select it and copy it manually."
+                )}
               </p>
             )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Owner Balance Card */}
-      <Card className="border-0 shadow-lg bg-gradient-to-r from-red-50 to-orange-50">
-        <CardContent className="p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-red-600 font-medium mb-1">المبلغ المطلوب تسليمه للمالك</p>
-              <p className="text-2xl font-bold text-red-700">
-                {Number(dashboard?.ownerPendingAmount || 0).toLocaleString()} د.ع
+            {dashboard.maxStores && (
+              <p className="text-[16px] text-[var(--milon-muted)]">
+                {text("الحد الأقصى للمتاجر:", "Store limit:")}{" "}
+                <bdi className="counter-num font-bold">
+                  {dashboard.totalClients} / {dashboard.maxStores}
+                </bdi>
               </p>
-            </div>
-            <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center">
-              <Wallet className="w-6 h-6 text-red-500" />
-            </div>
+            )}
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Recent Activity */}
-      <Card className="border-0 shadow-lg">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base">آخر العمليات</CardTitle>
-            <Button variant="ghost" size="sm" onClick={() => refetch()}>
-              <RefreshCw className="w-4 h-4" />
-            </Button>
+        </CounterPanel>
+      )}
+      <CounterPanel
+        title={text("التزام التسليم للمالك", "Owner delivery obligation")}
+      >
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <p className="text-[16px] font-bold text-[var(--milon-warning)]">
+              {text(
+                "المبلغ المطلوب تسليمه للمالك",
+                "Amount to deliver to the owner"
+              )}
+            </p>
+            <p className="counter-num milon-v8-number mt-2 break-words text-[28px] font-extrabold text-[var(--milon-ink)]">
+              {Number(dashboard?.ownerPendingAmount || 0).toLocaleString(
+                "en-US"
+              )}{" "}
+              {currency}
+            </p>
           </div>
-        </CardHeader>
-        <CardContent>
-          {dashboard?.recentCommissions?.length > 0 ? (
-            <div className="space-y-3">
-              {dashboard.recentCommissions.map((comm: any) => (
-                <div key={comm.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg">
-                  <div>
-                    <p className="text-sm font-medium text-slate-700">{comm.storeName}</p>
-                    <p className="text-xs text-slate-500">
-                      {comm.type === "new_subscription" ? "اشتراك جديد" : "تجديد"} • {new Date(comm.createdAt).toLocaleDateString("ar-IQ")}
-                    </p>
-                  </div>
-                  <div className="text-left">
-                    <p className="text-sm font-bold text-primary">+{Number(comm.commissionAmount).toLocaleString()}</p>
-                    <Badge variant={comm.status === "settled" ? "default" : "secondary"} className="text-[10px]">
-                      {comm.status === "settled" ? "تم التسوية" : "معلّق"}
-                    </Badge>
-                  </div>
+          <Wallet
+            className="size-8 shrink-0 text-[var(--milon-warning)]"
+            aria-hidden="true"
+          />
+        </div>
+      </CounterPanel>
+      <CounterPanel
+        title={text("آخر العمليات", "Recent activity")}
+        actions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={
+              isFetching
+                ? text("جارٍ تحديث آخر العمليات", "Refreshing recent activity")
+                : text("تحديث آخر العمليات", "Refresh recent activity")
+            }
+            disabled={isFetching}
+            onClick={() => refetch()}
+            className="counter-action-secondary size-11"
+          >
+            <RefreshCw className="size-4" aria-hidden="true" />
+          </Button>
+        }
+      >
+        {dashboard?.recentCommissions?.length > 0 ? (
+          <div className="divide-y divide-[var(--milon-line)] rounded-xl border border-[var(--milon-line)]">
+            {dashboard.recentCommissions.map((comm: any) => (
+              <div
+                key={comm.id}
+                className="flex flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center"
+              >
+                <div className="min-w-0">
+                  <p
+                    className="break-words text-[16px] font-extrabold text-[var(--milon-ink)]"
+                    dir="auto"
+                  >
+                    {comm.storeName}
+                  </p>
+                  <p className="mt-1 text-[16px] text-[var(--milon-muted)]">
+                    {comm.type === "new_subscription"
+                      ? text("اشتراك جديد", "New subscription")
+                      : text("تجديد", "Renewal")}{" "}
+                    •{" "}
+                    <bdi>
+                      {new Date(comm.createdAt).toLocaleDateString(
+                        dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB"
+                      )}
+                    </bdi>
+                  </p>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-center text-slate-400 py-8 text-sm">لا توجد عمليات بعد</p>
-          )}
-        </CardContent>
-      </Card>
+                <div className="flex items-center justify-between gap-4 sm:block sm:text-end">
+                  <p className="counter-num text-[17px] font-extrabold text-[var(--milon-ink)]">
+                    +{Number(comm.commissionAmount).toLocaleString("en-US")}{" "}
+                    {currency}
+                  </p>
+                  <CommissionStatus status={comm.status} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState message={text("لا توجد عمليات بعد", "No activity yet")} />
+        )}
+      </CounterPanel>
     </div>
   );
 }
 
 // ==================== CREATE STORE VIEW ====================
-function CreateStoreView({ onSuccess }: { onSuccess: () => void }) {
+function CreateStoreView({ onSuccess, onStateChange }: { onSuccess: () => void; onStateChange: (state: { dirty: boolean; pending: boolean }) => void }) {
+  const uiCopy = useDisplayCopy();
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const { text, language } = useWorkspaceLanguage();
+  const subscriptionQuoteInput = useMemo(
+    () => ({ plan: "basic" as const, months: 12 }),
+    []
+  );
+  const { data: subscriptionQuote, isLoading: isSubscriptionQuoteLoading } =
+    trpc.agent.subscriptionQuote.useQuery(subscriptionQuoteInput, {
+      retry: false,
+    });
   const [form, setForm] = useState({
     storeName: "",
     ownerName: "",
     phone: "",
     city: "",
-    plan: "basic",
-    saleAmount: 75000,
+    plan: "basic" as const,
     username: "",
     password: "",
   });
-
   const createMutation = trpc.agent.createStore.useMutation({
-    onSuccess: (data) => {
-      toast.success(`تم إنشاء متجر "${data.storeName}" بنجاح`);
-      toast.info(`عمولتك: ${data.commissionAmount.toLocaleString()} د.ع`);
-      setForm({ storeName: "", ownerName: "", phone: "", city: "", plan: "basic", saleAmount: 75000, username: "", password: "" });
+    onSuccess: data => {
+      if (!mounted.current) return;
+      toast.success(
+        text(
+          uiCopy`تم إنشاء متجر "${data.storeName}" بنجاح`,
+          `Store "${data.storeName}" created successfully`
+        )
+      );
+      toast.info(
+        text(
+          uiCopy`عمولتك: ${data.commissionAmount.toLocaleString("en-US")} د.ع`,
+          `Your commission: ${data.commissionAmount.toLocaleString("en-US")} IQD`
+        )
+      );
+      setForm({
+        storeName: "",
+        ownerName: "",
+        phone: "",
+        city: "",
+        plan: "basic",
+        username: "",
+        password: "",
+      });
       onSuccess();
     },
-    onError: (error) => {
-      toast.error(error.message || "فشل إنشاء المتجر");
-    },
+    onError: error =>
+      mounted.current && toast.error(
+        error.message || text("فشل إنشاء المتجر", "Store creation failed")
+      ),
   });
-
+  const dirty = !!(form.storeName || form.ownerName || form.phone || form.city || form.username || form.password);
+  useEffect(() => { onStateChange({ dirty, pending: createMutation.isPending }); }, [dirty, createMutation.isPending]);
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.storeName || !form.ownerName || !form.phone || !form.username || !form.password) {
-      toast.error("يرجى ملء جميع الحقول المطلوبة");
+    if (createMutation.isPending) return;
+    if (
+      !form.storeName ||
+      !form.ownerName ||
+      !form.phone ||
+      !form.username ||
+      !form.password
+    ) {
+      toast.error(
+        text(
+          "يرجى ملء جميع الحقول المطلوبة",
+          "Please fill in all required fields"
+        )
+      );
       return;
     }
     createMutation.mutate(form);
   };
-
   return (
-    <Card className="border-0 shadow-lg max-w-lg mx-auto">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg">
-          <Plus className="w-5 h-5 text-primary" />
-          إنشاء متجر جديد
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="text-sm text-slate-600 mb-1 block">اسم المتجر *</label>
-              <Input value={form.storeName} onChange={(e) => setForm({ ...form, storeName: e.target.value })} placeholder="مثال: متجر النور" />
-            </div>
-            <div>
-              <label className="text-sm text-slate-600 mb-1 block">اسم المالك *</label>
-              <Input value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} placeholder="الاسم الكامل" />
-            </div>
-            <div>
-              <label className="text-sm text-slate-600 mb-1 block">رقم الهاتف *</label>
-              <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="07xxxxxxxxx" dir="ltr" />
-            </div>
-            <div>
-              <label className="text-sm text-slate-600 mb-1 block">المدينة</label>
-              <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="بغداد، البصرة..." />
-            </div>
+    <CounterPanel
+      title={
+        <span className="flex items-center gap-2">
+          <Plus
+            className="size-5 text-[var(--milon-action)]"
+            aria-hidden="true"
+          />
+          {text("إنشاء متجر جديد", "Create a new store")}
+        </span>
+      }
+      className="milon-v8-panel mx-auto max-w-3xl"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="space-y-5"
+        aria-busy={createMutation.isPending}
+      >
+        <fieldset className="space-y-3" disabled={createMutation.isPending}>
+          <legend className="milon-v8-section-title mb-3 text-[18px] font-extrabold text-[var(--milon-ink)]">
+            {text("بيانات العميل والمتجر", "Client and store details")}
+          </legend>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <FormField label={text("اسم المتجر *", "Store name *")}>
+              <Input
+                id="agent-store-name"
+                aria-required="true"
+                value={form.storeName}
+                onChange={e => setForm({ ...form, storeName: e.target.value })}
+                placeholder={text("مثال: متجر النور", "Example: Al Noor Store")}
+                autoComplete="organization"
+                dir="auto"
+              />
+            </FormField>
+            <FormField label={text("اسم المالك *", "Owner name *")}>
+              <Input
+                id="agent-owner-name"
+                aria-required="true"
+                value={form.ownerName}
+                onChange={e => setForm({ ...form, ownerName: e.target.value })}
+                placeholder={text("الاسم الكامل", "Full name")}
+                autoComplete="name"
+                dir="auto"
+              />
+            </FormField>
+            <FormField label={text("رقم الهاتف *", "Phone number *")}>
+              <Input
+                id="agent-store-phone"
+                aria-required="true"
+                value={form.phone}
+                onChange={e => setForm({ ...form, phone: e.target.value })}
+                placeholder="07xxxxxxxxx"
+                dir="ltr"
+                type="tel"
+                autoComplete="tel"
+              />
+            </FormField>
+            <FormField label={text("المدينة", "City")}>
+              <Input
+                id="agent-store-city"
+                value={form.city}
+                onChange={e => setForm({ ...form, city: e.target.value })}
+                placeholder={text("بغداد، البصرة...", "Baghdad, Basra…")}
+                autoComplete="address-level2"
+                dir="auto"
+              />
+            </FormField>
           </div>
-
-          <div className="border-t border-slate-100 pt-4">
-            <h3 className="text-sm font-semibold text-slate-700 mb-3">بيانات الدخول للعميل</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-sm text-slate-600 mb-1 block">اسم المستخدم *</label>
-                <Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="username" dir="ltr" />
-              </div>
-              <div>
-                <label className="text-sm text-slate-600 mb-1 block">كلمة المرور *</label>
-                <Input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="كلمة مرور قوية" dir="ltr" />
-              </div>
-            </div>
+        </fieldset>
+        <fieldset
+          className="border-t border-[var(--milon-line)] pt-5"
+          disabled={createMutation.isPending}
+        >
+          <legend className="milon-v8-section-title mb-3 text-[18px] font-extrabold text-[var(--milon-ink)]">
+            {text("بيانات الدخول للعميل", "Client sign-in details")}
+          </legend>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <FormField label={text("اسم المستخدم *", "Username *")}>
+              <Input
+                id="agent-store-username"
+                aria-required="true"
+                value={form.username}
+                onChange={e => setForm({ ...form, username: e.target.value })}
+                placeholder="username"
+                dir="ltr"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+              />
+            </FormField>
+            <FormField label={text("كلمة المرور *", "Password *")}>
+              <Input
+                id="agent-store-password"
+                type="password"
+                autoComplete="new-password"
+                aria-required="true"
+                value={form.password}
+                onChange={e => setForm({ ...form, password: e.target.value })}
+                placeholder={text("كلمة مرور قوية", "Strong password")}
+                dir="ltr"
+              />
+            </FormField>
           </div>
-
-          <div className="border-t border-slate-100 pt-4">
-            <h3 className="text-sm font-semibold text-slate-700 mb-3">تفاصيل البيع</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-sm text-slate-600 mb-1 block">مبلغ البيع (د.ع) *</label>
-                <Input
-                  type="number"
-                  value={form.saleAmount}
-                  onChange={(e) => setForm({ ...form, saleAmount: Number(e.target.value) })}
-                  placeholder="75000"
-                  dir="ltr"
-                />
-              </div>
-              <div>
-                <label className="text-sm text-slate-600 mb-1 block">الخطة</label>
-                <select
-                  value={form.plan}
-                  onChange={(e) => setForm({ ...form, plan: e.target.value })}
-                  className="w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
-                >
-                  <option value="basic">أساسي</option>
-                  <option value="pro">احترافي</option>
-                  <option value="enterprise">مؤسسي</option>
-                </select>
-              </div>
-            </div>
+        </fieldset>
+        <fieldset className="border-t border-[var(--milon-line)] pt-5">
+          <legend className="milon-v8-section-title mb-3 text-[18px] font-extrabold text-[var(--milon-ink)]">
+            {text("تفاصيل البيع", "Sale details")}
+          </legend>
+          <div className="rounded-xl border border-[var(--milon-line)] bg-[var(--milon-header)] p-4">
+            <p
+              className="text-[16px] font-extrabold text-[var(--milon-ink)]"
+              lang={subscriptionQuote?.nameAr ? "ar" : language}
+              dir={subscriptionQuote?.nameAr ? "rtl" : undefined}
+            >
+              {subscriptionQuote?.nameAr ||
+                text("الخطة الأساسية السنوية", "Annual basic plan")}
+            </p>
+            <p className="counter-num mt-2 break-words text-[26px] font-extrabold text-[var(--milon-ink)]">
+              {isSubscriptionQuoteLoading
+                ? text("جارِ احتساب السعر…", "Calculating price…")
+                : subscriptionQuote
+                  ? `${subscriptionQuote.amountIQD.toLocaleString("en-US")} ${text("د.ع", "IQD")}`
+                  : text(
+                      "الخطة غير متاحة حالياً",
+                      "Plan currently unavailable"
+                    )}
+            </p>
+            <p className="mt-2 text-[16px] leading-7 text-[var(--milon-muted)]">
+              {text(
+                "السعر والحدود يحتسبها النظام خادمياً ولا يمكن تعديلها من حساب الوكيل.",
+                "Price and limits are calculated by the server and cannot be edited from an agent account."
+              )}
+              {subscriptionQuote
+                ? text(
+                    uiCopy` يشمل ${subscriptionQuote.maxUsers} مستخدمين و${subscriptionQuote.maxProducts.toLocaleString("en-US")} منتج.`,
+                    ` Includes ${subscriptionQuote.maxUsers} users and ${subscriptionQuote.maxProducts.toLocaleString("en-US")} products.`
+                  )
+                : ""}
+            </p>
           </div>
-
-          <Button
-            type="submit"
-            disabled={createMutation.isPending}
-            className="w-full h-11 bg-primary hover:bg-primary text-white font-semibold rounded-xl"
+        </fieldset>
+        {createMutation.error && (
+          <p
+            role="alert"
+            dir="auto"
+            className="milon-v8-state text-[16px] text-[var(--milon-danger)]"
           >
-            {createMutation.isPending ? "جاري الإنشاء..." : "إنشاء المتجر وتسجيل العمولة"}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+            {createMutation.error.message ||
+              text(
+                "فشل إنشاء المتجر. بيانات النموذج محفوظة هنا.",
+                "Store creation failed. Your form remains here."
+              )}
+          </p>
+        )}
+        <Button
+          type="submit"
+          disabled={createMutation.isPending || !subscriptionQuote}
+          className="counter-action-primary h-12 w-full font-extrabold"
+        >
+          {createMutation.isPending
+            ? text("جاري الإنشاء...", "Creating…")
+            : text(
+                "إنشاء المتجر وتسجيل العمولة",
+                "Create store and record commission"
+              )}
+        </Button>
+      </form>
+    </CounterPanel>
   );
 }
 
 // ==================== CLIENTS VIEW ====================
 function ClientsView() {
-  const { data: clients, isLoading } = trpc.agent.clients.useQuery();
-
-  if (isLoading) {
-    return <div className="space-y-3">{[1, 2, 3].map((i) => <div key={i} className="h-20 bg-white rounded-xl animate-pulse" />)}</div>;
-  }
-
-  if (!clients?.length) {
-    return (
-      <div className="text-center py-12">
-        <Users className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-        <p className="text-slate-500">لا يوجد عملاء بعد</p>
-        <p className="text-sm text-slate-400 mt-1">أنشئ متجراً جديداً لبدء كسب العمولات</p>
-      </div>
-    );
-  }
-
+  const { text, language, locale: dateLanguage } = useWorkspaceLanguage();
+  const {
+    data: clients,
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = trpc.agent.clients.useQuery();
+  const currency = text("د.ع", "IQD");
   return (
-    <div className="space-y-3">
-      <h2 className="text-lg font-bold text-slate-800 mb-4">عملائي ({clients.length})</h2>
-      {clients.map((client: any) => (
-        <Card key={client.storeId} className="border-0 shadow-md">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-semibold text-slate-800">{client.storeName}</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {client.city && `${client.city} • `}
-                  {client.phone}
-                </p>
-                <div className="flex items-center gap-2 mt-2">
-                  <Badge variant={client.subscriptionStatus === "active" ? "default" : "destructive"} className="text-[10px]">
-                    {client.subscriptionStatus === "active" ? "نشط" : "منتهي"}
-                  </Badge>
-                  <span className="text-[10px] text-slate-400">
-                    {client.subscriptionEndDate && `ينتهي: ${new Date(client.subscriptionEndDate).toLocaleDateString("ar-IQ")}`}
-                  </span>
-                </div>
-              </div>
-              <div className="text-left">
-                <p className="text-sm font-bold text-slate-700">{client.totalPaid.toLocaleString()} د.ع</p>
-                <p className="text-[10px] text-primary">عمولة: {client.totalCommission.toLocaleString()}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      ))}
-    </div>
+    <CounterPanel
+      title={`${text("عملائي", "My clients")}${clients ? ` (${clients.length})` : ""}`}
+    >
+      {clients && (
+        <ReadNotice error={error} busy={isFetching} onRetry={refetch} />
+      )}
+      {isLoading && !clients ? (
+        <LoadingRows rows={3} />
+      ) : !clients && error ? (
+        <ReadError onRetry={refetch} busy={isFetching} />
+      ) : !clients?.length ? (
+        <EmptyState
+          icon={Users}
+          message={text("لا يوجد عملاء بعد", "No clients yet")}
+          detail={text(
+            "أنشئ متجراً جديداً لبدء كسب العمولات",
+            "Create a new store to start earning commissions"
+          )}
+        />
+      ) : (
+        <TableScroll label={text("جدول العملاء", "Clients table")}>
+          <table data-slot="table" className="w-full min-w-[760px] text-start">
+            <caption className="sr-only">
+              {text(
+                "عملاء حساب الوكيل وحالة الاشتراك والمبالغ بالدينار العراقي",
+                "Agent clients, subscription status and amounts in IQD"
+              )}
+            </caption>
+            <thead>
+              <tr>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-start"
+                >
+                  {text("المتجر والاتصال", "Store and contact")}
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-start"
+                >
+                  {text("حالة الاشتراك", "Subscription status")}
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-start"
+                >
+                  {text("انتهاء الاشتراك", "Subscription expiry")}
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-end"
+                >
+                  {text("إجمالي المدفوع", "Total paid")} ({currency})
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-end"
+                >
+                  {text("العمولة", "Commission")} ({currency})
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {clients.map((client: any) => (
+                <tr
+                  key={client.storeId}
+                  className="border-b border-[var(--milon-line)] last:border-0"
+                >
+                  <td data-slot="table-cell" className="px-4 align-top">
+                    <p
+                      className="break-words font-extrabold text-[var(--milon-ink)]"
+                      dir="auto"
+                    >
+                      {client.storeName}
+                    </p>
+                    <p className="mt-1 text-[16px] text-[var(--milon-muted)]">
+                      {client.city && (
+                        <>
+                          <bdi>{client.city}</bdi> •{" "}
+                        </>
+                      )}
+                      <bdi dir="ltr">{client.phone}</bdi>
+                    </p>
+                  </td>
+                  <td data-slot="table-cell" className="px-4 align-top">
+                    <span
+                      className={`counter-status ${client.subscriptionStatus === "active" ? "milon-v8-status--success" : "milon-v8-status--danger"}`}
+                    >
+                      {client.subscriptionStatus === "active"
+                        ? text("نشط", "Active")
+                        : text("منتهي", "Expired")}
+                    </span>
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 align-top text-[var(--milon-muted)]"
+                  >
+                    {client.subscriptionEndDate
+                      ? new Date(client.subscriptionEndDate).toLocaleDateString(
+                          dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB"
+                        )
+                      : "-"}
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 text-end align-top font-bold text-[var(--milon-ink)]"
+                  >
+                    {client.totalPaid.toLocaleString("en-US")} {currency}
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 text-end align-top font-extrabold text-[var(--milon-ink)]"
+                  >
+                    {client.totalCommission.toLocaleString("en-US")} {currency}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      )}
+    </CounterPanel>
   );
 }
 
 // ==================== COMMISSIONS VIEW ====================
 function CommissionsView() {
+  const { text, language, locale: dateLanguage } = useWorkspaceLanguage();
   const [filter, setFilter] = useState<"all" | "pending" | "settled">("all");
-  const { data: commissions, isLoading } = trpc.agent.commissions.useQuery({ status: filter });
-
-  if (isLoading) {
-    return <div className="space-y-3">{[1, 2, 3].map((i) => <div key={i} className="h-16 bg-white rounded-xl animate-pulse" />)}</div>;
-  }
-
-  const totalPending = commissions?.filter((c: any) => c.status === "pending").reduce((sum: number, c: any) => sum + Number(c.commissionAmount), 0) || 0;
-  const totalSettled = commissions?.filter((c: any) => c.status === "settled").reduce((sum: number, c: any) => sum + Number(c.commissionAmount), 0) || 0;
-
+  const {
+    data: commissions,
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = trpc.agent.commissions.useQuery({ status: filter });
+  const totalPending =
+    commissions
+      ?.filter((c: any) => c.status === "pending")
+      .reduce((sum: number, c: any) => sum + Number(c.commissionAmount), 0) ||
+    0;
+  const totalSettled =
+    commissions
+      ?.filter((c: any) => c.status === "settled")
+      .reduce((sum: number, c: any) => sum + Number(c.commissionAmount), 0) ||
+    0;
+  const currency = text("د.ع", "IQD");
   return (
     <div className="space-y-4">
-      {/* Summary */}
-      <div className="grid grid-cols-2 gap-3">
-        <Card className="border-0 shadow-md bg-amber-50">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-amber-600">معلّقة</p>
-            <p className="text-lg font-bold text-amber-700">{totalPending.toLocaleString()} د.ع</p>
-          </CardContent>
-        </Card>
-        <Card className="border-0 shadow-md bg-primary/5">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-primary">مستلمة</p>
-            <p className="text-lg font-bold text-primary">{totalSettled.toLocaleString()} د.ع</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Filter */}
-      <div className="flex gap-2">
+      <CounterToolbar label={text("تصفية العمولات", "Filter commissions")}>
         {[
-          { id: "all" as const, label: "الكل" },
-          { id: "pending" as const, label: "معلّقة" },
-          { id: "settled" as const, label: "مستلمة" },
-        ].map((f) => (
+          { id: "all" as const, label: text("الكل", "All") },
+          { id: "pending" as const, label: text("معلّقة", "Pending") },
+          { id: "settled" as const, label: text("مستلمة", "Received") },
+        ].map(f => (
           <Button
             key={f.id}
+            type="button"
             variant={filter === f.id ? "default" : "outline"}
             size="sm"
+            aria-pressed={filter === f.id}
             onClick={() => setFilter(f.id)}
-            className={filter === f.id ? "bg-primary hover:bg-primary" : ""}
+            className={`h-11 px-4 ${filter === f.id ? "counter-action-primary" : "counter-action-secondary"}`}
           >
             {f.label}
           </Button>
         ))}
-      </div>
-
-      {/* List */}
-      {commissions?.length ? (
-        <div className="space-y-2">
-          {commissions.map((comm: any) => (
-            <div key={comm.id} className="flex items-center justify-between p-3 bg-white rounded-lg shadow-sm border border-slate-100">
-              <div>
-                <p className="text-sm font-medium text-slate-700">{comm.storeName}</p>
-                <p className="text-[11px] text-slate-400">
-                  {comm.type === "new_subscription" ? "اشتراك جديد" : "تجديد"} • {new Date(comm.createdAt).toLocaleDateString("ar-IQ")}
-                </p>
-              </div>
-              <div className="text-left">
-                <p className="text-sm font-bold text-primary">+{Number(comm.commissionAmount).toLocaleString()}</p>
-                <p className="text-[10px] text-slate-400">من {Number(comm.saleAmount).toLocaleString()}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="text-center text-slate-400 py-8 text-sm">لا توجد عمولات</p>
+      </CounterToolbar>
+      {commissions && (
+        <ReadNotice error={error} busy={isFetching} onRetry={refetch} />
       )}
+      {commissions && (
+        <>
+          <p className="text-[16px] font-semibold text-[var(--milon-muted)]">
+            {text(
+              "ملخص نتائج التصفية المعروضة",
+              "Summary of displayed filter results"
+            )}
+          </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <section className="milon-v8-panel rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4">
+              <p className="text-[16px] font-bold text-[var(--milon-warning)]">
+                {text("معلّقة", "Pending")}
+              </p>
+              <p className="counter-num milon-v8-number mt-2 break-words text-[26px] font-extrabold text-[var(--milon-ink)]">
+                {totalPending.toLocaleString("en-US")} {currency}
+              </p>
+            </section>
+            <section className="milon-v8-panel rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4">
+              <p className="text-[16px] font-bold text-[var(--milon-success)]">
+                {text("مستلمة", "Received")}
+              </p>
+              <p className="counter-num milon-v8-number mt-2 break-words text-[26px] font-extrabold text-[var(--milon-ink)]">
+                {totalSettled.toLocaleString("en-US")} {currency}
+              </p>
+            </section>
+          </div>
+        </>
+      )}
+      <CounterPanel title={text("سجل العمولات", "Commission history")}>
+        {isLoading && !commissions ? (
+          <LoadingRows rows={3} />
+        ) : !commissions && error ? (
+          <ReadError onRetry={refetch} busy={isFetching} />
+        ) : commissions?.length ? (
+          <TableScroll label={text("جدول العمولات", "Commissions table")}>
+            <table
+              data-slot="table"
+              className="w-full min-w-[680px] text-start"
+            >
+              <caption className="sr-only">
+                {text(
+                  "العمولات وفق التصفية المختارة، المبالغ بالدينار العراقي",
+                  "Commissions for the selected filter, amounts in IQD"
+                )}
+              </caption>
+              <thead>
+                <tr>
+                  <th
+                    scope="col"
+                    data-slot="table-head"
+                    className="px-4 text-start"
+                  >
+                    {text("المتجر", "Store")}
+                  </th>
+                  <th
+                    scope="col"
+                    data-slot="table-head"
+                    className="px-4 text-start"
+                  >
+                    {text(
+                      "العملية والتاريخ والحالة",
+                      "Activity, date and status"
+                    )}
+                  </th>
+                  <th
+                    scope="col"
+                    data-slot="table-head"
+                    className="px-4 text-end"
+                  >
+                    {text("العمولة", "Commission")} ({currency})
+                  </th>
+                  <th
+                    scope="col"
+                    data-slot="table-head"
+                    className="px-4 text-end"
+                  >
+                    {text("قيمة البيع", "Sale amount")} ({currency})
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {commissions.map((comm: any) => (
+                  <tr
+                    key={comm.id}
+                    className="border-b border-[var(--milon-line)] last:border-0"
+                  >
+                    <td
+                      data-slot="table-cell"
+                      className="px-4 font-extrabold text-[var(--milon-ink)]"
+                      dir="auto"
+                    >
+                      {comm.storeName}
+                    </td>
+                    <td data-slot="table-cell" className="px-4">
+                      <p className="text-[16px] text-[var(--milon-ink)]">
+                        {comm.type === "new_subscription"
+                          ? text("اشتراك جديد", "New subscription")
+                          : text("تجديد", "Renewal")}
+                      </p>
+                      <p className="counter-num mt-1 text-[16px] text-[var(--milon-muted)]">
+                        {new Date(comm.createdAt).toLocaleDateString(
+                          dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB"
+                        )}
+                      </p>
+                      <CommissionStatus status={comm.status} />
+                    </td>
+                    <td
+                      data-slot="table-cell"
+                      className="counter-num px-4 text-end font-extrabold text-[var(--milon-ink)]"
+                    >
+                      +{Number(comm.commissionAmount).toLocaleString("en-US")}{" "}
+                      {currency}
+                    </td>
+                    <td
+                      data-slot="table-cell"
+                      className="counter-num px-4 text-end text-[var(--milon-ink)]"
+                    >
+                      {Number(comm.saleAmount).toLocaleString("en-US")}{" "}
+                      {currency}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        ) : (
+          <EmptyState
+            message={text(
+              "لا توجد عمولات ضمن هذه التصفية",
+              "No commissions for this filter"
+            )}
+          />
+        )}
+      </CounterPanel>
     </div>
   );
 }
 
 // ==================== CHANGE PASSWORD VIEW ====================
-function ChangePasswordView() {
-  const [form, setForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
-
+function ChangePasswordView({ onStateChange }: { onStateChange: (state: { dirty: boolean; pending: boolean }) => void }) {
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const { text } = useWorkspaceLanguage();
+  const [form, setForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
   const changeMutation = trpc.agent.changePassword.useMutation({
     onSuccess: () => {
-      toast.success("تم تغيير كلمة المرور بنجاح");
+      if (!mounted.current) return;
+      toast.success(
+        text("تم تغيير كلمة المرور بنجاح", "Password changed successfully")
+      );
       setForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
     },
-    onError: (error) => {
-      toast.error(error.message || "فشل تغيير كلمة المرور");
-    },
+    onError: error =>
+      mounted.current && toast.error(
+        error.message || text("فشل تغيير كلمة المرور", "Password change failed")
+      ),
   });
-
+  const dirty = !!(form.currentPassword || form.newPassword || form.confirmPassword);
+  useEffect(() => { onStateChange({ dirty, pending: changeMutation.isPending }); }, [dirty, changeMutation.isPending]);
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (changeMutation.isPending) return;
     if (form.newPassword !== form.confirmPassword) {
-      toast.error("كلمة المرور الجديدة غير متطابقة");
+      toast.error(
+        text("كلمة المرور الجديدة غير متطابقة", "New passwords do not match")
+      );
       return;
     }
-    if (form.newPassword.length < 4) {
-      toast.error("كلمة المرور يجب أن تكون 4 أحرف على الأقل");
+    if (form.newPassword.length < MIN_PASSWORD_LENGTH) {
+      toast.error(
+        text(
+          "كلمة المرور يجب أن تكون 8 أحرف على الأقل",
+          "Password must contain at least 8 characters"
+        )
+      );
       return;
     }
-    changeMutation.mutate({ currentPassword: form.currentPassword, newPassword: form.newPassword });
+    changeMutation.mutate({
+      currentPassword: form.currentPassword,
+      newPassword: form.newPassword,
+    });
   };
-
   return (
-    <Card className="border-0 shadow-lg max-w-md mx-auto">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg">
-          <Key className="w-5 h-5 text-primary" />
-          تغيير كلمة المرور
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="text-sm text-slate-600 mb-1 block">كلمة المرور الحالية</label>
-            <Input
-              type="password"
-              value={form.currentPassword}
-              onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
-              dir="ltr"
-            />
-          </div>
-          <div>
-            <label className="text-sm text-slate-600 mb-1 block">كلمة المرور الجديدة</label>
-            <Input
-              type="password"
-              value={form.newPassword}
-              onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
-              dir="ltr"
-            />
-          </div>
-          <div>
-            <label className="text-sm text-slate-600 mb-1 block">تأكيد كلمة المرور الجديدة</label>
-            <Input
-              type="password"
-              value={form.confirmPassword}
-              onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
-              dir="ltr"
-            />
-          </div>
-          <Button
-            type="submit"
+    <CounterPanel
+      title={
+        <span className="flex items-center gap-2">
+          <Key
+            className="size-5 text-[var(--milon-action)]"
+            aria-hidden="true"
+          />
+          {text("تغيير كلمة المرور", "Change password")}
+        </span>
+      }
+      className="mx-auto max-w-xl"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="space-y-4"
+        aria-busy={changeMutation.isPending}
+      >
+        <FormField label={text("كلمة المرور الحالية", "Current password")}>
+          <Input
+            type="password"
+            autoComplete="current-password"
             disabled={changeMutation.isPending}
-            className="w-full bg-primary hover:bg-primary text-white"
+            value={form.currentPassword}
+            onChange={e =>
+              setForm({ ...form, currentPassword: e.target.value })
+            }
+            dir="ltr"
+          />
+        </FormField>
+        <FormField label={text("كلمة المرور الجديدة", "New password")}>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            disabled={changeMutation.isPending}
+            value={form.newPassword}
+            onChange={e => setForm({ ...form, newPassword: e.target.value })}
+            dir="ltr"
+          />
+        </FormField>
+        <FormField
+          label={text("تأكيد كلمة المرور الجديدة", "Confirm new password")}
+        >
+          <Input
+            type="password"
+            autoComplete="new-password"
+            disabled={changeMutation.isPending}
+            value={form.confirmPassword}
+            onChange={e =>
+              setForm({ ...form, confirmPassword: e.target.value })
+            }
+            dir="ltr"
+          />
+        </FormField>
+        {changeMutation.error && (
+          <p
+            role="alert"
+            dir="auto"
+            className="milon-v8-state text-[16px] text-[var(--milon-danger)]"
           >
-            {changeMutation.isPending ? "جاري التغيير..." : "تغيير كلمة المرور"}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+            {changeMutation.error.message ||
+              text("فشل تغيير كلمة المرور", "Password change failed")}
+          </p>
+        )}
+        <Button
+          type="submit"
+          disabled={changeMutation.isPending}
+          className="counter-action-primary h-12 w-full font-extrabold"
+        >
+          {changeMutation.isPending
+            ? text("جاري التغيير...", "Changing…")
+            : text("تغيير كلمة المرور", "Change password")}
+        </Button>
+      </form>
+    </CounterPanel>
   );
 }
 
 // ==================== NOTIFICATION BADGE ====================
 function NotificationBadge() {
-  const { data } = trpc.agent.getNotifications.useQuery(undefined, { retry: false });
+  const uiCopy = useDisplayCopy();
+  const { text } = useWorkspaceLanguage();
+  const { data } = trpc.agent.getNotifications.useQuery(undefined, {
+    retry: false,
+  });
   if (!data?.unreadCount) return null;
   return (
-    <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+    <span
+      className="absolute -end-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-[var(--milon-danger)] px-1 text-[12px] font-extrabold leading-5 text-white"
+      aria-label={text(
+        uiCopy`${data.unreadCount} إشعارات غير مقروءة`,
+        `${data.unreadCount} unread notifications`
+      )}
+    >
       {data.unreadCount > 9 ? "9+" : data.unreadCount}
     </span>
   );
@@ -633,235 +1273,589 @@ function NotificationBadge() {
 
 // ==================== SETTLEMENTS VIEW ====================
 function SettlementsView() {
-  const { data, isLoading } = trpc.agent.settlementHistory.useQuery(undefined, { retry: false });
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" />
-      </div>
-    );
+  const { text, language, locale: dateLanguage } = useWorkspaceLanguage();
+  const { data, isLoading, isFetching, error, refetch } =
+    trpc.agent.settlementHistory.useQuery(undefined, { retry: false });
+  if (!data) {
+    if (isLoading) return <LoadingRows rows={3} />;
+    if (error) return <ReadError onRetry={refetch} busy={isFetching} />;
   }
-
   const settlements = data?.settlements || [];
-
-  if (settlements.length === 0) {
+  const currency = text("د.ع", "IQD");
+  if (settlements.length === 0)
     return (
-      <Card>
-        <CardContent className="py-12 text-center">
-          <History className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500 text-lg">لا توجد تسويات بعد</p>
-          <p className="text-slate-400 text-sm mt-1">ستظهر هنا سجل التسويات عند تسوية عمولاتك</p>
-        </CardContent>
-      </Card>
+      <CounterPanel title={text("سجل التسويات", "Settlement history")}>
+        <ReadNotice error={error} busy={isFetching} onRetry={refetch} />
+        <EmptyState
+          icon={History}
+          message={text("لا توجد تسويات بعد", "No settlements yet")}
+          detail={text(
+            "ستظهر هنا سجل التسويات عند تسوية عمولاتك",
+            "Your settlement history will appear here when commissions are settled"
+          )}
+        />
+      </CounterPanel>
     );
-  }
-
-  // Group settlements by date
-  const totalSettled = settlements.reduce((sum, s) => sum + parseFloat(s.ownerAmount || "0"), 0);
-
+  // Preserve the original ownerAmount aggregation; label its scope explicitly.
+  const totalSettled = settlements.reduce(
+    (sum, s) => sum + parseFloat(s.ownerAmount || "0"),
+    0
+  );
   return (
     <div className="space-y-4">
-      {/* Summary Card */}
-      <Card className="bg-gradient-to-br from-emerald-50 to-green-50 border-primary/20">
-        <CardContent className="py-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-primary">إجمالي المبالغ المسوّاة</p>
-              <p className="text-2xl font-bold text-emerald-800">{totalSettled.toLocaleString()} د.ع</p>
-            </div>
-            <div className="w-12 h-12 bg-primary/10 rounded-xl flex items-center justify-center">
-              <CheckCircle className="w-6 h-6 text-primary" />
-            </div>
+      <ReadNotice error={error} busy={isFetching} onRetry={refetch} />
+      <CounterPanel title={text("ملخص التسويات", "Settlement summary")}>
+        <div className="counter-summary justify-between">
+          <div className="min-w-0">
+            <p className="text-[16px] font-bold text-[var(--milon-muted)]">
+              {text(
+                "إجمالي المبالغ المسوّاة للمالك في السجل",
+                "Total settled owner amounts in this history"
+              )}
+            </p>
+            <p className="counter-num milon-v8-number mt-1 break-words text-[28px] font-extrabold text-[var(--milon-ink)]">
+              {totalSettled.toLocaleString("en-US")} {currency}
+            </p>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Settlements List */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <History className="w-5 h-5 text-primary" />
-            سجل التسويات ({settlements.length})
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-3">
-            {settlements.map((settlement) => (
-              <motion.div
-                key={settlement.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="border border-slate-200 rounded-xl p-4 hover:border-primary/20 transition-colors"
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Badge className="bg-primary/10 text-primary text-xs">
-                        {settlement.type === "renewal" ? "تجديد" : "اشتراك جديد"}
-                      </Badge>
-                      <span className="text-xs text-slate-400">
-                        {settlement.storeName}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-4 text-sm text-slate-600 mt-2">
-                      <span>المبلغ الكلي: <strong>{parseFloat(settlement.saleAmount).toLocaleString()} د.ع</strong></span>
-                      <span>حصتك: <strong className="text-primary">{parseFloat(settlement.commissionAmount).toLocaleString()} د.ع</strong></span>
-                      <span>للمالك: <strong className="text-blue-600">{parseFloat(settlement.ownerAmount).toLocaleString()} د.ع</strong></span>
-                    </div>
-                    {settlement.settlementNotes && (
-                      <p className="text-xs text-slate-500 mt-2 bg-slate-50 rounded-lg p-2">
-                        <span className="font-medium">ملاحظات:</span> {settlement.settlementNotes}
-                      </p>
-                    )}
-                  </div>
-                  <div className="text-left">
-                    <p className="text-xs text-slate-400">تاريخ التسوية</p>
-                    <p className="text-sm font-medium text-slate-700">
-                      {settlement.settledAt ? new Date(settlement.settledAt).toLocaleDateString("ar-IQ") : "-"}
+          <CheckCircle
+            className="size-8 shrink-0 text-[var(--milon-success)]"
+            aria-hidden="true"
+          />
+        </div>
+      </CounterPanel>
+      <CounterPanel
+        title={
+          <span className="flex items-center gap-2">
+            <History
+              className="size-5 text-[var(--milon-action)]"
+              aria-hidden="true"
+            />
+            {text("سجل التسويات", "Settlement history")} ({settlements.length})
+          </span>
+        }
+      >
+        <TableScroll label={text("جدول التسويات", "Settlements table")}>
+          <table data-slot="table" className="w-full min-w-[980px] text-start">
+            <caption className="sr-only">
+              {text(
+                "سجل التسويات مع حصة الوكيل والمالك والملاحظات، المبالغ بالدينار العراقي",
+                "Settlement history with agent and owner shares and notes, amounts in IQD"
+              )}
+            </caption>
+            <thead>
+              <tr>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-start"
+                >
+                  {text("العملية والمتجر", "Activity and store")}
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-end"
+                >
+                  {text("المبلغ الكلي", "Total amount")} ({currency})
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-end"
+                >
+                  {text("حصتك", "Your share")} ({currency})
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-end"
+                >
+                  {text("للمالك", "Owner share")} ({currency})
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-start"
+                >
+                  {text("ملاحظات", "Notes")}
+                </th>
+                <th
+                  scope="col"
+                  data-slot="table-head"
+                  className="px-4 text-end"
+                >
+                  {text("تاريخ التسوية", "Settlement date")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {settlements.map(settlement => (
+                <tr
+                  key={settlement.id}
+                  className="border-b border-[var(--milon-line)] last:border-0"
+                >
+                  <td data-slot="table-cell" className="px-4 align-top">
+                    <span className="counter-status milon-v8-status--neutral">
+                      {settlement.type === "renewal"
+                        ? text("تجديد", "Renewal")
+                        : text("اشتراك جديد", "New subscription")}
+                    </span>
+                    <p
+                      className="mt-2 break-words font-extrabold text-[var(--milon-ink)]"
+                      dir="auto"
+                    >
+                      {settlement.storeName}
                     </p>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 text-end align-top font-bold text-[var(--milon-ink)]"
+                  >
+                    {parseFloat(settlement.saleAmount).toLocaleString("en-US")}{" "}
+                    {currency}
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 text-end align-top font-extrabold text-[var(--milon-ink)]"
+                  >
+                    {parseFloat(settlement.commissionAmount).toLocaleString(
+                      "en-US"
+                    )}{" "}
+                    {currency}
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 text-end align-top font-bold text-[var(--milon-ink)]"
+                  >
+                    {parseFloat(settlement.ownerAmount).toLocaleString("en-US")}{" "}
+                    {currency}
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="max-w-[22rem] whitespace-normal break-words px-4 align-top text-[16px] leading-7 text-[var(--milon-muted)]"
+                    dir="auto"
+                  >
+                    {settlement.settlementNotes || "-"}
+                  </td>
+                  <td
+                    data-slot="table-cell"
+                    className="counter-num px-4 text-end align-top font-semibold text-[var(--milon-ink)]"
+                  >
+                    {settlement.settledAt
+                      ? new Date(settlement.settledAt).toLocaleDateString(
+                          dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB"
+                        )
+                      : "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      </CounterPanel>
     </div>
   );
 }
 
 // ==================== NOTIFICATIONS VIEW ====================
 function NotificationsView() {
-  const { data, isLoading, refetch } = trpc.agent.getNotifications.useQuery(undefined, { retry: false });
+  const uiCopy = useDisplayCopy();
+  const { text, language, locale: dateLanguage } = useWorkspaceLanguage();
+  const { data, isLoading, isFetching, error, refetch } =
+    trpc.agent.getNotifications.useQuery(undefined, { retry: false });
   const markReadMutation = trpc.agent.markNotificationRead.useMutation({
     onSuccess: () => refetch(),
+    onError: () =>
+      toast.error(
+        text("تعذر تحديد الإشعار كمقروء", "Unable to mark notification as read")
+      ),
   });
   const markAllReadMutation = trpc.agent.markAllNotificationsRead.useMutation({
     onSuccess: () => {
       refetch();
-      toast.success("تم تحديد جميع الإشعارات كمقروءة");
+      toast.success(
+        text(
+          "تم تحديد جميع الإشعارات كمقروءة",
+          "All notifications marked as read"
+        )
+      );
     },
+    onError: () =>
+      toast.error(
+        text(
+          "تعذر تحديد الإشعارات كمقروءة",
+          "Unable to mark notifications as read"
+        )
+      ),
   });
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <div className="animate-spin w-8 h-8 border-4 border-primary border-t-transparent rounded-full" />
-      </div>
-    );
-  }
-
   const notifications = data?.notifications || [];
   const unreadCount = data?.unreadCount || 0;
-
-  if (notifications.length === 0) {
-    return (
-      <Card>
-        <CardContent className="py-12 text-center">
-          <Bell className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500 text-lg">لا توجد إشعارات</p>
-          <p className="text-slate-400 text-sm mt-1">ستظهر هنا الإشعارات عند تسوية عمولاتك أو تحويل تجربة مجانية</p>
-        </CardContent>
-      </Card>
-    );
-  }
-
+  const marking = markReadMutation.isPending || markAllReadMutation.isPending;
   const getNotificationIcon = (type: string) => {
     switch (type) {
-      case "commission_settled": return <CheckCircle className="w-5 h-5 text-primary" />;
-      case "trial_converted": return <TrendingUp className="w-5 h-5 text-blue-500" />;
-      case "referral_registered": return <Users className="w-5 h-5 text-purple-500" />;
-      default: return <Bell className="w-5 h-5 text-slate-400" />;
+      case "commission_settled":
+        return (
+          <CheckCircle
+            className="size-5 text-[var(--milon-success)]"
+            aria-hidden="true"
+          />
+        );
+      case "trial_converted":
+        return (
+          <TrendingUp
+            className="size-5 text-[var(--milon-action)]"
+            aria-hidden="true"
+          />
+        );
+      case "referral_registered":
+        return (
+          <Users
+            className="size-5 text-[var(--milon-warning)]"
+            aria-hidden="true"
+          />
+        );
+      default:
+        return (
+          <Bell
+            className="size-5 text-[var(--milon-muted)]"
+            aria-hidden="true"
+          />
+        );
     }
   };
-
-  const getNotificationColor = (type: string) => {
-    switch (type) {
-      case "commission_settled": return "border-primary/20 bg-primary/5/50";
-      case "trial_converted": return "border-blue-200 bg-blue-50/50";
-      case "referral_registered": return "border-purple-200 bg-purple-50/50";
-      default: return "border-slate-200";
-    }
-  };
-
   return (
-    <div className="space-y-4">
-      {/* Header with mark all read */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-          <Bell className="w-5 h-5 text-primary" />
-          الإشعارات
+    <CounterPanel
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <Bell
+            className="size-5 text-[var(--milon-action)]"
+            aria-hidden="true"
+          />
+          {text("الإشعارات", "Notifications")}{" "}
           {unreadCount > 0 && (
-            <Badge className="bg-red-100 text-red-700 text-xs">{unreadCount} جديد</Badge>
+            <span className="counter-status milon-v8-status--warning">
+              {unreadCount} {text("جديد", "new")}
+            </span>
           )}
-        </h2>
-        {unreadCount > 0 && (
+        </span>
+      }
+      actions={
+        unreadCount > 0 ? (
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={() => markAllReadMutation.mutate()}
-            disabled={markAllReadMutation.isPending}
-            className="text-xs"
+            disabled={marking}
+            aria-busy={markAllReadMutation.isPending}
+            className="counter-action-secondary min-h-11 whitespace-normal px-3"
           >
-            تحديد الكل كمقروء
+            {markAllReadMutation.isPending
+              ? text("جارٍ التحديد…", "Marking…")
+              : text("تحديد الكل كمقروء", "Mark all as read")}
           </Button>
-        )}
-      </div>
-
-      {/* Notifications List */}
-      <div className="space-y-2">
-        {notifications.map((notification) => (
-          <motion.div
-            key={notification.id}
-            initial={{ opacity: 0, y: 5 }}
-            animate={{ opacity: 1, y: 0 }}
-            className={`border rounded-xl p-4 transition-all cursor-pointer ${
-              notification.isRead
-                ? "border-slate-100 bg-white opacity-70"
-                : getNotificationColor(notification.type)
-            }`}
-            onClick={() => {
-              if (!notification.isRead) {
-                markReadMutation.mutate({ notificationId: notification.id });
-              }
-            }}
-          >
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5">{getNotificationIcon(notification.type)}</div>
-              <div className="flex-1">
-                <div className="flex items-center justify-between">
-                  <h3 className={`text-sm font-medium ${notification.isRead ? "text-slate-500" : "text-slate-800"}`}>
-                    {notification.title}
-                  </h3>
-                  {!notification.isRead && (
-                    <span className="w-2 h-2 bg-primary rounded-full" />
-                  )}
+        ) : undefined
+      }
+    >
+      {data && <ReadNotice error={error} busy={isFetching} onRetry={refetch} />}
+      {(markReadMutation.error || markAllReadMutation.error) && (
+        <p
+          role="alert"
+          className="milon-v8-state mb-3 text-[16px] text-[var(--milon-danger)]"
+        >
+          {text(
+            "تعذر تحديث حالة القراءة. لم يؤكد الخادم التغيير.",
+            "Unable to update read status. The server has not confirmed the change."
+          )}
+        </p>
+      )}
+      {isLoading && !data ? (
+        <LoadingRows rows={3} />
+      ) : !data && error ? (
+        <ReadError onRetry={refetch} busy={isFetching} />
+      ) : !notifications.length ? (
+        <EmptyState
+          icon={Bell}
+          message={text("لا توجد إشعارات", "No notifications")}
+          detail={text(
+            "ستظهر هنا الإشعارات عند تسوية عمولاتك أو تحويل تجربة مجانية",
+            "Notifications appear here when commissions are settled or a free trial converts"
+          )}
+        />
+      ) : (
+        <div className="space-y-3">
+          {notifications.map(notification => (
+            <article
+              key={notification.id}
+              className="milon-v8-panel rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 shrink-0">
+                  {getNotificationIcon(notification.type)}
                 </div>
-                <p className={`text-sm mt-1 ${notification.isRead ? "text-slate-400" : "text-slate-600"}`}>
-                  {notification.message}
-                </p>
-                <div className="flex items-center gap-3 mt-2">
-                  {notification.amount && (
-                    <Badge variant="outline" className="text-xs">
-                      {parseFloat(notification.amount).toLocaleString()} د.ع
-                    </Badge>
-                  )}
-                  <span className="text-xs text-slate-400">
-                    {new Date(notification.createdAt).toLocaleDateString("ar-IQ", {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3
+                      className="break-words text-[16px] font-extrabold text-[var(--milon-ink)]"
+                      dir="auto"
+                    >
+                      {notification.title}
+                    </h3>
+                    <span
+                      className={`counter-status ${notification.isRead ? "milon-v8-status--neutral" : "milon-v8-status--warning"}`}
+                    >
+                      {notification.isRead
+                        ? text("مقروء", "Read")
+                        : text("غير مقروء", "Unread")}
+                    </span>
+                  </div>
+                  <p
+                    className="mt-1 break-words text-[16px] leading-7 text-[var(--milon-ink)]"
+                    dir="auto"
+                  >
+                    {notification.message}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    {notification.amount && (
+                      <span className="counter-status milon-v8-status--neutral">
+                        <bdi className="counter-num">
+                          {parseFloat(notification.amount).toLocaleString(
+                            "en-US"
+                          )}{" "}
+                          {text("د.ع", "IQD")}
+                        </bdi>
+                      </span>
+                    )}
+                    <bdi className="counter-num text-[16px] text-[var(--milon-muted)]">
+                      {new Date(notification.createdAt).toLocaleDateString(
+                        dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB",
+                        {
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        }
+                      )}
+                    </bdi>
+                    {!notification.isRead && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={text(
+                          uiCopy`تحديد الإشعار «${notification.title}» كمقروء`,
+                          `Mark notification “${notification.title}” as read`
+                        )}
+                        disabled={marking}
+                        aria-busy={
+                          markReadMutation.isPending &&
+                          markReadMutation.variables?.notificationId ===
+                            notification.id
+                        }
+                        onClick={() =>
+                          markReadMutation.mutate({
+                            notificationId: notification.id,
+                          })
+                        }
+                        className="counter-action-secondary min-h-11 whitespace-normal px-3"
+                      >
+                        {markReadMutation.isPending &&
+                        markReadMutation.variables?.notificationId ===
+                          notification.id
+                          ? text("جارٍ التحديد…", "Marking…")
+                          : text("تحديد كمقروء", "Mark as read")}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          </motion.div>
-        ))}
+            </article>
+          ))}
+        </div>
+      )}
+    </CounterPanel>
+  );
+}
+
+function CommissionStatus({ status }: { status: string }) {
+  const { text } = useWorkspaceLanguage();
+  return (
+    <span
+      className={`counter-status mt-1 ${status === "settled" ? "milon-v8-status--success" : "milon-v8-status--warning"}`}
+    >
+      {status === "settled"
+        ? text("تم التسوية", "Settled")
+        : text("معلّق", "Pending")}
+    </span>
+  );
+}
+
+function TableScroll({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  const { text } = useWorkspaceLanguage();
+  return (
+    <>
+      <p className="mb-2 text-[16px] text-[var(--milon-muted)]">
+        {text(
+          "يمكن تمرير الجدول أفقيًا لقراءة بقية الأعمدة.",
+          "Scroll the table horizontally to read additional columns."
+        )}
+      </p>
+      <div
+        className="counter-table-wrap milon-v8-scroll min-w-0 max-w-full overflow-x-auto rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)]"
+        role="region"
+        aria-label={label}
+        tabIndex={0}
+      >
+        {children}
       </div>
+    </>
+  );
+}
+
+function FormField({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block text-[16px] font-bold text-[var(--milon-ink)]">
+      <span className="mb-2 block">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function ReadError({
+  onRetry,
+  busy,
+}: {
+  onRetry: () => unknown;
+  busy?: boolean;
+}) {
+  const { text } = useWorkspaceLanguage();
+  return (
+    <div className="milon-v8-state space-y-3 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4">
+      <p role="alert" className="text-[16px] text-[var(--milon-danger)]">
+        {text(
+          "تعذر تحميل البيانات؛ لا تعني هذه الحالة أن الرصيد صفر أو أن السجل فارغ.",
+          "Unable to load data; this does not mean a zero balance or an empty history."
+        )}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={busy}
+        onClick={() => onRetry()}
+        className="counter-action-secondary h-11 px-4"
+      >
+        {busy
+          ? text("جارٍ التحديث…", "Refreshing…")
+          : text("إعادة محاولة القراءة", "Retry loading")}
+      </Button>
+    </div>
+  );
+}
+
+function ReadNotice({
+  error,
+  busy,
+  onRetry,
+}: {
+  error: unknown;
+  busy?: boolean;
+  onRetry: () => unknown;
+}) {
+  const { text } = useWorkspaceLanguage();
+  if (error)
+    return (
+      <div className="milon-v8-state mb-3 space-y-2">
+        <p role="alert" className="text-[16px] text-[var(--milon-danger)]">
+          {text(
+            "تعذر تحديث البيانات. القيم المعروضة، إن وجدت، هي آخر قراءة متاحة وليست تأكيدًا لتحديثها.",
+            "Data could not be refreshed. Any displayed values are the last available reading, not a confirmed update."
+          )}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onRetry()}
+          className="counter-action-secondary h-11 px-4"
+        >
+          {busy
+            ? text("جارٍ التحديث…", "Refreshing…")
+            : text("إعادة محاولة القراءة", "Retry loading")}
+        </Button>
+      </div>
+    );
+  if (busy)
+    return (
+      <p
+        role="status"
+        className="milon-v8-state mb-3 text-[16px] text-[var(--milon-muted)]"
+      >
+        {text(
+          "جارٍ تحديث البيانات؛ المعروض هو آخر قراءة متاحة.",
+          "Refreshing data; the last available reading remains displayed."
+        )}
+      </p>
+    );
+  return null;
+}
+
+function LoadingRows({ rows }: { rows: number }) {
+  const { text } = useWorkspaceLanguage();
+  return (
+    <div
+      className="milon-v8-state space-y-2"
+      role="status"
+      aria-busy="true"
+      aria-label={text("جارٍ تحميل البيانات", "Loading data")}
+    >
+      <span className="sr-only">{text("جارٍ التحميل", "Loading")}</span>
+      {Array.from({ length: rows }, (_, index) => (
+        <div
+          key={index}
+          aria-hidden="true"
+          className="h-16 animate-pulse rounded-xl border border-[var(--milon-line)] bg-[var(--milon-header)] motion-reduce:animate-none"
+        />
+      ))}
+    </div>
+  );
+}
+
+function EmptyState({
+  icon: Icon,
+  message,
+  detail,
+}: {
+  icon?: typeof Users;
+  message: string;
+  detail?: string;
+}) {
+  return (
+    <div className="milon-v8-state py-8 text-center" role="status">
+      {Icon && (
+        <Icon
+          className="mx-auto mb-3 size-10 text-[var(--milon-muted)]"
+          aria-hidden="true"
+        />
+      )}
+      <p className="text-[17px] font-extrabold text-[var(--milon-ink)]">
+        {message}
+      </p>
+      {detail && (
+        <p className="mt-2 text-[16px] text-[var(--milon-muted)]">{detail}</p>
+      )}
     </div>
   );
 }

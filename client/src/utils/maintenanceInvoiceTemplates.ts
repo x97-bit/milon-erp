@@ -10,7 +10,9 @@
  */
 
 import type { BusinessSettings } from "@/hooks/useBusinessSettings";
-import { resolveStoreLogoUrl } from "@shared/brand";
+import { resolveStoreLogoUrl } from '@shared/brand';
+import { businessDate } from "@shared/businessDate";
+import { readSimpleMaintenanceSnapshot } from "@shared/simpleMaintenance";
 
 // Shared color palette (matches sales invoice)
 const COLORS = {
@@ -81,17 +83,16 @@ function baseStyles(): string {
 }
 
 function headerHTML(settings: BusinessSettings, badgeText: string, badgeSubtext: string, badgeColor?: string): string {
-  const storeName = settings.storeNameArabic || 'متجر ميلون';
-  const storeNameEn = (settings.storeNameEnglish || 'Milon Store').toUpperCase();
+  const storeName = settings.storeNameArabic || '';
+  const storeNameEn = (settings.storeNameEnglish || '').toUpperCase();
+  // Omit known platform defaults from the merchant-owned image slot.
   const logoUrl = resolveStoreLogoUrl(settings.logoUrl);
   const bgColor = badgeColor || COLORS.accent;
 
   return `
     <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:16px;border-bottom:3px solid ${bgColor};margin-bottom:16px;">
       <div style="display:flex;align-items:center;gap:16px;">
-        <div style="width:80px;height:80px;border-radius:12px;overflow:hidden;border:2px solid ${COLORS.border};display:flex;align-items:center;justify-content:center;background:${COLORS.headerBg};flex-shrink:0;">
-          <img src="${logoUrl}" alt="Logo" style="max-height:72px;max-width:72px;object-fit:contain;" onerror="this.parentElement.style.display='none'" />
-        </div>
+        ${logoUrl ? `<div style="width:80px;height:80px;border-radius:12px;overflow:hidden;border:2px solid ${COLORS.border};display:flex;align-items:center;justify-content:center;background:${COLORS.headerBg};flex-shrink:0;"><img src="${logoUrl}" alt="Store logo" style="max-height:72px;max-width:72px;object-fit:contain;" onerror="this.parentElement.style.display='none'" /></div>` : ''}
         <div>
           <div style="font-size:24px;font-weight:800;color:${COLORS.primary};line-height:1.2;">${storeName}</div>
           <div style="font-size:12px;font-weight:600;color:${COLORS.textSecondary};letter-spacing:3px;direction:ltr;text-align:right;margin-top:2px;">${storeNameEn}</div>
@@ -143,8 +144,8 @@ function signaturesHTML(): string {
 }
 
 function footerHTML(settings: BusinessSettings): string {
-  const storeName = settings.storeNameArabic || 'متجر ميلون';
-  const storeNameEn = (settings.storeNameEnglish || 'Milon Store').toUpperCase();
+  const storeName = settings.storeNameArabic || '';
+  const storeNameEn = (settings.storeNameEnglish || '').toUpperCase();
   return `
     <div style="border-top:2px solid ${COLORS.accent};padding-top:12px;text-align:center;margin-top:16px;">
       <div style="font-size:14px;color:${COLORS.primary};font-weight:700;">شكراً لثقتكم بنا</div>
@@ -170,6 +171,7 @@ function wrapInvoice(content: string, title: string): string {
 <html dir="rtl" lang="ar">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>${title}</title>
   <style>${baseStyles()}</style>
 </head>
@@ -186,7 +188,7 @@ function wrapInvoice(content: string, title: string): string {
 // ═══════════════════════════════════════════════════════════════
 export function generateIntakeReceipt(item: any, settings: BusinessSettings): string {
   const receiptNumber = `MNT-${item.id.slice(0, 8).toUpperCase()}`;
-  const receiptDate = item.receivedDate || new Date().toISOString().split("T")[0];
+  const receiptDate = item.receivedDate || businessDate();
 
   const content = `
     ${headerHTML(settings, 'إيصال استلام صيانة', 'Maintenance Intake Receipt')}
@@ -230,6 +232,22 @@ export function generateIntakeReceipt(item: any, settings: BusinessSettings): st
     <div style="border:1.5px solid ${COLORS.border};border-radius:8px;overflow:hidden;margin-bottom:16px;">
       <div style="background:${COLORS.headerBg};padding:6px 12px;border-bottom:1px solid ${COLORS.border};font-size:11px;font-weight:700;color:${COLORS.accent};">وصف المشكلة / العطل</div>
       <div style="padding:12px 14px;font-size:13px;line-height:1.8;color:#333;">${item.issueDescription || 'غير محدد'}</div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
+      ${infoCardHTML('حالة الجهاز عند الاستلام', [
+        { label: 'الشاشة', value: safe(item.intakeScreenCondition || 'غير موثق') },
+        { label: 'الهيكل', value: safe(item.intakeBodyCondition || 'غير موثق') },
+        { label: 'التشغيل', value: item.intakePowersOn ? 'يعمل' : 'لا يعمل/غير مؤكد' },
+        { label: 'مؤشر السوائل', value: item.intakeLiquidDamage ? 'موجود' : 'غير موجود' },
+        { label: 'الملحقات', value: safe(jsonList(item.intakeAccessories).join('، ') || 'لا توجد') },
+      ])}
+      ${infoCardHTML('إقرارات الخصوصية', [
+        { label: 'إقرار الخصوصية', value: item.privacyAcknowledged ? 'مؤكد' : 'غير مؤكد', highlight: Boolean(item.privacyAcknowledged) },
+        { label: 'النسخة الاحتياطية', value: item.backupConfirmed ? 'مؤكدة' : 'غير مؤكدة' },
+        { label: 'إزالة SIM', value: item.simRemovedConfirmed ? 'مؤكدة' : 'غير مؤكدة' },
+        { label: 'وضع الصيانة', value: item.repairModeConfirmed ? 'مؤكد' : 'غير مؤكد' },
+      ])}
     </div>
 
     ${item.notes ? `
@@ -337,7 +355,7 @@ export function generateGroupedIntakeReceipt(data: {
 // ═══════════════════════════════════════════════════════════════
 export function generateDeliveryReceipt(item: any, settings: BusinessSettings): string {
   const receiptNumber = `DLV-${item.id.slice(0, 8).toUpperCase()}`;
-  const deliveryDate = new Date().toISOString().split("T")[0];
+  const deliveryDate = businessDate();
   const customerPrice = item.chargeAmount || 0;
 
   const content = `
@@ -383,7 +401,7 @@ export function generateDeliveryReceipt(item: any, settings: BusinessSettings): 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
       <div style="border:1.5px solid ${COLORS.border};border-radius:8px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;background:${COLORS.headerBg};">
         <span style="font-size:12px;font-weight:600;color:${COLORS.textSecondary};">الحالة</span>
-        <span style="font-size:14px;font-weight:700;color:${COLORS.success};">تم التسليم ✓</span>
+        <span style="font-size:14px;font-weight:700;color:${COLORS.success};">تم التسليم</span>
       </div>
       <div style="border:1.5px solid ${COLORS.border};border-radius:8px;overflow:hidden;">
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:${COLORS.darkHeader};">
@@ -399,7 +417,7 @@ export function generateDeliveryReceipt(item: any, settings: BusinessSettings): 
         <p style="font-size:12px;color:#92400e;font-weight:600;margin-bottom:6px;">ملاحظات هامة:</p>
         <ul style="font-size:11px;color:#78350f;line-height:2;padding-right:18px;margin:0;">
           <li>يُرجى فحص الجهاز والتأكد من عمله بشكل صحيح قبل المغادرة</li>
-          <li>ضمان الصيانة: 7 أيام من تاريخ التسليم (لنفس العطل فقط)</li>
+          <li>تسري مدة ضمان الصيانة وشروطها وفق ما هو مثبت في سجل الضمان أو الاتفاق المعتمد</li>
           <li>لا يشمل الضمان الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء</li>
           <li>يُرجى الاحتفاظ بهذه الفاتورة كمرجع</li>
         </ul>
@@ -424,7 +442,7 @@ export function generateGroupedDeliveryReceipt(group: {
 }, settings: BusinessSettings): string {
   const completedDevices = group.devices.filter((d: any) => d.status === 'completed' || d.status === 'delivered');
   const receiptNumber = `GDL-${Date.now().toString(36).toUpperCase()}`;
-  const deliveryDate = new Date().toISOString().split("T")[0];
+  const deliveryDate = businessDate();
   const totalAmount = completedDevices.reduce((sum: number, d: any) => sum + (d.chargeAmount || 0), 0);
 
   const devicesRows = completedDevices.map((d: any, i: number) => `
@@ -495,7 +513,7 @@ export function generateGroupedDeliveryReceipt(group: {
         <p style="font-size:12px;color:#92400e;font-weight:600;margin-bottom:6px;">ملاحظات هامة:</p>
         <ul style="font-size:11px;color:#78350f;line-height:2;padding-right:18px;margin:0;">
           <li>يُرجى فحص الأجهزة والتأكد من عملها بشكل صحيح قبل المغادرة</li>
-          <li>ضمان الصيانة: 7 أيام من تاريخ التسليم (لنفس العطل فقط)</li>
+          <li>تسري مدة ضمان الصيانة وشروطها وفق ما هو مثبت في سجلات الضمان أو الاتفاقات المعتمدة</li>
           <li>لا يشمل الضمان الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء</li>
           <li>يُرجى الاحتفاظ بهذه الفاتورة كمرجع</li>
         </ul>
@@ -514,7 +532,7 @@ export function generateGroupedDeliveryReceipt(group: {
 // ═══════════════════════════════════════════════════════════════
 export function generateInternalInvoice(item: any, settings: BusinessSettings): string {
   const invoiceNumber = `INT-${item.id.slice(0, 8).toUpperCase()}`;
-  const printDate = new Date().toISOString().split("T")[0];
+  const printDate = businessDate();
   const partsCost = item.partsCost || 0;
   const laborCost = item.laborCost || 0;
   const totalCost = partsCost + laborCost;
@@ -592,9 +610,141 @@ export function generateInternalInvoice(item: any, settings: BusinessSettings): 
     <!-- Footer -->
     <div style="border-top:2px solid ${COLORS.danger};padding-top:12px;text-align:center;margin-top:auto;">
       <div style="font-size:12px;color:${COLORS.danger};font-weight:700;">⚠️ هذه الفاتورة للاستخدام الداخلي فقط - لا تُسلّم للزبون</div>
-      <div style="font-size:10px;color:${COLORS.textSecondary};margin-top:4px;direction:ltr;letter-spacing:0.5px;">${(settings.storeNameEnglish || 'Milon Store').toUpperCase()} ${settings.phone ? '| ' + settings.phone : ''}</div>
+      <div style="font-size:10px;color:${COLORS.textSecondary};margin-top:4px;direction:ltr;letter-spacing:0.5px;">${(settings.storeNameEnglish || '').toUpperCase()} ${settings.phone ? '| ' + settings.phone : ''}</div>
     </div>
   `;
 
   return wrapInvoice(content, `فاتورة داخلية - ${invoiceNumber}`);
+}
+
+function safe(value: unknown): string {
+  return String(value ?? "").replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char);
+}
+
+function jsonList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function money(value: unknown): string {
+  return `${new Intl.NumberFormat("en-US").format(Number(value || 0))} IQD`;
+}
+
+function sectionHTML(title: string, body: string): string {
+  return `<div style="border:1.5px solid ${COLORS.border};border-radius:8px;overflow:hidden;margin-bottom:14px;break-inside:avoid;"><div style="background:${COLORS.headerBg};padding:7px 12px;border-bottom:1px solid ${COLORS.border};font-size:11px;font-weight:800;color:${COLORS.accent};">${safe(title)}</div><div style="padding:11px 13px;">${body}</div></div>`;
+}
+
+function documentIdentity(bundle: any) {
+  const record = bundle.record || {};
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+    ${infoCardHTML("بيانات التذكرة", [
+      { label: "رقم التذكرة", value: safe(`MNT-${String(record.id || "").slice(0, 8).toUpperCase()}`), highlight: true },
+      { label: "تاريخ الاستلام", value: safe(formatDateEN(record.receivedDate || "")) },
+      { label: "الحالة", value: safe(record.status || "—") },
+      { label: "الفني", value: safe(record.assignedTechnicianName || record.technicianName || "غير مكلّف") },
+    ])}
+    ${infoCardHTML("الزبون والجهاز", [
+      { label: "الزبون", value: safe(record.customerName || "—"), highlight: true },
+      { label: "الهاتف", value: safe(record.customerPhone || "—") },
+      { label: "الجهاز", value: safe(record.deviceModel || "—") },
+      { label: "IMEI", value: safe(record.deviceImei || "—") },
+    ])}
+  </div>`;
+}
+
+export function generateMaintenanceEstimateDocument(bundle: any, settings: BusinessSettings): string {
+  const estimate = bundle.estimates?.find((item: any) => item.status === "approved") || bundle.estimates?.[0];
+  if (!estimate) throw new Error("لا يوجد عرض سعر للطباعة");
+  const diagnosis = bundle.diagnoses?.find((item: any) => item.id === estimate.diagnosisId) || bundle.diagnoses?.[0];
+  const rows = (estimate.items || []).map((item: any, index: number) => `<tr style="background:${index % 2 ? COLORS.headerBg : "#fff"};"><td style="padding:8px;border-bottom:1px solid ${COLORS.border};">${safe(item.description)}</td><td style="padding:8px;text-align:center;border-bottom:1px solid ${COLORS.border};">${safe(item.itemType === "part" ? "قطعة" : item.itemType === "labor" ? "عمل" : "أخرى")}</td><td style="padding:8px;text-align:center;border-bottom:1px solid ${COLORS.border};">${Number(item.quantity || 0)}</td><td style="padding:8px;text-align:center;border-bottom:1px solid ${COLORS.border};direction:ltr;">${money(item.unitPrice)}</td><td style="padding:8px;text-align:center;border-bottom:1px solid ${COLORS.border};direction:ltr;font-weight:700;">${money(item.lineTotal)}</td></tr>`).join("");
+  const content = `${headerHTML(settings, "عرض سعر صيانة", "Maintenance Estimate", COLORS.accent)}${documentIdentity(bundle)}
+    ${sectionHTML("التشخيص ونطاق العمل", `<p style="font-weight:700;margin-bottom:5px;">${safe(diagnosis?.findings || diagnosis?.symptomSummary || "لم يسجل تشخيص")}</p><p style="color:${COLORS.textSecondary};">${safe(estimate.scopeSummary)}</p>`)}
+    <div style="border:1.5px solid ${COLORS.border};border-radius:8px;overflow:hidden;margin-bottom:14px;"><table style="width:100%;border-collapse:collapse;"><thead><tr style="background:${COLORS.darkHeader};color:#fff;"><th style="padding:9px;text-align:right;">البند</th><th>النوع</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">${infoCardHTML("صلاحية العرض", [{ label: "الإصدار", value: String(estimate.version) }, { label: "صالح حتى", value: safe(estimate.validUntil) }, { label: "مدة الإنجاز", value: `${Number(estimate.expectedDurationDays || 0)} يوم` }, { label: "الحالة", value: safe(estimate.status) }])}${infoCardHTML("ملخص المبالغ", [{ label: "القطع", value: money(estimate.partsTotal) }, { label: "العمل", value: money(estimate.laborTotal) }, { label: "أخرى", value: money(estimate.otherTotal) }, { label: "الخصم", value: money(estimate.discountAmount) }, { label: "المبلغ المعتمد", value: money(estimate.totalAmount), highlight: true }])}</div>
+    ${estimate.decisionCustomerName ? sectionHTML("قرار الزبون", `<p><strong>صاحب القرار:</strong> ${safe(estimate.decisionCustomerName)}</p><p style="margin-top:4px;"><strong>الدليل:</strong> ${safe(estimate.decisionEvidence || "—")}</p>${estimate.rejectionReason ? `<p style="margin-top:4px;color:${COLORS.danger};"><strong>سبب الرفض:</strong> ${safe(estimate.rejectionReason)}</p>` : ""}`) : ""}
+    ${termsHTML(["لا يبدأ العمل خارج نطاق هذا العرض دون إصدار جديد وموافقة موثقة.", "لا يعني العرض حجز قطعة خارجية ما لم تظهر كقطعة محجوزة أو مستلمة في النظام.", "المبلغ النهائي عند التسليم يطابق الإصدار المعتمد، بعد خصم أي وديعة مسجلة."])}${signaturesHTML()}${footerHTML(settings)}`;
+  return wrapInvoice(content, `عرض سعر صيانة - ${safe(bundle.record?.id || "")}`);
+}
+
+export function generateMaintenanceQaDocument(bundle: any, settings: BusinessSettings): string {
+  const qa = bundle.qaInspections?.[0];
+  if (!qa) throw new Error("لا يوجد فحص QA للطباعة");
+  let checks: Record<string, string> = {};
+  try { checks = typeof qa.checklist === "string" ? JSON.parse(qa.checklist) : qa.checklist || {}; } catch { checks = {}; }
+  const labels: Record<string, string> = { repairedIssue: "العطل المبلّغ عنه", powerAndBoot: "التشغيل والإقلاع", displayAndTouch: "الشاشة واللمس", chargingAndBattery: "الشحن والبطارية", audio: "الصوت", cameras: "الكاميرات", connectivity: "الاتصال", biometrics: "البصمة", privacyAndCustomerData: "خصوصية البيانات" };
+  const rows = Object.entries(checks).map(([key, value]) => `<tr><td style="padding:8px;border-bottom:1px solid ${COLORS.border};">${safe(labels[key] || key)}</td><td style="padding:8px;text-align:center;border-bottom:1px solid ${COLORS.border};font-weight:700;color:${value === "fail" ? COLORS.danger : value === "pass" ? COLORS.success : COLORS.textSecondary};">${value === "pass" ? "ناجح" : value === "fail" ? "فاشل" : "لا ينطبق"}</td></tr>`).join("");
+  const content = `${headerHTML(settings, "محضر فحص الجودة", "Quality Assurance Record", qa.result === "failed" ? COLORS.danger : COLORS.success)}${documentIdentity(bundle)}
+    <div style="border:1.5px solid ${COLORS.border};border-radius:8px;overflow:hidden;margin-bottom:14px;"><table style="width:100%;border-collapse:collapse;"><thead><tr style="background:${COLORS.darkHeader};color:#fff;"><th style="padding:9px;text-align:right;">نقطة الفحص</th><th style="padding:9px;">النتيجة</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${sectionHTML("قرار QA", `<p><strong>النتيجة:</strong> ${qa.result === "failed" ? "فشل — أعيد للفني" : qa.result === "overridden" ? "اجتياز بتجاوز موثق من المالك" : "اجتياز"}</p><p style="margin-top:4px;"><strong>وقت الفحص:</strong> ${safe(new Date(qa.createdAt).toLocaleString("ar-IQ-u-nu-latn"))}</p>${qa.failureReason ? `<p style="margin-top:4px;color:${COLORS.danger};"><strong>سبب الفشل:</strong> ${safe(qa.failureReason)}</p>` : ""}${qa.overrideReason ? `<p style="margin-top:4px;color:${COLORS.warning};"><strong>سبب التجاوز:</strong> ${safe(qa.overrideReason)}</p>` : ""}${qa.notes ? `<p style="margin-top:4px;"><strong>ملاحظات:</strong> ${safe(qa.notes)}</p>` : ""}`)}
+    ${signaturesHTML()}${footerHTML(settings)}`;
+  return wrapInvoice(content, `محضر QA - ${safe(bundle.record?.id || "")}`);
+}
+
+export function generateMaintenanceLifecycleDocument(bundle: any, settings: BusinessSettings): string {
+  const record = bundle.record || {};
+  const diagnosis = bundle.diagnoses?.[0];
+  const estimate = bundle.estimates?.find((item: any) => item.status === "approved") || bundle.estimates?.[0];
+  const qa = bundle.qaInspections?.[0];
+  const deposits = (bundle.partRequests || []).reduce((sum: number, request: any) => sum + Number(request.depositAmount || 0) - Number(request.depositRefundAmount || 0), 0);
+  const accessories = (() => { try { return JSON.parse(record.intakeAccessories || "[]"); } catch { return []; } })();
+  const partsRows = (bundle.usedParts || []).map((part: any) => `<tr><td style="padding:8px;border-bottom:1px solid ${COLORS.border};">${safe(part.partName)}</td><td style="padding:8px;text-align:center;border-bottom:1px solid ${COLORS.border};">${Number(part.quantity || 0)}</td></tr>`).join("") || `<tr><td colspan="2" style="padding:12px;text-align:center;color:${COLORS.textSecondary};">لا توجد قطع مصروفة</td></tr>`;
+  const content = `${headerHTML(settings, "ملف صيانة وتسليم", "Repair & Delivery Dossier", COLORS.success)}${documentIdentity(bundle)}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">${sectionHTML("فحص الاستلام", `<p>الشاشة: <strong>${safe(record.intakeScreenCondition || "غير موثق")}</strong></p><p>الهيكل: <strong>${safe(record.intakeBodyCondition || "غير موثق")}</strong></p><p>التشغيل: <strong>${record.intakePowersOn ? "يعمل" : "لا يعمل"}</strong></p><p>سوائل: <strong>${record.intakeLiquidDamage ? "مؤشر موجود" : "لا يوجد مؤشر"}</strong></p><p>الملحقات: <strong>${safe(accessories.join("، ") || "لا توجد")}</strong></p>`)}${sectionHTML("إقرارات الخصوصية", `<p>إقرار الخصوصية: <strong>${record.privacyAcknowledged ? "مؤكد" : "غير مؤكد"}</strong></p><p>النسخة الاحتياطية: <strong>${record.backupConfirmed ? "مؤكد" : "غير مؤكد"}</strong></p><p>SIM: <strong>${record.simRemovedConfirmed ? "مزال" : "غير مؤكد"}</strong></p><p>وضع الصيانة: <strong>${record.repairModeConfirmed ? "مفعّل/مؤكد" : "غير مؤكد"}</strong></p>`)} </div>
+    ${sectionHTML("التشخيص والعمل", `<p><strong>العطل:</strong> ${safe(record.issueDescription || "—")}</p><p style="margin-top:4px;"><strong>النتائج:</strong> ${safe(diagnosis?.findings || "—")}</p><p style="margin-top:4px;"><strong>العمل المقترح:</strong> ${safe(diagnosis?.proposedWork || estimate?.scopeSummary || "—")}</p>`)}
+    <div style="border:1.5px solid ${COLORS.border};border-radius:8px;overflow:hidden;margin-bottom:14px;"><div style="background:${COLORS.headerBg};padding:7px 12px;font-weight:800;color:${COLORS.accent};">القطع المصروفة</div><table style="width:100%;border-collapse:collapse;"><thead><tr style="background:${COLORS.darkHeader};color:#fff;"><th style="padding:8px;text-align:right;">القطعة</th><th>الكمية</th></tr></thead><tbody>${partsRows}</tbody></table></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">${infoCardHTML("اعتماد الجودة", [{ label: "الحالة", value: qa?.result === "failed" ? "فشل" : qa?.result === "overridden" ? "تجاوز موثق" : qa ? "اجتاز" : "غير منفذ", highlight: Boolean(qa && qa.result !== "failed") }, { label: "تاريخ الإكمال", value: safe(record.completedDate || "—") }, { label: "تاريخ التسليم", value: safe(record.deliveredDate || "—") }])}${infoCardHTML("التسوية", [{ label: "العرض المعتمد", value: estimate ? `#${estimate.version}` : "—" }, { label: "المبلغ", value: money(record.chargeAmount), highlight: true }, { label: "الودائع", value: money(deposits) }, { label: "المتبقي", value: money(Math.max(0, Number(record.chargeAmount || 0) - deposits)) }])}</div>
+    ${bundle.claim ? sectionHTML("الضمان المرتبط", `<p><strong>المطالبة:</strong> ${safe(bundle.claim.claimNumber)}</p><p><strong>القرار:</strong> ${safe(bundle.claim.decision)}</p><p><strong>الحل:</strong> ${safe(bundle.claim.resolution || "قيد التنفيذ")}</p><p><strong>كلفة الضمان:</strong> ${money(bundle.claim.costDinar)}</p>`) : ""}
+    ${signaturesHTML()}${footerHTML(settings)}`;
+  return wrapInvoice(content, `ملف صيانة وتسليم - ${safe(record.id || "")}`);
+}
+
+export function generateWarrantyResolutionDocument(bundle: any, settings: BusinessSettings): string {
+  const claim = bundle.claim;
+  if (!claim) throw new Error("لا توجد مطالبة ضمان مرتبطة");
+  const content = `${headerHTML(settings, "محضر حل مطالبة ضمان", "Warranty Claim Resolution", COLORS.warning)}${documentIdentity(bundle)}
+    ${sectionHTML("بيانات المطالبة", `<p><strong>رقم المطالبة:</strong> ${safe(claim.claimNumber)}</p><p><strong>وصف المشكلة:</strong> ${safe(claim.problemDescription)}</p><p><strong>القرار:</strong> ${safe(claim.decision)}</p><p><strong>الحل:</strong> ${safe(claim.resolution || "قيد التنفيذ")}</p><p><strong>التفاصيل:</strong> ${safe(claim.resolutionNotes || "—")}</p><p><strong>دليل الزبون:</strong> ${safe(claim.resolutionEvidence || "—")}</p>`)}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">${infoCardHTML("الأثر", [{ label: "كلفة الضمان", value: money(claim.costDinar), highlight: true }, { label: "مبلغ الاسترداد", value: money(claim.refundAmount) }, { label: "طريقة الاسترداد", value: safe(claim.refundPaymentMethod || "—") }, { label: "مرجع الاسترداد", value: safe(claim.refundReference || "—") }])}${infoCardHTML("المراجع", [{ label: "صنف الاستبدال", value: safe(claim.resolutionInventoryId || "—") }, { label: "حركة القاصة", value: safe(claim.cashTransactionId || "—") }, { label: "قيد اليومية", value: safe(claim.journalEntryId || "—") }, { label: "تاريخ الحل", value: safe(claim.resolvedDate || "—") }])}</div>
+    ${signaturesHTML()}${footerHTML(settings)}`;
+  return wrapInvoice(content, `حل مطالبة ضمان - ${safe(claim.claimNumber)}`);
+}
+
+/** Customer receipts show the stored service total only; delivery omits private work details. */
+export function generateSimpleMaintenanceReceipt(item: any, settings: BusinessSettings, delivery = false): string {
+  const pricing = delivery ? undefined : readSimpleMaintenanceSnapshot(item.workflowTemplateSnapshot)?.pricing;
+  const safeSettings = {
+    ...settings,
+    storeNameArabic: safe(settings.storeNameArabic),
+    storeNameEnglish: safe(settings.storeNameEnglish),
+    phone: safe(settings.phone), address: safe(settings.address),
+    storeNumber: safe(settings.storeNumber), logoUrl: safe(settings.logoUrl),
+  };
+  const total = Number(item.chargeAmount || 0);
+  const reference = `MNT-${String(item.id || "").slice(0, 8).toUpperCase()}`;
+  const methods: Record<string, string> = { cash: "نقدي", card: "بطاقة", credit: "آجل — دين لنا" };
+  const dateEN = (value: unknown): string => {
+    const date = new Date(String(value || ""));
+    return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Baghdad" }).format(date);
+  };
+  const financial = `<section data-receipt-financial style="border:1.5px solid ${COLORS.border};border-radius:8px;padding:16px 18px;margin-bottom:16px;break-inside:avoid;page-break-inside:avoid;">
+    <div data-service-total style="display:flex;justify-content:space-between;align-items:center;gap:16px;color:#111;">
+      <span style="font-size:16px;font-weight:700;">المبلغ الإجمالي</span>
+      <bdi dir="ltr" style="font-size:24px;font-weight:800;color:#111;white-space:nowrap;">${money(total)}</bdi>
+    </div><p style="margin-top:10px;padding-top:10px;border-top:1px solid ${COLORS.border};font-size:12px;color:${COLORS.textSecondary};">${delivery ? `طريقة الدفع: ${safe(methods[item.paymentMethod] || "محفوظة في السجل")}` : "طلب استلام — لم يسجّل تحصيل"}</p>
+  </section>`;
+  const content = `${headerHTML(safeSettings, delivery ? "إيصال تسليم صيانة" : "إيصال استلام صيانة", "MILON · Repair Receipt", COLORS.darkHeader)}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
+    ${infoCardHTML("بيانات الطلب", [{ label: "رقم الطلب", value: safe(reference), highlight: true }, { label: "تاريخ الاستلام", value: safe(dateEN(item.receivedDate)) }, ...(item.expectedCompletionDate ? [{ label: "الموعد المتوقع", value: safe(dateEN(item.expectedCompletionDate)) }] : [])])}
+    ${infoCardHTML("الزبون والجهاز", [{ label: "اسم الزبون", value: safe(item.customerName), highlight: true }, { label: "رقم الهاتف", value: safe(item.customerPhone || "—") }, { label: "الجهاز", value: safe(item.deviceModel) }, ...(item.deviceImei ? [{ label: "IMEI", value: safe(item.deviceImei) }] : [])])}</div>
+    ${sectionHTML("العطل المحتمل", `<p style="white-space:pre-wrap;overflow-wrap:anywhere;">${safe(item.issueDescription || "—")}</p>${!delivery && pricing?.partDescription ? `<p style="margin-top:8px;"><strong>القطعة المطلوبة:</strong> ${safe(pricing.partDescription)}</p>` : ""}`)}
+    ${financial}
+    ${!delivery && item.notes ? sectionHTML("ملاحظات الاستلام", `<p style="white-space:pre-wrap;overflow-wrap:anywhere;">${safe(item.notes)}</p>`) : ""}
+    ${delivery ? termsHTML(["يُرجى فحص الجهاز والتأكد من عمله بشكل صحيح قبل المغادرة", "تسري مدة ضمان الصيانة وشروطها وفق ما هو مثبت في سجل الضمان أو الاتفاق المعتمد", "لا يشمل الضمان الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء", "يُرجى الاحتفاظ بهذه الفاتورة كمرجع"]) : termsHTML(["يتم تحديد تكلفة الصيانة بعد الفحص وإبلاغ الزبون قبل البدء بالعمل", "المحل غير مسؤول عن أي بيانات مخزنة على الجهاز", "يجب استلام الجهاز خلال 30 يوم من تاريخ إكمال الصيانة", "الإيصال مطلوب عند استلام الجهاز", "لا يتم استرجاع المبلغ بعد إتمام الصيانة"])}
+    ${signaturesHTML()}${footerHTML(safeSettings)}`;
+  return wrapInvoice(content, `${delivery ? "تسليم" : "استلام"} صيانة - ${safe(reference)}`);
 }

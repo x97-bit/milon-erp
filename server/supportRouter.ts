@@ -4,6 +4,19 @@ import { eq, desc, and, count, sql, or, like } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure, superAdminProcedure } from "./trpc";
+import { writeAdminSupportReply } from "./supportReplyWrite";
+
+function canManageStoreSupportTickets(role: string) {
+  return role === "admin" || role === "root" || role === "store_admin";
+}
+
+function assertStoreTicketAccess(
+  user: { userId: string; role: string },
+  ticket: { openedBy: string | null },
+) {
+  if (canManageStoreSupportTickets(user.role) || ticket.openedBy === user.userId) return;
+  throw new TRPCError({ code: "FORBIDDEN", message: "ليس لديك صلاحية للوصول إلى هذه التذكرة" });
+}
 
 async function notifyOwner({ title, content }: { title: string; content: string }): Promise<boolean> {
   const forgeBaseUrl = process.env.BUILT_IN_FORGE_API_URL;
@@ -101,6 +114,11 @@ export const supportRouter = router({
       const search = input?.search;
 
       const conditions = [eq(schema.supportTickets.storeId, storeId)];
+      // The catalog has no supportView/supportManage fields. Store managers may
+      // work all store tickets; employees may access only tickets they opened.
+      if (!canManageStoreSupportTickets(ctx.user.role)) {
+        conditions.push(eq(schema.supportTickets.openedBy, ctx.user.userId));
+      }
       if (status !== "all") {
         conditions.push(eq(schema.supportTickets.status, status));
       }
@@ -139,6 +157,7 @@ export const supportRouter = router({
       if (!ticket) {
         throw new TRPCError({ code: "NOT_FOUND", message: "التذكرة غير موجودة" });
       }
+      assertStoreTicketAccess(ctx.user, ticket);
 
       const replies = await db
         .select()
@@ -177,6 +196,7 @@ export const supportRouter = router({
       if (!ticket) {
         throw new TRPCError({ code: "NOT_FOUND", message: "التذكرة غير موجودة" });
       }
+      assertStoreTicketAccess(ctx.user, ticket);
 
       if (ticket.status === "closed") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن الرد على تذكرة مغلقة" });
@@ -227,6 +247,7 @@ export const supportRouter = router({
       if (!ticket) {
         throw new TRPCError({ code: "NOT_FOUND", message: "التذكرة غير موجودة" });
       }
+      assertStoreTicketAccess(ctx.user, ticket);
 
       await db.update(schema.supportTickets)
         .set({
@@ -256,6 +277,7 @@ export const supportRouter = router({
       if (!ticket) {
         throw new TRPCError({ code: "NOT_FOUND", message: "التذكرة غير موجودة" });
       }
+      assertStoreTicketAccess(ctx.user, ticket);
 
       await db.update(schema.supportTickets)
         .set({
@@ -272,12 +294,16 @@ export const supportRouter = router({
   unreadCount: protectedProcedure.query(async ({ ctx }) => {
     const storeId = ctx.user.storeId;
     if (!storeId) return { count: 0 };
+    const ticketAccessConditions = [eq(schema.supportTickets.storeId, storeId)];
+    if (!canManageStoreSupportTickets(ctx.user.role)) {
+      ticketAccessConditions.push(eq(schema.supportTickets.openedBy, ctx.user.userId));
+    }
     const [result] = await db
       .select({ count: count() })
       .from(schema.supportTickets)
       .where(
         and(
-          eq(schema.supportTickets.storeId, storeId),
+          ...ticketAccessConditions,
           eq(schema.supportTickets.lastReplyBy, "admin"),
           or(
             eq(schema.supportTickets.status, "open"),
@@ -298,15 +324,17 @@ export const supportRouter = router({
     .mutation(async ({ ctx, input }) => {
       const storeId = ctx.user.storeId;
       if (!storeId) return { success: false };
+      const ticketAccessConditions = [
+        eq(schema.supportTickets.id, input.ticketId),
+        eq(schema.supportTickets.storeId, storeId),
+      ];
+      if (!canManageStoreSupportTickets(ctx.user.role)) {
+        ticketAccessConditions.push(eq(schema.supportTickets.openedBy, ctx.user.userId));
+      }
       await db
         .update(schema.supportTickets)
         .set({ storeLastReadAt: new Date() })
-        .where(
-          and(
-            eq(schema.supportTickets.id, input.ticketId),
-            eq(schema.supportTickets.storeId, storeId)
-          )
-        );
+        .where(and(...ticketAccessConditions));
       return { success: true };
     }),
 
@@ -353,8 +381,8 @@ export const supportRouter = router({
       status: z.enum(["all", "open", "in_progress", "resolved", "closed"]).default("all"),
       storeId: z.string().optional(),
       search: z.string().optional(),
-      limit: z.number().min(1).max(100).default(50),
-      offset: z.number().min(0).default(0),
+      limit: z.number().int().min(1).max(100).default(50),
+      offset: z.number().int().min(0).default(0),
     }).optional())
     .query(async ({ input }) => {
       const status = input?.status || "all";
@@ -386,7 +414,7 @@ export const supportRouter = router({
           .select()
           .from(schema.supportTickets)
           .where(whereClause)
-          .orderBy(desc(schema.supportTickets.updatedAt))
+          .orderBy(desc(schema.supportTickets.updatedAt), desc(schema.supportTickets.id))
           .limit(limit)
           .offset(offset),
         db
@@ -435,40 +463,11 @@ export const supportRouter = router({
       ticketId: z.string(),
       message: z.string().min(1).max(5000),
       attachments: z.array(z.string()).optional(),
+      requestId: z.string().uuid().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const [ticket] = await db
-        .select()
-        .from(schema.supportTickets)
-        .where(eq(schema.supportTickets.id, input.ticketId));
-
-      if (!ticket) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "التذكرة غير موجودة" });
-      }
-
-      const now = new Date();
-      const replyId = nanoid();
-
-      await db.insert(schema.supportReplies).values({
-        id: replyId,
-        ticketId: input.ticketId,
-        senderId: ctx.user.userId,
-        senderName: "فريق الدعم",
-        senderRole: "admin",
-        message: input.message,
-        attachments: input.attachments ? JSON.stringify(input.attachments) : null,
-        createdAt: now,
-      });
-
-      // Update ticket status to in_progress if it was open
-      await db.update(schema.supportTickets)
-        .set({
-          lastReplyAt: now,
-          lastReplyBy: "admin",
-          updatedAt: now,
-          status: ticket.status === "open" ? "in_progress" : ticket.status,
-        })
-        .where(eq(schema.supportTickets.id, input.ticketId));
+      const { ticket, replyId, replayed } = await writeAdminSupportReply(db, ctx.user.userId, input);
+      if (replayed) return { success: true, replyId, replayed };
 
       // Notify owner about the reply
       try {
@@ -498,7 +497,7 @@ export const supportRouter = router({
         console.error("[Support] Failed to create store notification:", e);
       }
 
-      return { success: true };
+      return { success: true, replyId, replayed };
     }),
 
   // Update ticket status (Super Admin)

@@ -1,0 +1,12 @@
+/* BranchManager / role surfaces: verified against the compiled parent cascade.
+ * Branch manager remains an employee permission template; no authorization edits.
+ * Keep red identity via the existing dark focus tint; do not remap --primary,
+ * status tokens, neutral charcoal surfaces, light mode, or print output.
+ */
+@media screen {
+  /* Management role badges are handled once by dark-fix-admin.css. */
+  /* EmployeePermissionsDialog.tsx:409–412 — body-portalled grants header. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active .pearl-branch-grants-dialog[data-slot="dialog-content"] > .pearl-branch-dialog-header > [data-slot="dialog-title"] > svg.text-primary {
+    color: var(--milon-focus);
+  }
+}

@@ -1,0 +1,220 @@
+/* Inventory-only screen refinement. No actions, values or explanatory copy removed. */
+@layer studio {
+  @media screen {
+    [data-milon-page="Inventory"] .pearl-inventory {
+      font-size: 14px !important;
+      line-height: 1.55 !important;
+    }
+    [data-milon-page="Inventory"] .counter-page-header {
+      gap: 12px !important;
+      padding: 0 !important;
+      margin-block-end: 12px !important;
+    }
+    [data-milon-page="Inventory"] .counter-page-title {
+      font-size: 28px !important;
+      line-height: 1.3 !important;
+    }
+    [data-milon-page="Inventory"] .counter-page-subtitle {
+      font-size: 14px !important;
+      line-height: 1.55 !important;
+    }
+    [data-milon-page="Inventory"] .counter-eyebrow {
+      font-size: 12px !important;
+    }
+    [data-milon-page="Inventory"] .inventory-focus-content {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 10px !important;
+      margin-block-start: 0 !important;
+    }
+    [data-milon-page="Inventory"] .inventory-focus-content > * {
+      margin-block: 0 !important;
+      min-inline-size: 0 !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-searchbar.counter-toolbar {
+      gap: 8px 12px !important;
+      padding: 10px 12px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-field-label {
+      font-size: 13px !important;
+      line-height: 1.5 !important;
+      margin-block-end: 4px !important;
+    }
+    [data-milon-page="Inventory"] :is(button, a[data-slot="button"], summary, .inventory-focus-import, .inventory-focus-hide-zero) {
+      min-block-size: 44px !important;
+      min-inline-size: 44px !important;
+    }
+    [data-milon-page="Inventory"] :is(button, a[data-slot="button"], .inventory-focus-import > [data-slot="button"]) {
+      font-size: 14px !important;
+      line-height: 1.5 !important;
+      block-size: auto !important;
+      padding-block: 8px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-search-input {
+      min-block-size: 48px !important;
+      block-size: 48px !important;
+      font-size: 16px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-type-tabs.counter-toolbar {
+      gap: 6px !important;
+      padding: 0 12px 8px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-type-tabs button {
+      flex: 0 1 auto !important;
+      padding-inline: 12px !important;
+      white-space: normal !important;
+    }
+    [data-milon-page="Inventory"] .counter-panel-heading {
+      padding: 10px 12px !important;
+      min-block-size: 44px !important;
+      gap: 8px !important;
+    }
+    [data-milon-page="Inventory"] .counter-panel-heading h2 {
+      font-size: 17px !important;
+      line-height: 1.5 !important;
+    }
+    [data-milon-page="Inventory"] #inventory-sort-scope {
+      padding: 8px 12px !important;
+      font-size: 13px !important;
+      line-height: 1.55 !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-results :is(th, td) {
+      padding: 8px 12px !important;
+      font-size: 14px !important;
+      text-align: start !important;
+      vertical-align: middle !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-results th {
+      font-size: 12px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-results td :is(.counter-num, bdi) {
+      font-size: 14px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-results td :is(span, p) {
+      font-size: 14px !important;
+      line-height: 1.55 !important;
+    }
+    [data-milon-page="Inventory"] :is(.inventory-focus-hide-zero, .counter-panel-actions > span) {
+      font-size: 14px !important;
+      line-height: 1.55 !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-results td > div:has(> .pearl-inventory-cell-caption) {
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+      gap: 2px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-cell-caption {
+      order: -1 !important;
+      font-size: 12px !important;
+      line-height: 1.5 !important;
+      margin: 0 !important;
+    }
+    [data-milon-page="Inventory"] .counter-summary > div {
+      padding: 10px 12px !important;
+    }
+    [data-milon-page="Inventory"] .counter-summary > div > div {
+      font-size: 13px !important;
+      line-height: 1.5 !important;
+    }
+    [data-milon-page="Inventory"] .counter-summary .counter-num {
+      direction: inherit !important;
+      text-align: start !important;
+      align-self: stretch !important;
+      font-size: 22px !important;
+      line-height: 1.3 !important;
+      margin-block: 4px 0 !important;
+      font-variant-numeric: tabular-nums !important;
+    }
+    [data-milon-page="Inventory"] :is(.pearl-inventory-summary-scope, .pearl-inventory-record-note) {
+      font-size: 13px !important;
+      line-height: 1.6 !important;
+    }
+    [data-milon-page="Inventory"] .inventory-focus-values :is(summary, dt) {
+      font-size: 14px !important;
+      line-height: 1.55 !important;
+    }
+    [data-milon-page="Inventory"] .inventory-focus-values dd {
+      direction: inherit !important;
+      text-align: start !important;
+      font-size: 18px !important;
+      line-height: 1.5 !important;
+      margin-inline: 0 !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-quantities {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 8px 12px !important;
+      margin-block: 8px 0 !important;
+      inline-size: 100% !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-quantities > div {
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+      gap: 2px !important;
+      min-inline-size: 0 !important;
+      text-align: start !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-quantities dt {
+      font-size: 12px !important;
+      line-height: 1.5 !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-quantities dd {
+      direction: inherit !important;
+      text-align: start !important;
+      margin: 0 !important;
+      font-size: 16px !important;
+      line-height: 1.5 !important;
+      font-variant-numeric: tabular-nums !important;
+    }
+  }
+  @media screen and (max-width: 767px) {
+    [data-milon-page="Inventory"] .counter-page-title {
+      font-size: 24px !important;
+    }
+    [data-milon-page="Inventory"] .counter-heading-group {
+      gap: 8px !important;
+    }
+    [data-milon-page="Inventory"] .counter-header-actions {
+      gap: 6px !important;
+    }
+    [data-milon-page="Inventory"] .inventory-focus-primary-actions > button {
+      min-block-size: 48px !important;
+      padding-inline: 8px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-searchbar.counter-toolbar {
+      display: grid !important;
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 6px !important;
+      align-items: stretch !important;
+    }
+    [data-milon-page="Inventory"] :is(.pearl-inventory-search, .pearl-inventory-status-filter) {
+      inline-size: 100% !important;
+      min-inline-size: 0 !important;
+    }
+    [data-milon-page="Inventory"] .inventory-focus-hide-zero {
+      font-size: 13px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-type-tabs button {
+      flex: 1 1 84px !important;
+      padding-inline: 8px !important;
+      font-size: 13px !important;
+      gap: 5px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-row {
+      padding: 10px !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-row > div:first-child > div:first-child {
+      align-items: flex-start !important;
+    }
+    [data-milon-page="Inventory"] .pearl-inventory-mobile-row .counter-num:has(> bdi) {
+      font-size: 13px !important;
+      line-height: 1.6 !important;
+      overflow-wrap: anywhere !important;
+    }
+    [data-milon-page="Inventory"] .counter-panel-heading h2 {
+      font-size: 15px !important;
+    }
+  }
+}

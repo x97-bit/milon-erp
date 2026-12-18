@@ -1,9 +1,23 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
+import "@/styles/public-secondary.css";
+import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { motion, AnimatePresence } from "framer-motion";
-import { useParams } from "wouter";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
+import {
+  PublicLocaleProvider,
+  usePublicLocale,
+} from "@/components/public/PublicLocale";
+import { BrandLogo } from "@/components/branding/BrandLogo";
+import { useTheme } from "@/contexts/ThemeContext";
+import { motion, useReducedMotion } from "framer-motion";
+import { useParams, useSearch } from "wouter";
 import {
   Phone,
   Sparkles,
@@ -15,22 +29,21 @@ import {
   Target,
   Clock,
   CheckCircle2,
-  XCircle,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 
-// ===== SOUND EFFECTS (Web Audio API) =====
+// Sound is an optional, page-local presentation preference; no storage key is added.
 const audioCtxRef = { current: null as AudioContext | null };
-
 function getAudioCtx() {
-  if (!audioCtxRef.current) {
-    audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-  }
-  if (audioCtxRef.current.state === "suspended") {
-    audioCtxRef.current.resume();
-  }
+  if (!audioCtxRef.current)
+    audioCtxRef.current = new (
+      window.AudioContext || (window as any).webkitAudioContext
+    )();
+  if (audioCtxRef.current.state === "suspended")
+    void audioCtxRef.current.resume();
   return audioCtxRef.current;
 }
-
 function playTickSound() {
   try {
     const ctx = getAudioCtx();
@@ -38,20 +51,19 @@ function playTickSound() {
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.type = "sine";
     osc.frequency.setValueAtTime(800 + Math.random() * 400, ctx.currentTime);
     gain.gain.setValueAtTime(0.1, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
     osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + 0.05);
-  } catch (e) { /* silent fail */ }
+  } catch {
+    /* Sound is optional. */
+  }
 }
-
 function playCelebrationSound() {
   try {
     const ctx = getAudioCtx();
-    const notes = [523.25, 659.25, 783.99, 1046.50];
-    notes.forEach((freq, i) => {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.connect(gain);
@@ -59,13 +71,17 @@ function playCelebrationSound() {
       osc.type = "triangle";
       osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.12);
       gain.gain.setValueAtTime(0.2, ctx.currentTime + i * 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.4);
+      gain.gain.exponentialRampToValueAtTime(
+        0.001,
+        ctx.currentTime + i * 0.12 + 0.4
+      );
       osc.start(ctx.currentTime + i * 0.12);
       osc.stop(ctx.currentTime + i * 0.12 + 0.4);
     });
-  } catch (e) { /* silent fail */ }
+  } catch {
+    /* Sound is optional. */
+  }
 }
-
 function playLoseSound() {
   try {
     const ctx = getAudioCtx();
@@ -73,816 +89,1235 @@ function playLoseSound() {
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.type = "sine";
     osc.frequency.setValueAtTime(300, ctx.currentTime);
     osc.frequency.linearRampToValueAtTime(150, ctx.currentTime + 0.4);
     gain.gain.setValueAtTime(0.15, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
     osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + 0.4);
-  } catch (e) { /* silent fail */ }
+  } catch {
+    /* Sound is optional. */
+  }
 }
 
-// ===== CONFETTI EFFECT =====
-function Confetti() {
-  const colors = ["#ff6b6b", "#ffd93d", "#6bcb77", "#4d96ff", "#ff8cc8", "#a855f7"];
-  const pieces = Array.from({ length: 60 }, (_, i) => ({
-    id: i,
-    x: Math.random() * 100,
-    delay: Math.random() * 0.5,
-    duration: 2 + Math.random() * 2,
-    color: colors[Math.floor(Math.random() * colors.length)],
-    size: 6 + Math.random() * 8,
-    rotation: Math.random() * 360,
-  }));
-
+function PlayFrame({
+  children,
+  centered = false,
+}: {
+  children: ReactNode;
+  centered?: boolean;
+}) {
+  const displayLocale = useDisplayLocale();
+  const { language } = usePublicLocale();
+  const { theme } = useTheme();
   return (
-    <div className="fixed inset-0 pointer-events-none z-[100]">
-      {pieces.map((p) => (
+    <main
+      data-milon-page="Play"
+      className="milon-v8-page min-h-dvh bg-[var(--milon-ground)] text-[var(--milon-ink)]"
+      lang={displayLocale ?? language}
+      dir={language === "ar" ? "rtl" : "ltr"}
+    >
+      <CounterPage
+        page="play"
+        className={`min-h-dvh px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 ${centered ? "flex flex-col items-center justify-center gap-5" : "space-y-5"}`}
+      >
+        <div className="mx-auto flex w-full max-w-2xl justify-center">
+          <BrandLogo
+            variant="mark"
+            tone={theme}
+            alt="X-Milon — Octopus Edition"
+            className="size-12"
+          />
+        </div>
+        {children}
+      </CounterPage>
+    </main>
+  );
+}
+
+function ReadError({
+  message,
+  retry,
+  busy = false,
+}: {
+  message: string;
+  retry: () => void;
+  busy?: boolean;
+}) {
+  const { text } = usePublicLocale();
+  return (
+    <div className="milon-v8-state milon-v8-status--danger space-y-3 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-4">
+      <p
+        role="alert"
+        className="break-words text-base text-[var(--milon-danger)]"
+      >
+        {message}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-12"
+        onClick={retry}
+        disabled={busy}
+      >
+        {busy
+          ? text("جارٍ إعادة القراءة…", "Reading again…")
+          : text("إعادة القراءة", "Read again")}
+      </Button>
+    </div>
+  );
+}
+
+function LoadingState({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      className="milon-v8-state flex items-center justify-center gap-3 py-6 text-base text-[var(--milon-muted)]"
+    >
+      <Loader2
+        className="size-5 animate-spin motion-reduce:animate-none"
+        aria-hidden="true"
+      />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function Confetti() {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: 60 }, (_, id) => ({
+        id,
+        x: Math.random() * 100,
+        delay: Math.random() * 0.5,
+        duration: 2 + Math.random() * 2,
+        color: [
+          "var(--milon-action)",
+          "var(--milon-success)",
+          "var(--milon-warning)",
+        ][id % 3],
+        size: 6 + Math.random() * 8,
+      })),
+    []
+  );
+  return (
+    <div
+      aria-hidden="true"
+      className="fixed inset-0 pointer-events-none z-[100] overflow-hidden"
+    >
+      {pieces.map(p => (
         <motion.div
           key={p.id}
-          initial={{ y: -20, x: `${p.x}vw`, opacity: 1, rotate: 0 }}
-          animate={{ y: "110vh", opacity: 0, rotate: p.rotation + 720 }}
+          initial={{ y: -20, x: `${p.x}vw`, opacity: 1 }}
+          animate={{ y: "110vh", opacity: 0, rotate: 720 }}
           transition={{ duration: p.duration, delay: p.delay, ease: "easeIn" }}
-          className="absolute"
-          style={{
-            width: p.size,
-            height: p.size,
-            backgroundColor: p.color,
-            borderRadius: Math.random() > 0.5 ? "50%" : "2px",
-          }}
+          className="absolute rounded-sm"
+          style={{ width: p.size, height: p.size, backgroundColor: p.color }}
         />
       ))}
     </div>
   );
 }
 
-// ===== SPIN WHEEL COMPONENT =====
+type SpinResult = { name: string; type: string };
 function SpinWheel({
   prizes,
   onSpin,
   isSpinning,
   result,
-  canSpin = true,
+  canSpin,
+  soundEnabled,
 }: {
   prizes: { id: number; name: string; color: string }[];
   onSpin: () => void;
   isSpinning: boolean;
-  result: { name: string; type: string } | null;
-  canSpin?: boolean;
+  result: SpinResult | null;
+  canSpin: boolean;
+  soundEnabled: boolean;
 }) {
+  const { text } = usePublicLocale();
+  const reducedMotion = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [rotation, setRotation] = useState(0);
-  const [showResult, setShowResult] = useState(false);
+  const celebrated = useRef(false);
 
-  // Draw wheel
+  // Decorative only: no pointer or prize labels imply a locally selected winner.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || prizes.length === 0) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const size = canvas.width;
-    const center = size / 2;
-    const radius = center - 10;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx || !prizes.length) return;
+    const center = canvas.width / 2;
     const sliceAngle = (2 * Math.PI) / prizes.length;
-
-    ctx.clearRect(0, 0, size, size);
-
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     prizes.forEach((prize, i) => {
-      const startAngle = i * sliceAngle;
-      const endAngle = startAngle + sliceAngle;
-
       ctx.beginPath();
       ctx.moveTo(center, center);
-      ctx.arc(center, center, radius, startAngle, endAngle);
+      ctx.arc(
+        center,
+        center,
+        center - 10,
+        i * sliceAngle,
+        (i + 1) * sliceAngle
+      );
       ctx.closePath();
-      ctx.fillStyle = prize.color || `hsl(${(i * 360) / prizes.length}, 70%, 55%)`;
+      ctx.fillStyle = prize.color;
       ctx.fill();
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.translate(center, center);
-      ctx.rotate(startAngle + sliceAngle / 2);
-      ctx.textAlign = "right";
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 11px sans-serif";
-      ctx.shadowColor = "rgba(0,0,0,0.5)";
-      ctx.shadowBlur = 3;
-      const text = prize.name.length > 12 ? prize.name.slice(0, 12) + "..." : prize.name;
-      ctx.fillText(text, radius - 20, 5);
-      ctx.restore();
     });
-
-    // Center circle
-    ctx.beginPath();
-    ctx.arc(center, center, 25, 0, 2 * Math.PI);
-    ctx.fillStyle = "#1a1a2e";
-    ctx.fill();
-    ctx.strokeStyle = "#ffd700";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.fillStyle = "#ffd700";
-    ctx.font = "bold 14px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("🎯", center, center);
   }, [prizes]);
 
-  // Animate spin with tick sounds
   useEffect(() => {
-    if (isSpinning) {
-      setShowResult(false);
-      const targetRotation = rotation + 1440 + Math.random() * 720;
-      setRotation(targetRotation);
-
-      const tickIntervals: NodeJS.Timeout[] = [];
-      let delay = 80;
-      let elapsed = 0;
-      const scheduleTick = () => {
-        if (elapsed < 3800) {
-          tickIntervals.push(setTimeout(() => playTickSound(), elapsed));
-          elapsed += delay;
-          delay = Math.min(delay * 1.08, 400);
-          scheduleTick();
-        }
-      };
-      scheduleTick();
-
-      setTimeout(() => {
-        setShowResult(true);
-        if (result?.type !== "nothing") {
-          playCelebrationSound();
-        } else {
-          playLoseSound();
-        }
-      }, 4000);
-
-      return () => tickIntervals.forEach(clearTimeout);
+    if (!isSpinning) return;
+    celebrated.current = false;
+    if (!reducedMotion) setRotation(previous => previous + 1800);
+    if (!soundEnabled || reducedMotion) return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let elapsed = 0;
+    let delay = 80;
+    while (elapsed < 3800) {
+      timers.push(setTimeout(playTickSound, elapsed));
+      elapsed += delay;
+      delay = Math.min(delay * 1.08, 400);
     }
-  }, [isSpinning]);
+    return () => timers.forEach(clearTimeout);
+  }, [isSpinning, reducedMotion, soundEnabled]);
 
   useEffect(() => {
-    if (showResult && result) {
-      if (result.type !== "nothing") playCelebrationSound();
-      else playLoseSound();
+    if (isSpinning || !result || celebrated.current) return;
+    celebrated.current = true;
+    if (soundEnabled && !reducedMotion) {
+      if (result.type === "nothing") playLoseSound();
+      else playCelebrationSound();
     }
-  }, [showResult, result]);
+  }, [isSpinning, result, soundEnabled, reducedMotion]);
 
-  if (prizes.length === 0) {
+  if (!prizes.length)
     return (
-      <div className="text-center py-10 text-muted-foreground">
-        <Gift className="w-12 h-12 mx-auto mb-3 opacity-50" />
-        <p>لا توجد جوائز متاحة حالياً</p>
+      <div className="milon-v8-state py-6 text-center">
+        <Gift
+          className="mx-auto mb-3 size-10 text-[var(--milon-muted)]"
+          aria-hidden="true"
+        />
+        <p>
+          {text(
+            "لا توجد جوائز متاحة حالياً",
+            "No prizes are currently available"
+          )}
+        </p>
       </div>
     );
-  }
 
   return (
-    <div className="flex flex-col items-center gap-5">
-      <div className="relative">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-2 z-10">
-          <div className="w-0 h-0 border-l-[12px] border-r-[12px] border-t-[24px] border-l-transparent border-r-transparent border-t-red-500 drop-shadow-lg" />
-        </div>
+    <div className="flex min-w-0 flex-col items-center gap-4">
+      <div className="relative w-full max-w-[300px] rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-2">
         <motion.div
           animate={{ rotate: rotation }}
-          transition={{ duration: 4, ease: [0.2, 0.8, 0.3, 1] }}
-          className="rounded-full shadow-[0_0_40px_rgba(255,215,0,0.3)]"
+          transition={{
+            duration: reducedMotion ? 0 : 4,
+            ease: [0.2, 0.8, 0.3, 1],
+          }}
+          className="rounded-full"
         >
-          <canvas ref={canvasRef} width={300} height={300} className="rounded-full" />
+          <canvas
+            ref={canvasRef}
+            width={300}
+            height={300}
+            aria-hidden="true"
+            className="block h-auto w-full rounded-full"
+          />
         </motion.div>
-        <div className="absolute inset-0 rounded-full border-4 border-yellow-400/30 animate-pulse" />
+        <Gift
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 size-12 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--milon-surface)] p-2 text-[var(--milon-action)]"
+        />
       </div>
-
+      <p className="text-center text-base text-[var(--milon-muted)]">
+        {text(
+          "الدوران رمزي؛ النتيجة المؤكدة تظهر أدناه بعد رد الخادم.",
+          "The spin is decorative; the confirmed server result appears below."
+        )}
+      </p>
+      <div className="w-full rounded-xl border border-[var(--milon-line)] p-3">
+        <h3 className="milon-v8-section-title mb-2 text-base font-bold">
+          {text("الجوائز المتاحة", "Available prizes")}
+        </h3>
+        <ul className="list-inside list-disc space-y-1 text-base">
+          {prizes.map(prize => (
+            <li key={prize.id} className="break-words">
+              <bdi dir="auto">{prize.name}</bdi>
+            </li>
+          ))}
+        </ul>
+      </div>
       {!result && canSpin && (
         <Button
+          type="button"
           onClick={onSpin}
           disabled={isSpinning}
-          className="bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-400 hover:to-orange-400 text-black font-bold text-lg px-10 py-6 rounded-full shadow-[0_0_30px_rgba(255,215,0,0.4)] transition-all hover:shadow-[0_0_50px_rgba(255,215,0,0.6)] disabled:opacity-50"
+          aria-busy={isSpinning}
+          className="counter-action-primary min-h-12 w-full px-6 text-base"
         >
           {isSpinning ? (
-            <Loader2 className="w-6 h-6 animate-spin" />
+            <>
+              <Loader2
+                className="size-5 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              {text("جارٍ تأكيد النتيجة…", "Confirming the result…")}
+            </>
           ) : (
             <>
-              <Sparkles className="w-5 h-5 mr-2" />
-              دوّر العجلة!
+              <Sparkles className="size-5" aria-hidden="true" />
+              {text("دوّر العجلة!", "Spin the wheel!")}
             </>
           )}
         </Button>
       )}
-
-      <AnimatePresence>
-        {showResult && result && (
-          <motion.div
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="text-center bg-gradient-to-br from-yellow-500/20 to-orange-500/20 border border-yellow-500/30 rounded-2xl p-6 backdrop-blur-sm"
-          >
-            {result.type === "nothing" ? (
-              <>
-                <p className="text-xl text-white/80 mb-2">حظ أوفر!</p>
-                <p className="text-white/60">جرب مرة أخرى في المرة القادمة 💪</p>
-              </>
-            ) : (
-              <>
-                <Trophy className="w-10 h-10 text-yellow-400 mx-auto mb-2" />
-                <p className="text-2xl font-bold text-yellow-400 mb-1">مبروك! 🎉</p>
-                <p className="text-xl text-white">{result.name}</p>
-              </>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {isSpinning && result && (
+        <LoadingState
+          label={text(
+            "جارٍ عرض النتيجة المؤكدة…",
+            "Preparing the confirmed result…"
+          )}
+        />
+      )}
+      {!isSpinning && result && (
+        <div
+          role="status"
+          className="milon-v8-state w-full rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-5 text-center"
+        >
+          {result.type === "nothing" ? (
+            <>
+              <p className="mb-2 text-xl font-extrabold">
+                {text("حظ أوفر!", "Better luck next time!")}
+              </p>
+              <p className="text-[var(--milon-muted)]">
+                {text("جرب مرة أخرى في المرة القادمة", "Try again next time")}
+              </p>
+            </>
+          ) : (
+            <>
+              <Trophy
+                className="mx-auto mb-2 size-10 text-[var(--milon-success)]"
+                aria-hidden="true"
+              />
+              <p className="mb-1 text-2xl font-extrabold text-[var(--milon-success)]">
+                {text("مبروك!", "Congratulations!")}
+              </p>
+              <p className="break-words text-xl font-bold">
+                <bdi dir="auto">{result.name}</bdi>
+              </p>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-// ===== PREDICTION CONTEST CARD =====
 function PredictionCard({
   contest,
   phone,
-  storeId,
+  token,
+  capability,
 }: {
-  contest: { id: number; title: string; description: string | null; options: string[]; prizeDescription: string; deadline: number };
+  contest: {
+    id: number;
+    title: string;
+    description: string | null;
+    options: string[];
+    prizeDescription: string;
+    deadline: number;
+  };
   phone: string;
-  storeId: string;
+  token: string;
+  capability?: string;
 }) {
+  const uiCopy = useDisplayCopy();
+  const { text, language, locale: dateLanguage } = usePublicLocale();
   const [selected, setSelected] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [myChoice, setMyChoice] = useState("");
-
-  // Check if already submitted
+  const [now, setNow] = useState(Date.now);
+  const submitLock = useRef(false);
   const myPrediction = trpc.game.getMyPrediction.useQuery(
-    { storeId, contestId: contest.id, phone },
-    { enabled: !!phone && !!storeId }
+    { token, contestId: contest.id, phone, capability },
+    { enabled: !!phone && !!token }
   );
-
   useEffect(() => {
     if (myPrediction.data?.submitted) {
       setSubmitted(true);
       setMyChoice(myPrediction.data.selectedOption || "");
     }
   }, [myPrediction.data]);
-
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const timer = setInterval(update, 60000);
+    const onVisible = () => {
+      if (!document.hidden) update();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
   const submitMutation = trpc.game.submitPrediction.useMutation({
     onSuccess: () => {
+      submitLock.current = false;
       setSubmitted(true);
       setMyChoice(selected);
-      playCelebrationSound();
     },
-    onError: (err) => {
-      // show inline error
+    onError: () => {
+      submitLock.current = false;
     },
   });
-
-  const timeLeft = contest.deadline - Date.now();
+  const timeLeft = contest.deadline - now;
   const hoursLeft = Math.max(0, Math.floor(timeLeft / (1000 * 60 * 60)));
-  const minutesLeft = Math.max(0, Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60)));
+  const minutesLeft = Math.max(
+    0,
+    Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60))
+  );
   const isExpired = timeLeft <= 0;
-
+  const handleSubmit = () => {
+    if (
+      submitLock.current ||
+      submitMutation.isPending ||
+      !selected ||
+      submitted ||
+      myPrediction.isLoading ||
+      myPrediction.isError ||
+      Date.now() >= contest.deadline
+    )
+      return;
+    submitLock.current = true;
+    submitMutation.mutate({
+      token,
+      contestId: contest.id,
+      phone,
+      selectedOption: selected,
+      capability,
+    });
+  };
   return (
-    <motion.div
-      initial={{ y: 20, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      className="bg-card border border-border rounded-2xl p-5 space-y-4"
+    <section
+      className="counter-panel milon-v8-panel min-w-0 space-y-4 p-4 sm:p-5"
+      aria-labelledby={`prediction-${contest.id}-title`}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <h3 className="text-lg font-bold text-foreground">{contest.title}</h3>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3
+            id={`prediction-${contest.id}-title`}
+            className="break-words text-lg font-extrabold"
+          >
+            <bdi dir="auto">{contest.title}</bdi>
+          </h3>
           {contest.description && (
-            <p className="text-muted-foreground text-sm mt-1">{contest.description}</p>
+            <p
+              dir="auto"
+              className="mt-1 break-words text-base text-[var(--milon-muted)]"
+            >
+              {contest.description}
+            </p>
           )}
         </div>
-        <div className="flex items-center gap-1 text-xs text-amber-400 bg-amber-500/10 px-2 py-1 rounded-full">
-          <Clock className="w-3 h-3" />
-          {isExpired ? "انتهى" : `${hoursLeft}س ${minutesLeft}د`}
+        <div className="counter-status text-base text-[var(--milon-muted)]">
+          <Clock className="size-4" aria-hidden="true" />
+          <span>
+            {isExpired
+              ? text("انتهى", "Ended")
+              : text(
+                  uiCopy`${hoursLeft}س ${minutesLeft}د`,
+                  `${hoursLeft}h ${minutesLeft}m`
+                )}
+          </span>
         </div>
       </div>
-
-      {/* Prize */}
-      <div className="flex items-center gap-2 bg-yellow-500/10 border border-yellow-500/20 rounded-xl px-3 py-2">
-        <Trophy className="w-4 h-4 text-yellow-400" />
-        <span className="text-sm text-yellow-300">الجائزة: {contest.prizeDescription}</span>
+      <p className="text-base text-[var(--milon-muted)]">
+        {text("موعد الانتهاء: ", "Deadline: ")}
+        <time dateTime={new Date(contest.deadline).toISOString()}>
+          {new Date(contest.deadline).toLocaleString(
+            dateLanguage === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ" : "en-GB"
+          )}
+        </time>
+      </p>
+      <div className="flex items-start gap-2 rounded-xl border border-[var(--milon-line)] px-3 py-3">
+        <Trophy
+          className="size-5 shrink-0 text-[var(--milon-warning)]"
+          aria-hidden="true"
+        />
+        <span className="break-words text-base font-bold">
+          {text("الجائزة: ", "Prize: ")}
+          <bdi dir="auto">{contest.prizeDescription}</bdi>
+        </span>
       </div>
-
-      {/* Options */}
       {submitted ? (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 text-green-500 text-sm">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>تم تسجيل توقعك: <strong>{myChoice}</strong></span>
+        <div role="status" className="space-y-2">
+          <div className="flex items-center gap-2 text-base text-[var(--milon-success)]">
+            <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
+            <span>
+              {text("تم تسجيل توقعك: ", "Your prediction is recorded: ")}
+              <strong>
+                <bdi dir="auto">{myChoice}</bdi>
+              </strong>
+            </span>
           </div>
           {myPrediction.data?.isWinner === true && (
-            <div className="bg-green-500/20 border border-green-500/30 rounded-xl p-3 text-center">
-              <Trophy className="w-6 h-6 text-green-400 mx-auto mb-1" />
-              <p className="text-green-400 font-bold">مبروك! توقعك صحيح 🎉</p>
-            </div>
+            <p className="milon-v8-status--success text-base text-[var(--milon-success)]">
+              {text(
+                "مبروك! توقعك صحيح",
+                "Congratulations! Your prediction was correct"
+              )}
+            </p>
           )}
           {myPrediction.data?.isWinner === false && (
-            <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 text-center">
-              <XCircle className="w-5 h-5 text-red-400 mx-auto mb-1" />
-              <p className="text-red-400 text-sm">للأسف توقعك لم يكن صحيحاً - حظ أوفر!</p>
-            </div>
+            <p className="milon-v8-status--danger text-base text-[var(--milon-danger)]">
+              {text(
+                "للأسف توقعك لم يكن صحيحاً - حظ أوفر!",
+                "Your prediction was not correct — better luck next time!"
+              )}
+            </p>
           )}
         </div>
+      ) : myPrediction.isLoading ? (
+        <LoadingState
+          label={text(
+            "جارٍ التحقق من مشاركتك السابقة…",
+            "Checking your previous entry…"
+          )}
+        />
+      ) : myPrediction.isError ? (
+        <ReadError
+          message={text(
+            "تعذر قراءة مشاركتك السابقة. لم يتم إرسال توقع جديد.",
+            "Could not read your previous entry. No new prediction was sent."
+          )}
+          retry={() => {
+            void myPrediction.refetch();
+          }}
+          busy={myPrediction.isFetching}
+        />
       ) : isExpired ? (
-        <p className="text-muted-foreground text-sm text-center">انتهى وقت المشاركة</p>
+        <p
+          role="status"
+          className="text-center text-base text-[var(--milon-muted)]"
+        >
+          {text("انتهى وقت المشاركة", "Entries are closed")}
+        </p>
       ) : (
         <div className="space-y-3">
-          <p className="text-muted-foreground text-sm">اختر توقعك:</p>
-          <div className="grid grid-cols-2 gap-2">
-            {contest.options.map((option) => (
+          <p
+            id={`prediction-${contest.id}-options`}
+            className="text-base font-bold"
+          >
+            {text("اختر توقعك:", "Choose your prediction:")}
+          </p>
+          <div
+            role="group"
+            aria-labelledby={`prediction-${contest.id}-options`}
+            className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+          >
+            {contest.options.map(option => (
               <button
                 key={option}
+                type="button"
+                aria-pressed={selected === option}
+                disabled={submitMutation.isPending}
                 onClick={() => setSelected(option)}
-                className={`px-4 py-3 rounded-xl text-sm font-medium transition-all border ${
-                  selected === option
-                    ? "bg-primary/15 border-primary text-primary"
-                    : "bg-muted/30 border-border text-muted-foreground hover:bg-muted/50 hover:border-border"
-                }`}
+                className={`min-h-12 break-words rounded-xl border px-4 py-2 text-base font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)] disabled:opacity-60 ${selected === option ? "border-[var(--milon-action)] bg-[var(--milon-selected)] text-[var(--milon-ink)]" : "border-[var(--milon-line)] bg-[var(--milon-surface)] text-[var(--milon-ink)] hover:bg-[var(--milon-hover)]"}`}
               >
-                {option}
+                <bdi dir="auto">{option}</bdi>
               </button>
             ))}
           </div>
           <Button
-            onClick={() => submitMutation.mutate({ storeId, contestId: contest.id, phone, selectedOption: selected })}
+            type="button"
+            onClick={handleSubmit}
             disabled={!selected || submitMutation.isPending}
-            className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl"
+            aria-busy={submitMutation.isPending}
+            className="counter-action-primary min-h-12 w-full"
           >
             {submitMutation.isPending ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <>
+                <Loader2
+                  className="size-5 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                {text("جارٍ تأكيد التوقع…", "Confirming your prediction…")}
+              </>
             ) : (
               <>
-                <Target className="w-4 h-4 mr-2" />
-                تأكيد التوقع
+                <Target className="size-5" aria-hidden="true" />
+                {text("تأكيد التوقع", "Confirm prediction")}
               </>
             )}
           </Button>
           {submitMutation.error && (
-            <p className="text-red-400 text-xs text-center">{submitMutation.error.message}</p>
+            <p
+              role="alert"
+              dir="auto"
+              className="break-words text-base text-[var(--milon-danger)]"
+            >
+              {submitMutation.error.message}
+            </p>
           )}
         </div>
       )}
-    </motion.div>
+    </section>
   );
 }
 
-// ===== GAME TAB SELECTOR =====
 type GameTab = "wheel" | "predictions" | "raffles";
-
-// ===== MAIN PLAY PAGE =====
 export default function Play() {
   const params = useParams<{ token?: string }>();
+  const search = useSearch();
+  const query = new URLSearchParams(search);
+  const token = params.token || query.get("token") || query.get("t") || "";
+  const capability = query.get("cap") || undefined;
+  return (
+    <PublicLocaleProvider>
+      <PlayContent key={JSON.stringify([token, capability])} token={token} capability={capability} />
+    </PublicLocaleProvider>
+  );
+}
+function PlayContent({ token, capability }: { token: string; capability?: string }) {
+  const uiCopy = useDisplayCopy();
+  const { text } = usePublicLocale();
+  const reducedMotion = useReducedMotion();
   const [phone, setPhone] = useState("");
-  const [storeId, setStoreId] = useState("");
   const [verified, setVerified] = useState(false);
-  const [customerName, setCustomerName] = useState("");
-  const [customerPoints, setCustomerPoints] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
-  const [spinResult, setSpinResult] = useState<{ name: string; type: string } | null>(null);
+  const [spinResult, setSpinResult] = useState<SpinResult | null>(null);
   const [showConfetti, setShowConfetti] = useState(false);
   const [error, setError] = useState("");
   const [activeGame, setActiveGame] = useState<GameTab>("wheel");
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const verifyLock = useRef(false);
+  const spinLock = useRef(false);
+  const presentationTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => presentationTimers.current.forEach(clearTimeout), []);
 
-  // Get token from URL path or query params (backwards compatible)
-  const token = useMemo(() => {
-    const pathToken = params.token;
-    if (pathToken) return pathToken;
-    const urlParams = new URLSearchParams(window.location.search);
-    return urlParams.get("token") || urlParams.get("t") || "";
-  }, [params.token]);
-
-  // Legacy: also support ?store= for backwards compatibility
-  const legacyStoreId = useMemo(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    return urlParams.get("store") || urlParams.get("s") || "";
-  }, []);
-
-  // Check game status (by token or legacy storeId)
   const statusQuery = trpc.game.checkStatus.useQuery(
-    { token: token || undefined, storeId: legacyStoreId || undefined },
-    { enabled: !!(token || legacyStoreId) }
+    { token },
+    { enabled: !!token }
   );
-
-  // Set storeId from status response and auto-select correct tab based on token type
   useEffect(() => {
-    if (statusQuery.data?.storeId) {
-      setStoreId(statusQuery.data.storeId);
-    }
-    // Auto-select the correct game tab based on token type
-    if (statusQuery.data?.tokenType === "prediction") {
+    if (statusQuery.data?.tokenType === "prediction")
       setActiveGame("predictions");
-    } else if (statusQuery.data?.tokenType === "raffle") {
-      setActiveGame("raffles");
-    }
+    else if (statusQuery.data?.tokenType === "raffle") setActiveGame("raffles");
   }, [statusQuery.data]);
-
-  // Get wheel prizes for display
   const prizesQuery = trpc.game.getWheelPrizes.useQuery(
-    { storeId },
-    { enabled: !!storeId && verified }
+    { token },
+    { enabled: !!token && verified && statusQuery.data?.tokenType === "game" }
   );
-
-  // Get active raffles
   const rafflesQuery = trpc.game.getActiveRaffles.useQuery(
-    { storeId, phone: phone.trim() },
-    { enabled: !!storeId && verified && !!phone.trim() }
+    { token, phone: phone.trim(), capability },
+    {
+      enabled:
+        !!token &&
+        verified &&
+        !!phone.trim() &&
+        (statusQuery.data?.tokenType === "game" ||
+          statusQuery.data?.tokenType === "raffle"),
+    }
   );
-
-  // Get prediction contests
   const predictionsQuery = trpc.game.getActivePredictions.useQuery(
-    { storeId },
-    { enabled: !!storeId && verified }
+    { token },
+    {
+      enabled:
+        !!token &&
+        verified &&
+        (statusQuery.data?.tokenType === "game" ||
+          statusQuery.data?.tokenType === "prediction"),
+    }
   );
-
-  // Get remaining spins
   const remainingSpinsQuery = trpc.game.getRemainingSpins.useQuery(
-    { storeId, phone: phone.trim() },
-    { enabled: !!storeId && verified && !!phone.trim() }
+    { token, phone: phone.trim(), capability },
+    {
+      enabled:
+        !!token &&
+        verified &&
+        !!phone.trim() &&
+        statusQuery.data?.tokenType === "game",
+    }
   );
-
-  // Verify customer mutation
   const verifyMutation = trpc.game.verifyCustomer.useMutation({
-    onSuccess: (data) => {
-      if (data.verified && data.customer) {
+    onSuccess: data => {
+      verifyLock.current = false;
+      if (data.verified) {
         setVerified(true);
-        setCustomerName(data.customer.name);
-        setCustomerPoints(data.customer.points);
         setError("");
-      } else {
-        setError(data.reason || "غير مؤهل");
-      }
+      } else setError(data.reason || text("غير مؤهل", "Not eligible"));
     },
-    onError: (err) => setError(err.message),
+    onError: err => {
+      verifyLock.current = false;
+      setError(err.message);
+    },
   });
-
-  // Spin mutation
   const spinMutation = trpc.game.spin.useMutation({
-    onSuccess: (data) => {
+    onSuccess: data => {
       setSpinResult({ name: data.prize.name, type: data.prize.type });
-      if (data.prize.type !== "nothing") {
-        setTimeout(() => setShowConfetti(true), 3500);
-        setTimeout(() => setShowConfetti(false), 7000);
+      if (!reducedMotion && data.prize.type !== "nothing") {
+        presentationTimers.current.push(
+          setTimeout(() => setShowConfetti(true), 3500)
+        );
+        presentationTimers.current.push(
+          setTimeout(() => setShowConfetti(false), 7000)
+        );
       }
-      setTimeout(() => {
-        setIsSpinning(false);
-        remainingSpinsQuery.refetch();
-      }, 4000);
+      presentationTimers.current.push(
+        setTimeout(
+          () => {
+            spinLock.current = false;
+            setIsSpinning(false);
+            void remainingSpinsQuery.refetch();
+          },
+          reducedMotion ? 0 : 4000
+        )
+      );
     },
-    onError: (err) => {
+    onError: err => {
+      spinLock.current = false;
       setError(err.message);
       setIsSpinning(false);
     },
   });
-
-  const remainingSpins = remainingSpinsQuery.data?.remaining ?? 1;
-  const spinLimitPerDay = remainingSpinsQuery.data?.limit ?? 1;
-  const canSpin = remainingSpins > 0;
-
+  const remainingSpins = remainingSpinsQuery.data?.remaining;
+  const spinLimitPerDay = remainingSpinsQuery.data?.limit;
+  const spinsReady =
+    !!remainingSpinsQuery.data &&
+    !remainingSpinsQuery.isError &&
+    !remainingSpinsQuery.isFetching;
+  const prizesReady =
+    !!prizesQuery.data && !prizesQuery.isError && !prizesQuery.isFetching;
+  const canSpin = spinsReady && prizesReady && (remainingSpins ?? 0) > 0;
   const handleVerify = () => {
+    if (verifyLock.current || verifyMutation.isPending) return;
     if (!phone.trim()) {
-      setError("أدخل رقم الهاتف");
+      setError(text("أدخل رقم الهاتف", "Enter your phone number"));
       return;
     }
+    verifyLock.current = true;
     setError("");
-    verifyMutation.mutate({ storeId, phone: phone.trim() });
+    verifyMutation.mutate({ token, phone: phone.trim(), capability });
   };
-
   const handleSpin = () => {
+    if (spinLock.current || isSpinning || spinMutation.isPending || !canSpin)
+      return;
+    spinLock.current = true;
+    presentationTimers.current.forEach(clearTimeout);
+    presentationTimers.current = [];
+    setShowConfetti(false);
+    setError("");
     setIsSpinning(true);
     setSpinResult(null);
-    spinMutation.mutate({ storeId, phone: phone.trim() });
+    spinMutation.mutate({ token, phone: phone.trim(), capability });
   };
 
-  // No token and no store ID
-  if (!token && !legacyStoreId) {
+  if (!token)
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <div className="text-center text-muted-foreground">
-          <Gift className="w-16 h-16 mx-auto mb-4 opacity-50" />
-          <p className="text-xl">رابط غير صالح</p>
-          <p className="text-sm mt-2">تأكد من الرابط الذي حصلت عليه من المتجر</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Loading
-  if (statusQuery.isLoading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="w-10 h-10 text-primary animate-spin" />
-      </div>
-    );
-  }
-
-  // Game disabled or invalid token
-  if (!statusQuery.data?.enabled) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <motion.div
-          initial={{ scale: 0.8, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className="text-center max-w-md"
-        >
-          <div className="w-24 h-24 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-6 border border-primary/30">
-            <Star className="w-12 h-12 text-primary" />
-          </div>
-          <h1 className="text-2xl font-bold text-foreground mb-3">ترقّب!</h1>
-          <p className="text-muted-foreground text-lg">
-            {statusQuery.data?.message || "الرابط غير صالح أو منتهي الصلاحية"}
+      <PlayFrame centered>
+        <CounterPanel className="milon-v8-panel w-full max-w-md text-center">
+          <Gift
+            className="mx-auto mb-4 size-12 text-[var(--milon-muted)]"
+            aria-hidden="true"
+          />
+          <h1 className="milon-v8-title text-2xl font-extrabold">
+            {text("رابط غير صالح", "Invalid link")}
+          </h1>
+          <p className="mt-2 text-base text-[var(--milon-muted)]">
+            {text(
+              "تأكد من الرابط الذي حصلت عليه من المتجر",
+              "Check the link you received from the store"
+            )}
           </p>
-        </motion.div>
-      </div>
+        </CounterPanel>
+      </PlayFrame>
     );
-  }
-
-  // Phone verification screen
-  if (!verified) {
+  if (statusQuery.isLoading)
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <motion.div
-          initial={{ y: 30, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          className="w-full max-w-sm"
-        >
-          <div className="text-center mb-8">
-            <motion.div
-              animate={{ rotate: [0, 10, -10, 0] }}
-              transition={{ duration: 2, repeat: Infinity }}
-              className="inline-block mb-4"
+      <PlayFrame centered>
+        <CounterPanel className="milon-v8-panel w-full max-w-md">
+          <LoadingState
+            label={text("جارٍ تحميل المشاركة…", "Loading participation…")}
+          />
+        </CounterPanel>
+      </PlayFrame>
+    );
+  if (statusQuery.isError)
+    return (
+      <PlayFrame centered>
+        <div className="w-full max-w-md">
+          <h1 className="milon-v8-title mb-4 text-2xl font-extrabold">
+            {text("تعذر قراءة المشاركة", "Could not load participation")}
+          </h1>
+          <ReadError
+            message={text(
+              "تعذر الاتصال. لا يمكن تأكيد حالة الرابط حالياً.",
+              "Connection failed. The link status cannot currently be confirmed."
+            )}
+            retry={() => {
+              void statusQuery.refetch();
+            }}
+            busy={statusQuery.isFetching}
+          />
+        </div>
+      </PlayFrame>
+    );
+  if (!statusQuery.data?.enabled)
+    return (
+      <PlayFrame centered>
+        <CounterPanel className="milon-v8-panel w-full max-w-md text-center">
+          <Star
+            className="mx-auto mb-4 size-10 text-[var(--milon-warning)]"
+            aria-hidden="true"
+          />
+          <h1 className="milon-v8-title mb-3 text-2xl font-extrabold">
+            {text("ترقّب!", "Stay tuned!")}
+          </h1>
+          <p
+            dir="auto"
+            className="break-words text-lg text-[var(--milon-muted)]"
+          >
+            {statusQuery.data?.message ||
+              text(
+                "الرابط غير صالح أو منتهي الصلاحية",
+                "The link is invalid or expired"
+              )}
+          </p>
+        </CounterPanel>
+      </PlayFrame>
+    );
+  if (!verified)
+    return (
+      <PlayFrame centered>
+        <CounterPanel className="milon-v8-panel w-full max-w-sm">
+          <div className="border-b border-[var(--milon-line)] px-5 py-5 text-center">
+            <h1 className="milon-v8-title mb-1 text-2xl font-extrabold">
+              {text("جرّب حظك!", "Try your luck!")}
+            </h1>
+            <p
+              id="play-phone-help"
+              className="text-base text-[var(--milon-muted)]"
             >
-              <div className="w-20 h-20 bg-gradient-to-br from-primary to-primary/70 rounded-full flex items-center justify-center shadow-[0_0_40px_hsl(var(--primary)/0.3)]">
-                <Gift className="w-10 h-10 text-primary-foreground" />
-              </div>
-            </motion.div>
-            <h1 className="text-3xl font-bold text-foreground mb-2">جرّب حظك! 🎉</h1>
-            <p className="text-muted-foreground">أدخل رقم هاتفك للمشاركة</p>
+              {text(
+                "أدخل رقم هاتفك للمشاركة",
+                "Enter your phone number to participate"
+              )}
+            </p>
           </div>
-
-          <div className="bg-card border border-border rounded-2xl p-6 space-y-4">
-            <div className="relative">
-              <Phone className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
-              <Input
-                type="tel"
-                placeholder="رقم الهاتف"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleVerify()}
-                className="pr-11 h-12 text-lg rounded-xl text-right"
-                dir="rtl"
-              />
+          <form
+            onSubmit={event => {
+              event.preventDefault();
+              handleVerify();
+            }}
+            aria-busy={verifyMutation.isPending}
+            className="space-y-4 p-5"
+          >
+            <div className="space-y-2">
+              <label htmlFor="play-phone" className="text-base font-bold">
+                {text("رقم الهاتف", "Phone number")}
+              </label>
+              <div className="relative">
+                <Phone
+                  className="absolute start-3 top-1/2 z-10 size-5 -translate-y-1/2 text-[var(--milon-muted)]"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="play-phone"
+                  name="phone"
+                  type="tel"
+                  autoComplete="tel"
+                  inputMode="tel"
+                  placeholder={text("رقم الهاتف", "Phone number")}
+                  value={phone}
+                  readOnly={verifyMutation.isPending}
+                  onChange={event => setPhone(event.target.value)}
+                  aria-describedby={`play-phone-help${error ? " play-phone-error" : ""}`}
+                  aria-invalid={!!error && !phone.trim() ? true : undefined}
+                  className="h-12 ps-11 text-start text-base"
+                  dir="ltr"
+                />
+              </div>
             </div>
-
             {error && (
-              <motion.p
-                initial={{ opacity: 0, y: -5 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="text-destructive text-sm text-center"
+              <p
+                id="play-phone-error"
+                role="alert"
+                dir="auto"
+                className="milon-v8-status--danger break-words rounded-xl border border-[var(--milon-danger)] bg-[var(--milon-surface)] px-3 py-2 text-base text-[var(--milon-danger)]"
               >
                 {error}
-              </motion.p>
+              </p>
             )}
-
             <Button
-              onClick={handleVerify}
+              type="submit"
               disabled={verifyMutation.isPending}
-              className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold h-12 text-lg rounded-xl"
+              className="counter-action-primary min-h-12 w-full text-base"
             >
               {verifyMutation.isPending ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
+                <>
+                  <Loader2
+                    className="size-5 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                  {text("جارٍ التحقق…", "Verifying…")}
+                </>
               ) : (
-                "تحقق وادخل! ✨"
+                text("تحقق وادخل!", "Verify and enter!")
               )}
             </Button>
-          </div>
-        </motion.div>
-      </div>
+          </form>
+        </CounterPanel>
+      </PlayFrame>
     );
-  }
 
-  // ===== GAME HUB (verified customer) =====
-  const prizes = (prizesQuery.data || []).map((p) => ({
+  // The public prize contract supplies Arabic names only; preserve store-authored data.
+  const prizes = (prizesQuery.data || []).map(p => ({
     id: p.id,
     name: p.nameAr,
-    color: p.color || "#3b82f6",
+    color: p.color || "#265EDD",
   }));
-
   const hasPredictions = (predictionsQuery.data || []).length > 0;
   const hasRaffles = (rafflesQuery.data || []).length > 0;
   const tokenType = statusQuery.data?.tokenType || "game";
-
-  const gameTabs: { id: GameTab; label: string; icon: React.ElementType; show: boolean }[] = [
-    { id: "wheel", label: "عجلة الحظ", icon: Gift, show: tokenType === "game" },
-    { id: "predictions", label: "التوقعات", icon: Target, show: hasPredictions || tokenType === "prediction" },
-    { id: "raffles", label: "السحوبات", icon: PartyPopper, show: hasRaffles || tokenType === "raffle" },
+  const gameTabs = [
+    {
+      id: "wheel" as GameTab,
+      label: text("عجلة الحظ", "Prize wheel"),
+      icon: Gift,
+      show: tokenType === "game",
+    },
+    {
+      id: "predictions" as GameTab,
+      label: text("التوقعات", "Predictions"),
+      icon: Target,
+      show:
+        hasPredictions ||
+        predictionsQuery.isLoading ||
+        predictionsQuery.isError ||
+        tokenType === "prediction",
+    },
+    {
+      id: "raffles" as GameTab,
+      label: text("السحوبات", "Raffles"),
+      icon: PartyPopper,
+      show:
+        hasRaffles ||
+        rafflesQuery.isLoading ||
+        rafflesQuery.isError ||
+        tokenType === "raffle",
+    },
   ];
-
-  const visibleTabs = gameTabs.filter(t => t.show);
-
+  const visibleTabs = gameTabs.filter(tab => tab.show);
   return (
-    <div className="min-h-screen bg-background p-4 pb-20 overflow-hidden">
-      {showConfetti && <Confetti />}
-
-      {/* Welcome header */}
-      <motion.div
-        initial={{ y: -20, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        className="text-center mb-4 pt-4"
-      >
-        <p className="text-muted-foreground text-sm">أهلاً بك</p>
-        <h1 className="text-2xl font-bold text-foreground">{customerName} 👋</h1>
-        <div className="flex items-center justify-center gap-2 mt-1">
-          <Star className="w-4 h-4 text-yellow-400" />
-          <span className="text-primary font-medium text-sm">{customerPoints.toLocaleString()} نقطة</span>
-        </div>
-      </motion.div>
-
-      {/* Game Tabs */}
-      {visibleTabs.length > 1 && (
-        <motion.div
-          initial={{ y: 10, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ delay: 0.1 }}
-          className="flex justify-center gap-2 mb-6"
-        >
-          {visibleTabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveGame(tab.id)}
-                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-all ${
-                  activeGame === tab.id
-                    ? "bg-primary/15 text-primary border border-primary/30"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </motion.div>
-      )}
-
-      {/* ===== WHEEL TAB ===== */}
-      {activeGame === "wheel" && (
-        <motion.div
-          initial={{ scale: 0.95, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ delay: 0.15 }}
-          className="max-w-sm mx-auto"
-        >
-          {spinLimitPerDay > 0 && (
-            <div className="text-center mb-4 text-xs text-muted-foreground">
-              المحاولات المتبقية اليوم: <span className={`font-bold ${remainingSpins > 0 ? 'text-green-500' : 'text-destructive'}`}>{remainingSpins}</span> / {spinLimitPerDay}
-            </div>
+    <PlayFrame>
+      {showConfetti && !reducedMotion && <Confetti />}
+      <div className="mx-auto max-w-2xl">
+        <CounterPageHeader
+          eyebrow={text("مشاركة ميلون", "Milon participation")}
+          title={text("أهلاً بك، عميل ميلون", "Welcome, Milon customer")}
+          subtitle={text(
+            "اختر النشاط المتاح ثم أكمل مشاركتك من هنا.",
+            "Choose an available activity and complete your participation here."
           )}
-
-          <SpinWheel
-            prizes={prizes}
-            onSpin={handleSpin}
-            isSpinning={isSpinning}
-            result={spinResult}
-            canSpin={canSpin}
-          />
-
-          {/* Play again / limit reached */}
-          {spinResult && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 5 }}
-              className="text-center mt-6"
-            >
-              {canSpin ? (
-                <Button
-                  onClick={() => { setSpinResult(null); setIsSpinning(false); }}
-                  variant="outline"
-                  className="border-border text-foreground hover:bg-muted/50"
+          className="milon-v8-title"
+        />
+      </div>
+      {visibleTabs.length > 1 && (
+        <div className="mx-auto max-w-2xl">
+          <CounterToolbar
+            label={text(
+              "اختيار نشاط المشاركة",
+              "Choose participation activity"
+            )}
+            className="milon-v8-toolbar justify-center"
+          >
+            {visibleTabs.map(tab => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={activeGame === tab.id}
+                  disabled={isSpinning || spinMutation.isPending}
+                  onClick={() => setActiveGame(tab.id)}
+                  className={`inline-flex min-h-12 items-center gap-2 rounded-xl border px-4 text-base font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--milon-focus)] disabled:opacity-60 ${activeGame === tab.id ? "border-[var(--milon-action)] bg-[var(--milon-selected)] text-[var(--milon-ink)]" : "border-[var(--milon-line)] bg-[var(--milon-surface)] text-[var(--milon-ink)] hover:bg-[var(--milon-hover)]"}`}
                 >
-                  العب مرة أخرى ({remainingSpins} متبقية)
-                </Button>
+                  <Icon className="size-5" aria-hidden="true" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </CounterToolbar>
+        </div>
+      )}
+      {activeGame === "wheel" && (
+        <div className="mx-auto max-w-md space-y-4">
+          <CounterPanel
+            title={text("عجلة الحظ", "Prize wheel")}
+            className="milon-v8-panel"
+          >
+            <div className="space-y-4">
+              <Button
+                type="button"
+                variant="outline"
+                aria-pressed={soundEnabled}
+                className="min-h-11 text-base"
+                onClick={() => setSoundEnabled(enabled => !enabled)}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="size-5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="size-5" aria-hidden="true" />
+                )}
+                {soundEnabled
+                  ? text("كتم المؤثرات الصوتية", "Mute sound effects")
+                  : text("تشغيل المؤثرات الصوتية", "Enable sound effects")}
+              </Button>
+              {remainingSpinsQuery.isLoading ? (
+                <LoadingState
+                  label={text(
+                    "جارٍ قراءة المحاولات المتبقية…",
+                    "Reading remaining attempts…"
+                  )}
+                />
+              ) : remainingSpinsQuery.isError ? (
+                <ReadError
+                  message={text(
+                    "تعذر قراءة المحاولات المتبقية.",
+                    "Could not read remaining attempts."
+                  )}
+                  retry={() => {
+                    void remainingSpinsQuery.refetch();
+                  }}
+                  busy={remainingSpinsQuery.isFetching}
+                />
+              ) : remainingSpinsQuery.isFetching ? (
+                <LoadingState
+                  label={text("جارٍ تحديث المحاولات…", "Updating attempts…")}
+                />
               ) : (
-                <div className="bg-card border border-border rounded-xl p-4">
-                  <p className="text-foreground text-sm">استنفدت محاولاتك اليوم 🌟</p>
-                  <p className="text-muted-foreground text-xs mt-1">عد غداً لمحاولة جديدة!</p>
+                spinsReady &&
+                spinLimitPerDay !== undefined &&
+                spinLimitPerDay > 0 && (
+                  <div className="counter-summary flex-wrap justify-center text-base text-[var(--milon-muted)]">
+                    <span>
+                      {text(
+                        "المحاولات المتبقية اليوم",
+                        "Attempts remaining today"
+                      )}
+                    </span>
+                    <strong
+                      className={`counter-num milon-v8-number text-lg ${(remainingSpins ?? 0) > 0 ? "text-[var(--milon-success)]" : "text-[var(--milon-danger)]"}`}
+                    >
+                      {remainingSpins} / {spinLimitPerDay}
+                    </strong>
+                  </div>
+                )
+              )}
+              {error && (
+                <p
+                  role="alert"
+                  dir="auto"
+                  className="milon-v8-status--danger break-words rounded-xl border border-[var(--milon-danger)] p-3 text-base text-[var(--milon-danger)]"
+                >
+                  {error}
+                </p>
+              )}
+              {prizesQuery.isLoading ? (
+                <LoadingState
+                  label={text("جارٍ تحميل الجوائز…", "Loading prizes…")}
+                />
+              ) : prizesQuery.isError ? (
+                <ReadError
+                  message={text(
+                    "تعذر قراءة الجوائز.",
+                    "Could not read prizes."
+                  )}
+                  retry={() => {
+                    void prizesQuery.refetch();
+                  }}
+                  busy={prizesQuery.isFetching}
+                />
+              ) : (
+                <SpinWheel
+                  prizes={prizes}
+                  onSpin={handleSpin}
+                  isSpinning={isSpinning}
+                  result={spinResult}
+                  canSpin={canSpin}
+                  soundEnabled={soundEnabled}
+                />
+              )}
+              {!isSpinning && spinsReady && spinResult && canSpin && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setSpinResult(null);
+                    setError("");
+                  }}
+                  variant="outline"
+                  className="counter-action-secondary min-h-12 w-full"
+                >
+                  {text(
+                    uiCopy`العب مرة أخرى (${remainingSpins} متبقية)`,
+                    `Play again (${remainingSpins} remaining)`
+                  )}
+                </Button>
+              )}
+              {!isSpinning && spinsReady && (remainingSpins ?? 0) === 0 && (
+                <div
+                  role="status"
+                  className="milon-v8-state rounded-xl border border-[var(--milon-line)] p-4 text-center"
+                >
+                  <p className="text-base font-bold">
+                    {text(
+                      "استنفدت محاولاتك اليوم",
+                      "You have used today's attempts"
+                    )}
+                  </p>
+                  <p className="mt-1 text-base text-[var(--milon-muted)]">
+                    {text(
+                      "عد غداً لمحاولة جديدة!",
+                      "Come back tomorrow for another attempt!"
+                    )}
+                  </p>
                 </div>
               )}
-            </motion.div>
-          )}
-
-          {!spinResult && !canSpin && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="text-center mt-6"
-            >
-              <div className="bg-card border border-border rounded-xl p-5 max-w-xs mx-auto">
-                <p className="text-primary font-medium">استنفدت محاولاتك اليوم 🌟</p>
-                <p className="text-muted-foreground text-xs mt-2">عد غداً لمحاولة جديدة!</p>
-              </div>
-            </motion.div>
-          )}
-        </motion.div>
+            </div>
+          </CounterPanel>
+        </div>
       )}
-
-      {/* ===== PREDICTIONS TAB ===== */}
       {activeGame === "predictions" && (
-        <motion.div
-          initial={{ x: 20, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
-          className="max-w-md mx-auto space-y-4"
-        >
-          <div className="text-center mb-4">
-            <Target className="w-8 h-8 text-primary mx-auto mb-2" />
-            <h2 className="text-lg font-bold text-foreground">مسابقات التوقع</h2>
-            <p className="text-muted-foreground text-xs">توقع النتيجة الصحيحة واربح!</p>
-          </div>
-
+        <div className="mx-auto max-w-md space-y-4">
+          <CounterPanel
+            title={text("مسابقات التوقع", "Prediction contests")}
+            className="milon-v8-panel"
+          >
+            <p className="text-base text-[var(--milon-muted)]">
+              {text(
+                "توقع النتيجة الصحيحة واربح!",
+                "Predict the correct result and win!"
+              )}
+            </p>
+          </CounterPanel>
           {predictionsQuery.isLoading ? (
-            <div className="text-center py-8">
-              <Loader2 className="w-6 h-6 text-muted-foreground animate-spin mx-auto" />
-            </div>
-          ) : (predictionsQuery.data || []).length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              <Target className="w-10 h-10 mx-auto mb-2 opacity-30" />
-              <p>لا توجد مسابقات نشطة حالياً</p>
-            </div>
+            <LoadingState
+              label={text(
+                "جارٍ تحميل مسابقات التوقع…",
+                "Loading prediction contests…"
+              )}
+            />
+          ) : predictionsQuery.isError ? (
+            <ReadError
+              message={text(
+                "تعذر قراءة مسابقات التوقع.",
+                "Could not read prediction contests."
+              )}
+              retry={() => {
+                void predictionsQuery.refetch();
+              }}
+              busy={predictionsQuery.isFetching}
+            />
+          ) : !hasPredictions ? (
+            <CounterPanel className="milon-v8-state py-8 text-center text-[var(--milon-muted)]">
+              <p>
+                {text(
+                  "لا توجد مسابقات نشطة حالياً",
+                  "There are no active contests"
+                )}
+              </p>
+            </CounterPanel>
           ) : (
-            (predictionsQuery.data || []).map((contest) => (
+            (predictionsQuery.data || []).map(contest => (
               <PredictionCard
                 key={contest.id}
                 contest={contest}
                 phone={phone.trim()}
-                storeId={storeId}
+                capability={capability}
+                token={token}
               />
             ))
           )}
-        </motion.div>
+        </div>
       )}
-
-      {/* ===== RAFFLES TAB ===== */}
       {activeGame === "raffles" && (
-        <motion.div
-          initial={{ x: 20, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
-          className="max-w-md mx-auto space-y-4"
-        >
-          <div className="text-center mb-4">
-            <PartyPopper className="w-8 h-8 text-green-500 mx-auto mb-2" />
-            <h2 className="text-lg font-bold text-foreground">السحوبات النشطة</h2>
-            <p className="text-muted-foreground text-xs">أنت مشترك تلقائياً في جميع السحوبات!</p>
-          </div>
-
+        <div className="mx-auto max-w-md space-y-4">
+          <CounterPanel
+            title={text("السحوبات النشطة", "Active raffles")}
+            className="milon-v8-panel"
+          >
+            <p className="text-base text-[var(--milon-muted)]">
+              {text(
+                "أنت مشترك تلقائياً في جميع السحوبات!",
+                "You are automatically entered in all raffles!"
+              )}
+            </p>
+          </CounterPanel>
           {rafflesQuery.isLoading ? (
-            <div className="text-center py-8">
-              <Loader2 className="w-6 h-6 text-muted-foreground animate-spin mx-auto" />
-            </div>
-          ) : (rafflesQuery.data || []).length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              <PartyPopper className="w-10 h-10 mx-auto mb-2 opacity-30" />
-              <p>لا توجد سحوبات نشطة حالياً</p>
-            </div>
+            <LoadingState
+              label={text("جارٍ تحميل السحوبات…", "Loading raffles…")}
+            />
+          ) : rafflesQuery.isError ? (
+            <ReadError
+              message={text("تعذر قراءة السحوبات.", "Could not read raffles.")}
+              retry={() => {
+                void rafflesQuery.refetch();
+              }}
+              busy={rafflesQuery.isFetching}
+            />
+          ) : !hasRaffles ? (
+            <CounterPanel className="milon-v8-state py-8 text-center text-[var(--milon-muted)]">
+              <p>
+                {text(
+                  "لا توجد سحوبات نشطة حالياً",
+                  "There are no active raffles"
+                )}
+              </p>
+            </CounterPanel>
           ) : (
-            (rafflesQuery.data || []).map((raffle) => (
-              <motion.div
+            (rafflesQuery.data || []).map(raffle => (
+              <section
                 key={raffle.id}
-                initial={{ y: 10, opacity: 0 }}
-                animate={{ y: 0, opacity: 1 }}
-                className="bg-card border border-border rounded-2xl p-5"
+                className="counter-panel milon-v8-panel space-y-3 p-4 sm:p-5"
               >
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-500 rounded-xl flex items-center justify-center">
-                    <Trophy className="w-5 h-5 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-foreground">{raffle.title}</h3>
+                <div className="flex items-start gap-3">
+                  <Trophy
+                    className="size-6 shrink-0 text-[var(--milon-success)]"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="break-words text-lg font-extrabold">
+                      <bdi dir="auto">{raffle.title}</bdi>
+                    </h3>
                     {raffle.prizeDescription && (
-                      <p className="text-muted-foreground text-xs">{raffle.prizeDescription}</p>
+                      <p
+                        dir="auto"
+                        className="break-words text-base text-[var(--milon-muted)]"
+                      >
+                        {raffle.prizeDescription}
+                      </p>
                     )}
                   </div>
                 </div>
                 {raffle.drawDate && (
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Clock className="w-3 h-3" />
-                    <span>تاريخ السحب: {raffle.drawDate}</span>
+                  <div className="flex items-start gap-2 text-base text-[var(--milon-muted)]">
+                    <Clock className="size-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {text("تاريخ السحب: ", "Draw date: ")}
+                      <bdi>{raffle.drawDate}</bdi>
+                    </span>
                   </div>
                 )}
-                <div className="mt-3 px-3 py-1.5 bg-green-500/20 text-green-400 text-xs rounded-full inline-flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  أنت مشترك ✓
+                <div className="counter-status milon-v8-status--success text-base text-[var(--milon-success)]">
+                  <CheckCircle2 className="size-5" aria-hidden="true" />
+                  {text("أنت مشترك", "You are entered")}
                 </div>
-              </motion.div>
+              </section>
             ))
           )}
-        </motion.div>
+        </div>
       )}
-    </div>
+    </PlayFrame>
   );
 }
