@@ -25,6 +25,7 @@ import {
 import { StatsCard } from "@/components/StatsCard";
 import { useSalesStore } from "@/hooks/useSalesStore";
 import { trpc } from "@/lib/trpc";
+import { salesRegisterCustomerMetrics1218 } from "@shared/salesRegister1218";
 import {
   BarChart,
   Bar,
@@ -44,8 +45,10 @@ import {
 
 export default function Dashboard() {
   const uiCopy = useDisplayCopy();
-  const { text } = useWorkspaceLanguage();
-  const { entries, totalRevenueDinar, totalRevenueUSD } = useSalesStore();
+  const { text, locale } = useWorkspaceLanguage();
+  const copy = (arabic: string, english: string, kurdish: string) => locale === "ckb" ? kurdish : text(arabic, english);
+  const { entries, totalRevenueDinar, totalRevenueUSD, summary } = useSalesStore({ includeSummary: true });
+  const customers = salesRegisterCustomerMetrics1218(summary);
   const { data: inventoryItems = [] } = trpc.inventory.listAvailable.useQuery();
   const { data: paymentSummary } = trpc.sales.paymentSummary.useQuery();
   const { data: pendingBalances } = trpc.sales.pendingBalances.useQuery();
@@ -211,7 +214,6 @@ export default function Dashboard() {
 
     // Unique counts
     const uniqueSellers = new Set(entries.map((e) => e.sellerName)).size;
-    const uniqueCustomers = new Set(entries.map((e) => e.customerName)).size;
     const uniqueItems = new Set(entries.map((e) => e.item)).size;
 
     // Average sale value
@@ -224,7 +226,6 @@ export default function Dashboard() {
       salesByColor,
       dailyTrend,
       uniqueSellers,
-      uniqueCustomers,
       uniqueItems,
       avgDinar,
       avgUSD,
@@ -367,13 +368,19 @@ export default function Dashboard() {
             glow="teal"
             delay={0.5}
           />
-          <StatsCard
-            title={uiCopy("الزبائن")}
-            value={analytics.uniqueCustomers}
-            icon={Users}
-            glow="red"
-            delay={0.55}
-          />
+          <div>
+            <StatsCard
+              title={copy("الزبائن المرتبطون · جميع الفواتير النشطة", "Linked customers · all active invoices", "کڕیارە بەستراوەکان · هەموو پسوڵە چالاکەکان")}
+              value={customers.uniqueCustomers ?? "—"}
+              icon={Users}
+              glow="red"
+              delay={0.55}
+            />
+            <p className="mt-2 text-xs text-muted-foreground" data-customer-identity-summary>
+              <span className="block" data-guest-invoice-count>{copy("فواتير ضيوف مؤكدة: ", "Confirmed guest invoices: ", "پسوڵەی میوانی پشتڕاستکراو: ")}<bdi dir="ltr">{customers.guestInvoiceCount?.toLocaleString("en-US") ?? "—"}</bdi></span>
+              <span className="block" data-unlinked-invoice-count>{copy("فواتير غير مرتبطة أخرى: ", "Other unlinked invoices: ", "پسوڵە نەبەستراوەکانی تر: ")}<bdi dir="ltr">{customers.unlinkedInvoiceCount?.toLocaleString("en-US") ?? "—"}</bdi></span>
+            </p>
+          </div>
           <StatsCard
             title={uiCopy("الأصناف")}
             value={analytics.uniqueItems}

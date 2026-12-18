@@ -1,7 +1,9 @@
 import { z } from "zod";
-import { and, asc, desc, eq, gte, lte, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, lte, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type * as Schema from "../drizzle/schema";
 import { normalizeSalesRegisterSearch1218, type SalesRegisterSummary1218 } from "../shared/salesRegister1218";
+import { customerDirectoryEnabled } from "./customerProfileGate";
+import { customerWorkflowEnabled } from "./customerWorkflow";
 
 function canonicalDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -81,14 +83,24 @@ export function buildSalesRegisterOrder1218(tables: Tables, input?: SalesRegiste
   return [order(tables.sales[field]), order(tables.sales.id)];
 }
 
-function summaryFields() {
+function summaryFields(tables: Tables) {
   // Drizzle removes column table qualifiers inside single-table SELECT expressions.
   // Explicit fixed identifiers preserve the correlated subquery's tenant boundary.
-  const column = (table: "sales" | "sale_items" | "exchanges", name: string) => sql`${sql.identifier(table)}.${sql.identifier(name)}`;
+  const column = (table: "sales" | "sale_items" | "exchanges" | "customer_guest_sales", name: string) => sql`${sql.identifier(table)}.${sql.identifier(name)}`;
+  // The direct column property survives the legacy runtime projection. Check the
+  // identity-read gate AND projected columns before touching optional physical SQL.
+  // Names/phones are display snapshots, never evidence of customer identity.
+  const profileId = customerDirectoryEnabled() && getTableColumns(tables.sales).customerProfileId
+    ? sql`NULLIF(TRIM(${column("sales", "customer_profile_id")}), '')` : null;
+  const confirmedGuest = profileId && customerWorkflowEnabled()
+    ? sql`EXISTS (SELECT 1 FROM ${sql.identifier("customer_guest_sales")} WHERE ${column("customer_guest_sales", "store_id")} = ${column("sales", "store_id")} AND ${column("customer_guest_sales", "sale_id")} = ${column("sales", "id")})` : null;
   return {
     totalDinar: sql<number>`COALESCE(SUM(${column("sales", "totalPriceDinar")}), 0)`,
     totalUSD: sql<number>`COALESCE(SUM(${column("sales", "totalPriceUSD")}), 0)`,
-    uniqueCustomers: sql<number>`COUNT(DISTINCT ${column("sales", "customerName")})`,
+    uniqueCustomers: profileId ? sql<number>`COUNT(DISTINCT ${profileId})` : sql<number>`0`,
+    guestInvoiceCount: confirmedGuest ? sql<number>`COUNT(CASE WHEN ${profileId} IS NULL AND ${confirmedGuest} THEN 1 END)` : sql<number>`0`,
+    // Subtract confirmed guests after reading the aggregates, avoiding a second EXISTS.
+    unprofiledInvoiceCount: profileId ? sql<number>`COUNT(CASE WHEN ${profileId} IS NULL THEN 1 END)` : sql<number>`COUNT(*)`,
     uniqueSellers: sql<number>`COUNT(DISTINCT ${column("sales", "sellerName")})`,
     totalDevicesSold: sql<number>`COALESCE(SUM((SELECT COALESCE(SUM(GREATEST(0, ${column("sale_items", "quantity")} - ${column("sale_items", "returned_quantity")})), 0) FROM ${sql.identifier("sale_items")}
       WHERE ${column("sale_items", "sale_id")} = ${column("sales", "id")} AND ${column("sale_items", "store_id")} = ${column("sales", "store_id")}
@@ -101,7 +113,7 @@ function summaryFields() {
 export async function readSalesRegisterPage1218(executor: { select: (...args: any[]) => any }, tables: Tables, storeId: string, input?: SalesRegisterInput1218) {
   const limit = input?.limit ?? 100;
   const where = buildSalesRegisterWhere1218(tables, storeId, input);
-  const fields = { count: sql<number>`COUNT(*)`, ...(input?.includeSummary ? summaryFields() : {}) };
+  const fields = { count: sql<number>`COUNT(*)`, ...(input?.includeSummary ? summaryFields(tables) : {}) };
   const [aggregate] = await executor.select(fields).from(tables.sales).where(where);
   const total = Number(aggregate?.count ?? 0);
   const totalPages = Math.ceil(total / limit);
@@ -109,9 +121,12 @@ export async function readSalesRegisterPage1218(executor: { select: (...args: an
   const pagination = { page, limit, total, totalPages, hasNext: page < totalPages, hasPrev: page > 1 };
   const summary: SalesRegisterSummary1218 | undefined = input?.includeSummary ? {
     scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units",
+    customerIdentityBasis: "linked_customer_profile_id",
     totalSales: total,
     totalDinar: Number(aggregate?.totalDinar ?? 0), totalUSD: Number(aggregate?.totalUSD ?? 0),
-    uniqueCustomers: Number(aggregate?.uniqueCustomers ?? 0), uniqueSellers: Number(aggregate?.uniqueSellers ?? 0),
+    uniqueCustomers: Number(aggregate?.uniqueCustomers ?? 0), guestInvoiceCount: Number(aggregate?.guestInvoiceCount ?? 0),
+    unlinkedInvoiceCount: Math.max(0, Number(aggregate?.unprofiledInvoiceCount ?? 0) - Number(aggregate?.guestInvoiceCount ?? 0)),
+    uniqueSellers: Number(aggregate?.uniqueSellers ?? 0),
     totalDevicesSold: Number(aggregate?.totalDevicesSold ?? 0),
   } : undefined;
   const rows: Array<typeof tables.sales.$inferSelect> = total > 0

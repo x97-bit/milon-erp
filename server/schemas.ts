@@ -71,7 +71,7 @@ export const createSaleSchema = z.object({
   customerProfileId: z.string().trim().min(1).max(64).nullable().optional(),
   saleDate: z.string(),
   warrantyPeriod: z.string().default("none"),
-  warrantyDays: z.number().default(0),
+  warrantyDays: z.number().int().min(0).max(9999).default(0),
   warrantyNotes: safeStringOptional,
   notes: safeStringOptional,
   items: z.array(saleItemSchema).min(1).max(200),

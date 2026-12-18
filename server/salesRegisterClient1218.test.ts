@@ -25,7 +25,7 @@ import { useSalesStore } from "@/hooks/useSalesStore";
 import { initialSalesRegisterControls1218, salesRegisterControlsReducer1218, useSalesRegisterControls1218 } from "@/hooks/useSalesRegisterControls1218";
 import { SalesRegisterSummary1218 as Summary } from "@/components/sales/SalesRegisterSummary1218";
 
-const summary: SalesRegisterSummary1218 = { scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", totalSales: 101, totalDinar: 505000, totalUSD: 20, uniqueCustomers: 8, uniqueSellers: 3, totalDevicesSold: 202 };
+const summary: SalesRegisterSummary1218 = { scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", customerIdentityBasis: "linked_customer_profile_id", totalSales: 101, totalDinar: 505000, totalUSD: 20, uniqueCustomers: 8, guestInvoiceCount: 13, unlinkedInvoiceCount: 17, uniqueSellers: 3, totalDevicesSold: 202 };
 let root: Root, host: HTMLDivElement;
 let store: ReturnType<typeof useSalesStore>, controls: ReturnType<typeof useSalesRegisterControls1218>;
 let options: Parameters<typeof useSalesStore>[0];
@@ -99,8 +99,39 @@ describe("sales register 1218 client contracts", () => {
     expect(Array.from(host.querySelectorAll(".sales-summary-number")).map(element => element.textContent)).toEqual(["101", "505,000", "8", "202"]);
     expect(host.querySelectorAll('.workspace-metric[data-metric-tone="navy"]')).toHaveLength(4);
     expect(host.querySelectorAll("button,a")).toHaveLength(0);
-    if (locale === "en") { expect(host.textContent).toContain("not cash collected"); expect(host.textContent).not.toContain("Page revenue"); }
-    if (locale === "ar") expect(host.textContent).toContain("وليست التحصيل النقدي");
-    if (locale === "ckb") expect(host.textContent).toContain("نە پارەی وەرگیراو");
+    expect(host.querySelector("[data-guest-invoice-count] bdi")?.textContent).toBe("13");
+    expect(host.querySelector("[data-unlinked-invoice-count] bdi")?.textContent).toBe("17");
+    if (locale === "en") {
+      expect(host.textContent).toContain("not cash collected"); expect(host.textContent).not.toContain("Page revenue");
+      expect(host.textContent).toContain("Matching linked customers");
+      expect(host.querySelector("[data-guest-invoice-count]")?.textContent).toBe("Confirmed guest invoices: 13");
+      expect(host.querySelector("[data-unlinked-invoice-count]")?.textContent).toBe("Other unlinked invoices: 17");
+    }
+    if (locale === "ar") { expect(host.textContent).toContain("وليست التحصيل النقدي"); expect(host.textContent).toContain("فواتير ضيوف مؤكدة: 13"); expect(host.textContent).toContain("فواتير غير مرتبطة أخرى: 17"); }
+    if (locale === "ckb") { expect(host.textContent).toContain("نە پارەی وەرگیراو"); expect(host.textContent).toContain("پسوڵەی میوانی پشتڕاستکراو: 13"); expect(host.textContent).toContain("پسوڵە نەبەستراوەکانی تر: 17"); }
+  });
+  it("does not render or crash when a summary is missing", async () => {
+    await render(React.createElement(Summary, { summary: undefined }));
+    expect(host.querySelector(".sales-summary")).toBeNull();
+  });
+  it("never relabels an old API name-based customer count as linked profiles", async () => {
+    const { customerIdentityBasis: _basis, guestInvoiceCount: _guest, unlinkedInvoiceCount: _unlinked, ...legacy } = summary;
+    await render(React.createElement(Summary, { summary: legacy as any }));
+    expect(Array.from(host.querySelectorAll(".sales-summary-number"))[2].textContent).toBe("—");
+    expect(host.querySelector("[data-guest-invoice-count] bdi")?.textContent).toBe("—");
+    expect(host.querySelector("[data-unlinked-invoice-count] bdi")?.textContent).toBe("—");
+    expect(Array.from(host.querySelectorAll(".sales-summary-number"))[0].textContent).toBe("101");
+  });
+  it("handles partial identity metadata without inventing missing counts", async () => {
+    await render(React.createElement(Summary, { summary: { ...summary, guestInvoiceCount: undefined, unlinkedInvoiceCount: undefined } as any }));
+    expect(Array.from(host.querySelectorAll(".sales-summary-number"))[2].textContent).toBe("8");
+    expect(host.querySelector("[data-guest-invoice-count] bdi")?.textContent).toBe("—");
+    expect(host.querySelector("[data-unlinked-invoice-count] bdi")?.textContent).toBe("—");
+  });
+  it("keeps zero identity metadata explicit instead of counting display names", async () => {
+    await render(React.createElement(Summary, { summary: { ...summary, totalSales: 0, uniqueCustomers: 0, guestInvoiceCount: 0, unlinkedInvoiceCount: 0 } }));
+    expect(host.querySelector("[data-guest-invoice-count] bdi")?.textContent).toBe("0");
+    expect(host.querySelector("[data-unlinked-invoice-count] bdi")?.textContent).toBe("0");
+    expect(Array.from(host.querySelectorAll(".sales-summary-number"))[2].textContent).toBe("0");
   });
 });

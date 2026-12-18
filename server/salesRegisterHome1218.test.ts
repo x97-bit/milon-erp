@@ -13,7 +13,7 @@ vi.mock("@/hooks/useSalesStore", () => ({ useSalesStore: (input: any) => {
     entries: state.empty ? [] : [{ id: "server-invoice", invoiceNumber: "SN-1", customerName: "Customer", sellerName: "Seller", item: "Not the query", color: "", imei: "", saleDate: "2026-12-18", priceDinar: 100, priceUSD: 0, items: [{ id: "first", name: "First line", priceDinar: 100 }, { id: "match", name: "hidden needle", priceDinar: 0 }] }],
     isLoading: state.loading, isFetching: state.fetching, isError: state.error, refetch: vi.fn(),
     pagination: { page: state.clamp ?? input.page, limit: 50, total: 101, totalPages: 3, hasNext: input.page < 3, hasPrev: input.page > 1 },
-    summary: { scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", totalSales: 101, totalDinar: 505000, totalUSD: 0, uniqueCustomers: 8, uniqueSellers: 2, totalDevicesSold: 202 },
+    summary: { scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", customerIdentityBasis: "linked_customer_profile_id", totalSales: 101, totalDinar: 505000, totalUSD: 0, uniqueCustomers: 8, guestInvoiceCount: 13, unlinkedInvoiceCount: 17, uniqueSellers: 2, totalDevicesSold: 202 },
     deleteEntry: vi.fn(), deleteItem: vi.fn(), bulkDelete: vi.fn(),
   };
 } }));

@@ -1,9 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MySqlDialect, mysqlTable, varchar } from "drizzle-orm/mysql-core";
 import { drizzle } from "drizzle-orm/mysql-proxy";
 import { sales, saleItems } from "../drizzle/schema";
 import { buildSalesRegisterWhere1218, buildSalesRegisterOrder1218, readSalesRegisterPage1218, salesRegisterInputSchema1218 } from "./salesRegisterQuery1218";
 import { normalizeSalesRegisterSearch1218 } from "../shared/salesRegister1218";
+import { applyCustomerFinancialLegacyProjection } from "./customerFinancialSchema";
+
+const gate = vi.hoisted(() => ({ enabled: true, workflow: true }));
+vi.mock("./customerProfileGate", () => ({ customerDirectoryEnabled: () => gate.enabled }));
+vi.mock("./customerWorkflow", () => ({ customerWorkflowEnabled: () => gate.enabled && gate.workflow }));
+beforeEach(() => { gate.enabled = true; gate.workflow = true; });
 
 const tables = { sales, saleItems };
 const dialect = new MySqlDialect();
@@ -66,12 +72,19 @@ describe("sales register 1218 parameterized SQL (no database connection)", () =>
     // Proxy is a SQL compiler with a synthetic callback, never a DB client/connection.
     const executor = drizzle(async (query, params) => {
       queries.push({ query, params });
-      return { rows: query.includes("COUNT(*)") ? [[101, "101000", "25", 8, 2, 205]] : [] };
+      return { rows: query.includes("COUNT(*)") ? [[101, "101000", "25", 8, 13, 30, 2, 205]] : [] };
     });
     const result = await readSalesRegisterPage1218(executor, tables, "tenant-a", { search: "Pixel", saleType: "cash", page: 99, limit: 50, includeSummary: true });
     expect(queries).toHaveLength(2);
     expect(queries[0].query).not.toMatch(/\bLIMIT\b|\bJOIN\b/i);
     expect(queries[0].query).toContain("COALESCE(SUM(`sales`.`totalPriceDinar`), 0)");
+    expect(queries[0].query).toContain("COUNT(DISTINCT NULLIF(TRIM(`sales`.`customer_profile_id`), ''))");
+    expect(queries[0].query).toContain("COUNT(CASE WHEN NULLIF(TRIM(`sales`.`customer_profile_id`), '') IS NULL AND EXISTS (SELECT 1 FROM `customer_guest_sales`");
+    expect(queries[0].query).toContain("COUNT(CASE WHEN NULLIF(TRIM(`sales`.`customer_profile_id`), '') IS NULL THEN 1 END)");
+    expect(queries[0].query.match(/FROM `customer_guest_sales`/g)).toHaveLength(1);
+    expect(queries[0].query).toContain("`customer_guest_sales`.`store_id` = `sales`.`store_id`");
+    expect(queries[0].query).toContain("`customer_guest_sales`.`sale_id` = `sales`.`id`");
+    expect(queries[0].query).not.toContain("COUNT(DISTINCT `sales`.`customerName`)");
     expect(queries[0].query).toContain("`sale_items`.`store_id` = `sales`.`store_id`");
     expect(queries[0].query).toContain("GREATEST(0, `sale_items`.`quantity` - `sale_items`.`returned_quantity`)");
     expect(queries[0].query).toContain("`exchanges`.`store_id` = `sales`.`store_id`");
@@ -82,7 +95,45 @@ describe("sales register 1218 parameterized SQL (no database connection)", () =>
     expect(queries[1].query).toContain("order by `sales`.`createdAt` desc, `sales`.`id` desc limit ? offset ?");
     expect(queries[1].params.slice(-2)).toEqual([50, 100]);
     expect(result.pagination).toEqual({ page: 3, limit: 50, total: 101, totalPages: 3, hasNext: false, hasPrev: true });
-    expect(result.summary).toEqual({ scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", totalSales: 101, totalDinar: 101000, totalUSD: 25, uniqueCustomers: 8, uniqueSellers: 2, totalDevicesSold: 205 });
+    expect(result.summary).toEqual({ scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", customerIdentityBasis: "linked_customer_profile_id", totalSales: 101, totalDinar: 101000, totalUSD: 25, uniqueCustomers: 8, guestInvoiceCount: 13, unlinkedInvoiceCount: 17, uniqueSellers: 2, totalDevicesSold: 205 });
+  });
+  it.each(["gate-off", "projected-profile-column", "schema-without-profile-column"] as const)("never references the optional profile SQL column for %s", async mode => {
+    // Standalone table objects keep canonical schema untouched for other tests.
+    const legacySales = mysqlTable("sales", {
+      id: varchar("id", { length: 64 }), storeId: varchar("store_id", { length: 64 }),
+      status: varchar("status", { length: 16 }), createdAt: varchar("createdAt", { length: 64 }),
+      ...(mode !== "schema-without-profile-column" ? { customerProfileId: varchar("customer_profile_id", { length: 64 }) } : {}),
+    });
+    if (mode === "gate-off") gate.enabled = false;
+    if (mode !== "schema-without-profile-column") applyCustomerFinancialLegacyProjection({ sales: legacySales, debts: legacySales }, false);
+    const queries: string[] = [];
+    const executor = drizzle(async query => {
+      queries.push(query);
+      return { rows: query.includes("COUNT(*)") ? [[3, 300, 0, 0, 0, 3, 1, 0]] : [] };
+    });
+    const result = await readSalesRegisterPage1218(executor, { sales: legacySales, saleItems } as any, "tenant-a", { includeSummary: true });
+    expect(queries).toHaveLength(2);
+    for (const query of queries) { expect(query).not.toContain("customer_profile_id"); expect(query).not.toContain("customer_guest_sales"); }
+    expect(result.summary).toMatchObject({ totalSales: 3, uniqueCustomers: 0, guestInvoiceCount: 0, unlinkedInvoiceCount: 3, customerIdentityBasis: "linked_customer_profile_id" });
+    expect(queries[0]).not.toContain("COUNT(DISTINCT `sales`.`customerName`)");
+  });
+  it("does not reference the optional guest table with workflow OFF and keeps unlinked invoices unknown", async () => {
+    gate.workflow = false;
+    const queries: string[] = [];
+    const executor = drizzle(async query => { queries.push(query); return { rows: [[0, 0, 0, 0, 0, 0, 0, 0]] }; });
+    await readSalesRegisterPage1218(executor, tables, "tenant-a", { includeSummary: true });
+    expect(queries[0]).toContain("COUNT(DISTINCT NULLIF(TRIM(`sales`.`customer_profile_id`), ''))");
+    expect(queries[0]).toContain("COUNT(CASE WHEN NULLIF(TRIM(`sales`.`customer_profile_id`), '') IS NULL THEN 1 END)");
+    expect(queries[0]).not.toContain("customer_guest_sales");
+  });
+  it("honors gate OFF even when the canonical table retains the profile column", async () => {
+    gate.enabled = false;
+    let query = "";
+    const executor = drizzle(async sql => { query = sql; return { rows: [[0, 0, 0, 0, 0, 0, 0, 0]] }; });
+    const result = await readSalesRegisterPage1218(executor, tables, "tenant-a", { includeSummary: true });
+    expect(query).not.toContain("customer_profile_id");
+    expect(query).not.toContain("customer_guest_sales");
+    expect(result.summary).toMatchObject({ uniqueCustomers: 0, guestInvoiceCount: 0, unlinkedInvoiceCount: 0 });
   });
   it("keeps the exact legacy empty-page shape when metadata was not requested", async () => {
     let calls = 0;

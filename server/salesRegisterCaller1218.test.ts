@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 const state = vi.hoisted(() => ({ results: [] as any[][], calls: [] as any[], select: vi.fn() }));
+vi.mock("./customerProfileGate", () => ({ customerDirectoryEnabled: () => true, customerDirectoryWritesEnabled: () => true, customerDirectoryDegraded: () => false }));
+vi.mock("./customerWorkflow", () => ({ customerWorkflowEnabled: () => true }));
 vi.mock("./db", async () => ({
   db: { select: state.select },
   schema: await import("../drizzle/schema"),
@@ -40,10 +42,10 @@ describe("sales.list register 1218 actual caller with mocked reads only", () => 
     expect(state.calls).toHaveLength(1); // permission lookup only, no sales read
   });
   it("returns page rows, complete invoice items, and matching metadata using a shared predicate", async () => {
-    state.results = [[{ count: 101, totalDinar: "505000", totalUSD: "0", uniqueCustomers: 8, uniqueSellers: 3, totalDevicesSold: 202 }], [sale], [{ id: "first", saleId: "invoice", name: "Other line", quantity: 1, purchaseCostDinar: 100 }, { id: "second", saleId: "invoice", name: "Needle", quantity: 2, purchaseCostDinar: 200 }], [], []];
+    state.results = [[{ count: 101, totalDinar: "505000", totalUSD: "0", uniqueCustomers: 8, guestInvoiceCount: 13, unprofiledInvoiceCount: 30, uniqueSellers: 3, totalDevicesSold: 202 }], [sale], [{ id: "first", saleId: "invoice", name: "Other line", quantity: 1, purchaseCostDinar: 100 }, { id: "second", saleId: "invoice", name: "Needle", quantity: 2, purchaseCostDinar: 200 }], [], []];
     const result = await salesRouter.createCaller(context()).list({ search: "needle", saleType: "cash", page: 3, limit: 50, sortBy: "saleDate", sortDirection: "asc", includeSummary: true });
     expect(result.pagination).toEqual({ page: 3, limit: 50, total: 101, totalPages: 3, hasNext: false, hasPrev: true });
-    expect(result.summary).toMatchObject({ totalSales: 101, totalDinar: 505000, totalDevicesSold: 202, amountBasis: "recorded_invoice_value" });
+    expect(result.summary).toMatchObject({ totalSales: 101, totalDinar: 505000, totalDevicesSold: 202, amountBasis: "recorded_invoice_value", customerIdentityBasis: "linked_customer_profile_id", uniqueCustomers: 8, guestInvoiceCount: 13, unlinkedInvoiceCount: 17 });
     expect(result.items).toHaveLength(1); expect(result.items[0]).toMatchObject({ id: "invoice", totalCost: 500, profit: 500 });
     expect(result.items[0].items.map(item => item.id)).toEqual(["first", "second"]);
     expect(state.calls[0].where).toBe(state.calls[1].where);
@@ -58,7 +60,7 @@ describe("sales.list register 1218 actual caller with mocked reads only", () => 
     expect(await salesRouter.createCaller(context()).list()).toEqual({ items: [], pagination: { page: 1, limit: 100, total: 0, totalPages: 0, hasNext: false, hasPrev: false } });
     state.results = [[{ count: 0, totalDinar: 0, totalUSD: 0, uniqueCustomers: 0, uniqueSellers: 0, totalDevicesSold: 0 }]];
     const result = await salesRouter.createCaller(context()).list({ search: "missing", page: 9, includeSummary: true });
-    expect(result.pagination.page).toBe(1); expect(result.summary).toMatchObject({ totalSales: 0, totalDinar: 0, totalDevicesSold: 0 });
+    expect(result.pagination.page).toBe(1); expect(result.summary).toMatchObject({ totalSales: 0, totalDinar: 0, totalDevicesSold: 0, uniqueCustomers: 0, guestInvoiceCount: 0, unlinkedInvoiceCount: 0 });
   });
   it("validates dates and the sort allowlist at the actual procedure boundary", async () => {
     for (const input of [{ dateFrom: "2026-02-30" }, { dateFrom: "2026-12-19", dateTo: "2026-12-18" }, { sortBy: "DROP TABLE sales" }]) {

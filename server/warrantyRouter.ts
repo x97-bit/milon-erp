@@ -21,27 +21,7 @@ import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { businessDate, addBusinessDays } from "../shared/businessDate";
 import { signWarrantyVerifyKey } from "./warrantyVerifyKey";
-
-// ============ HELPER: Generate warranty number ============
-async function generateWarrantyNumber(storeId: string, executor: any = db): Promise<string> {
-  const year = new Date().getFullYear();
-  const prefix = `WR-${year}-`;
-  
-  // Get the latest warranty number for this store/year
-  const [latest] = await executor.select({ warrantyNumber: schema.warranties.warrantyNumber })
-    .from(schema.warranties)
-    .where(and(
-      eq(schema.warranties.storeId, storeId),
-      like(schema.warranties.warrantyNumber, `${prefix}%`)
-    ))
-    .orderBy(desc(schema.warranties.warrantyNumber))
-    .limit(1);
-
-  if (!latest) return `${prefix}0001`;
-  
-  const lastNum = parseInt(latest.warrantyNumber.replace(prefix, "")) || 0;
-  return `${prefix}${String(lastNum + 1).padStart(4, "0")}`;
-}
+import { reserveWarrantyNumbers } from "./warrantySequence";
 
 // ============ HELPER: Generate claim number ============
 async function generateClaimNumber(storeId: string, executor: any = db): Promise<string> {
@@ -161,7 +141,7 @@ export const warrantyRouter = router({
       deviceStorage: z.string().optional(),
       warrantyType: z.enum(["comprehensive", "screen", "battery", "software", "custom"]).default("comprehensive"),
       startDate: z.string(),
-      durationDays: z.number().min(1).max(3650),
+      durationDays: z.number().int().min(1).max(3650),
       conditions: z.string().optional(),
       exclusions: z.string().optional(),
       notes: z.string().optional(),
@@ -184,7 +164,7 @@ export const warrantyRouter = router({
           if (!saleItem) throw new TRPCError({ code: "BAD_REQUEST", message: "عنصر البيع المحدد لا يخص هذه الفاتورة أو المتجر" });
         }
         const id = `wr-${nanoid(10)}`;
-        const warrantyNumber = await generateWarrantyNumber(ctx.user.storeId, tx);
+        const [warrantyNumber] = await reserveWarrantyNumbers(tx, ctx.user.storeId, 1);
         const endDate = calculateEndDate(input.startDate, input.durationDays);
         await tx.insert(schema.warranties).values({
           id, storeId: ctx.user.storeId, saleId: input.saleId, saleItemId: input.saleItemId || null,

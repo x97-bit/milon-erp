@@ -24,7 +24,8 @@ import { lockStoreFinance } from "./storeFinanceLock";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { calculateSaleInventoryDecision } from "./saleInventory";
 import { lockSalesInvoiceSequence, nextSalesInvoiceNumber } from "./salesInvoiceSequence";
-import { businessDate } from "../shared/businessDate";
+import { businessDate, addBusinessDays } from "../shared/businessDate";
+import { reserveWarrantyNumbers } from "./warrantySequence";
 import { readSalesRegisterPage1218, salesRegisterInputSchema1218 } from "./salesRegisterQuery1218";
 import { installmentDueDate } from "../shared/installmentDueDate";
 import { assertCustomerSaleRollout, assertProfileSnapshotUnchanged, assertSaleDebtProfileLink, lockCustomerSaleIdentity, assertCustomerProfileWritable } from "./customerSaleIdentity";
@@ -662,6 +663,7 @@ export const salesRouter = router({
 
       // 3. Insert items and update inventory (atomic)
       const soldItems: Array<{
+        saleItemId: string;
         inventoryId: string;
         productType: string;
         name: string;
@@ -677,8 +679,9 @@ export const salesRouter = router({
         const productType = invItem.productType || "other";
         const productName = invItem.name || invItem.model || "منتج";
 
+        const saleItemId = nanoid();
         await tx.insert(schema.saleItems).values({
-          id: nanoid(),
+          id: saleItemId,
           userId,
           storeId: ctx.user.storeId,
           saleId,
@@ -732,6 +735,7 @@ export const salesRouter = router({
           movementDate: saleDate,
         });
         soldItems.push({
+          saleItemId,
           inventoryId: invItem.id,
           productType,
           name: productName,
@@ -915,6 +919,41 @@ export const salesRouter = router({
         id: saleId, invoiceNumber, customerName, customerPhone,
         customerProfileId: identity.customerProfileId, totalPriceDinar: totalDinar,
       });
+      // Serialized inventory is validated as quantity one per sale item. A
+      // receipt with coverage must not commit without every covered phone.
+      const covered = warrantyDays > 0 ? soldItems.filter(item => item.productType === "phone") : [];
+      if (covered.length) {
+        try {
+          const numbers = await reserveWarrantyNumbers(tx, ctx.user.storeId, covered.length);
+          const endDate = addBusinessDays(saleDate, warrantyDays);
+          await tx.insert(schema.warranties).values(covered.map((item, index) => ({
+            id: `wr-${nanoid(10)}`,
+            storeId: ctx.user.storeId,
+            saleId,
+            saleItemId: item.saleItemId,
+            warrantyNumber: numbers[index],
+            customerName,
+            customerPhone: customerPhone || null,
+            deviceName: item.name,
+            deviceModel: item.model || null,
+            deviceColor: item.color || null,
+            deviceImei: item.imei || null,
+            deviceStorage: item.storage || null,
+            warrantyType: "comprehensive",
+            startDate: saleDate,
+            durationDays: warrantyDays,
+            endDate,
+            conditions: null,
+            exclusions: "لا تشمل: السقوط، الماء، الكسر، فتح الجهاز من جهة غير معتمدة",
+            notes: input.warrantyNotes || null,
+            status: "active",
+          })));
+        } catch (cause) {
+          // Throw through the transaction boundary. Never swallow an insert
+          // failure or expose raw SQL/device details to the cashier.
+          throw new TRPCError({ code: "CONFLICT", message: "تعذر تسجيل ضمان الأجهزة، لم تُحفظ فاتورة البيع", cause });
+        }
+      }
       return { invoiceNumber, soldItems, loyalty };
     });
     // ========== END ATOMIC TRANSACTION ==========
@@ -938,52 +977,6 @@ export const salesRouter = router({
           .where(and(eq(schema.raffles.storeId, ctx.user.storeId), sql`${schema.raffles.status} IN ('active', 'upcoming')`)).limit(1);
         activeRaffleTitle = activeRaffle?.title || null;
       } catch { /* display-only eligibility */ }
-    }
-
-    // === AUTO-CREATE WARRANTIES (non-critical — outside transaction) ===
-    if (warrantyDays > 0) {
-      try {
-        for (const item of txResult.soldItems) {
-          if (item.productType !== "phone") continue;
-          const year = new Date().getFullYear();
-          const wrPrefix = `WR-${year}-`;
-          const [latestWr] = await db.select({ warrantyNumber: schema.warranties.warrantyNumber })
-            .from(schema.warranties)
-            .where(and(eq(schema.warranties.storeId, ctx.user.storeId), like(schema.warranties.warrantyNumber, `${wrPrefix}%`)))
-            .orderBy(desc(schema.warranties.warrantyNumber))
-            .limit(1);
-          const lastNum = latestWr ? parseInt(latestWr.warrantyNumber.replace(wrPrefix, "")) || 0 : 0;
-          const warrantyNumber = `${wrPrefix}${String(lastNum + 1).padStart(4, "0")}`;
-          const startDate = saleDate;
-          const [startYear, startMonth, startDay] = startDate.split("-").map(Number);
-          const endDateObj = new Date(Date.UTC(startYear, startMonth - 1, startDay));
-          endDateObj.setUTCDate(endDateObj.getUTCDate() + warrantyDays);
-          const endDate = endDateObj.toISOString().split("T")[0];
-          await db.insert(schema.warranties).values({
-            id: `wr-${nanoid(10)}`,
-            storeId: ctx.user.storeId,
-            saleId,
-            warrantyNumber,
-            customerName,
-            customerPhone: customerPhone || null,
-            deviceName: item.name,
-            deviceModel: item.model || null,
-            deviceColor: item.color || null,
-            deviceImei: item.imei || null,
-            deviceStorage: item.storage || null,
-            warrantyType: "comprehensive",
-            startDate,
-            durationDays: warrantyDays,
-            endDate,
-            conditions: null,
-            exclusions: "لا تشمل: السقوط، الماء، الكسر، فتح الجهاز من جهة غير معتمدة",
-            notes: input.warrantyNotes || null,
-            status: "active",
-          });
-        }
-      } catch (e) {
-        console.error('[Auto-warranty creation error]', e);
-      }
     }
 
     // Notifications for low stock (non-critical)
