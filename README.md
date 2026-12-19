@@ -4,6 +4,10 @@
 
 [الموقع الرسمي](https://x-milon.com) · [الدليل العربي](README.ar.md) · [نسخة الموقع](https://github.com/x97-bit/milon-erp/tree/production/live) · [سجل الإصدارات](docs/RELEASES.md)
 
+**[Web · 19 Dec 2026](https://github.com/x97-bit/milon-erp/tree/web-2026.12.19-1615fa6)** · [Duo tour](https://x-milon.com/) · [Highlights](https://x-milon.com/#highlights) · [Sign in](https://x-milon.com/login)
+
+`stable` is the default release snapshot with guides. Use `main` for development and `production/live` for the deployed source. [Branch policy](CONTRIBUTING.md)
+
 ## Start here
 
 **X-Milon** tracks a device from purchase to sale, repair and settlement. A store can sell to a walk-in customer or link an invoice to a customer profile for credit and installments. The application records electronic payments. It does not imply that an external gateway processed them.
@@ -21,6 +25,7 @@
 | Path | Responsibility |
 | --- | --- |
 | [`client/`](client/) | React 19, TypeScript, RTL layouts, point of sale and reports |
+| [`cinema/`](cinema/) | Duo animation, WebGL and lightweight views. The web app loads [prebuilt modules](client/public/assets/) on demand. |
 | [`server/`](server/) | Express, tRPC, permissions, transactions, inventory, maintenance and audit records |
 | [`shared/`](shared/) | Shared rules for business dates, money and customer identity |
 | [`drizzle/`](drizzle/) | MySQL/TiDB schema and migration history |

@@ -1,3 +1,5 @@
+<!-- Select main as the base for development. The default stable branch is a release snapshot. -->
+
 ## What changes for the user?
 
 <!-- Describe the problem, affected modules and visible result. Link an issue if applicable. -->

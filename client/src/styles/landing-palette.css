@@ -1,0 +1,48 @@
+/* X-Milon | graphite and wine. All tokens are local to public marketing. */
+@layer studio {
+#root .milon-landing {
+  --xm-base: #161618;
+  --xm-card: #202023;
+  --xm-line: #37373b;
+  --xm-ink: #f6f5f5;
+  --xm-secondary: #c2c0c4;
+  --xm-rose: #ff8196;
+  --xm-action: #cf2044;
+  --xm-action-hover: #b91c3c;
+  --milon-ground:var(--xm-base)!important;
+  --milon-header:var(--xm-base)!important;
+  --milon-surface:var(--xm-card)!important;
+  --milon-ink:var(--xm-ink)!important;
+  --milon-muted:var(--xm-secondary)!important;
+  --milon-focus:var(--xm-rose)!important;
+  --milon-action:var(--xm-action)!important;
+  --milon-line:var(--xm-line)!important;
+  --public-canvas:var(--xm-base)!important;
+  --public-surface:var(--xm-card)!important;
+  --public-ink:var(--xm-ink)!important;
+  --public-muted:var(--xm-secondary)!important;
+  --public-action:var(--xm-action)!important;
+  --public-action-hover:var(--xm-action-hover)!important;
+  --public-line:var(--xm-line)!important;
+  background:var(--xm-base)!important;
+  color:var(--xm-ink)!important;
+  color-scheme:dark!important;
+}
+#root .milon-landing :is(.public-shell,.landing-header,.public-section,.public-footer,.xc-run,.xc-pin,.xc-veil,.xc-panel){background:var(--xm-base)!important;color:var(--xm-ink)!important;border-color:var(--xm-line)!important}
+#root .milon-landing :is(.public-feature,.public-benefit,.public-mobile-menu,.public-button-secondary,.public-trial){background:var(--xm-card)!important;color:var(--xm-ink)!important;border-color:var(--xm-line)!important}
+#root .milon-landing :is(.public-desktop-nav button,.public-header-login,.public-menu-toggle,.public-language,.public-hero-title,.public-section-title,.public-feature h3,.public-benefit h3,.public-trial h2,.xc-copy h2,.stock-imei b){color:var(--xm-ink)!important}
+#root .milon-landing :is(.public-hero-description,.public-section-description,.public-trial-note,.public-trial p,.public-product-caption,.public-feature p,.public-benefit p,.public-footer p,.public-footer a,.xc-copy p,.xc-intro button,.xc-skip,.stock-imei){color:var(--xm-secondary)!important}
+#root .milon-landing :is(.public-accent,.public-eyebrow,.public-feature>svg,.public-benefit>svg,.public-trial-note>svg,.public-trial-action p a,.xc-phone-copy,.xc-eyebrow,.xc-open,.stock-mask,.xc-intro svg,.public-desktop-nav button:hover,.public-header-login:hover,.public-footer a:hover,.xc-skip:hover,.xc-intro button:hover){color:var(--xm-rose)!important}
+#root .milon-landing .public-button:not(.public-header-login,.public-button-secondary){background:var(--xm-action)!important;color:white!important;border-color:transparent!important;box-shadow:none!important;filter:none!important}
+#root .milon-landing .public-button:not(.public-header-login,.public-button-secondary):hover{background:var(--xm-action-hover)!important}
+#root .milon-landing .public-button-secondary:hover{background:#2c2c30!important}
+#root .milon-landing :is(.xc-eyebrow i,.xc-dots button[aria-current] i,.public-eyebrow:before){background:var(--xm-rose)!important}
+#root .milon-landing :is(.public-product-caption,.public-footer-row,.public-copyright){border-color:var(--xm-line)!important}
+#root .milon-landing #highlights .public-benefit{padding:14px 16px!important;border:1px solid var(--xm-line)!important;box-shadow:none!important}
+#root .milon-landing #highlights .public-benefits{gap:12px!important}
+#root .milon-landing :is(#features,#highlights,#trial,.public-footer){--xm-secondary:#dad8dc}
+#root .milon-landing .public-footer nav a{font-weight:600!important}
+#root .milon-landing #highlights .public-explainer-image{background-color:var(--xm-card)!important}
+#root .milon-landing .public-mobile-menu > :is(button,a):not(.public-button){color:var(--xm-ink)!important;background-color:transparent!important}
+#root .milon-landing .public-mobile-menu > :is(button,a):not(.public-button):is(:hover,:focus-visible){color:var(--xm-rose)!important}
+}

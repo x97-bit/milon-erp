@@ -1,5 +1,5 @@
 import { Spinner } from "@/components/ui/spinner";
-import { AccessSkeleton, ConnectionLost } from "./AccessPlaceholder";
+import { ConnectionLost } from "./AccessPlaceholder";
 import { READ_CONNECTION_LOST } from "@/lib/storeAccessGate";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
@@ -156,7 +156,6 @@ export function SuperAdminRoute({ children }: SuperAdminRouteProps) {
     return (
       <div className="xm-access-surface min-h-screen flex items-center justify-center" role="status" aria-live="polite" aria-busy="true">
         <div className="flex w-full max-w-md flex-col items-center gap-4 p-5">
-          <AccessSkeleton />
           <Spinner className="xm-transit-spinner" size={80} aria-hidden="true" />
           <span className="text-muted-foreground text-sm">{uiCopy("جاري التحقق من الجلسة...")}</span>
         </div>

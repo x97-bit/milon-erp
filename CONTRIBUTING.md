@@ -6,12 +6,13 @@
 
 | Ref | Purpose | Update policy |
 | --- | --- | --- |
-| `main` | Default branch for reviewed work and documentation | Merge focused pull requests here. Updates may precede deployment. |
+| `stable` | Default branch: verified release with guides | Publish a reviewed snapshot after release verification. Keep development and merge history on `main`. |
+| `main` | Development branch for reviewed work and documentation | Merge focused pull requests here. Updates may precede deployment. |
 | `production/live` | Source snapshot of the last verified web deployment | Release maintainer advances it after verification. No direct feature work. |
 | `archive/*` | Preserved historical branches | Reference only. Do not use them as development bases. |
 | `web-YYYY.MM.DD-<source7>` | Tag for an individual web release | Use the Baghdad release date and the first seven characters of the deployed source ID. Do not move a published tag. |
 
-GitHub blocks deletion and force pushes on `main` and `production/live`. The pull request process is a team convention. These two rules do not enforce approval or run tests.
+GitHub blocks deletion and force pushes on `stable`, `main` and `production/live`. The pull request process is a team convention. These two rules do not enforce approval or run tests.
 
 ## Start a change
 
@@ -30,4 +31,4 @@ Use a short name describing one change: `feature/warranty-search`, `fix/returns-
 4. For UI changes, check Arabic, Sorani and English on narrow and wide screens. For performance changes, report comparable timings with the same synthetic input.
 5. Use [the isolated runbook](docs/RC_RUNBOOK_AR.md) for database changes. Document prerequisites, compatibility, restore evidence and any limits on rollback. Never point tests at production.
 
-Open a pull request against `main` using the [template](.github/pull_request_template.md). Keep credentials, real customer data and production exports out of commits, issues and attachments. Follow [SECURITY.md](SECURITY.md) for private reports.
+Select `main` rather than `stable` as the base when opening a pull request using the [template](.github/pull_request_template.md). Keep credentials, real customer data and production exports out of commits, issues and attachments. Follow [SECURITY.md](SECURITY.md) for private reports.

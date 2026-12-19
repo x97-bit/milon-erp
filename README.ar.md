@@ -2,7 +2,11 @@
 
 [الصفحة الرئيسية](README.md) · [الموقع الرسمي](https://x-milon.com) · [سجل الإصدارات](docs/RELEASES.md)
 
+**[إصدار 19 كانون الأول 2026](https://github.com/x97-bit/milon-erp/tree/web-2026.12.19-1615fa6)** · [جولة الأجهزة](https://x-milon.com/) · [لماذا Milon](https://x-milon.com/#highlights) · [تسجيل الدخول](https://x-milon.com/login)
+
 ## أي فرع أفتح؟
+
+يفتح المستودع على `stable`، وفيه آخر إصدار موثّق مع أدلة الاستخدام. لقراءة كود الجولة، ابدأ من [حركة الجهاز](cinema/Tour.jsx) و[عرض الشاشة](cinema/Phone.jsx).
 
 إذا تريد مراجعة الكود المنشور على الموقع، افتح [production/live](https://github.com/x97-bit/milon-erp/tree/production/live). إذا تريد تطوير ميزة أو إصلاح مشكلة، ابدأ من [main](https://github.com/x97-bit/milon-erp/tree/main). قد يحتوي `main` على توثيق أو تعديلات لم تُنشر بعد. رفع الكود وحده لا يثبت نشره.
 
