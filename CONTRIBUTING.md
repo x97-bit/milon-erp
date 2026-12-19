@@ -1,21 +1,33 @@
-# Contributing to Milon ERP
+# Working on X-Milon ERP
 
-Milon ERP is a private, production-oriented ERP platform. All changes should preserve tenant isolation, accounting correctness, and Arabic RTL usability.
+**للتطوير:** أنشئ فرعاً قصيراً من `main` وافتح طلب دمج إليه. **للمراجعة:** استخدم `production/live` لنسخة الموقع أو [وسماً ثابتاً](docs/RELEASES.md) لإصدار محدد. لا تنشر أو تختبر على قاعدة متجر من خلال طلب الدمج.
 
-## Development workflow
+## Branches and tags
 
-Create a focused branch from `main`, make one cohesive change, and include tests for backend or calculation changes. Before opening a pull request, run the commands below.
+| Ref | Purpose | Update policy |
+| --- | --- | --- |
+| `main` | Default branch for reviewed work and documentation | Merge focused pull requests here. Updates may precede deployment. |
+| `production/live` | Source snapshot of the last verified web deployment | Release maintainer advances it after verification. No direct feature work. |
+| `archive/*` | Preserved historical branches | Reference only. Do not use them as development bases. |
+| `web-YYYY.MM.DD-<source7>` | Tag for an individual web release | Use the Baghdad release date and the first seven characters of the deployed source ID. Do not move a published tag. |
 
-```bash
-pnpm check
-pnpm test
-pnpm build
+GitHub blocks deletion and force pushes on `main` and `production/live`. The pull request process is a team convention. These two rules do not enforce approval or run tests.
+
+## Start a change
+
+```sh
+git fetch origin --prune --tags
+git switch -c fix/returns-quantity origin/main
 ```
 
-## Quality requirements
+Use a short name describing one change: `feature/warranty-search`, `fix/returns-quantity`, `perf/invoice-list`, `docs/setup` or `chore/update-tooling`. For an urgent production fix, branch from `origin/production/live` under `hotfix/` and reconcile it into `main`. Check for unrelated unreleased work before preparing a deployment.
 
-Do not introduce unscoped database queries: all tenant-owned records must be filtered by `storeId`. Financial operations that create or update multiple records must use database transactions. Never include credentials, exports containing real customer data, or local environment files in a commit.
+## Verify the change
 
-## Pull requests
+1. Run `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build` in a clean test environment. Report failures and skips separately. Check the [CI limitation](docs/RELEASES.md) when comparing results with the original source.
+2. Keep every tenant-owned query scoped by `storeId`. Test permitted and denied roles using synthetic stores. Preserve transaction boundaries and duplicate submission protections.
+3. For money changes, reconcile the invoice, cash, inventory, debt and journal effects that apply. Keep IQD and USD separate. Verify a transaction's result before considering a retry.
+4. For UI changes, check Arabic, Sorani and English on narrow and wide screens. For performance changes, report comparable timings with the same synthetic input.
+5. Use [the isolated runbook](docs/RC_RUNBOOK_AR.md) for database changes. Document prerequisites, compatibility, restore evidence and any limits on rollback. Never point tests at production.
 
-Describe the user-facing impact, affected modules, data migration requirements, and test evidence. Changes to sales, debts, installments, inventory, or financial reports require a clear accounting validation note.
+Open a pull request against `main` using the [template](.github/pull_request_template.md). Keep credentials, real customer data and production exports out of commits, issues and attachments. Follow [SECURITY.md](SECURITY.md) for private reports.

@@ -1,82 +1,43 @@
-# Milon ERP
+# X-Milon ERP | إكس ميلون
 
-Milon is a private, multi-tenant ERP platform built for Iraqi mobile-phone retailers. It combines Arabic RTL workflows for sales, inventory, maintenance, suppliers, installments, customer debts, cash management, accounting, and financial reporting.
+نظام لإدارة متاجر الموبايل. يربط رقم الجهاز بالمخزون والفاتورة والضمان، ويتابع الديون والأقساط وحركة القاصة لكل متجر. تدعم الواجهة العربية والكردية السورانية والإنكليزية.
 
-**Live application:** [x-milon.com](https://x-milon.com)
+[الموقع الرسمي](https://x-milon.com) · [الدليل العربي](README.ar.md) · [نسخة الموقع](https://github.com/x97-bit/milon-erp/tree/production/live) · [سجل الإصدارات](docs/RELEASES.md)
 
-## Core modules
+## Start here
 
-| Area | Capabilities |
+**X-Milon** tracks a device from purchase to sale, repair and settlement. A store can sell to a walk-in customer or link an invoice to a customer profile for credit and installments. The application records electronic payments. It does not imply that an external gateway processed them.
+
+| I want to… | Start with |
 | --- | --- |
-| Sales | Multi-item invoices, cash/electronic payment methods, credit, installment, delivery, returns, exchanges, and QR-enabled documents. |
-| Inventory | IMEI-aware phone inventory, accessories, purchasing costs, supplier links, stock movement history, and low-stock notifications. |
-| Finance | Expenses, cash register sessions, daily journal, account statements, P&L, cash flow, receivables, and period reports. |
-| Customer finance | Cumulative debt ledgers, dated purchase history, debt settlements, installment schedules, and payment tracking. |
-| Operations | Suppliers, internal/external maintenance, warranties, delivery companies, loyalty, user permissions, and audit trails. |
+| Review the deployed web source | [`production/live`](https://github.com/x97-bit/milon-erp/tree/production/live) and the [release register](docs/RELEASES.md) |
+| Make a change | Branch from `main` and follow [the contribution guide](CONTRIBUTING.md) |
+| Understand a sale | [Checkout](client/src/pages/NewSale.tsx) → [sales API](server/salesRouter.ts) → [cash register](server/cashRegisterRouter.ts) |
+| Trace a return or installment | [Returns](server/returnsRouter.ts) · [installments](server/installmentsInlineRouter.ts) · [customer debts](server/debtRouter.ts) |
+| Review isolated checks | [Test runbook](docs/RC_RUNBOOK_AR.md) · [financial scenarios](server/rcFinance.lab.ts) · [change history](CHANGELOG.md) |
 
-## Architecture
+## Code map
 
-| Layer | Technology |
+| Path | Responsibility |
 | --- | --- |
-| Client | React 19, TypeScript, Tailwind CSS 4, shadcn/ui, Wouter. |
-| Server | Express 4, tRPC 11, Zod validation. |
-| Persistence | MySQL/TiDB, Drizzle ORM, database transactions, foreign-key constraints. |
-| Identity and access | Manus OAuth, JWT sessions, role and permission controls. |
-| Platform services | Redis, S3-compatible storage, Vite, esbuild, Vitest. |
+| [`client/`](client/) | React 19, TypeScript, RTL layouts, point of sale and reports |
+| [`server/`](server/) | Express, tRPC, permissions, transactions, inventory, maintenance and audit records |
+| [`shared/`](shared/) | Shared rules for business dates, money and customer identity |
+| [`drizzle/`](drizzle/) | MySQL/TiDB schema and migration history |
+| [`electron/`](electron/) | Desktop packaging, separate from the web release |
+| [`docs/`](docs/README.md) | Release evidence, architecture and isolated database procedures |
 
-## Repository structure
+## Local checks
 
-```text
-client/                 React application and public web assets
-server/                 tRPC routers, security middleware, tests, and server logic
-drizzle/                Database schema and migrations
-electron/               Windows desktop packaging entry points
-scripts/maintenance/    Administrative and data-maintenance utilities
-docs/                   Architecture, audit, operations, and historical documentation
-shared/                 Shared application types and constants
-.github/                Issue templates, pull-request template, and ownership policy
-```
+Use Node.js 22 and pnpm 10.4.1 in a clean checkout without production configuration. Installation runs the project build.
 
-## Local development
-
-### Prerequisites
-
-Node.js 22+, pnpm, and access to an approved MySQL/TiDB development database are required. Never use production data for local experimentation.
-
-```bash
-pnpm install
-pnpm dev
-```
-
-### Quality checks
-
-```bash
+```sh
+pnpm install --frozen-lockfile
 pnpm check
-pnpm test
-pnpm build
+pnpm lint
+node scripts/verify-rc2.mjs
 ```
 
-### Database changes
+The last command runs focused checks without a database. It does not replace the full suite. The GitHub snapshot lacks the original CI workflow. [Read the known limitation](docs/RELEASES.md) before interpreting a full test run. Use synthetic records and an isolated database for integration tests.
 
-Update `drizzle/schema.ts`, review data compatibility, then run the project migration command against an approved development environment.
-
-```bash
-# New empty database only (pinned journal + completion stage):
-node scripts/bootstrap-empty-database.mjs
-# Read-only readiness check (information_schema only):
-pnpm db:verify-schema
-```
-
-`pnpm db:push` is limited to loopback `milon_*_test` databases. Existing stores change only through the reviewed `deploy/compatibility/*_DEPLOYMENT.md` runbooks.
-
-## Data integrity and security
-
-Tenant-owned data must always be scoped by `storeId`. Multi-step financial operations use database transactions, and key child records are protected by foreign-key constraints. See [SECURITY.md](SECURITY.md) and [docs/](docs/README.md) for project policies and supporting documentation.
-
-## Contributing
-
-This is a proprietary repository. Internal contributors should follow [CONTRIBUTING.md](CONTRIBUTING.md), keep pull requests focused, and include tests for any backend or financial logic change.
-
-## License
-
-Milon ERP is proprietary software. All rights are reserved. See [LICENSE](LICENSE).
+**Proprietary software.** Public visibility does not grant a license to reuse the code. See [LICENSE](LICENSE). Use [private reporting](SECURITY.md) for sensitive issues. Never post a customer record, database export or credential in an issue or pull request.
