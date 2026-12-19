@@ -117,7 +117,7 @@ describe("login and startup performance contracts", () => {
       ] as const) {
         const reads: string[] = [];
         const render = evaluate<() => unknown>(loader, {
-          React: ReactTree, useLocation: () => [path],
+          React: ReactTree, Spinner: "Spinner", useLocation: () => [path],
           PUBLIC_UNDER_STORE_PREFIX: publicPrefixes, STORE_ROUTES: storeRoutes,
           PUBLIC_LANGUAGE_KEY: "synthetic-public-language",
           readWorkspaceLocale: () => { reads.push("workspace"); return language; },
@@ -128,10 +128,11 @@ describe("login and startup performance contracts", () => {
         expect(tree.filter(node => node.props.role === "status")).toHaveLength(1);
         expect(tree[0].props).toMatchObject({ role: "status", "aria-live": "polite", "aria-busy": "true", "aria-label": loadingLabels[language], lang: language, dir: language === "en" ? "ltr" : "rtl" });
         expect(tree.filter(node => node.type === "span").flatMap(node => node.children)).toEqual([loadingLabels[language], "…"]);
-        expect(tree.find(node => node.props.className === "xm-transit-spinner h-8 w-8")?.props["aria-hidden"]).toBe("true");
+        expect(tree.filter(node => node.type === "Spinner")).toHaveLength(1);
+        expect(tree.find(node => node.type === "Spinner")?.props).toMatchObject({ className: "xm-transit-spinner", size: 80, "aria-hidden": "true" });
       }
       const renderPending = evaluate<() => unknown>(namedFunction(parse(protectedRoute), "PendingAccess"), {
-        React: ReactTree, readWorkspaceLocale: () => language, AccessSkeleton: "AccessSkeleton",
+        React: ReactTree, readWorkspaceLocale: () => language, AccessSkeleton: "AccessSkeleton", Spinner: "Spinner",
       });
       const pending = elements(renderPending());
       expect(pending[0].props).toMatchObject({ role: "status", "aria-live": "polite", "aria-busy": "true", "aria-label": pendingLabels[language], lang: language, dir: language === "en" ? "ltr" : "rtl" });
@@ -139,7 +140,7 @@ describe("login and startup performance contracts", () => {
     }
     expect(app).toContain('aria-busy="true" aria-label={label} lang={language}');
     expect(app).toContain('className="xm-access-surface flex min-h-[100dvh]');
-    expect(app).toContain('className="xm-transit-spinner h-8 w-8"');
+    expect(app).toContain('<Spinner className="xm-transit-spinner" size={80} aria-hidden="true" />');
     expect(protectedRoute).toContain('"جاري تجهيز مساحة العمل" : "Preparing your workspace"');
     expect(protectedRoute).toContain('role="status" aria-live="polite" aria-label={label}');
     expect(main).toContain("networkMode: 'online'");

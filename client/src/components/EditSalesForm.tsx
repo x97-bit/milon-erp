@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import React, { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +11,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Save, X, Loader2, LockKeyhole } from "lucide-react";
+import { Save, X, LockKeyhole } from "lucide-react";
 import type { SalesEntry, SalesFormData } from "@/types/sales";
 import { businessDate } from "@shared/businessDate";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
@@ -284,7 +285,7 @@ export function EditSalesForm({
             </Button>
             <Button type="submit" disabled={pending}>
               {pending ? (
-                <Loader2 className="animate-spin" aria-hidden="true" />
+                <Spinner aria-hidden="true" />
               ) : (
                 <Save aria-hidden="true" />
               )}

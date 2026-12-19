@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
 /**
@@ -25,7 +26,6 @@ import {
   FilePlus2,
   History,
   Info,
-  Loader2,
   PackageSearch,
   Plus,
   ReceiptText,
@@ -470,7 +470,7 @@ function DiagnosisEstimateWorkspace({ onOpenChange, maintenanceId, deviceModel, 
                   <RotateCcw className="ms-0 me-2 h-4 w-4" />{uiCopy(" إعادة المحاولة")}</Button>
               </div>
             ) : (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 className="h-4 w-4 animate-spin" />{uiCopy(" جاري تحميل سجل الجهاز…")}</p>
+              <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Spinner className="h-4 w-4" />{uiCopy(" جاري تحميل سجل الجهاز…")}</p>
             )}
           </div>
         ) : (
@@ -906,7 +906,7 @@ function DiagnosisForm({ selection, setSelection, intakeSymptoms, showErrors, pa
         <div className="flex gap-2">
           {onCancel && <Button type="button" variant="outline" className="flex-1 sm:flex-none" onClick={onCancel} disabled={disabled}>{uiCopy("إلغاء")}</Button>}
           <Button type="button" className="flex-1 sm:flex-none" onClick={onSave} disabled={disabled || unchanged} data-testid="save-diagnosis">
-            {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <FilePlus2 className="me-2 h-4 w-4" />}{uiCopy("حفظ التشخيص · الإصدار ")}{nextVersion}
+            {saving ? <Spinner className="me-2 h-4 w-4" /> : <FilePlus2 className="me-2 h-4 w-4" />}{uiCopy("حفظ التشخيص · الإصدار ")}{nextVersion}
           </Button>
         </div>
       </StickyBar>
@@ -1104,7 +1104,7 @@ function EstimateForm({ draft, setDraft, today, diagnosisVersion, nextVersion, i
         <div className="flex gap-2">
           {onCancel && <Button type="button" variant="outline" className="flex-1 sm:flex-none" onClick={onCancel} disabled={disabled}>{uiCopy("إلغاء")}</Button>}
           <Button type="button" className="flex-1 sm:flex-none" onClick={onSave} disabled={disabled} data-testid="save-estimate">
-            {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <FilePlus2 className="me-2 h-4 w-4" />}{uiCopy("حفظ مسودة العرض · الإصدار ")}{nextVersion}
+            {saving ? <Spinner className="me-2 h-4 w-4" /> : <FilePlus2 className="me-2 h-4 w-4" />}{uiCopy("حفظ مسودة العرض · الإصدار ")}{nextVersion}
           </Button>
         </div>
       </StickyBar>
@@ -1233,7 +1233,7 @@ function DraftActions({ estimate, today, liveStatus, canPrice, sending, disabled
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
         <Button type="button" variant="outline" onClick={onRevise} disabled={disabled}><FilePlus2 className="me-2 h-4 w-4" />{uiCopy(" تعديل كإصدار جديد")}</Button>
         <Button type="button" onClick={onSend} disabled={disabled || Boolean(blocked)} data-testid="send-estimate">
-          {sending ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Send className="me-2 h-4 w-4" />}{uiCopy("إرسال للزبون للموافقة")}</Button>
+          {sending ? <Spinner className="me-2 h-4 w-4" /> : <Send className="me-2 h-4 w-4" />}{uiCopy("إرسال للزبون للموافقة")}</Button>
       </div>
     </div>
   );
@@ -1409,7 +1409,7 @@ function DecisionStep({ estimate, today, form, setForm, canDecide, liveStatus, s
             disabled={disabled || !form.decision || errors.length > 0 || blocked}
             data-testid="save-decision"
           >
-            {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : form.decision === "rejected" ? <XCircle className="me-2 h-4 w-4" /> : <CheckCircle2 className="me-2 h-4 w-4" />}
+            {saving ? <Spinner className="me-2 h-4 w-4" /> : form.decision === "rejected" ? <XCircle className="me-2 h-4 w-4" /> : <CheckCircle2 className="me-2 h-4 w-4" />}
             {form.decision === "rejected" ? uiCopy("تسجيل رفض الزبون") : form.decision === "approved" ? uiCopy("تسجيل موافقة الزبون") : uiCopy("تسجيل القرار")}
           </Button>
         </StickyBar>

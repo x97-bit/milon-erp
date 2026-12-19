@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { serviceRepairStatus } from "./ServiceNavigation";
 import React, { useEffect, useRef, useState } from "react";
@@ -6,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
-  Loader2,
   ReceiptText,
   Smartphone,
   TriangleAlert,
@@ -1175,7 +1175,7 @@ function MaintenanceCustomerAccountCard({
                 onClick={() => void runInvoice(onExportInvoice)}
               >
                 {invoicePending ? (
-                  <Loader2 className="pearl-icon-gap h-4 w-4 animate-spin" />
+                  <Spinner className="pearl-icon-gap h-4 w-4" />
                 ) : (
                   <FileText className="pearl-icon-gap h-4 w-4" />
                 )}
@@ -1442,8 +1442,7 @@ function DeviceRow({
           aria-busy={detailsLoading}
         >
           {detailsLoading ? (
-            <Loader2
-              className="pearl-icon-gap h-4 w-4 animate-spin"
+            <Spinner className="pearl-icon-gap h-4 w-4"
               aria-hidden="true"
             />
           ) : null}

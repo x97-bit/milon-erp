@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import * as React from "react";
 import { useState, type ReactNode } from "react";
@@ -92,10 +93,10 @@ function jumpTo(id: string) {
 function ExportButton({ kind, exporting, onClick }: { kind: "pdf" | "xlsx"; exporting?: "pdf" | "xlsx" | null; onClick: () => void }) {
   const uiCopy = useDisplayCopy();
   const busy = exporting === kind;
-  const Icon = busy ? RefreshCw : kind === "pdf" ? FileDown : FileSpreadsheet;
+  const Icon = busy ? Spinner : kind === "pdf" ? FileDown : FileSpreadsheet;
   return (
     <Button type="button" variant="outline" className="gap-2 bg-card" onClick={onClick} disabled={Boolean(exporting)} aria-busy={busy || undefined}>
-      <Icon className={`h-4 w-4 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" />
+      <Icon className="h-4 w-4" aria-hidden="true" />
       {kind === "pdf" ? uiCopy("تصدير PDF") : uiCopy("تصدير Excel")}
     </Button>
   );

@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 import "@/styles/public-secondary.css";
 import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
@@ -25,7 +26,6 @@ import {
   Gift,
   Star,
   PartyPopper,
-  Loader2,
   Target,
   Clock,
   CheckCircle2,
@@ -174,8 +174,7 @@ function LoadingState({ label }: { label: string }) {
       role="status"
       className="milon-v8-state flex items-center justify-center gap-3 py-6 text-base text-[var(--milon-muted)]"
     >
-      <Loader2
-        className="size-5 animate-spin motion-reduce:animate-none"
+      <Spinner className="size-5"
         aria-hidden="true"
       />
       <span>{label}</span>
@@ -358,8 +357,7 @@ function SpinWheel({
         >
           {isSpinning ? (
             <>
-              <Loader2
-                className="size-5 animate-spin motion-reduce:animate-none"
+              <Spinner className="size-5"
                 aria-hidden="true"
               />
               {text("جارٍ تأكيد النتيجة…", "Confirming the result…")}
@@ -638,8 +636,7 @@ function PredictionCard({
           >
             {submitMutation.isPending ? (
               <>
-                <Loader2
-                  className="size-5 animate-spin motion-reduce:animate-none"
+                <Spinner className="size-5"
                   aria-hidden="true"
                 />
                 {text("جارٍ تأكيد التوقع…", "Confirming your prediction…")}
@@ -956,8 +953,7 @@ function PlayContent({ token, capability }: { token: string; capability?: string
             >
               {verifyMutation.isPending ? (
                 <>
-                  <Loader2
-                    className="size-5 animate-spin motion-reduce:animate-none"
+                  <Spinner className="size-5"
                     aria-hidden="true"
                   />
                   {text("جارٍ التحقق…", "Verifying…")}

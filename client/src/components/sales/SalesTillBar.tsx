@@ -1,9 +1,10 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { usePosPresentation } from "./pos/PosPresentation";
 import * as React from "react";
 import { Link } from "wouter";
-import { AlertTriangle, CheckCircle2, Loader2, Lock, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Lock, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { usePermissions } from "@/hooks/usePermissions";
 import { cn } from "@/lib/utils";
@@ -80,7 +81,7 @@ export function SalesTillBar({ gate, className }: { gate: SalesTillGate; classNa
   if (gate.state === "loading") {
     return (
       <div role="status" data-testid="sales-till-bar" data-state="loading" className={cn("pearl-till flex items-center gap-2 rounded-xl border px-3 py-2", className)}>
-        <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+        <Spinner className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{gate.message}</span>
       </div>
     );

@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useHRWorkspaceLeaveGuard } from "./useHRWorkspaceLeaveGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +9,6 @@ import {
   Check,
   ChevronLeft,
   HandCoins,
-  Loader2,
   Pencil,
   Plus,
   ReceiptText,
@@ -178,8 +178,7 @@ function LoadingState({ title }: { title: string }) {
       aria-busy="true"
     >
       <div className="flex items-center gap-2 text-sm font-bold text-foreground">
-        <Loader2
-          className="h-5 w-5 animate-spin motion-reduce:animate-none text-[var(--counter-navy)]"
+        <Spinner className="h-5 w-5"
           aria-hidden="true"
         />
         {title}

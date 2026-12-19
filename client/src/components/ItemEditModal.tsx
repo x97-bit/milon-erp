@@ -1,4 +1,5 @@
 /* Item description editor: posted prices and the existing save payload remain unchanged. */
+import { Spinner } from "@/components/ui/spinner";
 import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import {
 import type { SaleItem } from "@/types/sales";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
-import { Package, X, Loader2 } from "lucide-react";
+import { Package, X } from "lucide-react";
 
 interface ItemEditModalProps {
   isOpen: boolean;
@@ -235,7 +236,7 @@ export function ItemEditModal({
               className="min-h-12"
             >
               {saving && (
-                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                <Spinner className="h-5 w-5" aria-hidden="true" />
               )}
               {saving
                 ? text("جارٍ الحفظ…", "Saving…")

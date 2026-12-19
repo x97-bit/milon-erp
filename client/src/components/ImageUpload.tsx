@@ -1,6 +1,7 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useState, useRef } from "react";
-import { Camera, Upload, X, Loader2 } from "lucide-react";
+import { Camera, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { imageUploadMessage, MAX_UPLOAD_FILE_BYTES, uploadImage } from "@/lib/uploadImage";
@@ -100,7 +101,7 @@ export function ImageUpload({ value, onChange, className = "" }: ImageUploadProp
         >
           {uploading ? (
             <>
-              <Loader2 className="w-6 h-6 text-primary animate-spin" />
+              <Spinner className="w-6 h-6" />
               <span className="text-xs text-muted-foreground">{uiCopy("جاري الرفع...")}</span>
             </>
           ) : (

@@ -127,7 +127,6 @@
 .milon-public .login-remember input { width: 18px; height: 18px; accent-color: var(--public-accent); }
 .milon-public .login-remember label { min-height: 44px; display: inline-flex; align-items: center; color: var(--public-muted); font-size: 14px; font-weight: 500; }
 .milon-public .login-submit { width: 100%; }
-.milon-public .login-spinner { width: 18px; height: 18px; flex-shrink: 0; border: 2px solid rgb(255 255 255 / .4); border-top-color: #fff; border-radius: 50%; animation: public-spin 700ms linear infinite; }
 .milon-public .login-session-notice { display: flex; align-items: flex-start; gap: 10px; background: #fff5eb; color: #7a3f0c; border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.6; margin-bottom: 16px; }
 .milon-public .login-illustration { min-width: 0; }
 .milon-public .login-illustration-copy h2 { font-size: 30px; font-weight: 750; line-height: 1.5; }
@@ -177,7 +176,5 @@
 @media (max-height: 480px) { .milon-public .login-main { align-content: start; } }
 @media (prefers-reduced-motion: reduce) {
   .milon-public :is(a,button) { transition: none; }
-  .milon-public .login-spinner { animation: none; }
   .milon-public .login-form-section { animation: none; }
 }
-@keyframes public-spin { to { transform: rotate(360deg); } }

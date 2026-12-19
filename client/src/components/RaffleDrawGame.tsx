@@ -1,7 +1,8 @@
 /** Raffle presentation: the winner is returned exclusively by onDraw. */
+import { Spinner } from "@/components/ui/spinner";
 import { useState, useCallback, useRef } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Trophy, Sparkles, Play, Loader2 } from "lucide-react";
+import { Trophy, Sparkles, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
@@ -78,7 +79,7 @@ export function RaffleDrawGame({ isOpen, onClose, onDraw, raffleTitle, participa
         <div className="milon-v8-dialog-body space-y-4" aria-busy={busy}>
           <div className="milon-v8-state rounded-xl border border-[var(--milon-line)] bg-[var(--milon-header)] p-6 text-center" role="status" aria-live="polite" aria-atomic="true">
             {busy ? <>
-              <Loader2 className={`mx-auto mb-3 h-6 w-6 ${reducedMotion ? "" : "animate-spin"}`} aria-hidden="true" />
+              <Spinner className="mx-auto mb-3 h-6 w-6" aria-hidden="true" />
               <p className="text-lg font-bold">{phase === "spinning" ? text("جارٍ السحب…", "Drawing…") : text("جارٍ عرض نتيجة السحب…", "Revealing the draw result…")}</p>
               <p className="mt-2 text-sm text-[var(--milon-muted)]">{text("هذا مؤشر انتظار، وليس عرضاً لأسماء المشاركين.", "This is a waiting indicator, not a list of participants.")}</p>
             </> : phase === "winner" && winner ? <p className="break-words text-2xl font-bold text-[var(--milon-success)]" dir="auto">{winner.winnerName}</p> : <p className="text-[var(--milon-muted)]">{text("جاهز لبدء السحب", "Ready to draw")}</p>}

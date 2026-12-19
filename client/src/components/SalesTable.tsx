@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /* Sales registry presentation; callbacks and amounts belong to the existing page. */
 import { Button } from "@/components/ui/button";
@@ -120,7 +121,7 @@ export function SalesTable({
   if (isLoading)
     return (
       <div className="pearl-sales-empty" role="status">
-        <span className="pearl-sales-spinner" aria-hidden="true" />
+        <Spinner size={28} aria-hidden="true" />
         <p>{text("جاري تحميل سجل المبيعات…", "Loading sales registry…")}</p>
       </div>
     );

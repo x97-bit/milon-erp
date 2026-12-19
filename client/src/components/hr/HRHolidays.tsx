@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
 import { useState } from "react";
@@ -71,7 +72,7 @@ export function HRHolidays() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+        <Spinner size={32} aria-label={uiCopy("جاري التحميل...")} />
       </div>
     );
   }

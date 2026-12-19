@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Loyalty & Rewards System Admin Page
@@ -28,7 +29,6 @@ import {
   CircleDollarSign,
   Percent,
   Target,
-  Loader2,
   Package,
   Check,
   Clock,
@@ -424,7 +424,7 @@ function WheelTab() {
           <div role="alert" className="milon-v8-state col-span-full space-y-2 py-8 text-center"><p>{text("تعذر تحميل السجل. لا تعني هذه الحالة عدم وجود بيانات.", "The register could not be loaded. This does not mean it is empty.")}</p><Button variant="outline" onClick={() => void refetch()}>{text("إعادة المحاولة", "Retry")}</Button></div>
         ) : isLoading ? (
           <div className="col-span-full text-center py-8">
-            <Loader2 className="w-5 h-5 animate-spin mx-auto text-muted-foreground" />
+            <Spinner className="w-5 h-5 mx-auto" />
           </div>
         ) : prizes && prizes.length > 0 ? (
           prizes.map((prize: any) => (
@@ -552,7 +552,7 @@ function RaffleLinkSection({ raffleId, raffleToken }: { raffleId: number; raffle
         disabled={generateLinkMutation.isPending}
         className="counter-action-secondary gap-1.5 text-xs"
       >
-        {generateLinkMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Link2 className="w-3 h-3" />}
+        {generateLinkMutation.isPending ? <Spinner className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}
         {text('إنشاء رابط السحب', 'Create raffle link')}
       </Button>
     </div>
@@ -605,7 +605,7 @@ function RafflesTab() {
           <div role="alert" className="milon-v8-state space-y-2 py-8 text-center"><p>{text("تعذر تحميل السجل. لا تعني هذه الحالة عدم وجود بيانات.", "The register could not be loaded. This does not mean it is empty.")}</p><Button variant="outline" onClick={() => void refetch()}>{text("إعادة المحاولة", "Retry")}</Button></div>
         ) : isLoading ? (
           <div className="text-center py-8">
-            <Loader2 className="w-5 h-5 animate-spin mx-auto text-muted-foreground" />
+            <Spinner className="w-5 h-5 mx-auto" />
           </div>
         ) : rafflesList && rafflesList.length > 0 ? (
           rafflesList.map((raffle: any) => (
@@ -742,7 +742,7 @@ function PredictionsTab() {
           <div role="alert" className="milon-v8-state space-y-2 py-8 text-center"><p>{text("تعذر تحميل السجل. لا تعني هذه الحالة عدم وجود بيانات.", "The register could not be loaded. This does not mean it is empty.")}</p><Button variant="outline" onClick={() => void refetch()}>{text("إعادة المحاولة", "Retry")}</Button></div>
         ) : isLoading ? (
           <div className="text-center py-8">
-            <Loader2 className="w-5 h-5 animate-spin mx-auto text-muted-foreground" />
+            <Spinner className="w-5 h-5 mx-auto" />
           </div>
         ) : contestsList && contestsList.length > 0 ? (
           contestsList.map((contest: any) => {
@@ -881,7 +881,7 @@ function PredictionsTab() {
                 disabled={!correctOption || closeMutation.isPending}
                 className="counter-action-primary"
               >
-                {closeMutation.isPending && <Loader2 className="w-4 h-4 animate-spin ml-2" />}
+                {closeMutation.isPending && <Spinner className="w-4 h-4 ml-2" />}
                 {text('تأكيد وإغلاق', 'Confirm and close')}
               </Button>
             </DialogFooter>
@@ -1043,7 +1043,7 @@ function PredictionContestDialog({
         <DialogFooter className="milon-v8-dialog-footer">
           <Button variant="outline" disabled={isLoading} onClick={onClose} className="counter-action-secondary">{text('إلغاء', 'Cancel')}</Button>
           <Button onClick={handleSubmit} disabled={isLoading} className="counter-action-primary">
-            {isLoading && <Loader2 className="w-4 h-4 animate-spin ml-2" />}
+            {isLoading && <Spinner className="w-4 h-4 ml-2" />}
             {text('إنشاء', 'Create')}
           </Button>
         </DialogFooter>
@@ -1088,7 +1088,7 @@ function PredictionEntriesDialog({ contestId, onClose }: { contestId: number; on
           <div role="alert" className="milon-v8-state space-y-2 py-8 text-center"><p>{text("تعذر تحميل السجل. لا تعني هذه الحالة عدم وجود بيانات.", "The register could not be loaded. This does not mean it is empty.")}</p><Button variant="outline" onClick={() => void refetch()}>{text("إعادة المحاولة", "Retry")}</Button></div>
         ) : isLoading ? (
           <div className="text-center py-6">
-            <Loader2 className="w-5 h-5 animate-spin mx-auto" />
+            <Spinner className="w-5 h-5 mx-auto" />
           </div>
         ) : entries && entries.length > 0 ? (
           <div className="space-y-2">
@@ -1419,7 +1419,7 @@ function SettingsTab() {
                   className="counter-action-primary gap-1.5"
                   size="sm"
                 >
-                  {generateLinkMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
+                  {generateLinkMutation.isPending ? <Spinner className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
                   {text('إنشاء رابط اللعبة', 'Create game link')}
                 </Button>}
               </div>
@@ -1458,7 +1458,7 @@ function SettingsTab() {
 
       {/* Save Button */}
       {canManage && <Button onClick={handleSave} disabled={updateMutation.isPending} className="counter-action-primary w-full gap-2">
-        {updateMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+        {updateMutation.isPending && <Spinner className="w-4 h-4" />}
         {text('حفظ الإعدادات', 'Save settings')}
       </Button>}
     </fieldset>
@@ -1744,7 +1744,7 @@ function PrizeDialog({
         <DialogFooter className="milon-v8-dialog-footer">
           <Button variant="outline" disabled={isLoading} onClick={onClose} className="counter-action-secondary">{text('إلغاء', 'Cancel')}</Button>
           <Button onClick={handleSubmit} disabled={isLoading} className="counter-action-primary">
-            {isLoading && <Loader2 className="w-4 h-4 animate-spin ml-2" />}
+            {isLoading && <Spinner className="w-4 h-4 ml-2" />}
             {prize ? text('تحديث', 'Update') : text('إضافة', 'Add')}
           </Button>
         </DialogFooter>
@@ -1874,7 +1874,7 @@ function RaffleDialog({
         <DialogFooter className="milon-v8-dialog-footer">
           <Button variant="outline" disabled={isLoading} onClick={onClose} className="counter-action-secondary">{text('إلغاء', 'Cancel')}</Button>
           <Button onClick={handleSubmit} disabled={isLoading} className="counter-action-primary">
-            {isLoading && <Loader2 className="w-4 h-4 animate-spin ml-2" />}
+            {isLoading && <Spinner className="w-4 h-4 ml-2" />}
             {text('إنشاء', 'Create')}
           </Button>
         </DialogFooter>

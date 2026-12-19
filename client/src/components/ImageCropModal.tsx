@@ -4,6 +4,7 @@
  * Auto-compresses output to ensure it's always under 2MB
  */
 
+import { Spinner } from "@/components/ui/spinner";
 import { useState, useRef, useCallback } from "react";
 import ReactCrop, {
   type Crop,
@@ -12,7 +13,7 @@ import ReactCrop, {
 } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { Button } from "@/components/ui/button";
-import { Crop as CropIcon, X, Check, RotateCcw, Loader2 } from "lucide-react";
+import { Crop as CropIcon, X, Check, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -309,8 +310,7 @@ export function ImageCropModal({
             >
               {isBusy ? (
                 <>
-                  <Loader2
-                    className="w-4 h-4 me-1.5 animate-spin motion-reduce:animate-none"
+                  <Spinner className="w-4 h-4 me-1.5"
                     aria-hidden="true"
                   />
                   {text("جارٍ المعالجة والحفظ...", "Processing and saving...")}

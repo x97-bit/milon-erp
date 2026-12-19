@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
@@ -8,7 +9,6 @@ import {
   ChevronLeft,
   FileSpreadsheet,
   FileText,
-  Loader2,
   LockKeyhole,
   RefreshCw,
   RotateCcw,
@@ -187,7 +187,7 @@ function ExportButton({
       aria-busy={busy}
       className={`${compact ? "h-11 text-[0.75rem]" : "h-11"} rounded-[8px]`}
     >
-      {busy ? <Loader2 className="ms-1 h-3.5 w-3.5 animate-spin" /> : <Icon className="ms-1 h-3.5 w-3.5" />}
+      {busy ? <Spinner className="ms-1 h-3.5 w-3.5" /> : <Icon className="ms-1 h-3.5 w-3.5" />}
       {busy ? text("جارٍ تجهيز الملف...", "Preparing file…") : label}
     </Button>
   );
@@ -590,7 +590,7 @@ export default function HRPayrollWorkspace({
       <p className="mt-1 text-sm leading-6 text-muted-foreground">{text("تحديث القائمة يقرأ السجلات فقط. يمكن للمدير تشغيل الاحتساب غير المدمر لإنشاء المسيرات أو تحديث المسودات التلقائية.", "Refresh reads records only. A manager may run the existing non-destructive calculation to create payrolls or update automatic drafts.")}</p>
       {payrollManager ? (
         <Button data-payroll-generate type="button" className="counter-action-primary mt-4 h-11 rounded-[8px]" onClick={() => generateMutation.mutate({ month, year })} disabled={generateMutation.isPending} aria-busy={generateMutation.isPending}>
-          {generateMutation.isPending ? <Loader2 className="ms-1.5 h-4 w-4 animate-spin" /> : <Calculator className="ms-1.5 h-4 w-4" />}
+          {generateMutation.isPending ? <Spinner className="ms-1.5 h-4 w-4" /> : <Calculator className="ms-1.5 h-4 w-4" />}
           {generateMutation.isPending ? text("جارٍ الاحتساب...", "Calculating…") : text("احتساب الفترة غير المدمر", "Non-destructive period calculation")}
         </Button>
       ) : null}
@@ -646,7 +646,7 @@ export default function HRPayrollWorkspace({
                 {text("مراجعة المسودات", "Review drafts")}
               </Button>
               <Button data-payroll-confirm type="button" className="counter-action-primary h-11 rounded-[8px]" onClick={() => void confirmDrafts()} disabled={confirmMutation.isPending} aria-busy={confirmMutation.isPending}>
-                {confirmMutation.isPending ? <Loader2 className="ms-1.5 h-4 w-4 animate-spin" /> : <CheckCircle2 className="ms-1.5 h-4 w-4" />}
+                {confirmMutation.isPending ? <Spinner className="ms-1.5 h-4 w-4" /> : <CheckCircle2 className="ms-1.5 h-4 w-4" />}
                 {confirmMutation.isPending ? text("جارٍ الاعتماد...", "Confirming…") : text(uiCopy`اعتماد المسودات (${draftCount})`, `Confirm drafts (${draftCount})`)}
               </Button>
             </div>
@@ -677,7 +677,7 @@ export default function HRPayrollWorkspace({
               </Button>
               {payrollManager && payrolls.length > 0 ? (
                 <Button data-payroll-generate data-payroll-refresh-drafts={draftCount > 0 ? "" : undefined} type="button" className="counter-action-primary h-11 rounded-[8px]" onClick={() => generateMutation.mutate({ month, year })} disabled={generateMutation.isPending} aria-busy={generateMutation.isPending}>
-                  {generateMutation.isPending ? <Loader2 className="ms-1.5 h-4 w-4 animate-spin" /> : <Calculator className="ms-1.5 h-4 w-4" />}
+                  {generateMutation.isPending ? <Spinner className="ms-1.5 h-4 w-4" /> : <Calculator className="ms-1.5 h-4 w-4" />}
                   {generateMutation.isPending ? text("جارٍ إعداد الكشوف...", "Preparing payrolls…") : text("إعداد كشوف الفترة", "Prepare period payrolls")}
                 </Button>
               ) : null}

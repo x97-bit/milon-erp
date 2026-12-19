@@ -6,11 +6,19 @@
 
 | Tag | GitHub commit | Source ID | Scope |
 | --- | --- | --- | --- |
+| [web-2026.12.19-e5a20ce](https://github.com/x97-bit/milon-erp/tree/web-2026.12.19-e5a20ce) | [b39f50b](https://github.com/x97-bit/milon-erp/commit/b39f50ba24e08ccadfd0774b4378175114eb70f8) | `e5a20ce` | Shared loading indicator, light and dark themes, reduced motion |
 | [web-2026.12.19-d784afa](https://github.com/x97-bit/milon-erp/tree/web-2026.12.19-d784afa) | [826d1af](https://github.com/x97-bit/milon-erp/commit/826d1af967fec5d482c2d6028950086bbbb51a56) | `d784afa` | RC2: returns, installments, reconciliation, business dates and installation checks |
 | [web-2026.12.18-7f15435](https://github.com/x97-bit/milon-erp/tree/web-2026.12.18-7f15435) | [a8f406a](https://github.com/x97-bit/milon-erp/commit/a8f406ac24ac35dea85c817b52f79b4e6faeb8da) | `7f15435` | Warranty numbering and linked customer statistics |
 | [web-2026.12.18-5215b25](https://github.com/x97-bit/milon-erp/tree/web-2026.12.18-5215b25) | [98453b1](https://github.com/x97-bit/milon-erp/commit/98453b133928e48948ed8f5e1e192c40fcdcd48e) | `5215b25` | ERP audit corrections |
 
 [baseline-2026.10.04](https://github.com/x97-bit/milon-erp/tree/baseline-2026.10.04) preserves the earlier `main` and [historical portfolio walkthrough](https://github.com/x97-bit/milon-erp/blob/baseline-2026.10.04/docs/PORTFOLIO.md). It is not the current deployment.
+
+## X-Milon loading indicator · 19 December 2026, Baghdad
+
+The web update went live at **03:33:45 Baghdad time** from source `e5a20cee151f2ba722d7c42e5debc72b18ff880d`. The shared SVG animates the X and two arcs in a 1.6-second cycle. It stays still when users request reduced motion and disappears as soon as content is ready. The backend, worker, dependencies and schema did not change from RC2.
+
+- Before deployment, 492 focused tests in 18 files passed, along with TypeScript and the production build. Isolated Chromium checks covered Arabic, Kurdish and English. This was not a full-suite or GitHub Actions run.
+- After deployment, 16 HTML routes and 318 current or retained assets passed checks locally and over HTTPS. Eight health rounds passed. Playwright checked the public home and sign-in pages at 390 and 1366 px without signing in or submitting a store transaction.
 
 ## RC2 · 19 December 2026, Baghdad
 

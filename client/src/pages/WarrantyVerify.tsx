@@ -2,6 +2,7 @@
  * Public Warranty Verification Page
  * Accessible without login - customers scan QR code to verify warranty
  */
+import { Spinner } from "@/components/ui/spinner";
 import "@/styles/public-secondary.css";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -154,7 +155,7 @@ function WarrantyVerifyContent() {
                   className="counter-action-primary h-12 shrink-0 px-5"
                 >
                   {loading ? (
-                    <div className="size-5 animate-spin motion-reduce:animate-none rounded-full border-2 border-current/30 border-t-current" aria-hidden="true" />
+                    <Spinner className="size-5" aria-hidden="true" />
                   ) : (
                     <Search className="size-5" aria-hidden="true" />
                   )}
@@ -182,7 +183,7 @@ function WarrantyVerifyContent() {
                 </div>
                 {loading ? (
                   <div className="milon-v8-state p-6 text-center sm:p-8">
-                    <div className="mx-auto mb-3 size-10 animate-spin motion-reduce:animate-none rounded-full border-[3px] border-[var(--milon-line)] border-t-[var(--milon-action)]" aria-hidden="true" />
+                    <Spinner className="mx-auto mb-3 size-10" aria-hidden="true" />
                     <p className="text-base font-bold text-[var(--milon-ink)]">{text("جارٍ التحقق…", "Verifying…")}</p>
                   </div>
                 ) : connectionError ? (

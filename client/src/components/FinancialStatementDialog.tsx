@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import "@/styles/pearl-09-statements.css";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -33,7 +34,6 @@ import {
   CalendarRange,
   Download,
   FileWarning,
-  Loader2,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -581,8 +581,7 @@ function StatementContent({
               aria-busy="true"
               className="flex min-h-72 flex-col items-center justify-center gap-3 text-center"
             >
-              <Loader2
-                className="size-7 animate-spin text-[#18283E]"
+              <Spinner className="size-7"
                 aria-hidden="true"
               />
               <p className="font-semibold text-[#18283E]">
@@ -625,8 +624,7 @@ function StatementContent({
               aria-busy="true"
               className="flex min-h-72 flex-col items-center justify-center gap-3 text-center"
             >
-              <Loader2
-                className="size-7 animate-spin text-[#18283E]"
+              <Spinner className="size-7"
                 aria-hidden="true"
               />
               <p className="font-semibold text-[#18283E]">

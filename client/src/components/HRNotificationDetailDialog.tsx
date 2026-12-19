@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayLocale } from "@/lib/displayCopy";
 import { useId, type ReactNode } from "react";
 import { AlertCircle, Banknote, CalendarDays, Gift, RefreshCw, ShieldAlert, UserRound } from "lucide-react";
@@ -99,7 +100,7 @@ function DetailQueryState({
 }) {
   const { text } = useWorkspaceLanguage();
   const isError = kind === "error";
-  const Icon = isError ? AlertCircle : RefreshCw;
+  const Icon = isError ? AlertCircle : Spinner;
   return (
     <div
       className="xm-notice-detail-note space-y-2 text-start"
@@ -110,7 +111,7 @@ function DetailQueryState({
       data-operational-query-state={kind}
     >
       <div className="flex items-start gap-2">
-        <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isError ? "" : "animate-spin motion-reduce:animate-none"}`} aria-hidden="true" />
+        <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="xm-notice-detail-status" data-tone={isError ? "danger" : "neutral"}>{title}</span>
       </div>
       {description && <p>{description}</p>}

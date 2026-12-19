@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
@@ -20,7 +21,7 @@ export function OperationalQueryState({
 }: OperationalQueryStateProps) {
   const { text } = useWorkspaceLanguage();
   const isError = kind === "error";
-  const Icon = isError ? AlertCircle : RefreshCw;
+  const Icon = isError ? AlertCircle : Spinner;
 
   return (
     <div
@@ -32,7 +33,7 @@ export function OperationalQueryState({
     >
       <div className="mx-auto flex max-w-xl flex-col items-center gap-2 text-center">
         <span className={`flex h-11 w-11 items-center justify-center rounded-xl ${isError ? "bg-amber-50 text-amber-800" : "bg-muted text-foreground"}`}>
-          <Icon className={`h-5 w-5 ${isError ? "" : "animate-spin motion-reduce:animate-none"}`} aria-hidden="true" />
+          <Icon className={isError ? "h-5 w-5" : "h-9 w-9"} aria-hidden="true" />
         </span>
         <h2 className="text-base font-bold sm:text-lg">{title}</h2>
         {description && <p className="text-sm leading-6 text-muted-foreground">{description}</p>}

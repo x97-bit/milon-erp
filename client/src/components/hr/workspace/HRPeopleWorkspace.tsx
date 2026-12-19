@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useHRWorkspaceLeaveGuard } from "./useHRWorkspaceLeaveGuard";
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type Ref, type SetStateAction } from "react";
@@ -10,7 +11,6 @@ import {
   CircleAlert,
   Edit3,
   Link2,
-  Loader2,
   Plus,
   Search,
   ShieldCheck,
@@ -612,7 +612,7 @@ export default function HRPeopleWorkspace({ initialTask: requestedInitialTask = 
         <EmployeeForm draft={employeeDraft} onChange={setEmployeeDraft} onDirty={() => setEmployeeDraftDirty(true)} departments={departments} departmentsLoading={departmentsQuery.isLoading} includeSalary={canReadSalary} salaryEditable={canEditSalary} />
         <div className="flex flex-wrap gap-2 border-t border-[var(--counter-grid)] pt-4">
           <Button type="button" className="counter-action-primary hr-people-task-action h-11 rounded-[8px]" onClick={submitCreate} disabled={createEmployee.isPending}>
-            {createEmployee.isPending ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+            {createEmployee.isPending ? <Spinner className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
             {createEmployee.isPending ? text("جارٍ حفظ الملف...", "Saving record…") : text("حفظ ملف الموظف", "Save employee record")}
           </Button>
           <Button type="button" variant="outline" className="hr-people-task-action h-11 rounded-[8px]" disabled={createEmployee.isPending} onClick={(event) => requestLocalExit("directory", event.currentTarget)}>{text("العودة إلى الدليل", "Back to directory")}</Button>
@@ -648,7 +648,7 @@ export default function HRPeopleWorkspace({ initialTask: requestedInitialTask = 
             {!canEditSalary && canReadSalary ? <p className="hr-people-salary-note text-xs leading-5 text-muted-foreground">{uiCopy("عرض الراتب متاح، لكن تعديله يتطلب صلاحية إدارة الرواتب الحالية إضافة إلى إدارة ملف الموظف.")}</p> : null}
             <div className="flex flex-wrap gap-2 border-t border-[var(--counter-grid)] pt-4">
               <Button type="button" className="counter-action-primary hr-people-task-action h-11 rounded-[8px]" onClick={submitProfile} disabled={updateEmployee.isPending}>
-                {updateEmployee.isPending ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
+                {updateEmployee.isPending ? <Spinner className="h-4 w-4" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
                 {updateEmployee.isPending ? text("جارٍ حفظ التعديلات...", "Saving changes…") : text("حفظ التعديلات", "Save changes")}
               </Button>
               <Button type="button" variant="outline" className="hr-people-task-action h-11 rounded-[8px]" disabled={updateEmployee.isPending} onClick={(event) => requestLocalExit("profile", event.currentTarget)}>{text("إلغاء التعديل", "Cancel editing")}</Button>
@@ -727,7 +727,7 @@ export default function HRPeopleWorkspace({ initialTask: requestedInitialTask = 
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" className="counter-action-primary hr-people-task-action h-11 rounded-[8px]" onClick={submitDepartment} disabled={createDepartment.isPending || updateDepartment.isPending}>
-                {(createDepartment.isPending || updateDepartment.isPending) ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                {(createDepartment.isPending || updateDepartment.isPending) ? <Spinner className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
                 {editingDepartmentId ? uiCopy("حفظ القسم") : uiCopy("إضافة القسم")}
               </Button>
               {editingDepartmentId ? <Button type="button" variant="outline" className="hr-people-task-action h-11 rounded-[8px]" onClick={() => { if (permitDepartmentExit()) resetDepartmentDraft(); }}>{uiCopy("إلغاء التعديل")}</Button> : null}

@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useState, useEffect } from "react";
 import {
   Bell,
@@ -11,7 +12,6 @@ import {
   MessageSquare,
   BarChart3,
   Save,
-  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
@@ -165,8 +165,7 @@ export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (di
         role="status"
         className="milon-v8-state flex items-center justify-center gap-2 py-8"
       >
-        <Loader2
-          className="w-5 h-5 animate-spin motion-reduce:animate-none"
+        <Spinner className="w-5 h-5"
           aria-hidden="true"
         />
         {text(
@@ -313,8 +312,7 @@ export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (di
             className="counter-action-primary w-full min-h-12"
           >
             {updatePrefsMutation.isPending ? (
-              <Loader2
-                className="w-4 h-4 me-2 animate-spin motion-reduce:animate-none"
+              <Spinner className="w-4 h-4 me-2"
                 aria-hidden="true"
               />
             ) : (

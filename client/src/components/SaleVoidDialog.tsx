@@ -1,6 +1,7 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useId, useState, type ReactNode } from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -235,7 +236,7 @@ export function SaleVoidDialog({
             className="min-h-12 rounded-xl text-base font-semibold"
           >
             {isSubmitting && (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <Spinner className="h-4 w-4" aria-hidden="true" />
             )}
             {isSubmitting
               ? text("جارٍ الإلغاء…", "Voiding…")

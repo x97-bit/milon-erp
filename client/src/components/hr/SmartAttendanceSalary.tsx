@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useRef, useState } from "react";
 import { Link } from "wouter";
@@ -6,7 +7,6 @@ import {
   CheckCircle2,
   Clock3,
   Edit3,
-  Loader2,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
@@ -453,7 +453,7 @@ function SalaryEditor({ onOpenSchedule }: Props) {
                 disabled={saving}
               >
                 {saving ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Spinner className="h-4 w-4" />
                 ) : (
                   <CheckCircle2 className="h-4 w-4" />
                 )}

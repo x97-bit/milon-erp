@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { startLoginSatinFold } from "@/components/branding/loginSatinFold";
 import "@/styles/login-satin-fold.css";
 import { RosetteArc } from "@/components/public/RosetteArc";
@@ -290,7 +291,7 @@ function LoginContent() {
               ) : null}
 
               <button type="submit" disabled={isBusy} className="public-button login-submit" aria-busy={isBusy}>
-                {isBusy ? <span className="login-spinner" aria-hidden="true" /> : null}
+                {isBusy ? <Spinner size={18} aria-hidden="true" /> : null}
                 <span role={isBusy ? "status" : undefined} aria-live="polite">
                   {loginSuccess ? text("جارٍ فتح مساحة العمل...", "Opening your workspace...") : isLoading ? text("جارٍ تسجيل الدخول...", "Signing in...") : text("تسجيل الدخول", "Sign in")}
                 </span>

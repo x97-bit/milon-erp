@@ -1,6 +1,7 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, FileSearch, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, FileSearch, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import {
@@ -94,7 +95,7 @@ export default function HRDailyDeductionReport({ month, year, employeeId }: { mo
           <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">{uiCopy("تاريخ اليوم، دقائق التأخير المحتسبة، قيمة الخصم وسببه. القراءة لا تعيد حساب كشف مقفل ولا تصرف راتباً.")}</p>
         </div>
         <Button type="button" variant="outline" className="h-11 rounded-[8px]" onClick={() => void load()} disabled={busy} aria-busy={busy} data-load-daily-deductions>
-          {busy ? <Loader2 className="ms-1.5 h-4 w-4 animate-spin" /> : report ? <RefreshCw className="ms-1.5 h-4 w-4" /> : <FileSearch className="ms-1.5 h-4 w-4" />}
+          {busy ? <Spinner className="ms-1.5 h-4 w-4" /> : report ? <RefreshCw className="ms-1.5 h-4 w-4" /> : <FileSearch className="ms-1.5 h-4 w-4" />}
           {busy ? uiCopy("جارٍ طلب التفاصيل...") : report ? uiCopy("تحديث تفاصيل الخصم") : uiCopy("عرض تفاصيل الخصم")}
         </Button>
       </div>

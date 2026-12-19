@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { Toaster } from "@/components/ui/sonner";
 import "@/styles/counter-system.css";
 import "@/styles/milon-unified-screen.css";
@@ -111,7 +112,7 @@ export function PageLoader() {
   return (
     <div className="xm-access-surface flex min-h-[100dvh] items-center justify-center" role="status" aria-live="polite" aria-busy="true" aria-label={label} lang={language} dir={language === "en" ? "ltr" : "rtl"}>
       <div className="flex flex-col items-center gap-3">
-        <div className="xm-transit-spinner h-8 w-8" aria-hidden="true" />
+        <Spinner className="xm-transit-spinner" size={80} aria-hidden="true" />
         <span className="xm-transit-caption text-sm">{label}…</span>
       </div>
     </div>

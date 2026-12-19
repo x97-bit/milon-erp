@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 import { useState } from "react";
 import {
@@ -370,7 +371,7 @@ export default function Trash() {
                           <Button size="sm" variant="outline" onClick={() => handleRestore(item.id)} disabled={!canAct}
                             aria-label={text(uiCopy`استعادة ${name}، المرجع ${item.originalId}`, `Restore ${name}, reference ${item.originalId}`)} aria-busy={isRestoring === item.id}
                             className="mt-3 min-h-11 w-full whitespace-normal border-[var(--milon-success)] bg-[var(--milon-surface)] text-[var(--milon-success)] hover:bg-[var(--milon-hover)]">
-                            {isRestoring === item.id ? <RefreshCw className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                            {isRestoring === item.id ? <Spinner className="h-4 w-4 shrink-0" aria-hidden="true" /> : <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />}
                             {isRestoring === item.id ? text("جارٍ الاستعادة…", "Restoring…") : text("استعادة", "Restore")}
                           </Button>
                           <div className="mt-2 md:hidden">{renderItemDetails(item)}</div>

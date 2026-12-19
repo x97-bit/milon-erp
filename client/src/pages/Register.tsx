@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -430,7 +431,7 @@ function RegistrationPage() {
               {preparingWorkspace ? (
                 <Check className="h-7 w-7" strokeWidth={2.3} />
               ) : (
-                <span className="h-6 w-6 animate-spin rounded-full border-[3px] border-[var(--milon-line)] border-t-[var(--milon-action)] motion-reduce:animate-none" />
+                <Spinner className="h-6 w-6" aria-hidden="true" />
               )}
             </div>
             <h1 className="milon-v8-title">
@@ -789,10 +790,7 @@ function RegistrationPage() {
                   >
                     {isBusy ? (
                       <>
-                        <span
-                          className="h-4 w-4 animate-spin rounded-full border-2 border-white/35 border-t-white motion-reduce:animate-none"
-                          aria-hidden="true"
-                        />
+                        <Spinner className="h-4 w-4" aria-hidden="true" />
                         {text(
                           "جاري إنشاء حسابك...",
                           "Creating your account..."
