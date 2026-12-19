@@ -1,3 +1,4 @@
+import { isCanonicalBusinessDate } from "./businessDate";
 import type {
   FinancialStatement,
   FinancialStatementRow,
@@ -67,17 +68,11 @@ type NormalizedMovement = Omit<StatementMovement, "amount"> & {
   amountMinor: bigint;
 };
 
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const HUNDRED = 100n;
 
 /** Returns true only for real Gregorian dates in canonical YYYY-MM-DD form. */
 export function isCanonicalFinancialDate(value: string): boolean {
-  if (!DATE_PATTERN.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year
-    && date.getUTCMonth() === month - 1
-    && date.getUTCDate() === day;
+  return isCanonicalBusinessDate(value);
 }
 
 export function moneyToMinor(value: StatementMoney): bigint | null {

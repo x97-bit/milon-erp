@@ -1,21 +1,32 @@
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { BRAND_ICONS, BRAND_LOGO_ABSOLUTE_URL } from "@shared/brand";
+import { loadSorani, sorani } from "../client/src/lib/sorani";
 
-// Pin the original native blobs, never HEAD: the removal commit must not become
-// its own baseline. These reads do not import the app, start a server, or use a DB.
+// Exact blobs verified/extracted with `git show` at this original commit, never HEAD.
+// ZIP deliveries need no .git; fixture digests prohibit silent baseline replacement.
 const baselineCommit = "2dd47b5b43944d021f1d02789f69da726e98ffc8";
 const root = path.resolve(import.meta.dirname, "..");
 const readSource = (file: string) => readFileSync(path.join(root, file), "utf8");
-const readBaseline = (file: string) =>
-  execFileSync("git", ["show", `${baselineCommit}:${file}`], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
-  });
+const baselineFiles: Record<string, [string, string]> = {
+  "client/index.html": ["client-index.html.txt", "cafefc0e9dafca1297a5cac8679deadd71f88b8949b5e737f561a5d35ae6a2b3"],
+  "client/public/sitemap.xml": ["sitemap.xml.txt", "4381c1645ef74b70eb1422bdc76d2c9357526ba3874b9c9001ff81e6ccd818ab"],
+  "client/src/pages/Terms.tsx": ["Terms.tsx.txt", "e7bc8e9644ba28fc088650c7be681b4f8e86a288e9fe9da36804d9eb4bcbdbb6"],
+};
+const readBaseline = (file: string) => {
+  const [fixture, digest] = baselineFiles[file];
+  const source = readFileSync(path.join(import.meta.dirname,
+    `fixtures/history/public-retirement-${baselineCommit}`, fixture), "utf8");
+  expect(createHash("sha256").update(source).digest("hex")).toBe(digest);
+  return source;
+};
 
 const html = readSource("client/index.html");
 // Only the product tagline changed. The historical article links and country metadata stay pinned.
@@ -71,9 +82,9 @@ const priceChangeLi =
 const baselineTrialLi = "<li>تبدأ الخدمة بفترة تجريبية مجانية مدتها 7 أيام.</li>";
 const trialClauseComponent = [
   "function TrialClause() {",
-  "  const { language, text } = usePublicLocale();",
+  "  const { language, locale, text } = usePublicLocale();",
   "  return (",
-  '    <li lang={language} dir={language === "ar" ? "rtl" : "ltr"}>',
+  '    <li lang={locale} dir={language === "ar" ? "rtl" : "ltr"}>',
   "      {text(",
   '        "تبدأ الخدمة بفترة تجريبية مجانية مدتها 3 أيام (72 ساعة).",',
   '        "The service starts with a free trial lasting 3 days (72 hours)."',
@@ -274,6 +285,31 @@ describe("public subscription content removal", () => {
     expect(() => verifyPreservedHtml(html.replace('content="IQ"', 'content="US"'))).toThrow();
     expect(() => verifyPreservedHtml(html.replace('href="/about"', 'href="/pricing"'))).toThrow();
     expect(() => verifyPreservedHtml(html.replace("/milon-brand/v3/x-milon-share-1200x630.png", "/unapproved-logo.png"))).toThrow();
+  });
+
+  it.each(["ar", "en", "ckb"])("renders the actual trial clause with bounded copy, full lang and correct direction for %s", async locale => {
+    await loadSorani();
+    const arabic = "تبدأ الخدمة بفترة تجريبية مجانية مدتها 3 أيام (72 ساعة).";
+    const english = "The service starts with a free trial lasting 3 days (72 hours).";
+    const translated = sorani(arabic);
+    expect(translated).not.toBe(arabic);
+    const component = terms.match(/function TrialClause\(\) \{[\s\S]*?\n\}/)?.[0];
+    expect(component).toBeDefined();
+    const javascript = ts.transpileModule(`${component}\nTrialClause;`, {
+      compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const Clause = runInNewContext(javascript, {
+      React,
+      usePublicLocale: () => ({ locale, language: locale === "en" ? "en" : "ar",
+        text: (ar: string, en: string) => locale === "ckb" ? sorani(ar) : locale === "ar" ? ar : en }),
+    }, { timeout: 1000 });
+    const document = new JSDOM(renderToStaticMarkup(React.createElement(Clause))).window.document;
+    const items = document.querySelectorAll("li");
+    expect(items).toHaveLength(1);
+    expect(items[0].getAttribute("lang")).toBe(locale);
+    expect(items[0].getAttribute("dir")).toBe(locale === "en" ? "ltr" : "rtl");
+    expect(items[0].textContent).toBe(locale === "ckb" ? translated : locale === "ar" ? arabic : english);
+    expect(items[0].textContent).not.toMatch(/7 أيام|7 days|٧ أيام/);
   });
 
   it("updates the new trial to three days (72 hours) and retains the refund rule, legal headings, and anchors", () => {

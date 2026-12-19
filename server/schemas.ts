@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCanonicalBusinessDate } from "../shared/businessDate";
 
 // ==================== XSS SANITIZATION ====================
 // Strip HTML tags and dangerous patterns from all user inputs
@@ -63,13 +64,13 @@ export const saleItemUpdateSchema = z.object(updateShape(saleItemSchema.shape)).
 
 export const createSaleSchema = z.object({
   guest: z.boolean().optional(),
-  requestId: z.string().uuid().optional(),
+  requestId: z.string().uuid().transform(value => value.toLowerCase()).optional(),
   customerBalanceVersion: z.string().min(1).max(256).optional(),
   sellerName: safeString,
   customerName: safeString,
-  customerPhone: safeStringOptional,
+  customerPhone: safeStringOptional.refine(value => !value || value.length <= 20, "رقم الهاتف طويل جداً"),
   customerProfileId: z.string().trim().min(1).max(64).nullable().optional(),
-  saleDate: z.string(),
+  saleDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
   warrantyPeriod: z.string().default("none"),
   warrantyDays: z.number().int().min(0).max(9999).default(0),
   warrantyNotes: safeStringOptional,
@@ -77,10 +78,10 @@ export const createSaleSchema = z.object({
   items: z.array(saleItemSchema).min(1).max(200),
   userId: z.string().optional(),
   // Discount fields
-  subtotalDinar: z.number().optional(),
+  subtotalDinar: z.number().int().min(0).max(2_147_483_647).optional(),
   discountType: z.enum(["percentage", "fixed"]).optional(),
-  discountValue: z.number().optional(),
-  discountAmount: z.number().optional(),
+  discountValue: z.number().int().min(0).max(2_147_483_647).optional(),
+  discountAmount: z.number().int().min(0).max(2_147_483_647).optional(),
   // Payment & Sale Type
   paymentMethod: z.enum(["cash", "electronic"]).default("cash"),
   saleType: z.enum(["cash", "credit", "installment", "delivery", "partial"]).default("cash"),
@@ -90,14 +91,21 @@ export const createSaleSchema = z.object({
   // sales-table column: the persisted source link remains `linkedDebtId`.
   existingDebtId: z.string().min(1).optional(),
   // Installment fields (required when saleType = "installment")
-  installmentMonths: z.number().min(1).optional(),
+  installmentMonths: z.number().int().min(1).max(2_147_483_647).optional(),
   installmentDownPayment: z.number().min(0).optional(),
   // Delivery fields (required when saleType = "delivery")
-  deliveryCompanyId: z.string().optional(),
-  deliveryFee: z.number().min(0).optional(),
+  deliveryCompanyId: z.string().trim().max(64).optional(),
+  deliveryFee: z.number().int().min(0).max(2_147_483_647).optional(),
   // Electronic payment reference
-  paymentReference: z.string().optional(),
+  paymentReference: z.string().trim().max(100).optional(),
 }).strict().superRefine((value, issue) => {
+  // Financial prerequisites apply independently of customer rollout flags.
+  if (value.saleType === "delivery" && !value.deliveryCompanyId) {
+    issue.addIssue({ code: z.ZodIssueCode.custom, path: ["deliveryCompanyId"], message: "اختر شركة التوصيل" });
+  }
+  if (value.saleType === "installment" && value.installmentMonths === undefined) {
+    issue.addIssue({ code: z.ZodIssueCode.custom, path: ["installmentMonths"], message: "أدخل عدد أشهر التقسيط" });
+  }
   if (value.existingDebtId && value.saleType !== "credit" && value.saleType !== "partial") {
     issue.addIssue({
       code: z.ZodIssueCode.custom,
@@ -126,7 +134,7 @@ export const updateSaleSchema = z.object({
   customerName: safeStringOptional,
   customerPhone: safeStringOptional,
   customerProfileId: z.string().trim().min(1).max(64).nullable().optional(),
-  saleDate: z.string().optional(),
+  saleDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
   warrantyPeriod: z.string().optional(),
   warrantyDays: z.number().optional(),
   warrantyNotes: safeStringOptional,

@@ -1,22 +1,35 @@
 import { db, schema } from "./db";
-import { eq, desc, sql, and, inArray, ne } from "drizzle-orm";
+import { eq, desc, and, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { isCanonicalBusinessDate } from "../shared/businessDate";
 import { router, protectedProcedure } from "./trpc";
 import { requireAnyPermission, requirePermission } from "./permissionMiddleware";
-import { addCashTransaction, addJournalEntry, requireCashTransaction, assertSalesTillOpen } from "./cashRegisterRouter";
+import { addJournalEntry, requireCashTransaction, assertSalesTillOpen } from "./cashRegisterRouter";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
+import { assertSaleHistoryWritable } from "./accountingHistoryGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { assertImeisAvailable, normalizeImei } from "./imeiGuard";
 import { calculateSaleInventoryDecision } from "./saleInventory";
-import { decreasePartialSaleCharge, increasePartialSaleCharge, loadPartialSaleState, type PartialSaleState } from "./partialSaleSettlement";
+import { replacementInventoryConditions } from "./replacementInventory";
+import { increasePartialSaleCharge, type PartialSaleState } from "./partialSaleSettlement";
 import { postNonCashRefund, postReleasedNonCashRefunds, releasePaidExcess } from "./paidExcessRefund";
 import { assertSaleDebtProfileLink, assertCustomerProfileWritable } from "./customerSaleIdentity";
+import { hasRemainingDeliveryQuantity } from "./deliveryCount";
 
 import { reverseSaleLoyalty } from "./customerLoyalty";
 
+import { calculateReturnEligibility, type RefundHistory } from "../shared/returnEligibility";
+import { loadReturnHistory, validateReturnSettlement, decreaseReturnPartialCharge } from "./returnFinancialState";
+import { installmentDueDate } from "../shared/installmentDueDate";
+
 type Executor = any;
+
+function refundEligibility(history: RefundHistory, itemId: string, quantity: number) {
+  try { return calculateReturnEligibility(history, itemId, quantity); }
+  catch (error) { throw new TRPCError({ code: "CONFLICT", message: error instanceof Error ? error.message : "تعذرت تسوية المرتجع بأمان" }); }
+}
 
 /**
  * RET-02: the till, journal, debt and installment ledgers reverse IQD only (USD
@@ -76,7 +89,7 @@ export async function restoreInventoryForSaleItem(executor: Executor, params: { 
 
 async function applyReturnFinancialEffects(executor: Executor, params: { sale: any; amount: number; returnId: string; storeId: string; userId: string; returnDate: string; customerName: string; isWholeSale: boolean; partialState?: PartialSaleState; }) {
   const { sale, amount, returnId, storeId, userId, returnDate, customerName, isWholeSale } = params;
-  let cashRefund = sale.saleType === "cash" && sale.paymentMethod === "cash" ? amount : 0;
+  let cashRefund = sale.saleType === "cash" && (!sale.paymentMethod || sale.paymentMethod === "cash") ? amount : 0;
   // RET-03: a cash-type sale paid by transfer/card is refunded on that channel, never from the till.
   if (sale.saleType === "cash" && sale.paymentMethod && sale.paymentMethod !== "cash" && amount > 0) {
     await postNonCashRefund(executor, { storeId, userId, amountIQD: amount, description: `مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`, referenceType: "sale", referenceId: sale.id, relatedParty: customerName, entryDate: returnDate });
@@ -104,8 +117,8 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
   }
 
   if (sale.saleType === "partial") {
-    const settled = await decreasePartialSaleCharge(executor, {
-      sale, storeId, amount, state: params.partialState,
+    const settled = await decreaseReturnPartialCharge(executor, {
+      sale, storeId, userId, amount, state: params.partialState,
       event: { eventId: returnId, eventDate: returnDate, description: `تسوية مرتجع فاتورة ${sale.invoiceNumber}`, notes: `مرجع المرتجع: ${returnId}` },
     });
     cashRefund += settled.cashOut;
@@ -126,6 +139,7 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
     await executor.update(schema.installments).set({
       totalPrice: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(newRemaining),
       status: newTotal === 0 ? "cancelled" : newRemaining === 0 ? "completed" : "active", updatedAt: new Date(),
+      nextPaymentDate: newRemaining === 0 ? null : installment.nextPaymentDate,
       notes: `${installment.notes || ""}\nتسوية مرتجع ${returnId}`.trim(),
     }).where(and(eq(schema.installments.id, installment.id), eq(schema.installments.storeId, storeId)));
     await executor.insert(schema.installmentTransactions).values({
@@ -139,9 +153,9 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
       .where(and(eq(schema.deliveryCompanies.id, sale.deliveryCompanyId), eq(schema.deliveryCompanies.storeId, storeId))).limit(1).for("update");
     if (!company) throw new TRPCError({ code: "BAD_REQUEST", message: "شركة التوصيل المرتبطة غير موجودة" });
     const pending = company.pendingBalanceDinar || 0;
-    // A negative balance is company credit (see SAL-06): the whole amount lands on the account and no till cash is guessed.
-    const receivableReduction = pending < 0 ? amount : Math.min(pending, amount);
-    if (pending >= 0) cashRefund += Math.max(0, amount - receivableReduction);
+    // Settlements are aggregate, not allocated to this invoice. Reverse its
+    // exact obligation as company credit; never invent a customer cash payout.
+    const receivableReduction = amount;
     await executor.update(schema.deliveryCompanies).set({
       pendingBalanceDinar: pending - receivableReduction,
       totalDeliveries: isWholeSale ? Math.max(0, (company.totalDeliveries || 0) - 1) : company.totalDeliveries,
@@ -167,10 +181,10 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
   return { cashTransactionId: cash?.id || null, journalEntryId: journal.id, cashRefund };
 }
 
-async function applyExchangePriceDifference(executor: Executor, params: { sale: any; amount: number; exchangeId: string; storeId: string; userId: string; exchangeDate: string; }) {
+async function applyExchangePriceDifference(executor: Executor, params: { sale: any; amount: number; exchangeId: string; storeId: string; userId: string; exchangeDate: string; partialState?: PartialSaleState; }) {
   const { sale, amount, exchangeId, storeId, userId, exchangeDate } = params;
   if (amount === 0) return { cashTransactionId: null, journalEntryId: null };
-  let cashAmount = sale.saleType === "cash" && sale.paymentMethod === "cash" ? amount : 0;
+  let cashAmount = sale.saleType === "cash" && (!sale.paymentMethod || sale.paymentMethod === "cash") ? amount : 0;
   // RET-03: a price drop on a transfer/card sale is refunded on that channel, not from the till.
   if (sale.saleType === "cash" && sale.paymentMethod && sale.paymentMethod !== "cash" && amount < 0) {
     await postNonCashRefund(executor, { storeId, userId, amountIQD: -amount, description: `فرق استبدال فاتورة ${sale.invoiceNumber} — ${exchangeId}`, referenceType: "sale", referenceId: sale.id, relatedParty: sale.customerName, entryDate: exchangeDate });
@@ -198,7 +212,7 @@ async function applyExchangePriceDifference(executor: Executor, params: { sale: 
     if (amount > 0) {
       await increasePartialSaleCharge(executor, { sale, storeId, amount, event });
     } else {
-      const settled = await decreasePartialSaleCharge(executor, { sale, storeId, amount: -amount, event });
+      const settled = await decreaseReturnPartialCharge(executor, { sale, storeId, userId, amount: -amount, event, state: params.partialState });
       cashAmount -= settled.cashOut;
       if (settled.nonCashRefund > 0) await postNonCashRefund(executor, { storeId, userId, amountIQD: settled.nonCashRefund, description: `فرق استبدال فاتورة ${sale.invoiceNumber} — ${exchangeId}`, referenceType: "sale", referenceId: sale.id, relatedParty: sale.customerName, entryDate: exchangeDate });
     }
@@ -214,7 +228,7 @@ async function applyExchangePriceDifference(executor: Executor, params: { sale: 
     const released = await releasePaidExcess(executor, { kind: "installment", accountId: installment.id, oldPaid: installment.paidAmount, newPaid, eventId: exchangeId, eventDate: exchangeDate, description: `فرق استبدال فاتورة ${sale.invoiceNumber}` });
     cashAmount -= released.cashNumber;
     await postReleasedNonCashRefunds(executor, { storeId, userId, kind: "installment", released, description: `فرق استبدال فاتورة ${sale.invoiceNumber} — ${exchangeId}`, relatedParty: sale.customerName, entryDate: exchangeDate });
-    await executor.update(schema.installments).set({ totalPrice: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(newRemaining), status: newTotal === 0 ? "cancelled" : newRemaining === 0 ? "completed" : "active", updatedAt: new Date(), notes: `${installment.notes || ""}\nفرق استبدال ${exchangeId}`.trim() }).where(and(eq(schema.installments.id, installment.id), eq(schema.installments.storeId, storeId)));
+    await executor.update(schema.installments).set({ totalPrice: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(newRemaining), status: newTotal === 0 ? "cancelled" : newRemaining === 0 ? "completed" : "active", nextPaymentDate: newRemaining === 0 ? null : installment.nextPaymentDate || installmentDueDate(exchangeDate, 1), updatedAt: new Date(), notes: `${installment.notes || ""}\nفرق استبدال ${exchangeId}`.trim() }).where(and(eq(schema.installments.id, installment.id), eq(schema.installments.storeId, storeId)));
     await executor.insert(schema.installmentTransactions).values({
       id: `itx-${nanoid(10)}`, installmentId: installment.id, type: "exchange", amount: String(amount),
       transactionDate: exchangeDate, saleId: sale.id, exchangeId, notes: `فرق استبدال فاتورة ${sale.invoiceNumber}`,
@@ -225,15 +239,19 @@ async function applyExchangePriceDifference(executor: Executor, params: { sale: 
     const [company] = await executor.select().from(schema.deliveryCompanies).where(and(eq(schema.deliveryCompanies.id, sale.deliveryCompanyId), eq(schema.deliveryCompanies.storeId, storeId))).limit(1).for("update");
     if (!company) throw new TRPCError({ code: "BAD_REQUEST", message: "شركة التوصيل المرتبطة غير موجودة" });
     const pending = company.pendingBalanceDinar || 0;
-    // Company credit (negative balance) is kept as credit; only a non-negative balance is clamped at zero with the excess paid from the till.
-    const newPending = pending < 0 ? pending + amount : Math.max(0, pending + amount);
-    if (pending >= 0) cashAmount -= Math.max(0, -(pending + amount));
+    // Preserve the full signed company obligation even after settlements.
+    const newPending = pending + amount;
     await executor.update(schema.deliveryCompanies).set({ pendingBalanceDinar: newPending, updatedAt: new Date() }).where(and(eq(schema.deliveryCompanies.id, company.id), eq(schema.deliveryCompanies.storeId, storeId)));
     await executor.insert(schema.deliveryTransactions).values({ id: nanoid(), storeId, deliveryCompanyId: company.id, saleId: sale.id, transactionType: "adjustment", amountDinar: amount, transactionDate: exchangeDate, notes: `فرق استبدال فاتورة ${sale.invoiceNumber} — مرجع ${exchangeId}` });
   }
 
   if (sale.saleType === "partial" && cashAmount !== 0) await assertSalesTillOpen(storeId, executor);
   const cash = cashAmount !== 0 ? await requireCashTransaction({ closedMessage: "القاصة مغلقة: افتح جلسة القاصة لتسجيل فرق الاستبدال نقداً", storeId, userId, transactionType: "exchange_adjustment", direction: cashAmount > 0 ? "in" : "out", amountIQD: Math.abs(cashAmount), description: `فرق استبدال فاتورة #${sale.invoiceNumber} — ${sale.customerName}`, referenceType: "exchange", referenceId: exchangeId, executor }) : null;
+  // exchange_adjustment is a financial adjustment, not a money receipt in
+  // daily reports. Persist electronic top-ups separately on the sale channel.
+  if (sale.saleType === "cash" && sale.paymentMethod && sale.paymentMethod !== "cash" && amount > 0) {
+    await addJournalEntry({ storeId, userId, entryType: "sale_down_payment", debitAmountIQD: amount, referenceType: "sale", referenceId: sale.id, description: `تحصيل فرق استبدال ${sale.invoiceNumber} — ${exchangeId}`, relatedParty: sale.customerName, entryDate: exchangeDate, executor });
+  }
   const journal = await addJournalEntry({ storeId, userId, entryType: "exchange_adjustment", description: `فرق استبدال فاتورة #${sale.invoiceNumber} — ${sale.customerName}`, debitAmountIQD: amount > 0 ? amount : 0, creditAmountIQD: amount < 0 ? Math.abs(amount) : 0, referenceType: "exchange", referenceId: exchangeId, relatedParty: sale.customerName, entryDate: exchangeDate, executor });
   return { cashTransactionId: cash?.id || null, journalEntryId: journal.id };
 }
@@ -257,6 +275,7 @@ async function finalizeReturn(executor: Executor, params: { returnId: string; st
   if (returnRecord.status === "completed") return returnRecord;
   await assertAccountingPeriodOpen({ storeId: params.storeId, effectiveDate: returnRecord.returnDate, executor });
   const { sale, saleItem } = await getSaleItemContext(executor, params.storeId, returnRecord.saleId, returnRecord.saleItemId);
+  await assertSaleHistoryWritable({ storeId: params.storeId, saleDate: sale.saleDate, effectiveDate: returnRecord.returnDate, executor });
   const quantity = returnRecord.quantity || 1;
   const priorReturns = await executor.select().from(schema.returns).where(and(
     eq(schema.returns.saleItemId, saleItem.id), eq(schema.returns.storeId, params.storeId), eq(schema.returns.status, "completed"),
@@ -267,41 +286,19 @@ async function finalizeReturn(executor: Executor, params: { returnId: string; st
   const maximumRefund = (saleItem.priceDinar || 0) * quantity;
   if ((returnRecord.refundAmountDinar || 0) < 0 || (returnRecord.refundAmountDinar || 0) > maximumRefund) throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ المرتجع غير صالح" });
   assertNoUsdAmount(returnRecord.refundAmountUSD);
-  const partialState = sale.saleType === "partial" ? await loadPartialSaleState(executor, { sale, storeId: params.storeId }) : undefined;
-  // RET-01: allocate the NET (post-discount) invoice value by cumulative gross
-  // position across stable invoice lines, for EVERY sale type. Telescoping integer
-  // rounding means the per-unit/line shares reconcile exactly to the invoice, and
-  // a refund can never exceed what was actually charged for the returned units.
-  let allocatedShare = maximumRefund;
-  const invoiceItems = await executor.select().from(schema.saleItems)
-    .where(and(eq(schema.saleItems.saleId, sale.id), eq(schema.saleItems.storeId, params.storeId))).for("update");
-  const exchanged = await executor.select({ originalItemId: schema.exchanges.originalItemId }).from(schema.exchanges)
-    .where(and(eq(schema.exchanges.saleId, sale.id), eq(schema.exchanges.storeId, params.storeId), eq(schema.exchanges.status, "completed"))).for("update");
-  const exchangedIds = new Set(exchanged.map((row: any) => row.originalItemId));
+  const history = await loadReturnHistory(executor, sale, params.storeId);
+  const eligibility = refundEligibility(history, saleItem.id, quantity);
+  const partialState = await validateReturnSettlement(executor, sale, params.storeId, eligibility.invoiceRemaining, history);
+  const invoiceItems = history.items;
+  const exchanged = history.exchanges;
+  const exchangedIds = new Set<string>(exchanged.map((row) => row.originalItemId));
   const billedItems = invoiceItems.filter((row: any) => !exchangedIds.has(row.id)).sort((a: any, b: any) => a.id.localeCompare(b.id));
-  const grossTotal = billedItems.reduce((sum: number, row: any) => sum + (row.priceDinar || 0) * (row.quantity || 1), 0);
-  const beforeLine = billedItems.filter((row: any) => row.id.localeCompare(saleItem.id) < 0)
-    .reduce((sum: number, row: any) => sum + (row.priceDinar || 0) * (row.quantity || 1), 0);
-  if (grossTotal > 0) {
-    const netTotal = Math.min(grossTotal, sale.totalPriceDinar);
-    // Exact positive rational rounding using bigint, not floating point ratios.
-    const roundedNet = (gross: number) => Number((BigInt(gross) * BigInt(netTotal) * 2n + BigInt(grossTotal)) / (BigInt(grossTotal) * 2n));
-    allocatedShare = roundedNet(beforeLine + (saleItem.priceDinar || 0) * (returnedQuantity + quantity))
-      - roundedNet(beforeLine + (saleItem.priceDinar || 0) * returnedQuantity);
-  }
-  // Charge still held on the invoice: net total minus every refund already completed
-  // (legacy rows may already have refunded the gross price of an earlier line).
-  const completedRefunds = await executor.select({ amount: schema.returns.refundAmountDinar }).from(schema.returns)
-    .where(and(eq(schema.returns.saleId, sale.id), eq(schema.returns.storeId, params.storeId), eq(schema.returns.status, "completed"), ne(schema.returns.id, returnRecord.id))).for("update");
-  const alreadyRefunded = completedRefunds.reduce((sum: number, row: any) => sum + (row.amount || 0), 0);
-  const invoiceCapacity = Math.max(0, (sale.totalPriceDinar || 0) - alreadyRefunded);
-  const requestedRefund = returnRecord.refundAmountDinar || allocatedShare;
-  // An explicitly smaller (withheld) refund is preserved; anything larger is clamped.
-  const clampedRefund = Math.min(requestedRefund, allocatedShare, invoiceCapacity);
-  const refundAmount = partialState ? Math.min(clampedRefund, partialState.invoiceValue) : clampedRefund;
-  if (!Number.isSafeInteger(refundAmount)) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "تسوية البيع الجزئي تدعم الدينار الصحيح فقط" });
-  }
+  const completedRefunds = history.returns;
+  const alreadyRefunded = eligibility.refunded;
+  // Existing direct-return clients send gross unit prices. Keep that safe
+  // compatibility: persist/post only the net capped amount, never the request.
+  const refundAmount = Math.min(returnRecord.refundAmountDinar || eligibility.maximumRefund, eligibility.maximumRefund);
+  if (!Number.isSafeInteger(refundAmount) || refundAmount < 0) throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ المرتجع غير صالح" });
   // Persist the EXACT resolved/clamped charge, including zero, before effects.
   // Otherwise a later return/void could reverse the same value twice.
   if (returnRecord.refundAmountDinar !== refundAmount) {
@@ -313,16 +310,41 @@ async function finalizeReturn(executor: Executor, params: { returnId: string; st
   const invoiceFullyReturned = billedItems.every((row: any) => row.id === saleItem.id
     ? fullyReturned
     : (row.returnedQuantity || 0) >= (row.quantity || 1) || row.status === "returned");
+  // R5: older item snapshots may lag completed return history. Count only the
+  // final outstanding unit; never infer delivery completion from refund money.
+  const deliveryFullyReturned = sale.saleType === "delivery"
+    ? !hasRemainingDeliveryQuantity(
+      billedItems.map((row: any) => row.id === saleItem.id ? { ...row, returnedQuantity: returnedQuantity + quantity } : row),
+      completedRefunds,
+      exchangedIds,
+    ) : invoiceFullyReturned;
 
   await restoreInventoryForSaleItem(executor, { saleItem, storeId: params.storeId, userId: params.userId, quantity, referenceId: returnRecord.id, referenceType: "return", movementDate: returnRecord.returnDate, notes: `إرجاع من فاتورة #${sale.invoiceNumber}` });
   await executor.update(schema.saleItems).set({ returnedQuantity: returnedQuantity + quantity, status: fullyReturned ? "returned" : saleItem.status }).where(and(eq(schema.saleItems.id, saleItem.id), eq(schema.saleItems.storeId, params.storeId)));
-  const effects = await applyReturnFinancialEffects(executor, { sale, amount: refundAmount, returnId: returnRecord.id, storeId: params.storeId, userId: params.userId, returnDate: returnRecord.returnDate, customerName: sale.customerName, isWholeSale: invoiceFullyReturned, partialState });
+  const effects = await applyReturnFinancialEffects(executor, { sale, amount: refundAmount, returnId: returnRecord.id, storeId: params.storeId, userId: params.userId, returnDate: returnRecord.returnDate, customerName: sale.customerName, isWholeSale: deliveryFullyReturned, partialState });
   await reverseReturnBenefits(executor, { sale, saleItem, returnId: returnRecord.id, storeId: params.storeId, userId: params.userId, refundAmount, fullyReturned, cumulativeRefunded: alreadyRefunded + refundAmount, invoiceFullyReturned });
   await executor.update(schema.returns).set({ status: "completed", updatedAt: new Date() }).where(and(eq(schema.returns.id, returnRecord.id), eq(schema.returns.storeId, params.storeId)));
   return { ...returnRecord, refundAmountDinar: refundAmount, status: "completed", effects };
 }
 
 export const returnsRouter = router({
+  refundQuote: protectedProcedure.use(requireAnyPermission("returnsManage", "salesEdit")).input(z.object({ saleId: z.string(), saleItemId: z.string(), quantity: z.number().int().min(1) })).query(async ({ input, ctx }) => db.transaction(async tx => {
+    await lockStoreFinance(ctx.user.storeId, tx);
+    const { sale } = await getSaleItemContext(tx, ctx.user.storeId, input.saleId, input.saleItemId);
+    const history = await loadReturnHistory(tx, sale, ctx.user.storeId);
+    const eligibility = refundEligibility(history, input.saleItemId, input.quantity);
+    const partialState = await validateReturnSettlement(tx, sale, ctx.user.storeId, eligibility.invoiceRemaining, history);
+    let maximumPayout = eligibility.maximumRefund;
+    if (sale.saleType === "delivery") maximumPayout = 0;
+    if (sale.saleType === "credit" || sale.saleType === "installment" || sale.saleType === "partial") {
+      const table = sale.saleType === "installment" ? schema.installments : schema.debts;
+      const accountId = sale.saleType === "installment" ? sale.linkedInstallmentId : sale.linkedDebtId;
+      const [account] = await tx.select().from(table).where(and(eq(table.id, accountId), eq(table.storeId, ctx.user.storeId))).limit(1).for("update");
+      const debtCut = partialState ? Math.min(partialState.owed, eligibility.maximumRefund) : eligibility.maximumRefund;
+      maximumPayout = eligibility.maximumRefund - debtCut + Math.max(0, debtCut - Number(account.remainingAmount));
+    }
+    return { maximumRefund: eligibility.maximumRefund, maximumPayout, currency: "IQD" as const };
+  })),
   list: protectedProcedure.use(requirePermission("returnsView")).query(({ ctx }) => db.select().from(schema.returns).where(eq(schema.returns.storeId, ctx.user.storeId)).orderBy(desc(schema.returns.createdAt))),
   listBySale: protectedProcedure.use(requirePermission("returnsView")).input(z.string()).query(({ input, ctx }) => db.select().from(schema.returns).where(and(eq(schema.returns.saleId, input), eq(schema.returns.storeId, ctx.user.storeId)))),
   saleSummaries: protectedProcedure.use(requirePermission("returnsView")).input(z.object({ saleIds: z.array(z.string()).max(500) })).query(({ input, ctx }) => {
@@ -337,7 +359,7 @@ export const returnsRouter = router({
       inArray(schema.sales.id, saleIds),
     ));
   }),
-  create: protectedProcedure.use(requirePermission("returnsManage")).input(z.object({ saleId: z.string(), saleItemId: z.string(), returnDate: z.string(), reason: z.string().optional(), refundAmountDinar: z.number().int().min(0).max(2_000_000_000).default(0), refundAmountUSD: z.number().min(0).default(0), quantity: z.number().int().min(1).default(1), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => {
+  create: protectedProcedure.use(requirePermission("returnsManage")).input(z.object({ saleId: z.string(), saleItemId: z.string(), returnDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().optional(), refundAmountDinar: z.number().int().min(0).max(2_000_000_000).default(0), refundAmountUSD: z.number().min(0).default(0), quantity: z.number().int().min(1).default(1), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => {
     assertNoUsdAmount(input.refundAmountUSD);
     const id = nanoid();
     return db.transaction(async (tx) => {
@@ -381,17 +403,23 @@ export const returnsRouter = router({
 export const exchangesRouter = router({
   list: protectedProcedure.use(requireAnyPermission("returnsView", "salesView")).query(({ ctx }) => db.select().from(schema.exchanges).where(eq(schema.exchanges.storeId, ctx.user.storeId)).orderBy(desc(schema.exchanges.createdAt))),
   listBySale: protectedProcedure.use(requireAnyPermission("returnsView", "salesView")).input(z.string()).query(({ input, ctx }) => db.select().from(schema.exchanges).where(and(eq(schema.exchanges.saleId, input), eq(schema.exchanges.storeId, ctx.user.storeId)))),
-  create: protectedProcedure.use(requirePermission("salesEdit")).input(z.object({ saleId: z.string(), originalItemId: z.string(), newInventoryId: z.string(), exchangeDate: z.string(), reason: z.string().optional(), priceDifferenceDinar: z.number().int().min(-2_000_000_000).max(2_000_000_000), priceDifferenceUSD: z.number().default(0), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  create: protectedProcedure.use(requirePermission("salesEdit")).input(z.object({ saleId: z.string(), originalItemId: z.string(), newInventoryId: z.string(), exchangeDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().optional(), priceDifferenceDinar: z.number().int().min(-2_000_000_000).max(2_000_000_000), priceDifferenceUSD: z.number().default(0), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
     if (input.status !== "completed") throw new TRPCError({ code: "BAD_REQUEST", message: "الاستبدال يحفظ فقط بعد إكماله لضمان سلامة المخزون" });
     assertNoUsdAmount(input.priceDifferenceUSD, "فرق الاستبدال بالدولار غير مدعوم حالياً؛ أدخل الفرق بالدينار العراقي فقط (الدولار يجب أن يكون صفراً)");
+    await lockStoreFinance(ctx.user.storeId, tx);
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: input.exchangeDate, executor: tx });
     const { sale, saleItem: original } = await getSaleItemContext(tx, ctx.user.storeId, input.saleId, input.originalItemId);
-    if (sale.saleType === "partial" && (!Number.isSafeInteger(sale.totalPriceDinar + input.priceDifferenceDinar) || sale.totalPriceDinar + input.priceDifferenceDinar > 2_000_000_000)) throw new TRPCError({ code: "BAD_REQUEST", message: "إجمالي الفاتورة الجزئية بعد الاستبدال يتجاوز الحد المالي" });
+    await assertSaleHistoryWritable({ storeId: ctx.user.storeId, saleDate: sale.saleDate, effectiveDate: input.exchangeDate, executor: tx });
     if ((original.quantity || 1) !== 1) throw new TRPCError({ code: "BAD_REQUEST", message: "استبدال الأصناف الكمية يتم عبر مرتجع ثم بيع جديد" });
-    if (input.priceDifferenceDinar < -(original.priceDinar || 0)) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "فرق سعر الاستبدال لا يمكن أن يتجاوز قيمة الصنف الأصلي" });
-    }
-    const [replacement] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, input.newInventoryId), eq(schema.inventory.storeId, ctx.user.storeId), eq(schema.inventory.status, "in_stock"))).limit(1).for("update");
+    const history = await loadReturnHistory(tx, sale, ctx.user.storeId);
+    const eligibility = refundEligibility(history, original.id, 1);
+    if (input.priceDifferenceDinar < -eligibility.maximumRefund) throw new TRPCError({ code: "BAD_REQUEST", message: `فرق الاستبدال يتجاوز الحد الأقصى المستحق: ${eligibility.maximumRefund} IQD` });
+    const replacementPrice = (original.priceDinar || 0) + input.priceDifferenceDinar;
+    const newInvoiceTotal = eligibility.currentNet + input.priceDifferenceDinar;
+    const newSubtotal = (sale.subtotalDinar ?? sale.totalPriceDinar ?? 0) + input.priceDifferenceDinar;
+    if (![replacementPrice, newInvoiceTotal, newSubtotal].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 2_000_000_000)) throw new TRPCError({ code: "BAD_REQUEST", message: "إجمالي الاستبدال يتجاوز الحد المالي" });
+    const partialState = await validateReturnSettlement(tx, sale, ctx.user.storeId, eligibility.invoiceRemaining, history);
+    const [replacement] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, input.newInventoryId), replacementInventoryConditions(ctx.user.storeId))).limit(1).for("update");
     if (!replacement) throw new TRPCError({ code: "BAD_REQUEST", message: "الصنف البديل غير متاح في مخزون متجرك" });
     let replacementDecision: ReturnType<typeof calculateSaleInventoryDecision>;
     try {
@@ -405,7 +433,6 @@ export const exchangesRouter = router({
     // invoice void does not restore it a second time.
     await tx.update(schema.saleItems).set({ status: "returned", returnedQuantity: original.quantity || 1 }).where(and(eq(schema.saleItems.id, original.id), eq(schema.saleItems.storeId, ctx.user.storeId)));
     const newItemId = nanoid();
-    const replacementPrice = Math.max(0, (original.priceDinar || 0) + input.priceDifferenceDinar);
     await tx.insert(schema.saleItems).values({ id: newItemId, userId: ctx.user.userId, storeId: ctx.user.storeId, saleId: sale.id, inventoryId: replacement.id, productType: replacement.productType || "phone", name: replacement.name || replacement.model || "", model: replacement.model, color: replacement.color, imei: replacement.imei, storage: replacement.storage, quantity: 1, priceDinar: replacementPrice, priceUSD: original.priceUSD || 0, purchaseCostDinar: replacement.totalCostDinar || replacement.purchasePriceDinar || 0 });
     await tx.update(schema.warranties).set({ saleItemId: newItemId, deviceName: replacement.name || replacement.model || "جهاز", deviceModel: replacement.model, deviceColor: replacement.color, deviceImei: replacement.imei, deviceStorage: replacement.storage, updatedAt: new Date() })
       .where(and(eq(schema.warranties.storeId, ctx.user.storeId), eq(schema.warranties.saleId, sale.id), eq(schema.warranties.saleItemId, original.id), eq(schema.warranties.status, "active")));
@@ -430,10 +457,10 @@ export const exchangesRouter = router({
     }
     await tx.insert(schema.inventoryMovements).values({ id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: replacement.id, movementType: "out", quantity: 1, productName: replacement.name || replacement.model || "منتج", productType: replacement.productType || "phone", imei: replacement.imei, source: "inventory", destination: "exchange_sale", referenceType: "exchange", referenceId: id, performedBy: ctx.user.userId, notes: `استبدال لفاتورة #${sale.invoiceNumber}`, movementDate: input.exchangeDate });
     await tx.insert(schema.exchanges).values({ id, storeId: ctx.user.storeId, saleId: sale.id, originalItemId: original.id, newItemId, exchangeDate: input.exchangeDate, reason: input.reason || null, priceDifferenceDinar: input.priceDifferenceDinar, priceDifferenceUSD: input.priceDifferenceUSD, notes: input.notes || null, status: "completed" });
-    await applyExchangePriceDifference(tx, { sale, amount: input.priceDifferenceDinar, exchangeId: id, storeId: ctx.user.storeId, userId: ctx.user.userId, exchangeDate: input.exchangeDate });
+    await applyExchangePriceDifference(tx, { sale, amount: input.priceDifferenceDinar, exchangeId: id, storeId: ctx.user.storeId, userId: ctx.user.userId, exchangeDate: input.exchangeDate, partialState });
     await tx.update(schema.sales).set({
-      totalPriceDinar: Math.max(0, (sale.totalPriceDinar || 0) + input.priceDifferenceDinar),
-      subtotalDinar: Math.max(0, (sale.subtotalDinar || sale.totalPriceDinar || 0) + input.priceDifferenceDinar),
+      totalPriceDinar: newInvoiceTotal,
+      subtotalDinar: newSubtotal,
       invoiceNumber: sale.invoiceNumber?.startsWith("SN") ? `SE${sale.invoiceNumber.slice(2)}` : sale.invoiceNumber,
       updatedAt: new Date(),
     }).where(and(eq(schema.sales.id, sale.id), eq(schema.sales.storeId, ctx.user.storeId)));

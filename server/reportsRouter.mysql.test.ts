@@ -19,7 +19,10 @@ vi.mock("./db", async () => {
   };
 });
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
-vi.mock("../shared/businessDate", () => ({ businessDate: () => "2026-11-24" }));
+vi.mock("../shared/businessDate", async importOriginal => ({
+  ...await importOriginal<typeof import("../shared/businessDate")>(),
+  businessDate: () => "2026-11-24",
+}));
 
 const A = "rpt-test-store-a";
 const B = "rpt-test-store-b";

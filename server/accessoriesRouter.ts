@@ -5,6 +5,7 @@ import { db, schema } from "./db";
 import { eq, desc, sql, and, like, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
+import { isCanonicalBusinessDate, isBusinessDateRangeOrdered } from "../shared/businessDate";
 
 // ============ ACCESSORIES ROUTER ============
 export const accessoriesRouter = router({
@@ -276,10 +277,10 @@ export const accessoriesRouter = router({
   // ---- SALES ----
   sales: router({
     list: protectedProcedure.use(requirePermission("accessoriesView")).input(z.object({
-      startDate: z.string().optional(),
-      endDate: z.string().optional(),
+      startDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+      endDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
       search: z.string().optional(),
-    }).optional()).query(async ({ input, ctx }: any) => {
+    }).refine(value => isBusinessDateRangeOrdered(value.startDate, value.endDate), { message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" }).optional()).query(async ({ input, ctx }: any) => {
       let query = db.select().from(schema.accessoriesSales);
       
       const conditions: any[] = [eq(schema.accessoriesSales.storeId, ctx.user.storeId)];
@@ -312,7 +313,7 @@ export const accessoriesRouter = router({
       discount: z.number().min(0).optional(),
       customerName: z.string().optional(),
       sellerName: z.string().optional(),
-      saleDate: z.string(),
+      saleDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
       saleId: z.string().optional(),
       notes: z.string().optional(),
     })).mutation(async ({ input, ctx }: any): Promise<{ id: string; totalPrice: number }> => {
@@ -331,9 +332,9 @@ export const accessoriesRouter = router({
 
     // Sales stats
     stats: protectedProcedure.use(requirePermission("accessoriesView")).input(z.object({
-      startDate: z.string().optional(),
-      endDate: z.string().optional(),
-    }).optional()).query(async ({ input, ctx }: any) => {
+      startDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+      endDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+    }).refine(value => isBusinessDateRangeOrdered(value.startDate, value.endDate), { message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" }).optional()).query(async ({ input, ctx }: any) => {
       const conditions: any[] = [eq(schema.accessoriesSales.storeId, ctx.user.storeId)];
       if (input?.startDate) {
         conditions.push(sql`${schema.accessoriesSales.saleDate} >= ${input.startDate}`);

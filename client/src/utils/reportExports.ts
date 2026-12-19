@@ -404,7 +404,10 @@ function buildTurnoverSection(d: ExportData): string {
 
 function buildDailyReportSection(d: ExportData): string {
   if (!d.dailyReport) return '';
-  const r = d.dailyReport;
+  const r = d.dailyReport.itemBreakdown ? {
+    ...d.dailyReport,
+    costs: { ...d.dailyReport.costs, phonePurchase: d.dailyReport.itemBreakdown.categories.phones.netCost },
+  } : d.dailyReport;
   const extras = merchandiseRows(r);
   return `
   <div class="section">

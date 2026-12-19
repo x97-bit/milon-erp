@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
 import type { Plugin, ViteDevServer } from "vite";
@@ -66,7 +67,9 @@ function apiPlugin(): Plugin {
       // Start the Express server as a separate process
       console.log("[API] Starting Express server on port", API_PORT);
       
-      serverProcess = spawn("npx", ["tsx", "server/index.ts"], {
+      // Invoke the installed CLI directly: npx is a .cmd shim on Windows,
+      // which cannot be spawned without a shell. No shell or download needed.
+      serverProcess = spawn(process.execPath, [fileURLToPath(import.meta.resolve("tsx/cli")), path.resolve(import.meta.dirname, "server/index.ts")], {
         cwd: process.cwd(),
         env: { ...process.env, PORT: String(API_PORT) },
         stdio: "inherit",

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { elements, evaluate, namedFunction, parse, ReactTree, variable } from "./fixtures/css/sourceBehavior";
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 
@@ -101,7 +102,41 @@ describe("login and startup performance contracts", () => {
   });
 
   it("uses one accessible loading language and online-only operational requests", () => {
-    expect(app).toContain('const label = language === "en" ? "Loading Milon" : "جاري تحميل Milon"');
+    // Kurdish is now a first-class presentation locale, not an Arabic fallback.
+    expect(app).toContain('const label = language === "ckb" ? "Milon بار دەکرێت" : language === "en" ? "Loading Milon" : "جاري تحميل Milon"');
+    const parsedApp = parse(app);
+    const loader = namedFunction(parsedApp, "PageLoader");
+    const storeRoutes = evaluate<string[]>(variable(parsedApp, "STORE_ROUTES"));
+    const publicPrefixes = evaluate<string[]>(variable(parsedApp, "PUBLIC_UNDER_STORE_PREFIX"));
+    const loadingLabels = { ar: "جاري تحميل Milon", en: "Loading Milon", ckb: "Milon بار دەکرێت" };
+    const pendingLabels = { ar: "جاري تجهيز مساحة العمل", en: "Preparing your workspace", ckb: "شوێنی کارەکەت ئامادە دەکرێت" };
+    for (const language of ["ar", "en", "ckb"] as const) {
+      for (const [path, internal] of [
+        ["/login", false], ["/landing", false], ["/attendance/enroll/synthetic", false],
+        ["/dashboard", true], ["/inventory/movements", true], ["/super-admin/monitoring", true], ["/agent/dashboard", true],
+      ] as const) {
+        const reads: string[] = [];
+        const render = evaluate<() => unknown>(loader, {
+          React: ReactTree, useLocation: () => [path],
+          PUBLIC_UNDER_STORE_PREFIX: publicPrefixes, STORE_ROUTES: storeRoutes,
+          PUBLIC_LANGUAGE_KEY: "synthetic-public-language",
+          readWorkspaceLocale: () => { reads.push("workspace"); return language; },
+          readPresentationLocale: (key: string) => { reads.push(key); return language; },
+        });
+        const tree = elements(render());
+        expect(reads, `${language} ${path}: exactly one correctly scoped locale read`).toEqual([internal ? "workspace" : "synthetic-public-language"]);
+        expect(tree.filter(node => node.props.role === "status")).toHaveLength(1);
+        expect(tree[0].props).toMatchObject({ role: "status", "aria-live": "polite", "aria-busy": "true", "aria-label": loadingLabels[language], lang: language, dir: language === "en" ? "ltr" : "rtl" });
+        expect(tree.filter(node => node.type === "span").flatMap(node => node.children)).toEqual([loadingLabels[language], "…"]);
+        expect(tree.find(node => node.props.className === "xm-transit-spinner h-8 w-8")?.props["aria-hidden"]).toBe("true");
+      }
+      const renderPending = evaluate<() => unknown>(namedFunction(parse(protectedRoute), "PendingAccess"), {
+        React: ReactTree, readWorkspaceLocale: () => language, AccessSkeleton: "AccessSkeleton",
+      });
+      const pending = elements(renderPending());
+      expect(pending[0].props).toMatchObject({ role: "status", "aria-live": "polite", "aria-busy": "true", "aria-label": pendingLabels[language], lang: language, dir: language === "en" ? "ltr" : "rtl" });
+      expect(pending.filter(node => node.type === "span").flatMap(node => node.children)).toEqual([pendingLabels[language]]);
+    }
     expect(app).toContain('aria-busy="true" aria-label={label} lang={language}');
     expect(app).toContain('className="xm-access-surface flex min-h-[100dvh]');
     expect(app).toContain('className="xm-transit-spinner h-8 w-8"');

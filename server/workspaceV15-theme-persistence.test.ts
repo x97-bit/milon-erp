@@ -158,6 +158,29 @@ describe("V15 real workspace theme survives navigation without route authority",
     expect(localStorage.getItem("authUser")).toBe(AUTH_SENTINEL);
     expect(state.fetch).not.toHaveBeenCalled();
   });
+  it("lets the explicit shell control update the shared saved theme without navigation or authorization changes", async () => {
+    localStorage.setItem("milon-workspace-locale", "en");
+    localStorage.setItem("theme", "dark");
+    await renderRoute("/sales");
+    assertTheme("dark");
+    const control = container.querySelector<HTMLButtonElement>('button[aria-label="Enable light mode"]')!;
+    expect(control).toBeInstanceOf(HTMLButtonElement);
+    expect(control.getAttribute("aria-pressed")).toBe("true");
+    const authBefore = { ...sessionStorage };
+    await act(async () => control.click());
+    assertTheme("light");
+    expect(container.querySelector('button[aria-label="Enable dark mode"]')).toBe(control);
+    expect(control.getAttribute("aria-pressed")).toBe("false");
+    await renderRoute("/inventory");
+    assertTheme("light");
+    await act(async () => control.click());
+    assertTheme("dark");
+    await renderRoute("/dashboard");
+    assertTheme("dark");
+    expect({ ...sessionStorage }).toEqual(authBefore);
+    expect(state.owner).toBe(true);
+    expect(state.setLocation).not.toHaveBeenCalled();
+  });
   it("uses the existing global dark palette for operational surfaces, controls and portals, without a new palette or print changes", () => {
     const css = postcss.parse(readFileSync(resolve(process.cwd(), "client/src/styles/milon-unified-screen.css"), "utf8"));
     const dark = css.nodes.flatMap(node => node.type === "atrule" ? node.nodes || [] : [])
@@ -173,6 +196,11 @@ describe("V15 real workspace theme survives navigation without route authority",
     const layout = readFileSync(resolve(process.cwd(), "client/src/components/AppLayout.tsx"), "utf8");
     expect(layout).not.toContain("setTemporaryTheme");
     expect(layout).not.toContain("restoreTheme");
-    expect(layout).not.toContain('from "@/contexts/ThemeContext"');
+    // The new explicit header toggle must use the existing provider, not a
+    // route-mount override or a second theme store/palette.
+    expect(layout).toContain('import { useTheme } from "@/contexts/ThemeContext"');
+    expect(layout).toContain('const { theme, setTheme } = useTheme()');
+    expect(layout).toContain('onClick={() => setTheme(theme === "dark" ? "light" : "dark")}');
+    expect(layout).not.toMatch(/localStorage\.(?:setItem|removeItem)\(["']theme/);
   });
 });

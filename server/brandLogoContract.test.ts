@@ -1,6 +1,12 @@
+/* @vitest-environment jsdom */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { createElement } from "react";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
+import { BrandLogo } from "@/components/branding/BrandLogo";
+import { MilonBrand } from "@/components/branding/MilonBrand";
+import { publicHarness } from "./fixtures/brand/publicHarness";
 import {
   BRAND_ASSET_URLS,
   BRAND_ICONS,
@@ -30,6 +36,8 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("platform assets and merchant identity boundary", () => {
+  const ui = publicHarness();
+
   it("serves every official variant from the versioned same-origin public directory", () => {
     for (const url of BRAND_ASSET_URLS) expect(url).toMatch(/^\/milon-brand\/v3\/[\w-]+\.(png|ico)$/);
     expect(new Set(BRAND_ASSET_URLS).size).toBe(BRAND_ASSET_URLS.length);
@@ -130,7 +138,22 @@ describe("platform assets and merchant identity boundary", () => {
     expect(publicBrand).not.toMatch(/<BrandLogo\b[^>]*\balt\s*=\s*["']\s*["']/);
     expect(source("client/src/components/branding/BrandLogo.tsx")).toContain('alt = "X-Milon"');
     expect(source("client/src/components/branding/BrandLogo.tsx")).toContain('data-xm-brand="platform"');
-    expect(source("client/src/components/SuperAdminLayout.tsx")).toMatch(/<BrandLogo\s+variant="full"/);
+    // The new administration shell uses a native full signature, not BrandLogo.
+    const admin = source("client/src/components/SuperAdminLayout.tsx");
+    const adminLogo = admin.match(/<img\b[^>]*className="xm-admin-logo"[^>]*\/>/g) ?? [];
+    expect(adminLogo).toHaveLength(1);
+    expect(adminLogo[0]).toContain('src={BRAND_LOGO_DARK_URL}');
+    const agent = source("client/src/pages/AgentDashboard.tsx");
+    for (const shell of [admin, agent]) expect(shell).toContain('import { BRAND_LOGO_DARK_URL } from "@shared/brand";');
+    expect(agent).toContain('"--xm-agent-signature": `url("${BRAND_LOGO_DARK_URL}")`');
+    const css = source("client/src/styles/pure-admin.css");
+    expect(css).toContain('content: var(--xm-agent-signature) !important;');
+    expect(css).toContain('background: var(--xm-agent-signature) center / contain no-repeat !important;');
+    expect(BRAND_LOGO_DARK_URL).toBe("/milon-brand/v3/milon-logo-dark.png");
+    expect(adminLogo[0]).toContain('alt="X-Milon"');
+    expect(adminLogo[0]).toContain('width={144}');
+    expect(adminLogo[0]).toContain('height={42}');
+    expect(admin).toMatch(/<Link\s+href=\{HOME\}[\s\S]*?className="xm-admin-brand"[\s\S]*?aria-label=\{text\([\s\S]*?X-Milon · Admin home[\s\S]*?<img/);
     // The quiet launcher intentionally removed its redundant header mark; the
     // shared brand slots above retain the official small-mark coverage.
     expect(source("client/src/pages/StoreAppLauncher.tsx")).not.toContain("BrandLogo");
@@ -139,7 +162,20 @@ describe("platform assets and merchant identity boundary", () => {
     expect(BRAND_MARK_DARK_URL).not.toBe(BRAND_MARK_URL);
     expect(BRAND_ASSET_URLS).toContain(BRAND_MARK_DARK_URL);
     expect(source("client/src/components/branding/MilonBrand.tsx")).toContain('tone={inverted ? "dark" : "light"}');
-    expect(source("client/src/components/SuperAdminLayout.tsx")).toContain('tone={theme === "dark" ? "dark" : "light"}');
+    // Its logo has a fixed dark backing in BOTH themes; global theme is no
+    // longer the surface-tone authority for this administration slot.
+    const adminCss = postcss.parse(source("client/src/styles/pure-admin.css"));
+    const backings: string[] = [];
+    adminCss.walkRules(rule => {
+      if (rule.selectors.includes(".tp-admin-shell .xm-admin-brand .xm-admin-logo")) {
+        rule.walkDecls("background", declaration => {
+          expect(declaration.important).toBe(true);
+          backings.push(declaration.value);
+        });
+      }
+    });
+    expect(backings).toEqual(["#111113"]);
+    expect(source("client/src/components/SuperAdminLayout.tsx")).toContain('className="milon-admin-shell counter-system xm-admin-brand-shell tp-admin-shell"');
     expect(source("client/src/pages/StoreAppLauncher.tsx")).not.toContain("BrandLogo");
     // Printed documents always use the original artwork, never the dark variant.
     for (const path of ["client/src/components/Invoice.tsx", "client/src/components/InvoiceModal.tsx", "client/src/pages/AccountStatements.tsx", "client/src/utils/maintenanceInvoiceTemplates.ts"]) {
@@ -147,6 +183,35 @@ describe("platform assets and merchant identity boundary", () => {
       expect(source(path)).not.toContain("BRAND_LOGO_DARK_URL");
     }
   });
+
+  it.each([false, true])("renders one full accessible signature with inverted=%s and no duplicate X mark", async inverted => {
+    await ui.render(createElement(MilonBrand, { compact: true, inverted }));
+    const lockup = ui.container.querySelector('[role="img"]')!;
+    expect(lockup.getAttribute("aria-label")).toBe("X-Milon");
+    expect(lockup.getAttribute("dir")).toBe("ltr");
+    expect(lockup.getAttribute("data-xm-brand")).toBe("platform");
+    expect(lockup.getAttribute("data-xm-brand-compact")).toBe("true");
+    const images = lockup.querySelectorAll("img");
+    expect(images).toHaveLength(1);
+    expect(images[0].getAttribute("src")).toBe(inverted ? BRAND_LOGO_DARK_URL : BRAND_LOGO_URL);
+    expect(images[0].alt).toBe("X-Milon");
+    expect(images[0].width).toBe(138);
+    expect(images[0].height).toBe(34);
+    expect(lockup.querySelector(".milon-brand-mark")).toBeNull();
+  });
+
+  it.each(["light", "dark"] as const)("renders the official small mark and intrinsic dimensions on %s surfaces", async tone => {
+    await ui.render(createElement(BrandLogo, { variant: "mark", tone }));
+    const image = ui.container.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe(tone === "dark" ? BRAND_MARK_DARK_URL : BRAND_MARK_URL);
+    expect(image.getAttribute("data-xm-brand-variant")).toBe("mark");
+    expect(image.getAttribute("data-xm-brand-tone")).toBe(tone);
+    expect(image.alt).toBe("X-Milon");
+    expect(image.width).toBe(320);
+    expect(image.height).toBe(320);
+    expect(image.className).not.toMatch(/bg-white|rounded|ring-/);
+  });
+
   it("shares one accurate official X-Milon card per social metadata key", () => {
     const html = source("client/index.html");
     const head = html.split("</head>")[0];

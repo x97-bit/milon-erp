@@ -3,7 +3,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
-import { businessDate } from "../shared/businessDate";
+import { businessDate, isCanonicalBusinessDate } from "../shared/businessDate";
 import { parseStockCountNote } from "./stockCountNote";
 import { derivePaymentStatus, roundMoney, type PurchaseCurrency } from "../shared/purchasePayment";
 import { rawReturnOnPostedSale } from "./accountingFragments";
@@ -23,7 +23,7 @@ export { formatStockCountNote, parseStockCountNote } from "./stockCountNote";
  *  - performs no writes.
  */
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح");
 const rangeShape = { startDate: isoDate.optional(), endDate: isoDate.optional() };
 const rangeOrder = (value: { startDate?: string; endDate?: string }) => !value.startDate || !value.endDate || value.startDate <= value.endDate;
 const rangeOrderMessage = { message: "تاريخ البداية يجب أن يسبق تاريخ النهاية" };
@@ -327,7 +327,7 @@ export const reportsRouter = router({
         refundUSD: num(refunds.refundUSD),
       },
       bySeller: [...sellers.values()].filter((row) => row.salesCount > 0 || row.profitDinar !== 0).sort((a, b) => b.totalDinar - a.totalDinar || a.sellerName.localeCompare(b.sellerName)),
-      topItems: [...items.values()].filter((row) => row.quantity > 0).sort((a, b) => b.quantity - a.quantity || b.revenueDinar - a.revenueDinar || a.label.localeCompare(b.label)).slice(0, 10),
+      topItems: [...items.values()].filter((row) => row.quantity !== 0 || row.revenueDinar !== 0 || row.revenueUSD !== 0 || row.profitDinar !== 0).sort((a, b) => b.quantity - a.quantity || b.revenueDinar - a.revenueDinar || a.label.localeCompare(b.label)).slice(0, 10),
       rows: detail.slice(0, detailLimit).map((row) => ({
         id: str(row.id),
         saleDate: str(row.saleDate),
@@ -362,9 +362,17 @@ export const reportsRouter = router({
     const purchaseDate = sql.raw("sp.purchase_date");
     const paymentDate = sql.raw("pay.payment_date");
     const sentToMaintenance = sql.raw("EXISTS (SELECT 1 FROM maintenance m WHERE m.purchase_id = sp.id AND m.store_id = sp.store_id)");
-    // Active payments dated in the period, not gross historical cash flow. Reversals
-    // remain in their source tables but must not masquerade as payments still standing.
-    const activePayment = sql.raw("NOT EXISTS (SELECT 1 FROM financial_reversals fr WHERE fr.store_id = pay.store_id AND fr.source_type = 'supplier_payment' AND fr.source_id = pay.id)");
+    // Preserve the original payment period; a later reversal is a separate,
+    // negative event. The store/type/source unique key prevents duplicate reversals.
+    const paymentEvents = sql`SELECT pay.id, pay.supplier_id AS supplierId, pay.payment_currency AS currency,
+        pay.amount_original AS amount, 1 AS paymentCount
+      FROM supplier_payments pay WHERE pay.store_id = ${storeId}${range(paymentDate, input)}
+      UNION ALL
+      SELECT fr.id, pay.supplier_id AS supplierId, pay.payment_currency AS currency,
+        -CASE WHEN pay.payment_currency = 'USD' THEN fr.amount_usd ELSE fr.amount_iqd END AS amount,
+        CASE WHEN 1=1${range(paymentDate, input)} THEN -1 ELSE 0 END AS paymentCount
+      FROM financial_reversals fr JOIN supplier_payments pay ON pay.id = fr.source_id AND pay.store_id = fr.store_id
+      WHERE fr.store_id = ${storeId} AND fr.source_type = 'supplier_payment'${range(sql.raw("fr.reversal_date"), input)}`;
     const [currencyResult, destinationResult, paymentsResult, supplierResult, rowsResult] = await Promise.all([
       db.execute(sql`SELECT CASE WHEN sp.purchase_currency = 'USD' THEN 'USD' ELSE 'IQD' END AS currency,
           COUNT(*) AS purchasesCount,
@@ -380,11 +388,11 @@ export const reportsRouter = router({
           COALESCE(SUM(CASE WHEN sp.supplier_id = '__customer__' AND sp.purchase_currency <> 'USD' THEN sp.price_original * sp.quantity ELSE 0 END), 0) AS customerIQD,
           COALESCE(SUM(CASE WHEN sp.supplier_id = '__customer__' AND sp.purchase_currency = 'USD' THEN sp.price_original * sp.quantity ELSE 0 END), 0) AS customerUSD
         FROM supplier_purchases sp WHERE sp.store_id = ${storeId} AND sp.status <> 'voided' AND sp.supplier_id <> '__existing_stock__'${range(purchaseDate, input)}`),
-      db.execute(sql`SELECT CASE WHEN pay.payment_currency = 'USD' THEN 'USD' ELSE 'IQD' END AS currency,
-          COUNT(*) AS paymentsCount,
-          COALESCE(SUM(pay.amount_original), 0) AS total
-        FROM supplier_payments pay WHERE pay.store_id = ${storeId} AND ${activePayment}${range(paymentDate, input)}
-        GROUP BY CASE WHEN pay.payment_currency = 'USD' THEN 'USD' ELSE 'IQD' END`),
+      db.execute(sql`SELECT CASE WHEN pe.currency = 'USD' THEN 'USD' ELSE 'IQD' END AS currency,
+          COALESCE(SUM(pe.paymentCount), 0) AS paymentsCount,
+          COALESCE(SUM(pe.amount), 0) AS total
+        FROM (${paymentEvents}) pe
+        GROUP BY CASE WHEN pe.currency = 'USD' THEN 'USD' ELSE 'IQD' END`),
       db.execute(sql`SELECT sup.id, sup.name,
           COALESCE(sup.balance_iqd, 0) AS balanceIQD, COALESCE(sup.balance_usd, 0) AS balanceUSD,
           COALESCE(pur.purchasesCount, 0) AS purchasesCount,
@@ -399,11 +407,11 @@ export const reportsRouter = router({
           GROUP BY sp.supplier_id
         ) pur ON pur.supplierId = sup.id
         LEFT JOIN (
-          SELECT pay.supplier_id AS supplierId,
-            SUM(CASE WHEN pay.payment_currency = 'USD' THEN 0 ELSE pay.amount_original END) AS paidIQD,
-            SUM(CASE WHEN pay.payment_currency = 'USD' THEN pay.amount_original ELSE 0 END) AS paidUSD
-          FROM supplier_payments pay WHERE pay.store_id = ${storeId} AND ${activePayment}${range(paymentDate, input)}
-          GROUP BY pay.supplier_id
+          SELECT pe.supplierId,
+            SUM(CASE WHEN pe.currency = 'USD' THEN 0 ELSE pe.amount END) AS paidIQD,
+            SUM(CASE WHEN pe.currency = 'USD' THEN pe.amount ELSE 0 END) AS paidUSD
+          FROM (${paymentEvents}) pe
+          GROUP BY pe.supplierId
         ) paid ON paid.supplierId = sup.id
         WHERE sup.store_id = ${storeId}
           AND (pur.supplierId IS NOT NULL OR paid.supplierId IS NOT NULL OR COALESCE(sup.balance_iqd, 0) <> 0 OR COALESCE(sup.balance_usd, 0) <> 0)
@@ -418,7 +426,7 @@ export const reportsRouter = router({
           ppt.method AS payMethod, ppt.due_date AS dueDate,
           ppt.currency AS paymentCurrency, ppt.total_amount AS paymentTotal, ppt.paid_now AS paidNow,
           EXISTS (SELECT 1 FROM financial_reversals fr WHERE fr.store_id = ppt.store_id
-            AND fr.source_type = 'supplier_payment' AND fr.source_id = ppt.supplier_payment_id) AS paymentReversed,
+            AND fr.source_type = 'supplier_payment' AND fr.source_id = ppt.supplier_payment_id${input?.endDate ? sql` AND fr.reversal_date <= ${input.endDate}` : sql``}) AS paymentReversed,
           CASE WHEN ${sentToMaintenance} THEN 'maintenance' ELSE 'warehouse' END AS destination
         FROM supplier_purchases sp
         LEFT JOIN suppliers sup ON sup.id = sp.supplier_id AND sup.store_id = sp.store_id
@@ -634,7 +642,7 @@ export const reportsRouter = router({
     const available = sql.raw("i.status IN ('in_stock', 'available') AND i.quantity > 0");
     const lastActivity = sql.raw(
       "COALESCE((SELECT MAX(s.saleDate) FROM sale_items si JOIN sales s ON s.id = si.sale_id AND s.store_id = si.store_id " +
-      "WHERE si.inventory_id = i.id AND si.store_id = i.store_id AND s.status = 'posted'), i.purchase_date, DATE_FORMAT(i.created_at, '%Y-%m-%d'))",
+      "WHERE si.inventory_id = i.id AND si.store_id = i.store_id AND s.status = 'posted'), i.purchase_date, DATE_FORMAT(DATE_ADD(i.created_at, INTERVAL 3 HOUR), '%Y-%m-%d'))",
     );
     const itemColumns = sql.raw(`i.id, i.name, i.model, i.product_type AS productType, i.color, i.storage, i.imei, i.barcode, i.quantity,
           COALESCE(i.reserved_quantity, 0) AS reservedQuantity, COALESCE(i.min_quantity, 0) AS minQuantity, i.purchase_currency AS purchaseCurrency,

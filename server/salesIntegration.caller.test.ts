@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   delete: vi.fn(),
   values: vi.fn(),
+  rowLock: vi.fn(),
   set: vi.fn(),
   cash: vi.fn(),
   journal: vi.fn(),
@@ -18,22 +19,25 @@ const mocks = vi.hoisted(() => ({
 
 // The existing queue represents business reads, including the unique invoice probe.
 function selectChain(fields?: any): any {
-  if (fields?.storeId && fields?.key && fields?.value) {
-    const locked: any = { from: () => locked, where: () => locked, limit: () => locked,
-      for: async (mode: string) => {
-        expect(mode).toBe("update");
-        return [{ storeId: "system", key: "sales_sn_sequence_lock", value: "0" }];
-      } };
-    return locked;
-  }
+  let table: unknown;
+  let predicate: unknown;
   const chain: any = {};
-  chain.from = vi.fn(() => chain);
-  chain.where = vi.fn(() => chain);
+  chain.from = vi.fn((source) => { table = source; return chain; });
+  chain.where = vi.fn((condition) => { predicate = condition; return chain; });
   chain.orderBy = vi.fn(() => chain);
   chain.groupBy = vi.fn(() => chain);
   chain.offset = vi.fn(() => chain);
   chain.limit = vi.fn(() => chain);
-  chain.for = vi.fn(() => Promise.resolve(mocks.selectQueue.shift() || []));
+  chain.for = vi.fn(async (mode: string) => {
+    expect(mode).toBe("update");
+    mocks.rowLock(table, predicate);
+    if (fields?.storeId && fields?.key && fields?.value) {
+      return [{ storeId: "system", key: "sales_sn_sequence_lock", value: "0" }];
+    }
+    // The store mutex is not a business read and must not consume a sale row.
+    if (table === schema.stores) return [{ id: "store-a" }];
+    return mocks.selectQueue.shift() || [];
+  });
   chain.then = (resolve: any, reject: any) => Promise.resolve(mocks.selectQueue.shift() || []).then(resolve, reject);
   return chain;
 }
@@ -43,6 +47,8 @@ vi.mock("./db", () => ({
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
   schema: {
+    stores: { id: "stores.id" },
+    accountingPeriods: { id: "accountingPeriods.id", storeId: "accountingPeriods.storeId", status: "accountingPeriods.status", periodStart: "periodStart", periodEnd: "periodEnd" },
     userPermissions: { userId: "userId" },
     sales: { id: "id", storeId: "storeId", createdAt: "createdAt", invoiceNumber: "invoiceNumber", paymentMethod: "paymentMethod", saleType: "saleType", status: "status" },
     saleItems: { id: "id", saleId: "saleId", storeId: "storeId", status: "status", returnedQuantity: "returnedQuantity" },
@@ -51,6 +57,7 @@ vi.mock("./db", () => ({
     supplierPurchases: { id: "id", status: "status", storeId: "storeId" },
     installments: { id: "id", storeId: "storeId", status: "status" },
     installmentPayments: { id: "id" },
+    installmentTransactions: { id: "installmentTransactions.id" },
     debts: { id: "id", storeId: "storeId", customerPhone: "customerPhone", customerName: "customerName", status: "status", currency: "currency" },
     debtTransactions: { id: "id" },
     deliveryTransactions: { id: "id" },
@@ -90,7 +97,7 @@ vi.mock("./auth", () => ({ logAuditEvent: mocks.audit }));
 vi.mock("./notificationRouter", () => ({ createStoreNotification: vi.fn(async () => undefined) }));
 
 const { salesRouter } = await import("./salesRouter");
-const { db } = await import("./db");
+const { db, schema } = await import("./db");
 
 const ownerContext = {
   req: {} as any,
@@ -190,9 +197,10 @@ describe("sales cross-module integration", () => {
 
   it("links a delivery sale to the delivery company receivable and excludes it from cash collection", async () => {
     queue(
+      // Carrier ownership/active status is locked before inventory validation.
+      [{ id: "carrier-a" }],
       [{ id: "inventory-a", storeId: "store-a", productType: "phone", name: "iPhone", status: "in_stock", quantity: 1, reservedQuantity: 0, totalCostDinar: 70_000, purchaseId: null }],
       [],
-      [{ id: "carrier-a" }],
     );
     const caller = salesRouter.createCaller(ownerContext);
 
@@ -200,6 +208,21 @@ describe("sales cross-module integration", () => {
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ deliveryCompanyId: "carrier-a", transactionType: "sale", amountDinar: 100_000 }));
     expect(mocks.set).toHaveBeenCalledWith(expect.objectContaining({ linkedDeliveryId: expect.any(String) }));
     expect(mocks.cash).not.toHaveBeenCalled();
+    expect(mocks.rowLock).toHaveBeenNthCalledWith(2, schema.deliveryCompanies, {
+      type: "and", args: [
+        { type: "eq", args: [schema.deliveryCompanies.id, "carrier-a"] },
+        { type: "eq", args: [schema.deliveryCompanies.storeId, "store-a"] },
+        { type: "eq", args: [schema.deliveryCompanies.isActive, true] },
+      ],
+    });
+    expect(mocks.rowLock).toHaveBeenNthCalledWith(3, schema.inventory, {
+      type: "and", args: [
+        { type: "eq", args: [schema.inventory.id, "inventory-a"] },
+        { type: "eq", args: [schema.inventory.storeId, "store-a"] },
+      ],
+    });
+    expect(mocks.till.mock.invocationCallOrder[0]).toBeLessThan(mocks.rowLock.mock.invocationCallOrder[1]);
+    expect(mocks.rowLock.mock.invocationCallOrder[2]).toBeLessThan(mocks.insert.mock.invocationCallOrder[0]);
   });
 
   it("sells one unit from quantity stock and keeps the remaining row available", async () => {
@@ -297,7 +320,8 @@ describe("sales cross-module integration", () => {
 
   it("restores only the unreturned remainder when a quantity sale is voided", async () => {
     queue(
-      [{ id: "sale-a", storeId: "store-a", invoiceNumber: "SN0012", customerName: "عميل", customerPhone: null, saleType: "cash", paymentMethod: "cash", totalPriceDinar: 45_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: null, deliveryCompanyId: null }],
+      [{ id: "sale-a", storeId: "store-a", saleDate: "2026-09-03", invoiceNumber: "SN0012", customerName: "عميل", customerPhone: null, saleType: "cash", paymentMethod: "cash", totalPriceDinar: 45_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: null, deliveryCompanyId: null }],
+      [], // no closed period overlaps the original sale and effective void dates
       [{ id: "item-a", storeId: "store-a", saleId: "sale-a", inventoryId: "inventory-a", productType: "accessory", name: "شاحن", imei: null, quantity: 3, returnedQuantity: 1 }],
       [{ refundAmountDinar: 15_000 }],
       [{ id: "cash-original", direction: "in", amountIQD: 45_000 }],
@@ -309,11 +333,15 @@ describe("sales cross-module integration", () => {
     await expect(caller.delete({ id: "sale-a", reason: "إلغاء الكمية المتبقية بعد مرتجع جزئي" })).resolves.toMatchObject({ success: true, status: "voided" });
     expect(mocks.set).toHaveBeenCalledWith(expect.objectContaining({ quantity: 5, status: "in_stock" }));
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ movementType: "in", quantity: 2, referenceType: "sale_void" }));
+    expect(mocks.cash).toHaveBeenCalledTimes(1);
+    expect(mocks.cash).toHaveBeenCalledWith(expect.objectContaining({ transactionType: "sale_void", direction: "out", amountIQD: 30_000 }));
+    expect(mocks.journal).toHaveBeenCalledWith(expect.objectContaining({ entryType: "sale_void", creditAmountIQD: 30_000, entryDate: "2026-09-05" }));
   });
 
   it("voids a posted cash sale atomically instead of deleting its source record", async () => {
     queue(
-      [{ id: "sale-a", storeId: "store-a", invoiceNumber: "SN0009", customerName: "عميل", customerPhone: null, saleType: "cash", paymentMethod: "cash", totalPriceDinar: 100_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: null, deliveryCompanyId: null }],
+      [{ id: "sale-a", storeId: "store-a", saleDate: "2026-09-03", invoiceNumber: "SN0009", customerName: "عميل", customerPhone: null, saleType: "cash", paymentMethod: "cash", totalPriceDinar: 100_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: null, deliveryCompanyId: null }],
+      [], // no closed period overlaps the original sale and effective void dates
       [{ id: "item-a", storeId: "store-a", saleId: "sale-a", inventoryId: "inventory-a", productType: "phone", name: "iPhone", imei: "IMEI-1", quantity: 1, returnedQuantity: 0 }],
       [],
       [{ id: "cash-original", direction: "in", amountIQD: 100_000 }],
@@ -339,7 +367,8 @@ describe("sales cross-module integration", () => {
 
   it("voids an installment sale with its contract and warranty effects preserved as reversals", async () => {
     queue(
-      [{ id: "sale-installment", storeId: "store-a", invoiceNumber: "SN0010", customerName: "عميل قسط", customerPhone: null, saleType: "installment", paymentMethod: "cash", totalPriceDinar: 90_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: "installment-a", deliveryCompanyId: null }],
+      [{ id: "sale-installment", storeId: "store-a", saleDate: "2026-09-03", invoiceNumber: "SN0010", customerName: "عميل قسط", customerPhone: null, saleType: "installment", paymentMethod: "cash", totalPriceDinar: 90_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: "installment-a", deliveryCompanyId: null }],
+      [], // no closed period overlaps the original sale and effective void dates
       [{ id: "item-installment", storeId: "store-a", saleId: "sale-installment", inventoryId: "inventory-a", productType: "phone", name: "iPhone", imei: "IMEI-2", quantity: 1, returnedQuantity: 0 }],
       [],
       [],
@@ -357,7 +386,8 @@ describe("sales cross-module integration", () => {
 
   it("reverses purchase loyalty points when the source sale is voided", async () => {
     queue(
-      [{ id: "sale-loyalty", storeId: "store-a", invoiceNumber: "SN0011", customerName: "عميل ولاء", customerPhone: "07700000000", saleType: "cash", paymentMethod: "cash", totalPriceDinar: 50_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: null, deliveryCompanyId: null }],
+      [{ id: "sale-loyalty", storeId: "store-a", saleDate: "2026-09-03", invoiceNumber: "SN0011", customerName: "عميل ولاء", customerPhone: "07700000000", saleType: "cash", paymentMethod: "cash", totalPriceDinar: 50_000, totalPriceUSD: "0", status: "posted", linkedDebtId: null, linkedInstallmentId: null, deliveryCompanyId: null }],
+      [], // no closed period overlaps the original sale and effective void dates
       [{ id: "item-loyalty", storeId: "store-a", saleId: "sale-loyalty", inventoryId: "inventory-a", productType: "phone", name: "iPhone", imei: "IMEI-3", quantity: 1, returnedQuantity: 0 }],
       [],
       [],
@@ -383,14 +413,21 @@ describe("sales cross-module integration", () => {
   });
 
   it("rejects a posted sale-item price or quantity edit instead of recalculating a mutable invoice", async () => {
-    queue([{ id: "sale-a", status: "posted" }]);
+    queue([{ id: "sale-a", storeId: "store-a", saleDate: "2026-09-03", status: "posted" }], []);
     const caller = salesRouter.createCaller(ownerContext);
 
     await expect(caller.updateItem({
       saleId: "sale-a",
       itemId: "item-a",
       data: { priceDinar: 125_000, quantity: 2 },
-    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("لا يمكن تعديل الكمية أو السعر") });
+    expect(mocks.rowLock).toHaveBeenNthCalledWith(1, schema.stores, { type: "eq", args: [schema.stores.id, "store-a"] });
+    expect(mocks.rowLock).toHaveBeenNthCalledWith(2, schema.sales, {
+      type: "and", args: [
+        { type: "eq", args: [schema.sales.id, "sale-a"] },
+        { type: "eq", args: [schema.sales.storeId, "store-a"] },
+      ],
+    });
     expect(mocks.update).not.toHaveBeenCalled();
   });
 });

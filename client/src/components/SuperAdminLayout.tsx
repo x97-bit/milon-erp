@@ -1,3 +1,4 @@
+import { BRAND_LOGO_DARK_URL } from "@shared/brand";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /*
  * Production brand shell. SuperAdminRoute remains the sole admin identity boundary;
@@ -703,7 +704,7 @@ function SuperAdminFrame({ children }: { children: ReactNode }) {
                   )}
                 >
                   <img
-                    src="/milon-brand/v3/milon-logo-dark.png"
+                    src={BRAND_LOGO_DARK_URL}
                     alt="X-Milon"
                     width={144}
                     height={42}

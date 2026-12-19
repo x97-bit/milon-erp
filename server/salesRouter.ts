@@ -5,7 +5,7 @@ import { customerGuestSales } from "../drizzle/customerGuests";
 import { readCustomerBalance } from "./customerBalance";
 import { saleCheckoutIdentityError, saleIntentFingerprint } from "../shared/saleCheckout";
 import { db, schema } from "./db";
-import { eq, ne, desc, asc, sql, and, count, gte, lte, like, or, inArray, sum, countDistinct, isNotNull } from "drizzle-orm";
+import { eq, ne, desc, asc, sql, and, count, gte, lte, lt, like, or, inArray, sum, countDistinct, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
@@ -20,13 +20,16 @@ import { postInstallmentReceipt } from "./installmentsInlineRouter";
 import { decreasePartialSaleCharge, loadPartialSaleSummaries, runPartialSaleTransaction } from "./partialSaleSettlement";
 import { postNonCashRefund, postReleasedNonCashRefunds, releasePaidExcess } from "./paidExcessRefund";
 import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
+import { assertSaleHistoryWritable } from "./accountingHistoryGuard";
+import { loadHistoricalProducts, loadHistoricalProductTotals } from "./historicalProductReport";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { calculateSaleInventoryDecision } from "./saleInventory";
 import { lockSalesInvoiceSequence, nextSalesInvoiceNumber } from "./salesInvoiceSequence";
-import { businessDate, addBusinessDays } from "../shared/businessDate";
+import { businessDate, addBusinessDays, businessDayStartUtc, businessDayEndUtcExclusive, isCanonicalBusinessDate } from "../shared/businessDate";
 import { reserveWarrantyNumbers } from "./warrantySequence";
 import { readSalesRegisterPage1218, salesRegisterInputSchema1218 } from "./salesRegisterQuery1218";
+import { hasRemainingDeliveryQuantity } from "./deliveryCount";
 import { installmentDueDate } from "../shared/installmentDueDate";
 import { assertCustomerSaleRollout, assertProfileSnapshotUnchanged, assertSaleDebtProfileLink, lockCustomerSaleIdentity, assertCustomerProfileWritable } from "./customerSaleIdentity";
 import {
@@ -66,7 +69,9 @@ function validateSaleFinancialInput(input: z.infer<typeof createSaleSchema>) {
     };
   }, { dinar: 0, usd: 0 });
 
-  if (!Number.isFinite(subtotalDinar.dinar) || !Number.isFinite(subtotalDinar.usd)) {
+  // The sale/subtotal columns are signed INT IQD: never rely on SQL truncation
+  // or let a multi-line/quantity aggregate overflow after inventory writes.
+  if (!Number.isSafeInteger(subtotalDinar.dinar) || subtotalDinar.dinar > 2_147_483_647 || !Number.isFinite(subtotalDinar.usd)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "إجمالي البيع غير صالح" });
   }
 
@@ -83,6 +88,9 @@ function validateSaleFinancialInput(input: z.infer<typeof createSaleSchema>) {
 
   const totalDinar = subtotalDinar.dinar - discountAmount;
   const downPayment = requireFiniteNonNegativeMoney(input.installmentDownPayment, "الدفعة الأولى");
+  if (input.saleType === "installment" && downPayment >= totalDinar) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي؛ استخدم البيع النقدي للدفع الكامل" });
+  }
   if (downPayment > totalDinar) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "الدفعة الأولى لا يمكن أن تتجاوز إجمالي البيع" });
   }
@@ -96,8 +104,8 @@ const voidArchiveInputSchema = z.object({
   search: z.string().trim().max(120).optional(),
   reason: z.string().trim().max(500).optional(),
   voidedBy: z.string().trim().max(64).optional(),
-  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
 }).refine((value) => !value.dateFrom || !value.dateTo || value.dateFrom <= value.dateTo, {
   message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية",
   path: ["dateTo"],
@@ -119,21 +127,27 @@ async function voidPostedSale(executor: Executor, params: {
   if (!sale) throw new TRPCError({ code: "NOT_FOUND", message: "الفاتورة غير موجودة في متجرك" });
   assertCustomerProfileWritable(sale);
   if (sale.status === "voided") throw new TRPCError({ code: "BAD_REQUEST", message: "هذه الفاتورة ملغاة مسبقاً" });
+  // Legacy status-based reports cannot reconstruct this invoice after a void.
+  await assertSaleHistoryWritable({ storeId, saleDate: sale.saleDate, effectiveDate: effectiveVoidDate, executor });
 
   const [items, completedReturns, saleCashTransactions, completedExchanges] = await Promise.all([
-    sale.saleType === "partial"
+    sale.saleType === "partial" || sale.saleType === "delivery"
       ? executor.select().from(schema.saleItems).where(and(eq(schema.saleItems.saleId, saleId), eq(schema.saleItems.storeId, storeId))).for("update")
       : executor.select().from(schema.saleItems).where(and(eq(schema.saleItems.saleId, saleId), eq(schema.saleItems.storeId, storeId))),
-    sale.saleType === "partial"
+    sale.saleType === "partial" || sale.saleType === "delivery"
       ? executor.select().from(schema.returns).where(and(eq(schema.returns.saleId, saleId), eq(schema.returns.storeId, storeId), eq(schema.returns.status, "completed"))).for("update")
       : executor.select().from(schema.returns).where(and(eq(schema.returns.saleId, saleId), eq(schema.returns.storeId, storeId), eq(schema.returns.status, "completed"))),
     executor.select().from(schema.cashRegisterTransactions).where(and(eq(schema.cashRegisterTransactions.storeId, storeId), eq(schema.cashRegisterTransactions.referenceType, "sale"), eq(schema.cashRegisterTransactions.referenceId, saleId))),
-    sale.saleType === "partial"
+    sale.saleType === "partial" || sale.saleType === "delivery"
       ? executor.select({ id: schema.exchanges.id, originalItemId: schema.exchanges.originalItemId }).from(schema.exchanges).where(and(eq(schema.exchanges.saleId, saleId), eq(schema.exchanges.storeId, storeId), eq(schema.exchanges.status, "completed"))).for("update")
       : executor.select({ id: schema.exchanges.id, originalItemId: schema.exchanges.originalItemId }).from(schema.exchanges).where(and(eq(schema.exchanges.saleId, saleId), eq(schema.exchanges.storeId, storeId), eq(schema.exchanges.status, "completed"))),
   ]);
   // Items swapped out by a completed exchange are already back in stock.
-  const exchangedOutItemIds = new Set(completedExchanges.map((row: any) => row.originalItemId));
+  const exchangedOutItemIds = new Set<string>(completedExchanges.map((row: any) => row.originalItemId));
+  // R5: a full return already removed this invoice's delivery. Capture its
+  // pre-void quantity state, independently of any retained/refunded money.
+  const deliveryCountToReverse = sale.saleType === "delivery"
+    && hasRemainingDeliveryQuantity(items, completedReturns, exchangedOutItemIds) ? 1 : 0;
 
   const returnedDinar = completedReturns.reduce((sum: number, row: any) => sum + (row.refundAmountDinar || 0), 0);
   const remainingDinar = Math.max(0, (sale.totalPriceDinar || 0) - returnedDinar);
@@ -221,7 +235,7 @@ async function voidPostedSale(executor: Executor, params: {
     const released = await releasePaidExcess(executor, { kind: "installment", accountId: installment.id, oldPaid: installment.paidAmount, newPaid, eventId: voidId, eventDate: effectiveVoidDate, description: `إلغاء فاتورة ${sale.invoiceNumber}` });
     cashRefund += released.cashNumber;
     await postReleasedNonCashRefunds(executor, { storeId, userId, kind: "installment", released, description: `إلغاء فاتورة ${sale.invoiceNumber} — ${voidId}`, relatedParty: sale.customerName, entryDate: effectiveVoidDate });
-    await executor.update(schema.installments).set({ totalPrice: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(Math.max(0, newTotal - newPaid)), status: newTotal === 0 ? "cancelled" : newTotal - newPaid === 0 ? "completed" : "active", notes: `${installment.notes || ""}\nإلغاء فاتورة ${sale.invoiceNumber}: ${voidId}`.trim(), updatedAt: new Date() })
+    await executor.update(schema.installments).set({ totalPrice: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(Math.max(0, newTotal - newPaid)), status: newTotal === 0 ? "cancelled" : newTotal - newPaid === 0 ? "completed" : "active", nextPaymentDate: newTotal === newPaid ? null : installment.nextPaymentDate, notes: `${installment.notes || ""}\nإلغاء فاتورة ${sale.invoiceNumber}: ${voidId}`.trim(), updatedAt: new Date() })
       .where(and(eq(schema.installments.id, installment.id), eq(schema.installments.storeId, storeId)));
     await executor.insert(schema.installmentTransactions).values({ id: `itx-${nanoid(10)}`, installmentId: installment.id, type: "void", amount: String(-remainingDinar), transactionDate: effectiveVoidDate, saleId, notes: `إلغاء فاتورة ${sale.invoiceNumber} — ${voidId}` });
   }
@@ -233,7 +247,7 @@ async function voidPostedSale(executor: Executor, params: {
     // obligation. It must never be capped by, or consume, the receivables of other sales. If the money for it was already settled,
     // the account goes below zero: that negative balance is the evidenced company credit (store owes the carrier), not a receivable.
     const reversal = remainingDinar;
-    await executor.update(schema.deliveryCompanies).set({ pendingBalanceDinar: (company.pendingBalanceDinar || 0) - reversal, totalDeliveries: Math.max(0, (company.totalDeliveries || 0) - 1), updatedAt: new Date() })
+    await executor.update(schema.deliveryCompanies).set({ pendingBalanceDinar: (company.pendingBalanceDinar || 0) - reversal, totalDeliveries: Math.max(0, (company.totalDeliveries || 0) - deliveryCountToReverse), updatedAt: new Date() })
       .where(and(eq(schema.deliveryCompanies.id, company.id), eq(schema.deliveryCompanies.storeId, storeId)));
     await executor.insert(schema.deliveryTransactions).values({ id: nanoid(), storeId, deliveryCompanyId: company.id, saleId, transactionType: "void", amountDinar: -reversal, transactionDate: effectiveVoidDate, notes: `إلغاء فاتورة ${sale.invoiceNumber} — ${voidId}` });
   }
@@ -331,8 +345,8 @@ export const salesRouter = router({
 
     if (reason) conditions.push(like(schema.sales.voidReason, `%${reason}%`));
     if (voidedBy) conditions.push(eq(schema.sales.voidedBy, voidedBy));
-    if (input?.dateFrom) conditions.push(sql`DATE(${schema.sales.voidedAt}) >= ${input.dateFrom}`);
-    if (input?.dateTo) conditions.push(sql`DATE(${schema.sales.voidedAt}) <= ${input.dateTo}`);
+    if (input?.dateFrom) conditions.push(gte(schema.sales.voidedAt, businessDayStartUtc(input.dateFrom)));
+    if (input?.dateTo) conditions.push(lt(schema.sales.voidedAt, businessDayEndUtcExclusive(input.dateTo)));
     if (search) {
       const pattern = `%${search}%`;
       conditions.push(or(
@@ -449,29 +463,69 @@ export const salesRouter = router({
   // Payment method summary stats
   paymentSummary: protectedProcedure.use(requirePermission("salesView")).query(async ({ ctx }) => {
     const storeId = ctx.user.storeId;
-    // Preserve legacy method-summary counts/other sale types. A partial
-    // invoice contributes only its ORIGINAL upfront receipt, never its financed
-    // face value or unallocated later account payments.
-    const [cashResult] = await db.select({ count: sql<number>`COUNT(*)`, total: sql<number>`COALESCE(SUM(CASE WHEN ${schema.sales.saleType} = 'partial' THEN (SELECT COALESCE(SUM(j.debit_amount_iqd), 0) FROM journal_entries j WHERE j.store_id = sales.store_id AND j.reference_id = sales.id AND j.reference_type = 'sale' AND j.entry_type = 'sale_down_payment') ELSE ${schema.sales.totalPriceDinar} END), 0)` })
-      .from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted"), eq(schema.sales.paymentMethod, "cash")));
-    const [electronicResult] = await db.select({ count: sql<number>`COUNT(*)`, total: sql<number>`COALESCE(SUM(CASE WHEN ${schema.sales.saleType} = 'partial' THEN (SELECT COALESCE(SUM(j.debit_amount_iqd), 0) FROM journal_entries j WHERE j.store_id = sales.store_id AND j.reference_id = sales.id AND j.reference_type = 'sale' AND j.entry_type = 'sale_down_payment') ELSE ${schema.sales.totalPriceDinar} END), 0)` })
-      .from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted"), eq(schema.sales.paymentMethod, "electronic")));
-    const [creditResult] = await db.select({ count: sql<number>`COUNT(*)`, total: sql<number>`COALESCE(SUM(totalPriceDinar), 0)` })
-      .from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted"), eq(schema.sales.saleType, "credit")));
-    const [installmentResult] = await db.select({ count: sql<number>`COUNT(*)`, total: sql<number>`COALESCE(SUM(totalPriceDinar), 0)` })
-      .from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted"), eq(schema.sales.saleType, "installment")));
-    const [deliveryResult] = await db.select({ count: sql<number>`COUNT(*)`, total: sql<number>`COALESCE(SUM(totalPriceDinar), 0)` })
-      .from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted"), eq(schema.sales.saleType, "delivery")));
-    
-    const [partialResult] = await db.select({ count: sql<number>`COUNT(*)`, total: sql<number>`COALESCE(SUM(totalPriceDinar), 0)` })
-      .from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted"), eq(schema.sales.saleType, "partial")));
+    // A method on an unpaid invoice is NOT a receipt. Only settled sales,
+    // evidenced partial upfronts and actual month-zero installment payments
+    // contribute. Never infer receipts from a schedule or cumulative paidAmount.
+    const upfront = (cash: boolean) => {
+      const saleMethod = cash
+        ? sql`${schema.sales.paymentMethod} = 'cash'`
+        : sql`${schema.sales.paymentMethod} IN ('electronic', 'card', 'transfer', 'zain_cash')`;
+      const installmentMethod = cash
+        ? sql`p.payment_method = 'cash'`
+        : sql`p.payment_method IN ('electronic', 'card', 'transfer', 'zain_cash')`;
+      return sql<number>`CASE WHEN ${schema.sales.saleType} = 'cash' AND ${saleMethod}
+        THEN GREATEST(0, COALESCE(${schema.sales.totalPriceDinar}, 0))
+        WHEN ${schema.sales.saleType} = 'partial' AND ${saleMethod} THEN
+          (SELECT COALESCE(SUM(j.debit_amount_iqd), 0) FROM journal_entries j
+           WHERE j.store_id = ${schema.sales.storeId} AND j.reference_id = ${schema.sales.id}
+             AND j.reference_type = 'sale' AND j.entry_type = 'sale_down_payment' AND j.debit_amount_iqd > 0)
+        WHEN ${schema.sales.saleType} = 'installment' THEN
+          (SELECT COALESCE(SUM(p.amount), 0) FROM installment_payments p
+           INNER JOIN installments i ON p.installment_id = i.id
+           WHERE i.id = ${schema.sales.linkedInstallmentId} AND i.store_id = ${schema.sales.storeId}
+             AND i.currency = 'IQD' AND p.month_number = 0 AND p.amount > 0 AND ${installmentMethod})
+        ELSE 0 END`;
+    };
+    const cashUpfront = upfront(true);
+    const electronicUpfront = upfront(false);
+    const invoiceCount = (type: string) => sql<number>`COUNT(CASE WHEN ${schema.sales.saleType} = ${type} THEN 1 END)`;
+    const invoiceTotal = (type: string) => sql<number>`COALESCE(SUM(CASE WHEN ${schema.sales.saleType} = ${type} THEN ${schema.sales.totalPriceDinar} ELSE 0 END), 0)`;
+    // One statement gives a consistent read snapshot without six sequential
+    // scans or any joins that multiply invoice/receipt values. Account dues are
+    // intentionally NOT allocated to invoices: debt accounts may be shared.
+    const [result] = await db.select({
+      cashCount: sql<number>`COUNT(CASE WHEN ${cashUpfront} > 0 THEN 1 END)`,
+      cashTotal: sql<number>`COALESCE(SUM(${cashUpfront}), 0)`,
+      electronicCount: sql<number>`COUNT(CASE WHEN ${electronicUpfront} > 0 THEN 1 END)`,
+      electronicTotal: sql<number>`COALESCE(SUM(${electronicUpfront}), 0)`,
+      creditCount: invoiceCount("credit"), creditTotal: invoiceTotal("credit"),
+      installmentCount: invoiceCount("installment"), installmentTotal: invoiceTotal("installment"),
+      deliveryCount: invoiceCount("delivery"), deliveryTotal: invoiceTotal("delivery"),
+      partialCount: invoiceCount("partial"), partialTotal: invoiceTotal("partial"),
+      revenueCount: sql<number>`COUNT(*)`, revenueTotal: sql<number>`COALESCE(SUM(${schema.sales.totalPriceDinar}), 0)`,
+      debtsDue: sql<number>`(SELECT COALESCE(SUM(GREATEST(0, d.remaining_amount)), 0) FROM debts d WHERE d.store_id = ${storeId} AND d.direction = 'receivable' AND d.status IN ('active', 'overdue') AND d.currency = 'IQD')`,
+      debtsDueUSD: sql<number>`(SELECT COALESCE(SUM(GREATEST(0, d.remaining_amount)), 0) FROM debts d WHERE d.store_id = ${storeId} AND d.direction = 'receivable' AND d.status IN ('active', 'overdue') AND d.currency = 'USD')`,
+      installmentsDue: sql<number>`(SELECT COALESCE(SUM(GREATEST(0, i.remaining_amount)), 0) FROM installments i WHERE i.store_id = ${storeId} AND i.status IN ('active', 'overdue') AND i.currency = 'IQD')`,
+      installmentsDueUSD: sql<number>`(SELECT COALESCE(SUM(GREATEST(0, i.remaining_amount)), 0) FROM installments i WHERE i.store_id = ${storeId} AND i.status IN ('active', 'overdue') AND i.currency = 'USD')`,
+      deliveryDue: sql<number>`(SELECT COALESCE(SUM(GREATEST(0, c.pending_balance_dinar)), 0) FROM delivery_companies c WHERE c.store_id = ${storeId})`,
+    }).from(schema.sales).where(and(eq(schema.sales.storeId, storeId), eq(schema.sales.status, "posted")));
+    const cash = { count: Number(result?.cashCount || 0), total: Number(result?.cashTotal || 0) };
+    const electronic = { count: Number(result?.electronicCount || 0), total: Number(result?.electronicTotal || 0) };
     return {
-      partial: { count: partialResult?.count || 0, total: partialResult?.total || 0 },
-      cash: { count: cashResult?.count || 0, total: cashResult?.total || 0 },
-      electronic: { count: electronicResult?.count || 0, total: electronicResult?.total || 0 },
-      credit: { count: creditResult?.count || 0, total: creditResult?.total || 0 },
-      installment: { count: installmentResult?.count || 0, total: installmentResult?.total || 0 },
-      delivery: { count: deliveryResult?.count || 0, total: deliveryResult?.total || 0 },
+      // Keep the six legacy buckets: method totals are receipts; type totals
+      // remain invoice face values for existing consumers (not receivables).
+      partial: { count: Number(result?.partialCount || 0), total: Number(result?.partialTotal || 0) },
+      cash, electronic,
+      credit: { count: Number(result?.creditCount || 0), total: Number(result?.creditTotal || 0) },
+      installment: { count: Number(result?.installmentCount || 0), total: Number(result?.installmentTotal || 0) },
+      delivery: { count: Number(result?.deliveryCount || 0), total: Number(result?.deliveryTotal || 0) },
+      collections: { total: cash.total + electronic.total, basis: "original_upfront_receipts" as const, currency: "IQD" as const },
+      revenue: { count: Number(result?.revenueCount || 0), total: Number(result?.revenueTotal || 0), basis: "posted_invoice_value_before_returns" as const, currency: "IQD" as const },
+      receivables: {
+        total: Number(result?.debtsDue || 0) + Number(result?.installmentsDue || 0) + Number(result?.deliveryDue || 0),
+        totalUSD: Math.round((Number(result?.debtsDueUSD || 0) + Number(result?.installmentsDueUSD || 0)) * 100) / 100,
+        basis: "current_store_accounts" as const,
+      },
     };
   }),
 
@@ -479,9 +533,9 @@ export const salesRouter = router({
   pendingBalances: protectedProcedure.use(requirePermission("salesView")).query(async ({ ctx }) => {
     const storeId = ctx.user.storeId;
     
-    // Delivery companies pending
+    // Deactivation only hides the sales selector; outstanding claims and credits survive.
     const deliveryCompanies = await db.select().from(schema.deliveryCompanies)
-      .where(and(eq(schema.deliveryCompanies.storeId, storeId), eq(schema.deliveryCompanies.isActive, true)));
+      .where(eq(schema.deliveryCompanies.storeId, storeId));
     const deliveryPending = deliveryCompanies.reduce((sum, c) => sum + Math.max(0, c.pendingBalanceDinar || 0), 0);
     
     // Active debts owed to the store (لنا); debts we owe (علينا) are not receivables.
@@ -507,7 +561,7 @@ export const salesRouter = router({
     const roundUsd = (value: number) => Math.round(value * 100) / 100;
     
     return {
-      delivery: { total: deliveryPending, count: deliveryCompanies.length },
+      delivery: { total: deliveryPending, count: deliveryCompanies.filter(c => c.isActive || c.pendingBalanceDinar).length, payable: deliveryCompanies.reduce((sum, c) => sum + Math.max(0, -(c.pendingBalanceDinar || 0)), 0) },
       debts: { total: Math.round(debtsPending), totalUSD: roundUsd(debtsPendingUSD), count: activeDebts.length, overdue: overdueDebts.length },
       installments: { total: Math.round(installmentsPending), totalUSD: roundUsd(installmentsPendingUSD), count: activeInstallments.length, overdue: overdueInstallments.length },
       grandTotal: Math.round(deliveryPending + debtsPending + installmentsPending),
@@ -519,7 +573,10 @@ export const salesRouter = router({
   create: protectedProcedure.use(requirePermission("salesAdd")).use(auditSaleCreate).input(createSaleSchema).mutation(async ({ input, ctx }) => {
     try {
     const workflow = customerWorkflowEnabled();
-    if ((workflow && !input.requestId) || (!workflow && input.guest === true)) {
+    const rolloutError = (workflow && !input.requestId) || (!workflow && input.guest === true);
+    // A committed receipt remains replayable after an operational flag rollback.
+    // An unposted request still has to satisfy the current rollout policy below.
+    if (rolloutError && !input.requestId) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "حدّث شاشة البيع قبل إعادة المحاولة" });
     }
     const identityError = saleCheckoutIdentityError(input, workflow);
@@ -530,6 +587,13 @@ export const salesRouter = router({
     let customerName = input.customerName;
     let customerPhone = input.customerPhone;
     const saleId = input.requestId ? `pos-${createHash("sha256").update(`${ctx.user.storeId}:${input.requestId}`).digest("hex").slice(0, 56)}` : nanoid();
+    if (rolloutError) {
+      const [posted] = await db.select({ id: schema.sales.id }).from(schema.sales)
+        .where(and(eq(schema.sales.id, saleId), eq(schema.sales.storeId, ctx.user.storeId))).limit(1);
+      if (!posted) throw new TRPCError({ code: "BAD_REQUEST", message: "حدّث شاشة البيع قبل إعادة المحاولة" });
+      // This is only a fast rejection; the locked transaction below must still
+      // authenticate the actor and exact intent before acknowledging any replay.
+    }
     const userId = ctx.user.userId;
     const saleDate = parseCanonicalBusinessDate(input.saleDate);
     const { subtotalDinar, totalUSD, discountAmount, totalDinar, downPayment } = validateSaleFinancialInput(input);
@@ -581,8 +645,9 @@ export const salesRouter = router({
         }
       }
       if (dateError) throw new TRPCError({ code: "BAD_REQUEST", message: dateError });
-      if (workflow && input.saleType === "delivery" && !input.deliveryCompanyId) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر شركة التوصيل" });
-      if (workflow && input.saleType === "installment" && (!input.installmentMonths || !Number.isInteger(input.installmentMonths))) throw new TRPCError({ code: "BAD_REQUEST", message: "أدخل عدد أشهر التقسيط" });
+      if (rolloutError) throw new TRPCError({ code: "BAD_REQUEST", message: "حدّث شاشة البيع قبل إعادة المحاولة" });
+      if (input.saleType === "delivery" && !input.deliveryCompanyId) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر شركة التوصيل" });
+      if (input.saleType === "installment" && (!Number.isSafeInteger(input.installmentMonths) || (input.installmentMonths ?? 0) <= 0)) throw new TRPCError({ code: "BAD_REQUEST", message: "أدخل عدد أشهر التقسيط" });
       if (identityError) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر ملف العميل أو وضع الضيف صراحةً؛ لا يمكن تمويل ضيف" });
       assertCustomerSaleRollout(input);
       await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: saleDate, executor: tx });
@@ -603,6 +668,16 @@ export const salesRouter = router({
       const resolvedDebt = (input.saleType === "credit" || isPartialSale)
         ? await resolveReceivableDebtAccount(tx, { storeId: ctx.user.storeId, existingDebtId: input.existingDebtId, source: identity })
         : null;
+
+      // Lock and validate the carrier BEFORE invoice/inventory writes, and keep
+      // it locked through its financial posting so deactivation cannot race us.
+      if (input.saleType === "delivery") {
+        const [deliveryCompany] = await tx.select({ id: schema.deliveryCompanies.id }).from(schema.deliveryCompanies)
+          .where(and(eq(schema.deliveryCompanies.id, input.deliveryCompanyId!), eq(schema.deliveryCompanies.storeId, ctx.user.storeId), eq(schema.deliveryCompanies.isActive, true)))
+          .limit(1)
+          .for("update");
+        if (!deliveryCompany) throw new TRPCError({ code: "NOT_FOUND", message: "شركة التوصيل غير موجودة أو غير فعالة في متجرك" });
+      }
 
       const validatedItems: Array<{
         request: (typeof input.items)[number];
@@ -846,11 +921,6 @@ export const salesRouter = router({
 
       // 6. Auto-create DELIVERY transaction (inside transaction)
       if (input.saleType === "delivery" && input.deliveryCompanyId) {
-        const [deliveryCompany] = await tx.select({ id: schema.deliveryCompanies.id }).from(schema.deliveryCompanies)
-          .where(and(eq(schema.deliveryCompanies.id, input.deliveryCompanyId), eq(schema.deliveryCompanies.storeId, ctx.user.storeId), eq(schema.deliveryCompanies.isActive, true)))
-          .limit(1)
-          .for("update");
-        if (!deliveryCompany) throw new TRPCError({ code: "NOT_FOUND", message: "شركة التوصيل غير موجودة أو غير فعالة في متجرك" });
         const deliveryTxId = nanoid();
         await tx.insert(schema.deliveryTransactions).values({ id: deliveryTxId, storeId: ctx.user.storeId, deliveryCompanyId: input.deliveryCompanyId, saleId, transactionType: "sale", amountDinar: totalDinar, deliveryFee: input.deliveryFee || 0, transactionDate: saleDate, notes: `فاتورة ${invoiceNumber} - ${customerName}` });
         await tx.update(schema.deliveryCompanies).set({ pendingBalanceDinar: sql`pending_balance_dinar + ${totalDinar}`, totalDeliveries: sql`total_deliveries + 1` }).where(and(eq(schema.deliveryCompanies.id, input.deliveryCompanyId), eq(schema.deliveryCompanies.storeId, ctx.user.storeId)));
@@ -962,7 +1032,7 @@ export const salesRouter = router({
     if ("replay" in txResult && txResult.replay) {
       const previous = txResult.replay;
       const partial = previous.saleType === "partial" ? (await loadPartialSaleSummaries(db, { storeId: ctx.user.storeId, saleIds: [previous.id] })).get(previous.id) : undefined;
-      return { ...txResult.loyalty, id: previous.id, invoiceNumber: previous.invoiceNumber, totalPriceDinar: previous.totalPriceDinar, totalPriceUSD: previous.totalPriceUSD, subtotalDinar: previous.subtotalDinar, discountAmount: previous.discountAmount, linkedDebtId: previous.linkedDebtId, activeRaffleTitle: null, ...(partial ?? {}) };
+      return { ...txResult.loyalty, id: previous.id, invoiceNumber: previous.invoiceNumber, totalPriceDinar: previous.totalPriceDinar, totalPriceUSD: previous.totalPriceUSD, subtotalDinar: previous.subtotalDinar, discountAmount: previous.discountAmount, linkedDebtId: previous.linkedDebtId, guest: input.guest === true, activeRaffleTitle: null, ...(partial ?? {}) };
     }
     
     // === NON-CRITICAL SIDE EFFECTS (outside transaction — failures won't rollback the sale) ===
@@ -1035,6 +1105,7 @@ export const salesRouter = router({
       if (existingSale.status === "voided") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تعديل فاتورة ملغاة" });
       }
+      await assertSaleHistoryWritable({ storeId: ctx.user.storeId, saleDate: existingSale.saleDate, effectiveDate: businessDate(), executor: tx });
       assertProfileSnapshotUnchanged(existingSale, data);
       isProfileSale = Boolean(existingSale.customerProfileId);
       if (customerWorkflowEnabled()) {
@@ -1106,6 +1177,7 @@ export const salesRouter = router({
     // SECURITY: the parent sale and the line are locked in ONE transaction and
     // both are store-scoped (prevents IDOR and a race with a concurrent void).
     return db.transaction(async (tx) => {
+      await lockStoreFinance(ctx.user.storeId, tx);
       const [parentSale] = await tx.select().from(schema.sales)
         .where(and(eq(schema.sales.id, input.saleId), eq(schema.sales.storeId, ctx.user.storeId)))
         .limit(1).for("update");
@@ -1116,6 +1188,7 @@ export const salesRouter = router({
       if (parentSale.status === "voided") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تعديل بنود فاتورة ملغاة" });
       }
+      await assertSaleHistoryWritable({ storeId: ctx.user.storeId, saleDate: parentSale.saleDate, effectiveDate: businessDate(), executor: tx });
       if (input.data.priceDinar !== undefined || input.data.priceUSD !== undefined || input.data.quantity !== undefined || input.data.inventoryId !== undefined) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تعديل الكمية أو السعر في فاتورة معتمدة. استخدم مرتجعاً أو استبدالاً أو إلغاء الفاتورة." });
       }
@@ -1272,70 +1345,21 @@ export const salesRouter = router({
 
   // Product Turnover Analysis (معدل دوران الأصناف)
   productTurnover: protectedProcedure.use(requirePermission("salesView")).input(z.object({
-    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     productType: z.enum(["phone", "accessory", "spare_part", "other"]).optional(),
     limit: z.number().min(1).max(100).default(20),
   }).optional()).query(async ({ input, ctx }) => {
     const storeId = ctx.user.storeId;
     const limit = input?.limit || 20;
 
-    // Build parameterized conditions (SAFE - no string interpolation)
-    const conditions: any[] = [
-      eq(schema.saleItems.storeId, storeId),
-      eq(schema.sales.status, "posted"),
-      sql`${schema.saleItems.quantity} > ${schema.saleItems.returnedQuantity}`,
-      saleItemNotExchangedOut(),
-    ];
-    if (input?.dateFrom) conditions.push(gte(schema.sales.saleDate, input.dateFrom));
-    if (input?.dateTo) conditions.push(lte(schema.sales.saleDate, input.dateTo));
-    if (input?.productType) conditions.push(eq(schema.saleItems.productType, input.productType));
-
-    // Top sellers by quantity (parameterized)
-    const topSellers = await db.select({
-      productName: schema.saleItems.name,
-      productType: schema.saleItems.productType,
-      totalQuantitySold: sql<number>`SUM(${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})`.as("totalQuantitySold"),
-      totalTransactions: countDistinct(schema.saleItems.saleId).as("totalTransactions"),
-      totalRevenueDinar: sql<number>`SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalRevenueDinar"),
-      totalRevenueUSD: sql<number>`SUM(${schema.saleItems.priceUSD} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalRevenueUSD"),
-    }).from(schema.saleItems)
-      .innerJoin(schema.sales, and(eq(schema.sales.id, schema.saleItems.saleId), eq(schema.sales.storeId, schema.saleItems.storeId)))
-      .where(and(...conditions))
-      .groupBy(schema.saleItems.name, schema.saleItems.productType)
-      .orderBy(desc(sql`SUM(${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})`))
-      .limit(limit);
-
-    // Top profit products (parameterized)
-    const topProfit = await db.select({
-      productName: schema.saleItems.name,
-      productType: schema.saleItems.productType,
-      totalQuantitySold: sql<number>`SUM(${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})`.as("totalQuantitySold"),
-      totalRevenueDinar: sql<number>`SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalRevenueDinar"),
-      totalCostDinar: sql<number>`SUM(${schema.saleItems.purchaseCostDinar} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalCostDinar"),
-      totalProfitDinar: sql<number>`SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})) - SUM(${schema.saleItems.purchaseCostDinar} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalProfitDinar"),
-      profitMarginPercent: sql<number>`CASE WHEN SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})) > 0 THEN ROUND((SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})) - SUM(${schema.saleItems.purchaseCostDinar} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))) / SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})) * 100, 1) ELSE 0 END`.as("profitMarginPercent"),
-    }).from(schema.saleItems)
-      .innerJoin(schema.sales, and(eq(schema.sales.id, schema.saleItems.saleId), eq(schema.sales.storeId, schema.saleItems.storeId)))
-      .where(and(...conditions))
-      .groupBy(schema.saleItems.name, schema.saleItems.productType)
-      .orderBy(desc(sql`SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})) - SUM(${schema.saleItems.purchaseCostDinar} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`))
-      .limit(limit);
-
-    // Overall stats (parameterized)
-    const [overallStats] = await db.select({
-      uniqueProducts: countDistinct(schema.saleItems.name).as("uniqueProducts"),
-      totalUnitsSold: sql<number>`SUM(${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})`.as("totalUnitsSold"),
-      totalRevenueDinar: sql<number>`SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalRevenueDinar"),
-      totalProfitDinar: sql<number>`SUM(${schema.saleItems.priceDinar} * ${saleDiscountFactor()} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity})) - SUM(${schema.saleItems.purchaseCostDinar} * (${schema.saleItems.quantity} - ${schema.saleItems.returnedQuantity}))`.as("totalProfitDinar"),
-    }).from(schema.saleItems)
-      .innerJoin(schema.sales, and(eq(schema.sales.id, schema.saleItems.saleId), eq(schema.sales.storeId, schema.saleItems.storeId)))
-      .where(and(...conditions));
-
-    return {
-      topSellers,
-      topProfit,
-      stats: overallStats || { uniqueProducts: 0, totalUnitsSold: 0, totalRevenueDinar: 0, totalProfitDinar: 0 },
-    };
+    // Sale and return facts are attributed to their own effective business dates.
+    const reportInput = { storeId, dateFrom: input?.dateFrom, dateTo: input?.dateTo, productType: input?.productType, limit };
+    const [topSellers, topProfit, stats] = await Promise.all([
+      loadHistoricalProducts(reportInput, "quantity"),
+      loadHistoricalProducts(reportInput, "profit"),
+      loadHistoricalProductTotals(reportInput),
+    ]);
+    return { topSellers, topProfit, stats };
   }),
 });

@@ -11,12 +11,12 @@ import { containsCode } from "./fixtures/sourceSyntaxContains";
 
 const mocks = vi.hoisted(() => ({
   permissions: { isAdmin: false, isLoading: false, canView: vi.fn<(permission: string) => boolean>(() => false) },
-  theme: "light", toggleTheme: vi.fn(), prefetchRoute: vi.fn(), setLocation: vi.fn(),
+  theme: "light", toggleTheme: vi.fn(), setTheme: vi.fn(), prefetchRoute: vi.fn(), setLocation: vi.fn(),
   setTemporaryTheme: vi.fn(), restoreTheme: vi.fn(), prefetchRoutesWhenIdle: vi.fn(), logout: vi.fn(),
   trial: vi.fn(), fetch: vi.fn(), width: 700, resize: [] as ResizeObserverCallback[],
 }));
 vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => mocks.permissions }));
-vi.mock("@/contexts/ThemeContext", () => ({ useTheme: () => ({ theme: mocks.theme, toggleTheme: mocks.toggleTheme, setTemporaryTheme: mocks.setTemporaryTheme, restoreTheme: mocks.restoreTheme }) }));
+vi.mock("@/contexts/ThemeContext", () => ({ useTheme: () => ({ theme: mocks.theme, toggleTheme: mocks.toggleTheme, setTheme: mocks.setTheme, setTemporaryTheme: mocks.setTemporaryTheme, restoreTheme: mocks.restoreTheme }) }));
 vi.mock("@/lib/lazyRoute", () => ({ prefetchRoute: mocks.prefetchRoute, prefetchRoutesWhenIdle: mocks.prefetchRoutesWhenIdle }));
 // Real AppLayout and WorkspaceLocale, with only side-effecting shell dependencies
 // isolated: no session logout, deferred notification query or route module import.
@@ -79,6 +79,19 @@ async function click(selector: string) {
   if (!control) throw new Error(`Missing control ${selector}`);
   await act(async () => control.click());
 }
+async function chooseLocale(value: "ar" | "en" | "ckb", label: string) {
+  const select = container.querySelector<HTMLSelectElement>(`.pearl-topbar .pearl-locale-trigger select[aria-label="${label}"]`);
+  expect(select, `Missing native locale select: ${label}`).toBeInstanceOf(HTMLSelectElement);
+  expect([...select!.options].map(option => [option.value, option.textContent, option.dir])).toEqual([
+    ["ar", "العربية", "rtl"], ["en", "English", "ltr"], ["ckb", "کوردی (سۆرانی)", "rtl"],
+  ]);
+  expect(select!.disabled).toBe(false);
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, value);
+  await act(async () => { select!.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(select!.value).toBe(value);
+  expect(select!.disabled).toBe(false);
+  expect(select!.hasAttribute("aria-invalid")).toBe(false);
+}
 async function clickText(selector: string, label: string) {
   const control = [...container.querySelectorAll<HTMLButtonElement>(selector)].find(button => button.textContent?.startsWith(label));
   expect(control, `Missing ${selector}: ${label}`).toBeDefined();
@@ -96,6 +109,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/dashboard");
   grants([]); mocks.width = 700; mocks.resize.length = 0; mocks.theme = "light";
   mocks.toggleTheme.mockReset(); mocks.prefetchRoute.mockReset(); mocks.setLocation.mockReset(); mocks.trial.mockReset(); mocks.fetch.mockReset();
+  mocks.setTheme.mockReset().mockImplementation((theme: string) => { mocks.theme = theme; });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   mocks.setTemporaryTheme.mockReset(); mocks.restoreTheme.mockReset(); mocks.prefetchRoutesWhenIdle.mockReset(); mocks.logout.mockReset();
   localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = "";
@@ -173,7 +187,16 @@ describe("Pearl workspace preserved operational contracts", () => {
         expect(image.getAttribute('decoding'), href).toBe('async'); expect(image.getAttribute('alt'), href).toBe('');
         expect(image.getAttribute('aria-hidden'), href).toBe('true'); expect(link.querySelector('svg'), href).toBeNull();
         expect(link.querySelector('button, a, .launcher-tile-arrow, [role=button], [tabindex]'), href).toBeNull();
-        expect([...link.children].map(child => child.className), href).toEqual(['launcher-icon-wrap', 'launcher-tile-copy']);
+        expect([...link.children].map(child => child.className), href).toEqual(item.shortcut
+          ? ['launcher-icon-wrap', 'studio-key', 'launcher-tile-copy']
+          : ['launcher-icon-wrap', 'launcher-tile-copy']);
+        const hint = link.querySelector('kbd.studio-key');
+        expect(link.getAttribute('aria-keyshortcuts'), href).toBe(item.shortcut ? `Control+${item.shortcut} Meta+${item.shortcut}` : null);
+        if (item.shortcut) {
+          expect(hint?.textContent, href).toBe(`Ctrl ${item.shortcut}`);
+          expect(hint?.getAttribute('aria-hidden'), href).toBe('true');
+          expect(hint?.getAttribute('dir'), href).toBe('ltr');
+        } else expect(hint, href).toBeNull();
         await act(async () => image.dispatchEvent(new Event('error')));
         const svg = link.querySelector<SVGElement>('svg.launcher-icon-fallback')!;
         expect(svg, href).not.toBeNull();
@@ -228,14 +251,21 @@ describe("Pearl workspace preserved operational contracts", () => {
     grants(["newSale", "sales"]); await render(); const before = tiles(); const calls = mocks.permissions.canView.mock.calls.length;
     expect(container.querySelectorAll(".pearl-locale-trigger")).toHaveLength(1);
     expect(container.querySelector('.launcher-container .launcher-language-toggle, .launcher-container [aria-label="التبديل إلى الإنجليزية"]')).toBeNull();
-    await click('.pearl-topbar .pearl-locale-trigger[aria-label="التبديل إلى الإنجليزية"]');
+    await chooseLocale("en", "لغة مساحة العمل");
     expect(localStorage.getItem("milon-workspace-locale")).toBe("en");
     expect(document.documentElement.getAttribute("lang")).toBe("en"); expect(document.documentElement.getAttribute("dir")).toBe("ltr");
     expect(container.querySelector(".launcher-container")?.getAttribute("dir")).toBe("ltr");
-    expect(container.querySelector("h1")?.textContent).toBe("Your workspace"); expect(container.textContent).toContain("Welcome, Rana"); expect(container.textContent).toContain("North Store");
+    expect(container.querySelector("h1")?.textContent).toBe("Your workspace");
+    const status = container.querySelector('.workspace-status-strip')!;
+    expect([...status.querySelectorAll('.workspace-status-field')].map(field => field.textContent)).toEqual(["Store: North Store", "User: Rana"]);
+    expect(container.querySelector('.launcher-eyebrow bdi')?.textContent).toBe("North Store");
     expect(container.querySelector('a[href="/new-sale"] .launcher-tile-label')?.textContent).toBe("New sale");
     expect(input().placeholder).toBe("Search applications..."); expect(tiles()).toEqual(before); expect(mocks.permissions.canView).toHaveBeenCalledTimes(calls);
-    await click('[aria-label="Switch to Arabic"]'); expect(document.documentElement.getAttribute("dir")).toBe("rtl");
+    await chooseLocale("ar", "Workspace language"); expect(document.documentElement.getAttribute("dir")).toBe("rtl");
+    expect(localStorage.getItem("milon-workspace-locale")).toBe("ar");
+    expect(container.querySelector('a[href="/new-sale"] .launcher-tile-label')?.textContent).toBe("بيع جديد");
+    expect(tiles()).toEqual(before); expect(mocks.permissions.canView).toHaveBeenCalledTimes(calls);
+    expect(sessionStorage.getItem("authDisplayName")).toBe("Rana"); expect(sessionStorage.getItem("authStoreName")).toBe("North Store");
   });
   it("loads the existing saved locale through the provider rather than a second page preference", async () => {
     localStorage.setItem("milon-workspace-locale", "en"); await render();
@@ -243,12 +273,23 @@ describe("Pearl workspace preserved operational contracts", () => {
   });
   it("keeps theme toggling and trial visibility semantics independent of language", async () => {
     grants([], true); await render(); expect(mocks.trial).toHaveBeenLastCalledWith({ enabled: true, locale: "ar" });
-    await click(".launcher-theme-toggle"); expect(mocks.toggleTheme).toHaveBeenCalledTimes(1);
-    await click(".pearl-locale-trigger"); expect(mocks.trial).toHaveBeenLastCalledWith({ enabled: true, locale: "en" });
-    expect(mocks.toggleTheme).toHaveBeenCalledTimes(1);
-    grants([], false); mocks.theme = "dark"; await render();
+    expect(container.querySelectorAll('.pearl-topbar button.launcher-theme-toggle')).toHaveLength(1);
+    expect(container.querySelector('.launcher-container .launcher-theme-toggle')).toBeNull();
+    expect(container.querySelector('.launcher-theme-toggle')?.getAttribute('aria-pressed')).toBe('false');
+    await click('.launcher-theme-toggle[aria-label="تفعيل الوضع الليلي"]'); await render();
+    expect(mocks.setTheme.mock.calls).toEqual([["dark"]]);
+    expect(container.querySelector('.launcher-theme-toggle')?.getAttribute('aria-pressed')).toBe('true');
+    await chooseLocale("en", "لغة مساحة العمل"); expect(mocks.trial).toHaveBeenLastCalledWith({ enabled: true, locale: "en" });
+    expect(mocks.setTheme.mock.calls).toEqual([["dark"]]);
+    grants([], false); await render();
     expect(mocks.trial).toHaveBeenLastCalledWith({ enabled: false, locale: "en" });
     expect(container.querySelector(".launcher-theme-toggle")?.getAttribute("aria-pressed")).toBe("true");
+    await click('.launcher-theme-toggle[aria-label="Enable light mode"]'); await render();
+    expect(mocks.setTheme.mock.calls).toEqual([["dark"], ["light"]]);
+    expect(container.querySelector('.launcher-theme-toggle')?.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('.launcher-theme-toggle')?.getAttribute('aria-label')).toBe('Enable dark mode');
+    expect(mocks.toggleTheme).not.toHaveBeenCalled();
+    expect(mocks.setTemporaryTheme).not.toHaveBeenCalled(); expect(mocks.restoreTheme).not.toHaveBeenCalled();
   });
   it("searches Arabic and English locally, navigates suggestions and clears with Escape", async () => {
     grants(["sales", "inventory"]); await render(); await key(window, "k", { metaKey: true }); expect(document.activeElement).toBe(input());

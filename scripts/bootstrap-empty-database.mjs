@@ -17,6 +17,7 @@ import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
+import { SCHEMA_FEATURES, assertSchemaFeatureConfiguration, schemaFeatureEnabled } from "./schema-features.mjs";
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../drizzle/migrations");
 const migrations = [
@@ -60,6 +61,13 @@ export const COMPLETION_STAGE = [
   { file: "existing_stock_20261125.sql", sha256: "59c1a0b4ad3ccc3b1c496eac31456f628e625fbfaeaa7118fee27e83fdcd9ddf" },
   { file: "attendance_full_day_approvals_20261126.sql", sha256: "fd32a9ac227c3ae12958e8ced476afeeb4d02fa7c16f548eced722d19be9e7a8" },
   { file: "performance_indexes_20261126.sql", sha256: "475488d4d2ee5abc738b08698b39352cddb75b11416d909ce38d7a4f351ce75b" },
+  { file: "r0_core_profiles_20261218.sql", sha256: "f6c91a288b51e8dc04e8f6b6a75eb65183491ccd76a792f772d8422cdaa6beb9" },
+  { file: "r0_customer_directory_20261218.sql", feature: "customerDirectory", sha256: "7f9410dca20b1c83e22f5b8674066d0c94145e6ae1c5b4dae286cc3e90d09c05" },
+  { file: "r0_customer_workflow_20261218.sql", feature: "customerWorkflow", sha256: "10209ecf9ee00cb871285696e58a0d5e7127a2c953930d27c07f45cda3b8d459" },
+  { file: "r0_renewals_20261218.sql", feature: "renewals", sha256: "0b67e84b2434fbb7427b98fc77102b2896a4a2c937ce6bb7cc5473d956e93e07" },
+  { file: "r0_delegation_20261218.sql", feature: "delegation", sha256: "e138eaeff283c8b38dd3b74d5db7e3fd1b10a5399cbc32df76d2461e1e2b6523" },
+  { file: "r0_settlements_20261218.sql", feature: "settlements", sha256: "5d55f49327a490a59e2f89e39ae2b23104480e02be5d2d2b26b348ddc39a69e1" },
+  { file: "r0_plan_approvals_20261218.sql", feature: "planApprovals", sha256: "ab11722a5fe0a2ac8aced432238d821411f7380812a588a761c42867be8f8cff" },
 ];
 /** What the completion stage must leave behind (checked via information_schema only). */
 export const COMPLETION_OBJECTS = {
@@ -67,21 +75,33 @@ export const COMPLETION_OBJECTS = {
     "attendance_checkout_corrections", "attendance_full_day_approvals", "customer_purchases",
     "inventory_imei_locks", "inventory_manual_audit", "inventory_manual_batches",
     "inventory_manual_entries", "purchase_payment_terms",
+    ...SCHEMA_FEATURES.flatMap((feature) => feature.tables),
   ],
-  columns: [["hr_payroll", "calculation_snapshot"]],
+  columns: [["hr_payroll", "calculation_snapshot"], ...["sales", "external_maintenance", "debts", "loyalty_customers", "points_transactions"].map((table) => [table, "customer_profile_id"])],
+  indexes: [
+    ["sales", "sales_store_profile_date_idx", ["store_id", "customer_profile_id", "saleDate"], false],
+    ["external_maintenance", "ext_maint_store_profile_created_idx", ["store_id", "customer_profile_id", "created_at", "id"], false],
+    ["debts", "debts_store_profile_account_idx", ["store_id", "customer_profile_id", "direction", "currency", "status"], false],
+    ["loyalty_customers", "loyalty_store_profile_unique", ["store_id", "customer_profile_id"], true],
+    ["points_transactions", "points_store_profile_idx", ["store_id", "customer_profile_id"], false],
+  ],
 };
-async function loadCompletionStage() {
+export async function loadCompletionStage(env = process.env, { r0Only = false, all = false } = {}) {
+  assertSchemaFeatureConfiguration(env);
   const out = [];
-  for (const { file, sha256 } of COMPLETION_STAGE) {
+  for (const { file, sha256, feature } of COMPLETION_STAGE) {
+    if (r0Only && !file.startsWith("r0_")) continue;
     const text = await readFile(path.join(compatibility, file), "utf8");
     if (createHash("sha256").update(text).digest("hex") !== sha256) {
       throw new Error(`Completion-stage file changed; stop and review: ${file}`);
     }
-    out.push({ file, sql: text.replaceAll("--> statement-breakpoint", "") });
+    if (!feature || feature === "customerDirectory" || all || schemaFeatureEnabled(feature, env)) {
+      out.push({ file, feature, sql: text.replaceAll("--> statement-breakpoint", "") });
+    }
   }
   return out;
 }
-async function applyCompletionStage(raw, stage) {
+export async function applyCompletionStage(raw, stage) {
   const conn = await mysql.createConnection({ uri: raw, multipleStatements: true, connectTimeout: 10_000 });
   try {
     for (const { sql } of stage) await conn.query(sql);
@@ -89,7 +109,11 @@ async function applyCompletionStage(raw, stage) {
       "SELECT TABLE_NAME AS t FROM information_schema.tables WHERE table_schema = DATABASE()",
     );
     const present = new Set(tables.map((row) => row.t));
-    const missing = COMPLETION_OBJECTS.tables.filter((t) => !present.has(t));
+    const optional = new Set(SCHEMA_FEATURES.flatMap((feature) => feature.tables));
+    const selected = new Set(stage.map((item) => item.feature));
+    const required = COMPLETION_OBJECTS.tables.filter((table) => !optional.has(table) ||
+      SCHEMA_FEATURES.some((feature) => selected.has(feature.id) && feature.tables.includes(table)));
+    const missing = required.filter((t) => !present.has(t));
     for (const [table, column] of COMPLETION_OBJECTS.columns) {
       const [rows] = await conn.query(
         "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?",
@@ -97,18 +121,28 @@ async function applyCompletionStage(raw, stage) {
       );
       if (!rows.length) missing.push(`${table}.${column}`);
     }
+    for (const [table, index, columns, unique] of COMPLETION_OBJECTS.indexes) {
+      const [rows] = await conn.query(
+        "SELECT COLUMN_NAME AS c, NON_UNIQUE AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? ORDER BY SEQ_IN_INDEX",
+        [table, index],
+      );
+      if (rows.map((row) => row.c).join(",") !== columns.join(",") || rows.some((row) => (Number(row.n) === 0) !== unique)) {
+        missing.push(`${table}.${index}`);
+      }
+    }
     if (missing.length) throw new Error(`Completion stage incomplete: ${missing.join(", ")}`);
   } finally {
     await conn.end();
   }
 }
-function targetDatabase() {
-  const raw = process.env.DATABASE_URL;
+export function targetDatabase(env = process.env) {
+  const raw = env.DATABASE_URL;
   if (!raw) throw new Error("DATABASE_URL is required for a new, empty database");
-  const url = new URL(raw);
-  const dbName = decodeURIComponent(url.pathname.slice(1));
-  if (!/^milon_[a-z0-9_]{6,}$/.test(dbName) || dbName.length > 64 ||
-      process.env.MILON_BOOTSTRAP_CONFIRM_EMPTY_DATABASE !== dbName) {
+  let url, dbName;
+  try { url = new URL(raw); dbName = decodeURIComponent(url.pathname.slice(1)); }
+  catch { throw new Error("A valid mysql DATABASE_URL is required; connection details withheld"); }
+  if (url.protocol !== "mysql:" || !/^milon_[a-z0-9_]{6,}$/.test(dbName) || dbName.length > 64 ||
+      env.MILON_BOOTSTRAP_CONFIRM_EMPTY_DATABASE !== dbName || env.NODE_ENV === "production") {
     throw new Error("Bootstrap requires an explicitly confirmed, named milon_* database");
   }
   return { raw, dbName };
@@ -116,6 +150,7 @@ function targetDatabase() {
 
 export async function bootstrapEmptyDatabase() {
   const { raw, dbName } = targetDatabase();
+  assertSchemaFeatureConfiguration();
   const pool = mysql.createPool({ uri: raw, connectionLimit: 2, connectTimeout: 10_000 });
   let temporary;
   try {

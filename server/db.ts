@@ -12,6 +12,9 @@ applyCustomerFinancialLegacyProjection(schema);
 // Create optimized connection pool for high concurrency (1000+ stores)
 const pool = mysql.createPool({
   uri: process.env.DATABASE_URL,
+  // Drizzle serializes Date values as UTC strings. Match that for raw mysql2
+  // Date parameters/results too, regardless of the Node host timezone.
+  timezone: "Z",
   waitForConnections: true,
   connectionLimit: 150, // Optimized for 1000+ stores with concurrent access
   queueLimit: 500, // Allow queuing up to 500 requests before rejecting
@@ -21,6 +24,28 @@ const pool = mysql.createPool({
   idleTimeout: 60000, // Close idle connections after 60s
   connectTimeout: 10000, // 10s connection timeout
 });
+
+// TIMESTAMP is converted by MySQL's session timezone; DATETIME is not. Keep
+// transport UTC (including Drizzle's UTC DATETIME convention), not Baghdad:
+// businessDayStartUtc already converts Baghdad midnight to the right instant.
+// Gate the core checkout rather than using an async `connection` event: mysql2
+// does not await event listeners, and queued/reused/reset connections need the
+// same guarantee as new connections after reconnect. Both pool.query/execute
+// and Drizzle transactions acquire through this core method.
+const corePool = pool.pool;
+const acquireConnection = corePool.getConnection.bind(corePool);
+corePool.getConnection = (callback) => {
+  acquireConnection((error, connection) => {
+    if (error) return callback(error, connection);
+    connection.query("SET SESSION time_zone = '+00:00'", (setupError) => {
+      if (setupError) {
+        connection.destroy();
+        return callback(setupError, connection);
+      }
+      callback(null, connection);
+    });
+  });
+};
 
 // Create drizzle instance
 export const db = drizzle(pool, { schema, mode: "default" });

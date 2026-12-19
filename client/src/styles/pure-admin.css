@@ -280,7 +280,7 @@
       box-shadow: none !important;
     }
     [data-milon-page="AgentDashboard"] header img[data-xm-brand] {
-      content: url("/milon-brand/v3/milon-logo-dark.png") !important;
+      content: var(--xm-agent-signature) !important;
       width: 104px !important;
       height: 42px !important;
       object-fit: contain !important;
@@ -351,7 +351,7 @@
         top: 20px !important;
         width: 166px !important;
         height: 54px !important;
-        background: url("/milon-brand/v3/milon-logo-dark.png") center / contain no-repeat !important;
+        background: var(--xm-agent-signature) center / contain no-repeat !important;
         z-index: 36 !important;
         pointer-events: none !important;
       }

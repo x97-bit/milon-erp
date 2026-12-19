@@ -45,7 +45,9 @@ describe("employee management clarity UI contracts", () => {
     const smart = clientSource("components/hr/HRSmartAttendance.tsx");
     expect(smart).not.toContain("التعديل اليدوي");
     expect(smart).toContain("<SmartAttendanceActivity");
-    expect(smart).toContain('aria-label="أقسام البصمة الذكية"');
+    expect(smart).toContain('import { useDisplayCopy } from "@/lib/displayCopy"');
+    expect(smart).toContain('const uiCopy = useDisplayCopy()');
+    expect(smart).toContain('<nav aria-label={uiCopy("أقسام البصمة الذكية")}');
     expect(smart).toContain("data-smart-punch-audit");
     expect((smart.match(/attendance\.admin\.overview\.useQuery/g) ?? [])).toHaveLength(1);
     expect(attendance).not.toContain("attendance.admin.overview.useQuery");

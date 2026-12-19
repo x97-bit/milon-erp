@@ -10,7 +10,7 @@ import { TRPCError } from "@trpc/server";
 import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { resolveOperationalAttribution } from "./operationalAttribution";
-import { businessDate } from "../shared/businessDate";
+import { businessDate, isCanonicalBusinessDate, isBusinessDateRangeOrdered } from "../shared/businessDate";
 
 const finiteNonNegativeMoney = z.number().finite().nonnegative();
 
@@ -546,7 +546,7 @@ export const cashRegisterRouter = router({
   voidManualTransaction: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
     id: z.string(),
     reason: z.string().trim().min(3).max(500),
-    reversalDate: z.string().optional(),
+    reversalDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
   })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
     const reversalDate = parseCanonicalBusinessDate(input.reversalDate || businessDate());
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: reversalDate, executor: tx });
@@ -654,7 +654,7 @@ export const cashRegisterRouter = router({
 
   // Daily summary
   dailySummary: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
-    date: z.string().optional(),
+    date: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
   }).optional()).query(async ({ input, ctx }) => {
     const date = input?.date || businessDate();
 
@@ -716,10 +716,10 @@ export const cashRegisterRouter = router({
   journal: protectedProcedure.use(requirePermission("journalView")).input(z.object({
     search: z.string().trim().max(120).optional(),
     entryType: z.string().trim().max(60).optional(),
-    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     limit: z.number().int().min(1).max(500).default(100),
-  })).query(async ({ input, ctx }) => {
+  }).refine(value => isBusinessDateRangeOrdered(value.dateFrom, value.dateTo), { message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية", path: ["dateTo"] })).query(async ({ input, ctx }) => {
     const je = schema.journalEntries;
     const conditions = [eq(je.storeId, ctx.user.storeId)];
     if (input.entryType) conditions.push(eq(je.entryType, input.entryType));

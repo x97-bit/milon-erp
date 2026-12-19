@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
+import { SCHEMA_FEATURES } from "../schema-features.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const raw = process.env.TEST_DATABASE_BOOTSTRAP_URL || "";
 const u = new URL(raw);
@@ -19,7 +20,9 @@ if (u.protocol !== "mysql:" || !["127.0.0.1", "localhost"].includes(u.hostname) 
 }
 execFileSync(process.execPath, [path.join(root, "scripts/bootstrap-empty-database.mjs")], {
   stdio: "inherit",
-  env: { ...process.env, DATABASE_URL: raw, MILON_BOOTSTRAP_CONFIRM_EMPTY_DATABASE: name },
+  // CI audits the full declared catalog, not only currently enabled modules.
+  // Set flags only for this child; runtime tests keep the caller's exact flags.
+  env: { ...process.env, ...Object.fromEntries(SCHEMA_FEATURES.map((feature) => [feature.flag, "1"])), DATABASE_URL: raw, MILON_BOOTSTRAP_CONFIRM_EMPTY_DATABASE: name },
 });
 const conn = await mysql.createConnection({ uri: raw });
 try {

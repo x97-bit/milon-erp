@@ -404,40 +404,61 @@ export default function Dashboard() {
           <div className="unified-card p-5">
             <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4 flex items-center gap-2">
               <CreditCard className="w-4 h-4" />{uiCopy("ملخص طرق الدفع")}</h3>
+            <p className="text-xs text-muted-foreground mb-3" data-payment-summary-basis>
+              {copy("التحصيل عند البيع فقط؛ لا يشمل الدفعات اللاحقة أو صافي المرتجعات. قيم الفواتير ليست نقداً مستلماً.", "Upfront receipts only; excludes later payments and net refunds. Invoice values are not cash received.", "تەنها پارەی وەرگیراو لە کاتی فرۆشتن؛ قسطەکانی دواتر و گەڕاندنەوەی پارە ناگرێتەوە. بەهای پسوڵە پارەی وەرگیراو نییە.")}
+            </p>
             <div className="space-y-2">
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">{uiCopy("نقد")}</span>
+                <span className="text-xs text-muted-foreground">{copy("نقد مستلم عند البيع", "Cash received upfront", "نەقدی وەرگیراو لە کاتی فرۆشتن")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.cash.total || 0).toLocaleString("en-US")} IQD</span>
-                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.cash.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.cash.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.cash.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">{uiCopy("إلكتروني")}</span>
+                <span className="text-xs text-muted-foreground">{copy("إلكتروني مستلم عند البيع", "Non-cash received upfront", "پارەی نانەقدی وەرگیراو لە کاتی فرۆشتن")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.electronic.total || 0).toLocaleString("en-US")} IQD</span>
-                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.electronic.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.electronic.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.electronic.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">{uiCopy("بالأجل")}</span>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير الأجل", "Credit invoice value", "بەهای پسوڵەکانی قەرز")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.credit.total || 0).toLocaleString("en-US")} IQD</span>
-                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.credit.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.credit.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.credit.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">{uiCopy("أقساط")}</span>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير الأقساط", "Installment invoice value", "بەهای پسوڵەکانی قیست")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.installment.total || 0).toLocaleString("en-US")} IQD</span>
-                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.installment.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.installment.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.installment.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">{uiCopy("توصيل")}</span>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير التوصيل", "Delivery invoice value", "بەهای پسوڵەکانی گەیاندن")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.delivery.total || 0).toLocaleString("en-US")} IQD</span>
-                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.delivery.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.delivery.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.delivery.count ?? "—"})</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg" data-payment-partial-value>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير الدفع الجزئي", "Partial-payment invoice value", "بەهای پسوڵەکانی پارەدانی بەشەکی")}</span>
+                <span className="text-xs font-bold" dir="ltr">{paymentSummary ? (paymentSummary.partial?.total ?? 0).toLocaleString("en-US") : "—"} IQD</span>
+              </div>
+              <div className="border-t border-border pt-3 space-y-2 text-xs">
+                <div className="flex justify-between gap-2" data-payment-collections>
+                  <span>{copy("إجمالي التحصيل عند البيع", "Total upfront receipts", "کۆی پارەی وەرگیراو لە کاتی فرۆشتن")}</span>
+                  <bdi dir="ltr">{paymentSummary?.collections?.total.toLocaleString("en-US") ?? "—"} IQD</bdi>
+                </div>
+                <div className="flex justify-between gap-2" data-payment-revenue>
+                  <span>{copy("إيراد الفواتير قبل المرتجعات", "Invoice revenue before returns", "داهاتی پسوڵەکان پێش گەڕاندنەوە")}</span>
+                  <bdi dir="ltr">{paymentSummary?.revenue?.total.toLocaleString("en-US") ?? "—"} IQD</bdi>
+                </div>
+                <div className="flex justify-between gap-2" data-payment-receivables>
+                  <span>{copy("ذمم حسابات المتجر الحالية", "Current store account receivables", "قەرزی ئێستای هەژمارەکانی دوکان")}</span>
+                  <bdi dir="ltr">{paymentSummary?.receivables?.total.toLocaleString("en-US") ?? "—"} IQD{(paymentSummary?.receivables?.totalUSD ?? 0) > 0 && <span className="block">+ ${paymentSummary?.receivables?.totalUSD.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}</bdi>
                 </div>
               </div>
             </div>

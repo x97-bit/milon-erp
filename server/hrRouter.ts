@@ -9,7 +9,7 @@ import { requirePermission } from "./permissionMiddleware";
 import { sanitizeInput } from "./schemas";
 import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
 import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
-import { businessDate, businessMonthStart, businessDayStartUtc, businessDayEndUtcExclusive } from "../shared/businessDate";
+import { businessDate, businessMonthStart, businessDayStartUtc, businessDayEndUtcExclusive, isCanonicalBusinessDate } from "../shared/businessDate";
 import { mapWithConcurrency } from "./utils/boundedConcurrency";
 import { computeEmployeeRange, getAttendanceSettings, isValidAttendanceDate, syncPayrollAttendance, syncStoreAttendance } from "./attendance/service";
 import { weekdayOf } from "../shared/attendance/engine/time";
@@ -1146,7 +1146,7 @@ export const hrRouter = router({
       employeeId: z.string(),
       amount: hrWholeAmount(1),
       currency: z.enum(["IQD", "USD"]).default("IQD"),
-      requestDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      requestDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
       reason: z.string().max(500).optional().transform(v => v ? sanitizeInput(v) : v),
       numberOfInstallments: z.number().int().min(1).max(24).default(1),
     })).mutation(async ({ input, ctx }) => {
@@ -2079,7 +2079,7 @@ export const hrRouter = router({
     voidPayment: protectedProcedure.use(requirePermission("hrPayrollManage")).input(z.object({
       id: z.string(),
       reason: z.string().trim().min(3).max(500),
-      reversalDate: z.string().optional(),
+      reversalDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
       // The reversal posts on `reversalDate`: refuse it before any effect when
       // that day lies inside a closed accounting period.
@@ -2475,9 +2475,9 @@ export const hrRouter = router({
     list: protectedProcedure.use(requirePermission("hrRewardsView")).input(z.object({
       employeeId: z.string().optional(),
       type: z.enum(["reward", "penalty", "all"]).default("all").optional(),
-      fromDate: z.string().optional(),
-      toDate: z.string().optional(),
-    }).optional()).query(async ({ input, ctx }) => {
+      fromDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+      toDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
+    }).refine(value => value.fromDate === undefined || value.toDate === undefined || value.fromDate <= value.toDate, { message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية", path: ["toDate"] }).optional()).query(async ({ input, ctx }) => {
       const conditions = [eq(schema.hrRewardsPenalties.storeId, ctx.user.storeId)];
       if (input?.employeeId) conditions.push(eq(schema.hrRewardsPenalties.employeeId, input.employeeId));
       if (input?.type && input.type !== "all") conditions.push(eq(schema.hrRewardsPenalties.type, input.type));
@@ -2511,7 +2511,7 @@ export const hrRouter = router({
       type: z.enum(["reward", "penalty"]),
       amount: hrWholeAmount(1),
       reason: z.string().max(500).optional().transform(v => v ? sanitizeInput(v) : v),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
     })).mutation(async ({ input, ctx }) => {
       // Tenant boundary: the employee must belong to the caller's store.
       const employeeName = await employeeNameInStore(ctx.user.storeId, input.employeeId);
@@ -2552,7 +2552,7 @@ export const hrRouter = router({
       type: z.enum(["reward", "penalty"]).optional(),
       amount: hrWholeAmount(1).optional(),
       reason: z.string().max(500).optional().transform(v => v ? sanitizeInput(v) : v),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     })).mutation(async ({ input, ctx }) => {
       const updateData: any = {};
       if (input.type !== undefined) updateData.type = input.type;
@@ -2716,7 +2716,7 @@ export const hrRouter = router({
 
     markPaid: protectedProcedure.use(requirePermission("hrAdvancesManage")).input(z.object({
       installmentId: z.string(),
-      paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
       // Resolve the global child ID to a tenant-scoped parent before mutating either row.
       // Lock the parent first, matching payroll generation's advance-then-installment order.

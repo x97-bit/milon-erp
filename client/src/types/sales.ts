@@ -24,6 +24,7 @@ export interface SaleItem {
   imei?: string | null; // Only for phones
   storage?: string | null; // Only for phones
   quantity?: number; // Phones=1, others can be >1
+  returnedQuantity?: number; // Completed returns already consumed from this line
   priceDinar: number; // Total price for this line (unit * qty)
   priceUSD: number;
   status?: string | null; // "sold" | "returned" - tracks item return status

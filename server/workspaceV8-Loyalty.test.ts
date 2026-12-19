@@ -92,7 +92,9 @@ describe("Workspace v8 Loyalty focused UI", () => {
     await render();
     expect(container.textContent).toContain("نظام الولاء والمكافآت");
     const labels = () => [...container.querySelectorAll("button")].map(node => node.textContent?.trim());
-    await click(button("العملاء"));
+    await click(button("أعضاء الولاء"));
+    expect(button("أعضاء الولاء").getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("#loyalty-section")?.getAttribute("aria-label")).toBe("أعضاء الولاء");
     expect(container.textContent).toContain("07700000000");
     await click(button("عجلة الحظ"));
     expect(labels()).not.toContain("إضافة جائزة");
@@ -153,11 +155,11 @@ describe("Workspace v8 Loyalty focused UI", () => {
   it("distinguishes unresolved overview, settings rejection and a search mismatch", async () => {
     state.stats.data = undefined; state.settings.data = undefined; await render(); expect(container.textContent).toContain("جارٍ تحميل بيانات الولاء"); expect(container.textContent).not.toContain("معطّل");
     state.settings.isError = true; await click(button("الإعدادات")); expect(container.textContent).toContain("تعذر تحميل الإعدادات المحفوظة"); expect(container.querySelector("input")).toBeNull();
-    await click(button("العملاء")); await type(container.querySelector("#loyalty-customer-search") as HTMLInputElement, "not-found"); expect(container.textContent).toContain("لا توجد نتائج مطابقة"); expect(container.textContent).not.toContain("لا يوجد عملاء بعد");
+    await click(button("أعضاء الولاء")); await type(container.querySelector("#loyalty-customer-search") as HTMLInputElement, "not-found"); expect(container.textContent).toContain("لا توجد نتائج مطابقة"); expect(container.textContent).not.toContain("لا يوجد عملاء بعد");
     await click(button("مسح البحث")); expect(container.textContent).toContain("عميل");
   });
   it("uses the existing English locale and direction for page and customer UI", async () => {
-    state.language = "en"; await render(); expect(container.querySelector('[data-milon-page="Loyalty"]')?.getAttribute("dir")).toBe("ltr"); await click(button("Customers")); expect(container.textContent).toContain("Total spent"); expect(container.querySelector("table caption")).toBeTruthy();
+    state.language = "en"; await render(); expect(container.querySelector('[data-milon-page="Loyalty"]')?.getAttribute("dir")).toBe("ltr"); await click(button("Loyalty members")); expect(button("Loyalty members").getAttribute("aria-pressed")).toBe("true"); expect(container.querySelector("#loyalty-section")?.getAttribute("aria-label")).toBe("Loyalty members"); expect(container.textContent).toContain("Total spent"); expect(container.querySelector("table caption")).toBeTruthy();
   });
   it("draws only the awaited server result, blocks dismissal in both busy phases and preserves errors", async () => {
     vi.useFakeTimers(); const pending = deferred<any>(); const onDraw = vi.fn().mockReturnValue(pending.promise); const onClose = vi.fn();

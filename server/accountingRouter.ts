@@ -35,12 +35,18 @@ import type { StatementIdentity } from "./customerStatementDirectory";
 import { buildSupplierStatement } from "./supplierStatement";
 import { loadDailyMoneyReport } from "./dailyMoneyReport";
 import { assertAccountingPeriodOwner } from "./accountingPeriodAuthorization";
+import { loadHistoricalProducts } from "./historicalProductReport";
 import { assembleConsolidatedAccountingExport, type ConsolidatedAccountingExport } from "./accountingExport";
 import { financialRange, FINANCIAL_PRESETS, validFinancialDate } from "../shared/financialRange";
-import { businessDate, businessDayStartUtc, businessDayEndUtcExclusive } from "../shared/businessDate";
+import { businessDate, businessDayStartUtc, businessDayEndUtcExclusive, isCanonicalBusinessDate, isBusinessDateRangeOrdered } from "../shared/businessDate";
 import { buildReceivablesReport, OPEN_RECEIVABLE_STATUSES } from "./receivablePolicy";
 import { loadAccountingItemBreakdown } from "./accountingItemCategoryQuery";
 import { returnOnPostedSale, saleItemNotExchangedOut, saleDiscountFactor, discountFactorFor, operatingCostsOutsideExpenses } from "./accountingFragments";
+
+const accountingDate = z.string().refine(isCanonicalBusinessDate, "التاريخ يجب أن يكون تاريخاً تقويمياً صالحاً بصيغة YYYY-MM-DD");
+const orderedStartEnd = (value: { startDate?: string; endDate?: string }) => isBusinessDateRangeOrdered(value.startDate, value.endDate);
+const orderedFromTo = (value: { dateFrom?: string; dateTo?: string }) => isBusinessDateRangeOrdered(value.dateFrom, value.dateTo);
+const rangeOrderMessage = { message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" };
 
 // Expense categories for the mobile shop
 const EXPENSE_CATEGORIES = [
@@ -90,12 +96,12 @@ export const accountingRouter = router({
     list: protectedProcedure.use(requirePermission("accountingView"))
       .input(
         z.object({
-          startDate: z.string().optional(),
-          endDate: z.string().optional(),
+          startDate: accountingDate.optional(),
+          endDate: accountingDate.optional(),
           category: z.string().optional(),
           limit: z.number().default(50),
           offset: z.number().default(0),
-        })
+        }).refine(orderedStartEnd, rangeOrderMessage)
       )
       .query(async ({ input, ctx }) => {
         const conditions: any[] = [eq(expenses.storeId, ctx.user.storeId)];
@@ -139,7 +145,7 @@ export const accountingRouter = router({
           description: z.string().optional(),
           amountDinar: z.number().min(0),
           amountUSD: z.number().optional(),
-          expenseDate: z.string(),
+          expenseDate: accountingDate,
           paymentMethod: z.enum(["cash", "transfer", "card"]).optional(),
           reference: z.string().optional(),
           isRecurring: z.boolean().optional(),
@@ -206,7 +212,7 @@ export const accountingRouter = router({
           description: z.string().optional(),
           amountDinar: z.number().min(0).optional(),
           amountUSD: z.number().optional(),
-          expenseDate: z.string().optional(),
+          expenseDate: accountingDate.optional(),
           paymentMethod: z.string().optional(),
           reference: z.string().optional(),
           isRecurring: z.boolean().optional(),
@@ -251,9 +257,9 @@ export const accountingRouter = router({
     summary: protectedProcedure.use(requirePermission("accountingView"))
       .input(
         z.object({
-          startDate: z.string(),
-          endDate: z.string(),
-        })
+          startDate: accountingDate,
+          endDate: accountingDate,
+        }).refine(orderedStartEnd, rangeOrderMessage)
       )
       .query(async ({ input, ctx }) => {
         const result = await db
@@ -281,7 +287,7 @@ export const accountingRouter = router({
     // Comprehensive daily money report: every amount in, out or withdrawn on
     // one Baghdad business day (till cash, non-cash money, obligations, checks).
     dailyMoney: protectedProcedure.use(requirePermission("accountingView"))
-      .input(z.object({ date: z.string().max(10) }))
+      .input(z.object({ date: z.string().max(10).refine(isCanonicalBusinessDate) }))
       .query(async ({ input, ctx }) => {
         const date = parseCanonicalBusinessDate(input.date);
         return loadDailyMoneyReport({ storeId: ctx.user.storeId, date, storeName: ctx.user.name || "المتجر" });
@@ -357,7 +363,9 @@ export const accountingRouter = router({
             total: totalRevenue,
           },
           costs: {
-            phonePurchase: phoneCost,
+            // Legacy aggregate alias; category-aware consumers use itemBreakdown.
+            phonePurchase: itemBreakdown.totals.netCost,
+            phones: phoneCost,
             spareParts: itemBreakdown.categories.spareParts.netCost,
             other: itemBreakdown.categories.other.netCost,
             unknown: itemBreakdown.categories.unknown.netCost,
@@ -506,7 +514,9 @@ export const accountingRouter = router({
             total: totalRevenue,
           },
           costs: {
-            phonePurchase: phoneCost,
+            // Legacy aggregate alias; category-aware consumers use itemBreakdown.
+            phonePurchase: itemBreakdown.totals.netCost,
+            phones: phoneCost,
             spareParts: itemBreakdown.categories.spareParts.netCost,
             other: itemBreakdown.categories.other.netCost,
             unknown: itemBreakdown.categories.unknown.netCost,
@@ -548,7 +558,7 @@ export const accountingRouter = router({
       .input(z.object({
         startDate: z.string().refine(validFinancialDate),
         endDate: z.string().refine(validFinancialDate),
-      }).strict())
+      }).strict().refine(orderedStartEnd, rangeOrderMessage))
       .query(async ({ input, ctx }) => {
         if (input.startDate > input.endDate) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "بداية فترة التقرير يجب أن تسبق نهايتها" });
@@ -560,39 +570,23 @@ export const accountingRouter = router({
     topItems: protectedProcedure.use(requirePermission("reportsView"))
       .input(
         z.object({
-          startDate: z.string(),
-          endDate: z.string(),
-          limit: z.number().default(10),
-        })
+          startDate: accountingDate,
+          endDate: accountingDate,
+          limit: z.number().int().min(1).max(100).default(10),
+        }).refine(orderedStartEnd, rangeOrderMessage)
       )
       .query(async ({ input, ctx }) => {
-        const topPhones = await db
-          .select({
-            model: saleItems.model,
-            count: sql<number>`SUM(${saleItems.quantity} - ${saleItems.returnedQuantity})`,
-            totalRevenue: sql<number>`ROUND(SUM(${saleItems.priceDinar} * ${saleDiscountFactor()} * (${saleItems.quantity} - ${saleItems.returnedQuantity})))`,
-            totalProfit: sql<number>`ROUND(SUM((${saleItems.priceDinar} * ${saleDiscountFactor()} - ${saleItems.purchaseCostDinar}) * (${saleItems.quantity} - ${saleItems.returnedQuantity})))`,
-          })
-          .from(saleItems)
-          .innerJoin(sales, eq(saleItems.saleId, sales.id))
-          .where(
-            and(
-              eq(sales.storeId, ctx.user.storeId),
-              eq(sales.status, "posted"),
-              gte(sales.saleDate, input.startDate),
-              lte(sales.saleDate, input.endDate)
-            )
-          )
-          .groupBy(saleItems.model)
-          .orderBy(desc(sql`SUM(${saleItems.quantity} - ${saleItems.returnedQuantity})`))
-          .limit(input.limit);
+        const topPhones = await loadHistoricalProducts({
+          storeId: ctx.user.storeId, dateFrom: input.startDate, dateTo: input.endDate,
+          limit: input.limit, groupByModel: true,
+        }, "quantity");
 
         return {
           phones: topPhones.map((p) => ({
-            model: p.model,
-            count: Number(p.count),
-            revenue: Number(p.totalRevenue) || 0,
-            profit: Number(p.totalProfit) || 0,
+            model: p.productName,
+            count: p.totalQuantitySold,
+            revenue: p.totalRevenueDinar,
+            profit: p.totalProfitDinar,
           })),
         };
       }),
@@ -764,9 +758,9 @@ export const accountingRouter = router({
 
   // P&L Report
   profitAndLoss: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
-    dateFrom: z.string().optional(),
-    dateTo: z.string().optional(),
-  }).optional()).query(async ({ input, ctx }) => {
+    dateFrom: accountingDate.optional(),
+    dateTo: accountingDate.optional(),
+  }).refine(orderedFromTo, rangeOrderMessage).optional()).query(async ({ input, ctx }) => {
     const storeId = ctx.user.storeId;
     const dateFrom = input?.dateFrom || "2020-01-01";
     const dateTo = input?.dateTo || businessDate();
@@ -872,9 +866,9 @@ export const accountingRouter = router({
 
   // Cash Flow Report
   cashFlow: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
-    dateFrom: z.string().optional(),
-    dateTo: z.string().optional(),
-  }).optional()).query(async ({ input, ctx }) => {
+    dateFrom: accountingDate.optional(),
+    dateTo: accountingDate.optional(),
+  }).refine(orderedFromTo, rangeOrderMessage).optional()).query(async ({ input, ctx }) => {
     const storeId = ctx.user.storeId;
     const dateFrom = input?.dateFrom || financialRange("last30").startDate;
     const dateTo = input?.dateTo || businessDate();
@@ -1174,9 +1168,9 @@ export const accountingRouter = router({
     }),
     supplier: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
       supplierId: z.string(),
-      dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    })).query(async ({ input, ctx }) => {
+      dateFrom: accountingDate.optional(),
+      dateTo: accountingDate.optional(),
+    }).refine(orderedFromTo, rangeOrderMessage)).query(async ({ input, ctx }) => {
       const storeId = ctx.user.storeId;
       const [supplier] = await db.select({ id: schema.suppliers.id, name: schema.suppliers.name }).from(schema.suppliers)
         .where(and(eq(schema.suppliers.id, input.supplierId), eq(schema.suppliers.storeId, storeId))).limit(1);
@@ -1203,10 +1197,10 @@ export const accountingRouter = router({
         .orderBy(desc(schema.accountingPeriods.periodEnd));
     }),
     close: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
-      periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      periodStart: accountingDate,
+      periodEnd: accountingDate,
       closingNotes: z.string().trim().max(1000).optional(),
-    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    }).refine(value => isBusinessDateRangeOrdered(value.periodStart, value.periodEnd), rangeOrderMessage)).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
       assertAccountingPeriodOwner(ctx.user.role);
       // CSH-08: wait for every financial posting of this store that already passed the period check.
       await lockStoreFinance(ctx.user.storeId, tx);
@@ -1231,7 +1225,7 @@ export const accountingRouter = router({
       const reconciliation = `تسوية الإقفال: ${Number(postedSales[0]?.count) || 0} فاتورة منشورة، مبيعات ${Number(postedSales[0]?.total) || 0} د.ع، ${Number(cashSessions[0]?.count) || 0} قاصة مغلقة، فرق قاصة ${Number(cashSessions[0]?.difference) || 0} د.ع، ${Number(reversals[0]?.count) || 0} عملية عكس.`;
       const closedAt = new Date();
       if (existing) {
-        await tx.update(schema.accountingPeriods).set({ status: "closed", closingNotes: [input.closingNotes, reconciliation].filter(Boolean).join("\n"), closedAt, closedBy: ctx.user.userId, reopenedAt: null, reopenedBy: null, reopenReason: null, updatedAt: closedAt })
+        await tx.update(schema.accountingPeriods).set({ status: "closed", closingNotes: [existing.closingNotes, input.closingNotes, reconciliation].filter(Boolean).join("\n"), closedAt, closedBy: ctx.user.userId, updatedAt: closedAt })
           .where(and(eq(schema.accountingPeriods.id, existing.id), eq(schema.accountingPeriods.storeId, ctx.user.storeId)));
         return { id: existing.id, reconciliation };
       }
@@ -1252,7 +1246,8 @@ export const accountingRouter = router({
       if (!period) throw new TRPCError({ code: "NOT_FOUND", message: "الفترة المحاسبية غير موجودة في متجرك" });
       if (period.status !== "closed") throw new TRPCError({ code: "BAD_REQUEST", message: "الفترة مفتوحة بالفعل" });
       const reopenedAt = new Date();
-      await tx.update(schema.accountingPeriods).set({ status: "open", reopenedAt, reopenedBy: ctx.user.userId, reopenReason: input.reason, updatedAt: reopenedAt })
+      const reopeningNote = `إعادة فتح ${reopenedAt.toISOString()} — ${ctx.user.userId}: ${input.reason}`;
+      await tx.update(schema.accountingPeriods).set({ status: "open", reopenedAt, reopenedBy: ctx.user.userId, reopenReason: input.reason, closingNotes: [period.closingNotes, reopeningNote].filter(Boolean).join("\n"), updatedAt: reopenedAt })
         .where(and(eq(schema.accountingPeriods.id, period.id), eq(schema.accountingPeriods.storeId, ctx.user.storeId), eq(schema.accountingPeriods.status, "closed")));
       return { success: true };
     })),

@@ -8,23 +8,23 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --host",
-    "build": "NODE_OPTIONS='--max-old-space-size=3072' vite build && node scripts/build-server.mjs",
+    "build": "cross-env NODE_OPTIONS=--max-old-space-size=3072 vite build && node scripts/build-server.mjs",
     "postinstall": "pnpm build",
-    "start": "NODE_ENV=production node dist/index.js",
+    "start": "cross-env NODE_ENV=production node dist/index.js",
     "preview": "vite preview --host",
     "check": "tsc --noEmit",
     "lint": "node scripts/lint.mjs",
     "test": "vitest run",
     "test:mysql": "node scripts/ci/run-mysql-suites.mjs",
     "boosthis:verify": "node scripts/verify-boosthis-kit.mjs",
-    "test:integration:redis": "RUN_REDIS_INTEGRATION=1 vitest run server/redis-connection.integration.ts --config vitest.integration.config.ts",
-    "test:integration:db": "RUN_DB_INTEGRATION=1 vitest run --config vitest.integration.config.ts",
+    "test:integration:redis": "cross-env RUN_REDIS_INTEGRATION=1 vitest run server/redis-connection.integration.ts --config vitest.integration.config.ts",
+    "test:integration:db": "cross-env RUN_DB_INTEGRATION=1 vitest run --config vitest.integration.config.ts",
     "format": "prettier --write .",
     "db:push": "node scripts/guard-db-push.mjs && drizzle-kit generate && drizzle-kit migrate",
     "db:verify-schema": "tsx scripts/verify-schema-completeness.mts",
     "electron:dev": "concurrently \"pnpm dev\" \"wait-on http://localhost:3000 && cross-env NODE_ENV=development electron .\"",
-    "electron:build": "pnpm build && electron-builder --win --publish never",
-    "electron:build:dir": "pnpm build && electron-builder --win --dir --publish never"
+    "electron:build": "pnpm build && node scripts/create-icon.mjs && electron-builder --win --publish never",
+    "electron:build:dir": "pnpm build && node scripts/create-icon.mjs && electron-builder --win --dir --publish never"
   },
   "build": {
     "appId": "com.milon.sales-tracker",
@@ -37,6 +37,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "build/icon.ico",
       "client/public/**/*",
       "package.json"
     ],

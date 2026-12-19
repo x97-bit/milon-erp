@@ -218,10 +218,27 @@ describe("profile checkout real tRPC caller (in-memory DB, no SQL connection)", 
     expect(fixture.writes).toEqual([]);
   });
   it("sale update cannot attach historical ownership or relabel a profile snapshot", async () => {
-    fixture.rows.set(schema.sales, [{ id: "sale", storeId: "store-a", status: "posted", customerProfileId: "p-a", customerName: "Shared name", customerPhone: null }]);
-    await expect(salesRouter.createCaller(owner()).update({ id: "sale", customerName: "Other" })).rejects.toMatchObject({ code: "CONFLICT" });
-    await expect(salesRouter.createCaller(owner()).update({ id: "sale", customerProfileId: "p-b" })).rejects.toMatchObject({ code: "CONFLICT" });
+    const sales = [
+      { id: "sale", storeId: "store-a", status: "posted", saleDate: "2026-12-11", customerProfileId: "p-a", customerName: "Shared name", customerPhone: null },
+      { id: "legacy-sale", storeId: "store-a", status: "posted", saleDate: "2026-12-11", customerProfileId: null, customerName: "Legacy", customerPhone: null },
+    ];
+    fixture.rows.set(schema.sales, structuredClone(sales));
+    const caller = salesRouter.createCaller(owner());
+    // Valid dates let the real history guard pass; require the identity-specific errors.
+    await expect(caller.update({ id: "sale", customerName: "Other" })).rejects.toMatchObject({
+      code: "CONFLICT", message: "لا يمكن تعديل هوية العميل في سجل مرتبط بملف محفوظ",
+    });
+    await expect(caller.update({ id: "sale", customerPhone: "077111" })).rejects.toMatchObject({
+      code: "CONFLICT", message: "لا يمكن تعديل هوية العميل في سجل مرتبط بملف محفوظ",
+    });
+    await expect(caller.update({ id: "sale", customerProfileId: "p-b" })).rejects.toMatchObject({
+      code: "CONFLICT", message: "لا يمكن تغيير ملف العميل المرتبط بسجل مالي معتمد",
+    });
+    await expect(caller.update({ id: "legacy-sale", customerProfileId: "p-a" })).rejects.toMatchObject({
+      code: "CONFLICT", message: "لا يمكن تغيير ملف العميل المرتبط بسجل مالي معتمد",
+    });
     expect(fixture.writes).toEqual([]);
+    expect(fixture.rows.get(schema.sales)).toEqual(sales);
   });
   it("manual legacy account additions cannot post to a profile account without explicit confirmation", async () => {
     fixture.rows.set(schema.debts, [account("chosen", "p-a")]);

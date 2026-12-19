@@ -44,7 +44,7 @@ export default function Delivery() {
     ]);
   };
 
-  const companiesQuery = trpc.delivery.listCompanies.useQuery();
+  const companiesQuery = trpc.delivery.listCompanies.useQuery({ includeInactive: true });
   const statsQuery = trpc.delivery.stats.useQuery();
   const companies = companiesQuery.data ?? [];
   const stats = statsQuery.data;
@@ -52,6 +52,7 @@ export default function Delivery() {
     companyName: string;
     amountDinar: number;
     recordedInCash: boolean;
+    isPayout: boolean;
   } | null>(null);
   const createCompany = trpc.delivery.createCompany.useMutation({
     onSuccess: async () => {
@@ -69,12 +70,15 @@ export default function Delivery() {
         companyName: companies.find((company: any) => company.id === variables.companyId)?.name ?? "",
         amountDinar: variables.amountDinar,
         recordedInCash: Boolean(result.cashTransactionId),
+        isPayout: variables.direction === "out",
       });
       setSettlementForm({ amountDinar: 0, settlementDate: businessDate(), reference: "", notes: "" });
       setShowSettlement(false);
-      toast.success(result.cashTransactionId
-        ? text("تم تسجيل التحصيل في القاصة واليومية", "Collection recorded in the cash register and journal")
-        : text("تم تسجيل التحصيل في اليومية؛ افتح القاصة لتسجيله فيها أيضاً", "Collection recorded in the journal; open the cash register to record it there too"));
+      toast.success(variables.direction === "out"
+        ? text("تم تسجيل السداد للشركة", "Company payout recorded")
+        : result.cashTransactionId
+          ? text("تم تسجيل التحصيل في القاصة واليومية", "Collection recorded in the cash register and journal")
+          : text("تم تسجيل التحصيل في اليومية؛ افتح القاصة لتسجيله فيها أيضاً", "Collection recorded in the journal; open the cash register to record it there too"));
     },
     onError: (error) => toast.error(error.message),
   });
@@ -82,11 +86,15 @@ export default function Delivery() {
   const [showAddCompany, setShowAddCompany] = useState(false);
   const [showSettlement, setShowSettlement] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState("");
+  const [settlementDirection, setSettlementDirection] = useState<"in" | "out">("in");
   const [companyForm, setCompanyForm] = useState({ name: "", phone: "", contactPerson: "", notes: "" });
   const [settlementForm, setSettlementForm] = useState({ amountDinar: 0, settlementDate: businessDate(), reference: "", notes: "" });
   const selectedCompany = companies.find((company: any) => company.id === selectedCompanyId);
   const pendingBalance = selectedCompany?.pendingBalanceDinar || 0;
-  const amountInvalid = settlementForm.amountDinar <= 0 || settlementForm.amountDinar > pendingBalance;
+  const settlementLimit = Math.abs(pendingBalance);
+  const isPayout = settlementDirection === "out";
+  const directionInvalid = isPayout ? pendingBalance >= 0 : pendingBalance <= 0;
+  const amountInvalid = directionInvalid || !Number.isInteger(settlementForm.amountDinar) || settlementForm.amountDinar <= 0 || settlementForm.amountDinar > settlementLimit;
   const companiesRefreshing = companiesQuery.isFetching && companiesQuery.data !== undefined;
   const statsRefreshing = statsQuery.isFetching && stats !== undefined;
 
@@ -104,10 +112,14 @@ export default function Delivery() {
     if (!canCollect || recordSettlement.isPending || companiesQuery.isFetching || companiesQuery.isError) return;
     const selectedCompany = companies.find((company: any) => company.id === selectedCompanyId);
     const pendingBalance = selectedCompany?.pendingBalanceDinar || 0;
-    if (!selectedCompanyId || settlementForm.amountDinar <= 0) { toast.error(text("يرجى إدخال مبلغ التحصيل", "Enter the collection amount")); return; }
-    if (settlementForm.amountDinar > pendingBalance) { toast.error(text(uiCopy`المبلغ أكبر من الرصيد المعلّق (${pendingBalance.toLocaleString("en-US")} د.ع)`, `Amount exceeds the pending balance (${pendingBalance.toLocaleString("en-US")} IQD)`)); return; }
+    if (!selectedCompanyId || amountInvalid) { toast.error(text("يرجى التحقق من مبلغ واتجاه التسوية", "Check the settlement amount and direction")); return; }
+    if (settlementForm.amountDinar > Math.abs(pendingBalance)) { toast.error(text(uiCopy`المبلغ أكبر من الرصيد المعلّق (${Math.abs(pendingBalance).toLocaleString("en-US")} د.ع)`, `Amount exceeds the pending balance (${Math.abs(pendingBalance).toLocaleString("en-US")} IQD)`)); return; }
     try {
-      await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm });
+      if (isPayout) {
+        await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm, direction: "out" });
+      } else {
+        await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm });
+      }
     } catch {
       // onError keeps the settlement visible and preserves the operator's input.
     }
@@ -133,7 +145,7 @@ export default function Delivery() {
         {lastSettlement && (
           <div role="status" className="milon-v8-state milon-v8-status--success flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[var(--milon-line)] p-4">
             <div className="min-w-0 space-y-1">
-              <p className="font-bold">{text("تم تسجيل التحصيل", "Collection recorded")}: <bdi>{lastSettlement.companyName}</bdi> — <bdi dir="ltr" className="milon-v8-number">{lastSettlement.amountDinar.toLocaleString("en-US")} IQD</bdi></p>
+              <p className="font-bold">{lastSettlement.isPayout ? text("تم تسجيل السداد للشركة", "Company payout recorded") : text("تم تسجيل التحصيل", "Collection recorded")}: <bdi>{lastSettlement.companyName}</bdi> — <bdi dir="ltr" className="milon-v8-number">{lastSettlement.amountDinar.toLocaleString("en-US")} IQD</bdi></p>
               <p>{lastSettlement.recordedInCash
                 ? text("تم تسجيل المبلغ في القاصة واليومية.", "The amount was recorded in the cash register and journal.")
                 : text("تم تسجيل المبلغ في اليومية فقط؛ افتح القاصة لتسجيله فيها أيضاً.", "The amount was recorded in the journal only; open the cash register to record it there too.")}</p>
@@ -162,6 +174,7 @@ export default function Delivery() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[var(--counter-muted)]">{text("الرصيد المعلّق", "Pending balance")}</p>
                     <p className="milon-v8-number mt-1 text-xl font-extrabold text-[var(--milon-ink)]"><bdi dir="ltr">{(stats.totalPending || 0).toLocaleString("en-US")} IQD</bdi></p>
+                    <p className="milon-v8-muted mt-1 text-sm">{text("المستحق للشركات", "Payable to companies")}: <bdi dir="ltr">{(stats.totalPayable || 0).toLocaleString("en-US")} IQD</bdi></p>
                   </div>
                 </div>
                 <div className="flex min-h-24 items-center gap-3 p-4">
@@ -240,6 +253,7 @@ export default function Delivery() {
                                     <Truck className="size-4" aria-hidden="true" />
                                   </div>
                                   <bdi className="break-words font-extrabold text-[var(--counter-text)]">{company.name}</bdi>
+                                  {company.isActive === false && <span className="counter-status text-sm">{text("غير نشط", "Inactive")}</span>}
                                 </div>
                               </td>
                               <td className="px-4 py-4 align-middle text-[var(--counter-muted)]">
@@ -264,19 +278,20 @@ export default function Delivery() {
                                   onClick={() => {
                                     if (!canCollect || companiesQuery.isFetching || companiesQuery.isError) return;
                                     setSelectedCompanyId(company.id);
-                                    setSettlementForm({ amountDinar: company.pendingBalanceDinar || 0, settlementDate: businessDate(), reference: "", notes: "" });
+                                    setSettlementDirection((company.pendingBalanceDinar || 0) < 0 ? "out" : "in");
+                                    setSettlementForm({ amountDinar: Math.abs(company.pendingBalanceDinar || 0), settlementDate: businessDate(), reference: "", notes: "" });
                                     recordSettlement.reset();
                                     setShowSettlement(true);
                                   }}
-                                  disabled={(company.pendingBalanceDinar || 0) <= 0 || companiesQuery.isFetching}
-                                  aria-label={text(uiCopy`تسجيل تحصيل من ${company.name}`, `Record collection from ${company.name}`)}
-                                  aria-describedby={(company.pendingBalanceDinar || 0) <= 0 ? `delivery-no-balance-${company.id}` : undefined}
+                                  disabled={(company.pendingBalanceDinar || 0) === 0 || companiesQuery.isFetching}
+                                  aria-label={(company.pendingBalanceDinar || 0) < 0 ? `${text("سداد للشركة", "Pay company")}: ${company.name}` : text(uiCopy`تسجيل تحصيل من ${company.name}`, `Record collection from ${company.name}`)}
+                                  aria-describedby={(company.pendingBalanceDinar || 0) === 0 ? `delivery-no-balance-${company.id}` : undefined}
                                   className="counter-action-secondary min-h-11"
                                 >
                                   <FileText className="size-4" aria-hidden="true" />
-                                  {text("تحصيل من الشركة", "Collect from company")}
+                                  {(company.pendingBalanceDinar || 0) < 0 ? text("سداد للشركة", "Pay company") : text("تحصيل من الشركة", "Collect from company")}
                                 </Button>}
-                                {(company.pendingBalanceDinar || 0) <= 0 && <p id={`delivery-no-balance-${company.id}`} className="milon-v8-muted mt-1 text-sm">{text("لا يوجد رصيد معلّق للتحصيل", "No pending balance to collect")}</p>}
+                                {(company.pendingBalanceDinar || 0) === 0 && <p id={`delivery-no-balance-${company.id}`} className="milon-v8-muted mt-1 text-sm">{text("لا يوجد رصيد معلّق للتحصيل", "No pending balance to collect")}</p>}
                               </td>
                             </tr>
                           ))}
@@ -329,8 +344,8 @@ export default function Delivery() {
         <Dialog open={canCollect && showSettlement} onOpenChange={(open) => { if (!recordSettlement.isPending) setShowSettlement(open); }}>
           <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-md flex-col gap-0 rounded-2xl border-[var(--milon-line)] bg-[var(--milon-surface)] p-0 text-[var(--milon-ink)]" dir={isRtl ? "rtl" : "ltr"} lang={displayLocale ?? language} showCloseButton={!recordSettlement.isPending}>
             <DialogHeader className="shrink-0 border-b border-[var(--counter-grid)] bg-[var(--counter-bar)] px-5 py-4 pe-12 text-start">
-              <DialogTitle className="text-xl font-extrabold">{text("تسجيل تحصيل", "Record collection")}</DialogTitle>
-              <DialogDescription>{text("استلام مبلغ من شركة التوصيل المحددة.", "Receive an amount from the selected delivery company.")}</DialogDescription>
+              <DialogTitle className="text-xl font-extrabold">{isPayout ? text("تسجيل سداد للشركة", "Record company payout") : text("تسجيل تحصيل", "Record collection")}</DialogTitle>
+              <DialogDescription>{isPayout ? text("دفع مبلغ إلى شركة التوصيل المحددة لتسوية رصيدها الدائن.", "Pay the selected delivery company to settle its credit balance.") : text("استلام مبلغ من شركة التوصيل المحددة.", "Receive an amount from the selected delivery company.")}</DialogDescription>
             </DialogHeader>
             <div className="milon-v8-dialog-body min-h-0 space-y-3 overflow-y-auto p-5">
               <p className="break-words font-bold">{text("الشركة:", "Company:")} <bdi>{selectedCompany?.name}</bdi></p>
@@ -338,21 +353,24 @@ export default function Delivery() {
                 <span className="font-bold text-[var(--counter-muted)]">{text("الرصيد المعلّق", "Pending balance")}</span>
                 <bdi dir="ltr" className="counter-num font-extrabold text-[var(--milon-ink)]">{pendingBalance.toLocaleString("en-US")} IQD</bdi>
               </div>
-              <p className="rounded-xl border border-[var(--counter-grid)] bg-[var(--counter-bar)] p-3 text-base leading-7 text-[var(--counter-muted)]">{text("يُنشئ التحصيل مرجعاً في اليومية، ويُسجل في القاصة تلقائياً عند وجود جلسة قاصة مفتوحة.", "Collection creates a journal reference and is recorded automatically in the cash register when a cash session is open.")}</p>
+              <p className="rounded-xl border border-[var(--counter-grid)] bg-[var(--counter-bar)] p-3 text-base leading-7 text-[var(--counter-muted)]">{text("تتطلب التسوية قاصة مفتوحة وتسجل في القاصة واليومية.", "Settlement requires an open cash session and posts to the cash register and journal.")}</p>
+              {directionInvalid && <p role="alert" className="milon-v8-status--danger">{text("تغير اتجاه الرصيد؛ أغلق النافذة وأعد اختيار الشركة.", "The balance direction changed; close this dialog and select the company again.")}</p>}
               {(companiesQuery.isFetching || companiesQuery.isError) && <p role="status" className="milon-v8-status--warning">{text("التحصيل متوقف حتى اكتمال قراءة الشركات والأرصدة بنجاح.", "Collection is paused until companies and balances are read successfully.")}</p>}
               <fieldset disabled={recordSettlement.isPending} className="min-w-0 space-y-3" aria-busy={recordSettlement.isPending}>
                 <div className="space-y-1.5">
-                  <label htmlFor="delivery-settlement-amount" className="block font-semibold">{text("المبلغ المستلم (IQD)", "Amount received (IQD)")}</label>
-                  <Input id="delivery-settlement-amount" name="deliverySettlementAmount" type="number" min={1} max={pendingBalance} value={settlementForm.amountDinar || ""} onChange={(e) => setSettlementForm({ ...settlementForm, amountDinar: parseInt(e.target.value) || 0 })} placeholder={text("المبلغ المستلم (IQD)", "Amount received (IQD)")} dir="ltr" aria-invalid={amountInvalid} aria-describedby="delivery-amount-help delivery-amount-validation" className="min-h-12 text-base" />
+                  <label htmlFor="delivery-settlement-amount" className="block font-semibold">{isPayout ? text("المبلغ المدفوع (IQD)", "Amount paid (IQD)") : text("المبلغ المستلم (IQD)", "Amount received (IQD)")}</label>
+                  <Input id="delivery-settlement-amount" name="deliverySettlementAmount" type="number" min={1} max={settlementLimit} step={1} value={settlementForm.amountDinar || ""} onChange={(e) => setSettlementForm({ ...settlementForm, amountDinar: Number(e.target.value) || 0 })} placeholder={isPayout ? text("المبلغ المدفوع (IQD)", "Amount paid (IQD)") : text("المبلغ المستلم (IQD)", "Amount received (IQD)")} dir="ltr" aria-invalid={amountInvalid} aria-describedby="delivery-amount-help delivery-amount-validation" className="min-h-12 text-base" />
                   <p id="delivery-amount-help" className="milon-v8-muted text-sm">{text("المبلغ المعبأ هو كامل الرصيد المعلّق؛ يمكن تخفيضه قبل التسجيل.", "The prefilled amount is the full pending balance; you can reduce it before recording.")}</p>
                   <p id="delivery-amount-validation" className={amountInvalid ? "milon-v8-status--danger text-sm" : "milon-v8-muted text-sm"}>{settlementForm.amountDinar <= 0
                     ? text("أدخل مبلغاً أكبر من صفر.", "Enter an amount greater than zero.")
-                    : settlementForm.amountDinar > pendingBalance
+                    : !Number.isInteger(settlementForm.amountDinar)
+                      ? text("أدخل مبلغاً صحيحاً بالدينار.", "Enter a whole IQD amount.")
+                    : settlementForm.amountDinar > settlementLimit
                       ? text("المبلغ يتجاوز الرصيد المعلّق.", "The amount exceeds the pending balance.")
                       : text("المبلغ ضمن الرصيد المعلّق.", "The amount is within the pending balance.")}</p>
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="delivery-settlement-date" className="block font-semibold">{text("تاريخ التحصيل", "Collection date")}</label>
+                  <label htmlFor="delivery-settlement-date" className="block font-semibold">{isPayout ? text("تاريخ السداد", "Payout date") : text("تاريخ التحصيل", "Collection date")}</label>
                   <Input id="delivery-settlement-date" name="deliverySettlementDate" type="date" value={settlementForm.settlementDate} onChange={(e) => setSettlementForm({ ...settlementForm, settlementDate: e.target.value })} dir="ltr" className="min-h-12 text-base" />
                 </div>
                 <div className="space-y-1.5">
@@ -369,7 +387,7 @@ export default function Delivery() {
             <div className="milon-v8-dialog-footer shrink-0 border-t border-[var(--milon-line)] p-5">
               <Button onClick={handleSettlement} className="counter-action-primary min-h-12 w-full" disabled={recordSettlement.isPending || amountInvalid || companiesQuery.isFetching || companiesQuery.isError}>
                 <FileText className="size-4" aria-hidden="true" />
-                {recordSettlement.isPending ? text("جارٍ التسجيل…", "Recording…") : text("تسجيل التحصيل", "Record collection")}
+                {recordSettlement.isPending ? text("جارٍ التسجيل…", "Recording…") : isPayout ? text("تسجيل سداد للشركة", "Record company payout") : text("تسجيل التحصيل", "Record collection")}
               </Button>
             </div>
           </DialogContent>

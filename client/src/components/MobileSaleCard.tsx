@@ -15,6 +15,7 @@ import type { SalesEntry, SaleItem } from "@/types/sales";
 import { useState } from "react";
 import { SaleVoidDialog } from "@/components/SaleVoidDialog";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -207,7 +208,7 @@ export function MobileSaleCard({
               </div>
               {item.status !== "returned" && (
                 <div className="pearl-sales-row-actions">
-                  {canReturnOrExchange && onReturnExchange && (
+                  {canReturnOrExchange && onReturnExchange && entry.status !== "voided" && canReturnSaleItem(item) && (
                     <Button
                       variant="ghost"
                       size="icon"
@@ -303,17 +304,17 @@ export function MobileSaleCard({
           entry.status !== "voided" &&
           onReturnExchange &&
           entry.items &&
-          entry.items.some(i => i.status !== "returned") && (
+          entry.items.some(canReturnSaleItem) && (
             <Button
               variant="ghost"
               size="icon"
               className="pearl-sales-icon-action"
               onClick={() => {
                 const firstActiveItem = entry.items!.find(
-                  i => i.status !== "returned"
+                  canReturnSaleItem
                 );
                 const firstActiveIndex = entry.items!.findIndex(
-                  i => i.status !== "returned"
+                  canReturnSaleItem
                 );
                 if (firstActiveItem)
                   onReturnExchange(entry, firstActiveIndex, firstActiveItem);

@@ -8,6 +8,9 @@
  */
 import { getTableConfig, type MySqlTable } from "drizzle-orm/mysql-core";
 import * as schema from "../drizzle/schema";
+import { customerGuestSales } from "../drizzle/customerGuests";
+import { customerContractLinks } from "../drizzle/customerContractLinks";
+import { SCHEMA_FEATURES, assertSchemaFeatureConfiguration, schemaFeatureEnabled } from "../scripts/schema-features.mjs";
 
 export type ExpectedIndex = { name: string; columns: string[]; unique: boolean };
 export type ExpectedTable = { name: string; columns: string[]; indexes: ExpectedIndex[] };
@@ -41,7 +44,7 @@ function columnName(col: unknown): string {
 /** Every table exported by drizzle/schema.ts, sorted by name. */
 export function expectedSchema(): ExpectedTable[] {
   const seen = new Map<string, ExpectedTable>();
-  for (const value of Object.values(schema)) {
+  for (const value of [...Object.values(schema), customerGuestSales, customerContractLinks]) {
     if (!isTable(value)) continue;
     const config = getTableConfig(value);
     if (seen.has(config.name)) continue;
@@ -61,6 +64,30 @@ export function expectedSchema(): ExpectedTable[] {
     });
   }
   return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Disabled, genuinely absent modules are optional. Retained/partial modules must
+ * remain complete even with writes OFF: disabling a flag never erases history.
+ * Profile columns on core tables are mandatory because ordinary ORM reads select
+ * them independently of the directory write flag. Degraded mode retains reads.
+ */
+export function requiredSchema(
+  physical: PhysicalSchema,
+  env: Record<string, string | undefined> = process.env,
+): ExpectedTable[] {
+  assertSchemaFeatureConfiguration(env);
+  const present = new Set(physical.columns.map((column) => column.table));
+  const optional = new Set(SCHEMA_FEATURES.flatMap((feature) => feature.tables));
+  const required = new Set(SCHEMA_FEATURES.flatMap((feature) =>
+    schemaFeatureEnabled(feature.id, env) || feature.tables.some((name) => present.has(name)) ? feature.tables : [],
+  ));
+  // The physical backup collector cannot preserve the required profile links without their parent.
+  required.add("store_customers");
+  // Workflow ownership evidence cannot be interpreted without profile identities.
+  if (SCHEMA_FEATURES.find((feature) => feature.id === "customerWorkflow")!.tables.some((name) => required.has(name))) {
+    required.add("store_customers");
+  }
+  return expectedSchema().filter((table) => !optional.has(table.name) || required.has(table.name));
 }
 
 /** Pure comparison: what the application declares but the database lacks. */

@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { generateInvoiceQR } from "@/utils/invoiceQRHelper";
 import { EXPORT_DOCUMENT_CSP, escapeHtml, hardenExportFrame, safeBase64, safeImageSrc } from "@/utils/htmlSafety";
 import { formatInvoiceNumber } from "@/lib/invoiceNumber";
+import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
 // The embedded Cairo font (~120KB) and html2canvas are needed only when an invoice
 // is printed, shared or saved, so they load on that action, not with the sales page.
 const loadCairoFont = () => import("@/utils/cairoFont").then(m => m.CAIRO_FONT_BASE64);
@@ -802,7 +803,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
                   size="sm"
                   variant="outline"
                   onClick={() => onReturnExchange(entry, idx, item)}
-                  disabled={item.status === "returned"}
+                  disabled={entry.status === "voided" || !canReturnSaleItem(item)}
                 >
                   <RotateCcw aria-hidden="true" />
                   {item.status === "returned" ? text("تم الإرجاع", "Returned") : (item.name || item.model || `${text("منتج", "Product")} ${idx + 1}`)}

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SQL } from "drizzle-orm";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 
 type Condition = {
   kind: string;
@@ -12,6 +14,7 @@ const mocks = vi.hoisted(() => {
   const whereCalls: Array<{ from: string; condition: Condition }> = [];
   const update = vi.fn();
   const remove = vi.fn();
+  const execute = vi.fn(async (_query: unknown): Promise<[Array<Record<string, unknown>>, unknown[]]> => [[], []]);
   const select = vi.fn(() => {
     let from = "";
     const chain: any = {};
@@ -35,11 +38,11 @@ const mocks = vi.hoisted(() => {
     chain.then = (resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) => Promise.resolve([{}]).then(resolve, reject);
     return chain;
   });
-  return { whereCalls, select, update, remove };
+  return { whereCalls, select, update, remove, execute };
 });
 
 vi.mock("./db", () => ({
-  db: { select: mocks.select, update: mocks.update, delete: mocks.remove },
+  db: { select: mocks.select, update: mocks.update, delete: mocks.remove, execute: mocks.execute },
   schema: { stores: { id: "stores.id", name: "stores.name" } },
   queryCache: { get: vi.fn(), set: vi.fn() },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
@@ -58,14 +61,17 @@ vi.mock("../drizzle/schema", () => ({
   hrPayroll: { storeId: "hrPayroll.storeId", status: "hrPayroll.status", paidAt: "hrPayroll.paidAt", netSalary: "hrPayroll.netSalary", currency: "hrPayroll.currency" },
   warrantyClaims: { storeId: "warrantyClaims.storeId", status: "warrantyClaims.status", resolution: "warrantyClaims.resolution", resolvedDate: "warrantyClaims.resolvedDate", refundAmount: "warrantyClaims.refundAmount", costDinar: "warrantyClaims.costDinar" },
 }));
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+  // Keep real SQL construction (including raw/join) so raw financial queries
+  // can be compiled and inspected instead of disappearing into empty objects.
+  sql: (await importOriginal<typeof import("drizzle-orm")>()).sql,
   eq: vi.fn((column: string, value: unknown): Condition => ({ kind: "eq", column, value })),
   inArray: vi.fn((column: string, values: unknown[]): Condition => ({ kind: "inArray", column, values })),
   and: vi.fn((...clauses: Condition[]): Condition => ({ kind: "and", clauses })),
   gte: vi.fn((column: string, value: unknown): Condition => ({ kind: "gte", column, value })),
   lte: vi.fn((column: string, value: unknown): Condition => ({ kind: "lte", column, value })),
   lt: vi.fn((column: string, value: unknown): Condition => ({ kind: "lt", column, value })),
-  desc: vi.fn(), sql: Object.assign(vi.fn(() => ({})), { join: vi.fn(() => ({})) }), between: vi.fn(), sum: vi.fn(), count: vi.fn(),
+  desc: vi.fn(), between: vi.fn(), sum: vi.fn(), count: vi.fn(),
 }));
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
 const __cashMock = vi.hoisted(() => ({ cash: vi.fn() }));
@@ -133,9 +139,35 @@ describe("accounting integrity caller contracts", () => {
     periodSalesCalls.forEach(call => expectPostedSalesOnly(call));
 
     mocks.whereCalls.length = 0;
-    await caller.reports.topItems({ startDate: "2026-09-01", endDate: "2026-09-18", limit: 10 });
-    expect(mocks.whereCalls).toHaveLength(1);
-    expectPostedSalesOnly(mocks.whereCalls[0], "saleItems");
+    mocks.execute.mockResolvedValueOnce([[{
+      productName: "Phone A", productType: "phone", totalQuantitySold: "2",
+      totalTransactions: "2", totalRevenueDinar: "180000", totalRevenueUSD: "0",
+      totalCostDinar: "140000", totalProfitDinar: "40000", profitMarginPercent: "22.2",
+    }], []]);
+    const result = await caller.reports.topItems({ startDate: "2026-09-01", endDate: "2026-09-18", limit: 10 });
+
+    // Top items now use event-dated sale/return SQL rather than a lifetime
+    // returnedQuantity projection. Both event branches must stay posted-only.
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    const query = new MySqlDialect().sqlToQuery(mocks.execute.mock.calls[0][0] as SQL);
+    const statement = query.sql.replace(/\s+/g, " ");
+    const branches = statement.split(" UNION ALL ");
+    expect(branches).toHaveLength(2);
+    expect(branches[0]).toContain("WHERE s.store_id = ? AND s.status = 'posted'");
+    expect(branches[0]).toContain("s.id = si.sale_id AND s.store_id = si.store_id");
+    expect(branches[0]).toContain("s.saleDate >= ?");
+    expect(branches[0]).toContain("s.saleDate <= ?");
+    expect(branches[1]).toContain("WHERE r.store_id = ? AND r.status = 'completed' AND s.status = 'posted'");
+    expect(branches[1]).toContain("si.id = r.saleItemId AND si.sale_id = r.saleId AND si.store_id = r.store_id");
+    expect(branches[1]).toContain("s.id = r.saleId AND s.store_id = r.store_id");
+    expect(branches[1]).toContain("r.returnDate >= ?");
+    expect(branches[1]).toContain("r.returnDate <= ?");
+    expect(statement).not.toContain("voided");
+    expect(query.params).toEqual([
+      "store-a", "2026-09-01", "2026-09-18",
+      "store-a", "2026-09-01", "2026-09-18", 10,
+    ]);
+    expect(result).toEqual({ phones: [{ model: "Phone A", count: 2, revenue: 180_000, profit: 40_000 }] });
   });
 
   it("rejects expense update and delete rather than desynchronizing posted cash and journal entries", async () => {

@@ -247,6 +247,9 @@ export async function loadDailyMoneyReport(params: { storeId: string; date: stri
   const executor = params.executor ?? db;
   const { storeId, date } = params;
   const now = params.now ?? new Date();
+  // TIMESTAMP transport/session is UTC (db.ts). Convert Baghdad midnight
+  // exactly once, use an exclusive end, and leave business DATE fields below
+  // as calendar strings. Do not add +03:00 again in SQL or driver settings.
   const dayStart = businessDayStartUtc(date);
   const dayEnd = businessDayEndUtcExclusive(date);
   const today = businessDate(now);

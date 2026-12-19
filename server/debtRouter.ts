@@ -12,7 +12,7 @@ import { TRPCError } from "@trpc/server";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
-import { businessDate } from "../shared/businessDate";
+import { businessDate, isCanonicalBusinessDate } from "../shared/businessDate";
 import { assertCustomerSaleRollout, assertProfileSnapshotUnchanged, assertDebtProfileSelection, lockCustomerSaleIdentity } from "./customerSaleIdentity";
 import { customerWorkflowEnabled } from "./customerWorkflow";
 import { customerDirectoryEnabled } from "./customerProfileGate";
@@ -327,7 +327,7 @@ export const debtRouter = router({
     description: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
     currency: z.enum(["IQD", "USD"]).default("IQD"),
     totalAmount: z.number().finite().min(0.01).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, { message: "يجب ألا يزيد المبلغ عن منزلتين عشريتين" }),
-    dueDate: z.string().optional(),
+    dueDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     notes: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
   })).mutation(async ({ input, ctx }) => {
     assertDebtAmountForCurrency(input.currency, input.totalAmount, "مبلغ الدين");
@@ -397,7 +397,7 @@ export const debtRouter = router({
     customerName: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
     customerPhone: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
     description: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
-    dueDate: z.string().nullable().optional(),
+    dueDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").nullable().optional(),
     notes: z.string().nullable().optional().transform(v => v ? sanitizeInput(v) : v),
     amountCorrection: z.object({
       totalAmount: debtAmountInput,
@@ -454,7 +454,7 @@ export const debtRouter = router({
     debtId: z.string(),
     customerProfileId: z.string().trim().min(1).max(64).nullable().optional(),
     amount: z.number().finite().min(0.01).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, { message: "يجب ألا يزيد مبلغ الدفعة عن منزلتين عشريتين" }),
-    paymentDate: z.string(),
+    paymentDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
     paymentMethod: z.string().optional(),
     notes: z.string().optional(),
   })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
@@ -565,7 +565,7 @@ export const debtRouter = router({
     paymentId: z.string(),
     debtId: z.string(),
     amount: z.number().min(0.01).optional(),
-    paymentDate: z.string().optional(),
+    paymentDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     notes: z.string().nullable().optional(),
   })).mutation(async () => {
     throw new TRPCError({

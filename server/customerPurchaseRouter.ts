@@ -15,7 +15,7 @@ import { resolveOperationalAttribution } from "./operationalAttribution";
 import { calculatePurchaseUnitCostIQD } from "./maintenanceCost";
 import { appendMaintenanceEvent } from "./maintenanceWorkflow";
 import { getPrivateCustomerIdPhotoUrl, uploadPrivateCustomerIdPhoto } from "./customerPurchaseStorage";
-import { businessDate } from "../shared/businessDate";
+import { businessDate, isCanonicalBusinessDate } from "../shared/businessDate";
 import { insertPurchasePaymentTerms, loadSupplierPurchasePaymentSummaries, resolvePurchasePayment } from "./purchasePaymentTerms";
 import {
   CUSTOMER_DEVICE_CONDITIONS,
@@ -29,11 +29,7 @@ import {
 } from "../shared/customerPurchase";
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const isoDate = z.string().regex(ISO_DATE_PATTERN, "التاريخ يجب أن يكون بصيغة YYYY-MM-DD").refine(value => {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}, "التاريخ غير صالح");
+const isoDate = z.string().regex(ISO_DATE_PATTERN, "التاريخ يجب أن يكون بصيغة YYYY-MM-DD").refine(isCanonicalBusinessDate, "التاريخ غير صالح");
 const text = (max: number) => z.string().trim().max(max).transform(sanitizeInput);
 const optionalText = (max: number) => z.string().trim().max(max).optional().transform(v => v ? sanitizeInput(v) : undefined);
 const money = z.number().finite().positive("السعر يجب أن يكون أكبر من صفر").max(9_999_999_999)
@@ -173,7 +169,7 @@ export const customerPurchaseCreateInput = z.object({
   /** «جزئي»: amount paid now from the till; the rest becomes a payable debt. */
   paidAmount: z.number().finite().positive().max(9_999_999_999).optional(),
   /** Optional due date for the part still owed to the customer. */
-  dueDate: z.string().regex(ISO_DATE_PATTERN).optional(),
+  dueDate: isoDate.optional(),
   destination: z.enum(["inventory", "maintenance"]).default("inventory"),
   salePriceDinar: z.number().int().nonnegative().max(9_999_999_999).optional(),
   notes: optionalText(1000),

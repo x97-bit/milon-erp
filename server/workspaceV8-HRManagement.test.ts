@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { reviewedHRServerCalls } from "./hrReviewedSourceContracts";
+import { reviewedLocalizedHRServerCalls as reviewedHRServerCalls } from "./fixtures/hr/reviewedPresentationContracts";
 
 const mocks = vi.hoisted(() => ({
   createOptions: {} as any,
@@ -76,6 +76,7 @@ beforeEach(async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.create.isPending = false;
   mocks.create.mutate.mockReset(); mocks.success.mockReset(); mocks.error.mockReset();
+  mocks.invalidate.mockReset();
   mocks.me.mockReset().mockResolvedValue({ openId: "fixture-hr-user", storeId: "fixture-store", role: "user" });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await render();
@@ -129,6 +130,8 @@ describe("HR v8 bounded employee UI", () => {
     await act(async () => mocks.createOptions.onSuccess());
     expect(host.querySelector("#hr-people-directory-title")).toBeTruthy();
     expect(mocks.success).toHaveBeenCalledTimes(1);
+    expect(mocks.success).toHaveBeenCalledWith("تمت إضافة الموظف بنجاح");
+    expect(mocks.invalidate).toHaveBeenCalledTimes(1);
   });
   it("distinguishes the unapplied evidence period from an empty applied result", async () => {
     await click("أدلة الأداء");
@@ -152,7 +155,7 @@ describe("HR v8 source-only checks", () => {
       expect((file as ts.SourceFile & { parseDiagnostics: unknown[] }).parseDiagnostics, path).toHaveLength(0);
     }
   });
-  it("preserves query, mutation payload and invalidation AST from 83f6de65", () => {
+  it("preserves query, mutation payload and invalidation AST from 83f6de65 after reviewed display-only toast localization", () => {
     const hashes = ["4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "80d96ad360bee305aca081a0505b210e0f22a4ef8c0bcf5d2f87dabd5ce50838", "cdf18beed468a95de8902ccabe7cf721be7a869f5452701b5f43f741bb1d71dc", "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "b9e75dc8d3fe73027a7028ed85356942597d5b6f156f97b74e6488891508d4b9", "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"];
     paths.forEach((path, i) => expect(serverCallDigest(path), path).toBe(hashes[i]));
   });

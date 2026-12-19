@@ -2,6 +2,7 @@
 // product-turnover report no longer joins sale items to sales by id alone.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initTRPC } from "@trpc/server";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 
 const h = vi.hoisted(() => ({
   queue: [] as unknown[][],
@@ -9,6 +10,7 @@ const h = vi.hoisted(() => ({
   deleted: [] as string[],
   selects: [] as { table?: string; where?: any }[],
   joins: [] as { table: any; on: any }[],
+  execute: vi.fn(async (_query: unknown): Promise<unknown> => [[], []]),
 }));
 const tbl = (name: string) => ({ __t: name, id: `${name}.id`, storeId: `${name}.storeId` });
 
@@ -31,16 +33,19 @@ vi.mock("./db", () => {
   });
   const insert = vi.fn((t: any) => ({ values: vi.fn(async (v: any) => { h.inserted.push({ table: t.__t, values: v }); return {}; }) }));
   const del = vi.fn((t: any) => ({ where: vi.fn(async () => { h.deleted.push(t.__t); return {}; }) }));
-  const db: any = { select, insert, delete: del, update: vi.fn(), execute: vi.fn(async () => [[], []]) };
+  const db: any = { select, insert, delete: del, update: vi.fn(), execute: h.execute };
   db.transaction = async (cb: any) => cb({ select, insert, delete: del, update: db.update, execute: db.execute });
   return { db, schema, queryCache: { get: vi.fn(), set: vi.fn() }, CACHE_TTL: {} };
 });
-vi.mock("drizzle-orm", () => {
+vi.mock("drizzle-orm", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("drizzle-orm")>();
   const f = (type: string) => (...args: any[]) => ({ type, args });
   return {
+    ...actual,
     eq: f("eq"), ne: f("ne"), and: f("and"), or: f("or"), inArray: f("in"), gte: f("gte"), lte: f("lte"), desc: f("desc"), like: f("like"),
     count: f("count"), countDistinct: f("countDistinct"), isNull: f("isNull"),
-    sql: Object.assign(() => ({ type: "sql", as: () => ({ type: "sql" }) }), { raw: () => ({ type: "sql" }), join: f("sqlJoin") }),
+    // Preserve real SQL construction so report isolation is checked at execution.
+    sql: actual.sql,
   };
 });
 vi.mock("./trpc", () => {
@@ -64,16 +69,30 @@ vi.mock("./middleware/trpcRateLimit", () => ({
 vi.mock("./middleware/auditTrail", () => ({
   auditBackupExport: (opts: any) => opts.next(),
   auditBackupImport: (opts: any) => opts.next(),
+  auditSaleCreate: (opts: any) => opts.next(),
+  auditSaleUpdate: (opts: any) => opts.next(),
+  auditSaleDelete: (opts: any) => opts.next(),
+  auditSaleBulkDelete: (opts: any) => opts.next(),
+  auditSaleItemUpdate: (opts: any) => opts.next(),
+  auditSaleItemDelete: (opts: any) => opts.next(),
 }));
 vi.mock("./auth", () => ({ logAuditEvent: vi.fn() }));
+vi.mock("./cashRegisterRouter", () => ({
+  addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn(),
+  assertSalesTillOpen: vi.fn(), describeSalesTill: vi.fn(), getLiveTillBalance: vi.fn(),
+}));
 vi.mock("./inventoryTrashRestore", () => ({ restoreInventoryTrash: vi.fn() }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: vi.fn(async () => ({ userId: "owner-a", employeeId: null })) }));
 
 const { backupDataRouter } = await import("./backupRouter");
+const { salesRouter } = await import("./salesRouter");
 const ctx = { req: {} as any, res: {} as any, user: { userId: "owner-a", storeId: "store-a", role: "store_admin", name: "A" } };
 const importer = () => backupDataRouter.createCaller(ctx as any);
 
-beforeEach(() => { h.queue.length = 0; h.inserted.length = 0; h.deleted.length = 0; h.selects.length = 0; h.joins.length = 0; });
+beforeEach(() => {
+  h.queue.length = 0; h.inserted.length = 0; h.deleted.length = 0; h.selects.length = 0; h.joins.length = 0;
+  h.execute.mockReset().mockResolvedValue([[], []]);
+});
 
 const consistent = () => ({
   suppliers: [{ id: "sup-1", storeId: "x" }],
@@ -147,13 +166,32 @@ describe("TEN-02: backup import validates relationships before writing", () => {
 });
 
 describe("TEN-02: product turnover report joins sales inside the same store", () => {
-  it("(static) the three joins carry the store-equality condition", async () => {
-    const { readFileSync } = await import("node:fs");
-    const src = readFileSync(new URL("./salesRouter.ts", import.meta.url), "utf8");
-    const start = src.indexOf("productTurnover:");
-    const section = src.slice(start, src.indexOf("\n});", start));
-    const joins = section.match(/\.innerJoin\(schema\.sales,[^\n]*\)/g) || [];
-    expect(joins).toHaveLength(3);
-    for (const join of joins) expect(join).toContain("eq(schema.sales.storeId, schema.saleItems.storeId)");
+  it("all three report queries join sale and return facts inside the caller's store", async () => {
+    // Turnover now shares historicalProductReport rather than three inline joins.
+    const result = await salesRouter.createCaller(ctx as any).productTurnover({
+      dateFrom: "2026-09-01", dateTo: "2026-09-30", productType: "phone", limit: 5,
+    });
+    expect(result).toEqual({ topSellers: [], topProfit: [], stats: {
+      uniqueProducts: 0, totalUnitsSold: 0, totalRevenueDinar: 0, totalProfitDinar: 0,
+    } });
+    expect(h.execute).toHaveBeenCalledTimes(3);
+    const queries = h.execute.mock.calls.map(([query]) => new MySqlDialect().sqlToQuery(query as any));
+    for (const { sql, params } of queries) {
+      const text = sql.replace(/\s+/g, " ");
+      expect(text).toContain("JOIN sales s ON s.id = si.sale_id AND s.store_id = si.store_id");
+      expect(text).toContain("WHERE s.store_id = ? AND s.status = 'posted'");
+      expect(text).toContain("UNION ALL");
+      expect(text).toContain("JOIN sale_items si ON si.id = r.saleItemId AND si.sale_id = r.saleId AND si.store_id = r.store_id");
+      expect(text).toContain("JOIN sales s ON s.id = r.saleId AND s.store_id = r.store_id");
+      expect(text).toContain("WHERE r.store_id = ? AND r.status = 'completed' AND s.status = 'posted'");
+      expect(params).toEqual([
+        "store-a", "phone", "2026-09-01", "2026-09-30",
+        "store-a", "phone", "2026-09-01", "2026-09-30",
+        ...(text.includes(" LIMIT ?") ? [5] : []),
+      ]);
+    }
+    expect(queries[0].sql).toContain("ORDER BY totalQuantitySold DESC");
+    expect(queries[1].sql).toContain("ORDER BY totalProfitDinar DESC");
+    expect(queries[2].sql).toContain("COUNT(DISTINCT e.productName) AS uniqueProducts");
   });
 });

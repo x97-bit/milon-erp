@@ -3,12 +3,14 @@ import { db, schema } from "./db";
 import { decimalStringToMinor, minorToDecimal } from "./debtAccountLedger";
 import { eq, desc, and, or, like, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
 import { type TokenPayload } from "./auth";
 import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
+import { lockStoreFinance } from "./storeFinanceLock";
 import { calculateFinancialStatement, isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
 import { installmentDueDate } from "../shared/installmentDueDate";
 
@@ -23,15 +25,7 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const isoDate = z
   .string()
   .regex(ISO_DATE_PATTERN, "التاريخ يجب أن يكون بصيغة YYYY-MM-DD")
-  .refine(value => {
-    const [year, month, day] = value.split("-").map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    return (
-      date.getUTCFullYear() === year &&
-      date.getUTCMonth() === month - 1 &&
-      date.getUTCDate() === day
-    );
-  }, "التاريخ غير صالح");
+  .refine(isCanonicalFinancialDate, "التاريخ غير صالح");
 
 const finitePositiveNumber = z.number().finite().positive();
 const finiteNonNegativeNumber = z.number().finite().nonnegative();
@@ -175,13 +169,6 @@ const createInstallmentInput = z
     notes: z.string().optional(),
   })
   .superRefine((input, ctx) => {
-    if (input.downPayment >= input.totalPrice) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["downPayment"],
-        message: "الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي",
-      });
-    }
     if (
       input.currency === "IQD" &&
       (!Number.isInteger(input.totalPrice) ||
@@ -197,6 +184,8 @@ const createInstallmentInput = z
 
 const addPaymentInput = z.object({
   installmentId: z.string().min(1),
+  // Optional for older clients; current payment forms retain this ID on retry.
+  requestId: z.string().uuid().optional(),
   customerProfileId: z.string().trim().min(1).max(64).optional(),
   amount: finitePositiveNumber,
   paymentDate: isoDate,
@@ -407,6 +396,12 @@ export const installmentsInlineRouter = router({
       const totalMinor = toMinorUnits(input.currency, input.totalPrice);
       const downPaymentMinor = toMinorUnits(input.currency, input.downPayment);
       const remainingAfterDownMinor = totalMinor - downPaymentMinor;
+      if (remainingAfterDownMinor <= 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي؛ استخدم البيع النقدي للدفع الكامل",
+        });
+      }
       if (input.currency === "USD" && input.numberOfMonths > remainingAfterDownMinor) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -492,7 +487,9 @@ export const installmentsInlineRouter = router({
       const storeId = user.storeId || "default";
 
       return db.transaction(async tx => {
-        await assertAccountingPeriodOpen({ storeId, effectiveDate: input.paymentDate, executor: tx });
+        // Keep the finance lock ahead of business rows and period checks. A
+        // receipt replay is a read-only acknowledgement, even after closure.
+        await lockStoreFinance(storeId, tx);
         // This row lock serializes concurrent collections for the same store and contract.
         const [installment] = await tx
           .select()
@@ -516,6 +513,34 @@ export const installmentsInlineRouter = router({
         } else if (input.customerProfileId) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ربط عقود العملاء غير مفعّل" });
         }
+        const currency = installment.currency === "USD" ? "USD" : "IQD";
+        assertCurrencyPrecision(currency, input.amount);
+        const paymentMinor = toMinorUnits(currency, input.amount);
+        // Reuse the existing payment primary key: no schema or financial
+        // history changes. Namespace by store/contract to avoid cross-tenant
+        // collisions and compare persisted terms rather than guessing duplicates.
+        const paymentId = input.requestId
+          ? `ipay-${createHash("sha256").update(JSON.stringify([storeId, installment.id, input.requestId])).digest("hex").slice(0, 56)}`
+          : nanoid();
+        if (input.requestId) {
+          const [existingPayment] = await tx.select().from(schema.installmentPayments)
+            .where(and(
+              eq(schema.installmentPayments.id, paymentId),
+              eq(schema.installmentPayments.installmentId, installment.id)
+            )).limit(1).for("update");
+          if (existingPayment) {
+            if (
+              toMinorUnits(currency, Number(existingPayment.amount)) !== paymentMinor ||
+              existingPayment.paymentDate !== input.paymentDate ||
+              existingPayment.paymentMethod !== input.paymentMethod ||
+              (existingPayment.notes || null) !== (input.notes || null)
+            ) {
+              throw new TRPCError({ code: "CONFLICT", message: "معرّف الدفعة مستخدم لبيانات مختلفة" });
+            }
+            return { success: true, newStatus: installment.status };
+          }
+        }
+        await assertAccountingPeriodOpen({ storeId, effectiveDate: input.paymentDate, executor: tx });
         if (
           installment.status === "completed" ||
           installment.status === "cancelled"
@@ -526,8 +551,6 @@ export const installmentsInlineRouter = router({
           });
         }
 
-        const currency = installment.currency === "USD" ? "USD" : "IQD";
-        assertCurrencyPrecision(currency, input.amount);
         const remainingValue = Number(installment.remainingAmount || 0);
         const paidValue = Number(installment.paidAmount || 0);
         if (!Number.isFinite(remainingValue) || !Number.isFinite(paidValue) || remainingValue <= 0) {
@@ -538,7 +561,6 @@ export const installmentsInlineRouter = router({
         }
         const remainingMinor = toMinorUnits(currency, remainingValue);
         const paidMinor = toMinorUnits(currency, paidValue);
-        const paymentMinor = toMinorUnits(currency, input.amount);
         if (paymentMinor > remainingMinor) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -592,7 +614,6 @@ export const installmentsInlineRouter = router({
           // still goes through the monetary guards, row lock and ledger posting.
           paymentMonth = null;
         }
-        const paymentId = nanoid();
 
         await tx.insert(schema.installmentPayments).values({
           id: paymentId,
@@ -656,38 +677,43 @@ export const installmentsInlineRouter = router({
 
       const user = ctx.user as TokenPayload;
       const storeId = user.storeId || "default";
-      const [installment] = await db
-        .select()
-        .from(schema.installments)
-        .where(
-          and(
-            eq(schema.installments.id, input.id),
-            eq(schema.installments.storeId, storeId)
+      return db.transaction(async tx => {
+        const [installment] = await tx
+          .select()
+          .from(schema.installments)
+          .where(
+            and(
+              eq(schema.installments.id, input.id),
+              eq(schema.installments.storeId, storeId)
+            )
           )
-        )
-        .limit(1);
-      if (!installment)
-        throw new TRPCError({ code: "NOT_FOUND", message: "العقد غير موجود" });
-      if (
-        installment.status === "completed" ||
-        installment.status === "cancelled"
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "لا يمكن إعادة فتح عقد مكتمل أو ملغي",
-        });
-      }
+          .limit(1)
+          .for("update");
+        if (!installment)
+          throw new TRPCError({ code: "NOT_FOUND", message: "العقد غير موجود" });
+        if (
+          installment.status === "completed" ||
+          installment.status === "cancelled" ||
+          !Number.isFinite(Number(installment.remainingAmount)) ||
+          Number(installment.remainingAmount) <= 0
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "لا يمكن إعادة فتح عقد مكتمل أو ملغي أو بدون رصيد متبقٍ",
+          });
+        }
 
-      await db
-        .update(schema.installments)
-        .set({ status: input.status, updatedAt: new Date() })
-        .where(
-          and(
-            eq(schema.installments.id, input.id),
-            eq(schema.installments.storeId, storeId)
-          )
-        );
-      return { success: true };
+        await tx
+          .update(schema.installments)
+          .set({ status: input.status, updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.installments.id, input.id),
+              eq(schema.installments.storeId, storeId)
+            )
+          );
+        return { success: true };
+      });
     }),
 
   delete: protectedProcedure

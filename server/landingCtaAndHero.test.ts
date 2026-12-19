@@ -28,7 +28,11 @@ describe("landing registration actions and hero loading", () => {
     expect(landing).toMatch(/<section\s+id="trial"[^>]*>/);
     expect(containsCode(landing, "3 خطوات قصيرة"), "3 خطوات قصيرة").toBe(true);
     expect(containsCode(landing, 'href="/login"'), 'href="/login"').toBe(true);
-    expect(containsCode(register, "text(`الخطوة ${step} من 3`, `Step ${step} of 3`)"), "text(`الخطوة ${step} من 3`, `Step ${step} of 3`)").toBe(true);
+    // Arabic interpolation now passes through the display-copy tag for Sorani.
+    // nav20261210-public mounts all three steps in ar/en and verifies the exact
+    // live announcement, validation gates and draft preservation behavior.
+    expect(containsCode(register, "const uiCopy = useDisplayCopy()"), "real display-copy hook").toBe(true);
+    expect(containsCode(register, "text(uiCopy`الخطوة ${step} من 3`, `Step ${step} of 3`)"), "localized three-step announcement").toBe(true);
   });
 
   it("keeps registration on tRPC and moves rate limiting behind CSRF parsing", () => {

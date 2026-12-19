@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import mysql from "mysql2";
 import { drizzle } from "drizzle-orm/mysql2";
 import type { Connection, QueryOptions } from "mysql2/promise";
@@ -6,19 +6,17 @@ import * as schema from "../drizzle/schema";
 import { localTestDatabase } from "./testSupport/localTestDatabase";
 
 /**
- * Regression: TiDB's ONLY_FULL_GROUP_BY rejected the selected unaliased CASE
- * (unqualified user_id) against the separately emitted GROUP BY CASE (qualified
- * audit_log.user_id). Existing query-builder doubles never emitted either SQL.
+ * Regression: TiDB's ONLY_FULL_GROUP_BY rejected mismatched selected/grouped
+ * CASE expressions. The mounted B4 route now reads complete audit records and
+ * classifies recorded payloads inside one repeatable-read, read-only snapshot.
+ * Assert that its actual SQL cannot reintroduce that aggregate/planner mismatch,
+ * and that both identity buckets still produce the exact summary and page.
  *
- * The production DB/cache module is isolated to prevent network initialization;
- * query builders, tRPC procedures and the mysql2 formatter are all real.
- * Only the SQL transport is replaced in the portable check.
- * The optional physical check uses the repository's REPORTS_TEST_DATABASE_URL
- * gate (loopback milon_*_test, DATABASE_URL absent) and session-local TEMPORARY
- * tables. It needs no application schema, never reads persistent tables, and
- * never drops/truncates/deletes persistent data. Closing the connection cleans up.
- * Run just this file on a disposable local TiDB/MySQL with ONLY_FULL_GROUP_BY;
- * a MySQL pass alone is not evidence of the original TiDB planner failure.
+ * Only SQL transport and the production DB/cache module are replaced. Drizzle's
+ * transaction implementation, positional row mapping, mysql2 formatter, real
+ * classification/rescan functions, and the mounted tRPC procedure remain real.
+ * The optional physical check retains its loopback milon_*_test safety gate and
+ * session-local temporary tables. A portable pass is not a TiDB planner run.
  */
 const holder = vi.hoisted(() => ({ db: null as any }));
 vi.mock("./db", async () => ({
@@ -67,63 +65,199 @@ function recordQuery(options: QueryOptions, params: unknown[]): Emitted {
   // Same pinned mysql2 formatter used by its text-protocol query() transport.
   return { sql: options.sql, params: [...params], wireSql: mysql.format(options.sql, params) };
 }
-function groupedQuery(emitted: Emitted[]): Emitted {
-  const grouped = emitted.filter((query) => /\bgroup by\b/i.test(query.sql));
-  expect(grouped).toHaveLength(1);
-  return grouped[0];
+function expectClassificationSql(emitted: Emitted[], auditReads = 1, userReads = 1) {
+  const reads = emitted.filter(query => /^select /i.test(query.sql));
+  expect(reads).toHaveLength(auditReads + userReads);
+  expect(reads.filter(query => query.sql.includes("from `audit_log`"))).toHaveLength(auditReads);
+  expect(reads.filter(query => query.sql.includes("from `users`"))).toHaveLength(userReads);
+  for (const query of reads) {
+    // No aggregate CASE means ONLY_FULL_GROUP_BY has no selected/grouped
+    // expression mismatch to reject. Require full raw classification inputs.
+    expect(query.sql).not.toMatch(/\b(group by|case when|count\s*\(|join|union)\b/i);
+    expect(query.wireSql).not.toContain("?");
+  }
+  for (const query of reads.filter(query => query.sql.includes("from `audit_log`"))) {
+    expect(query.sql).toMatch(/^select `id`, `store_id`, `user_id`, `action`, `resource`, `resource_id`, `details`, `ip_address`, `user_agent`, `created_at` from `audit_log` /);
+    expect(query.sql).toContain("`audit_log`.`created_at` >= ?");
+    expect(query.sql).toContain("`audit_log`.`created_at` < ?");
+    expect(query.sql).toMatch(/order by `audit_log`\.`created_at` desc, `audit_log`\.`id` desc limit \?$/);
+    expect(query.params.slice(0, 2)).toEqual(["2026-11-19 21:00:00.000", "2026-11-27 21:00:00.000"]);
+    expect(query.params.at(-1)).toBe(500);
+  }
 }
-function expectStableGroupedSql(query: Emitted) {
-  const compact = query.sql.replace(/\s+/g, " ");
-  // Assert actual selected SQL, not the JS selection key or a hand-built query.
-  expect(compact).toMatch(/CASE WHEN (?:`audit_log`\.)?`user_id` IS NULL THEN 0 ELSE 1 END as `signed_in`/);
-  expect(compact).toMatch(/group by `audit_log`\.`action`, `signed_in`$/i);
-  expect(compact.match(/CASE WHEN/gi)).toHaveLength(1);
-  expect(query.params).toEqual(expect.arrayContaining(["login_success", "login_failed", "security_blocked"]));
-  expect(query.wireSql).not.toContain("?");
-  expect(query.wireSql).toContain("'login_success'");
-  expect(query.wireSql).toContain("group by `audit_log`.`action`, `signed_in`");
+function expectTransaction(emitted: Emitted[], ending: "commit" | "rollback" = "commit") {
+  expect(emitted.slice(0, 2).map(query => query.sql)).toEqual([
+    "set transaction isolation level repeatable read", "start transaction read only",
+  ]);
+  expect(emitted.at(-1)?.sql).toBe(ending);
+  expect(emitted.slice(2, -1).every(query => /^select /i.test(query.sql))).toBe(true);
+  for (const query of [emitted[0], emitted[1], emitted.at(-1)!]) expect(query.params).toEqual([]);
 }
-async function callMountedRoute() {
+type AuditInput = NonNullable<Parameters<ReturnType<typeof appRouter.createCaller>["superAdmin"]["getAuditLog"]>[0]>;
+async function callMountedRoute(overrides: Partial<AuditInput> = {}) {
   expect(appRouter._def.procedures["superAdmin.getAuditLog"])
     .toBe(superAdminRouter._def.procedures.getAuditLog);
-  return appRouter.createCaller(context as any).superAdmin.getAuditLog(input);
+  return appRouter.createCaller(context as any).superAdmin.getAuditLog({ ...input, ...overrides });
 }
 
-// The driver receives positional rows and performs the real Drizzle field map,
-// including mapping SQL alias signed_in back to the route's signedIn key.
-const groupedRows = [
-  ["ddos_blocked", 0, "2"], ["ddos_blocked", 1, "1"],
-  ["login_failed", 0, "1"], ["login_failed", 1, "1"],
-  ["login_success", 1, "1"], ["scanner_blocked", 1, "1"],
-  ["ip_manual_blocked", 1, "1"],
-];
+// Positional rows follow the actual schema projection, so Drizzle must perform
+// the real field and timestamp mapping. Never return route-shaped objects.
+function auditRow(id: string, action: string, userId: string | null, details: string | null = null) {
+  return [id, null, userId, action, null, null, details, "203.0.113.20", null, "2026-11-25 12:00:00"];
+}
+const auditRows = fixtures.map(([action, userId], index) => auditRow(`audit-regression-${index}`, action, userId)).reverse();
+const userRows = [[signedUser, "Synthetic User", "audit_regression_user", "Synthetic User", "user"]];
+
+function isolatedTransport(read: (query: Emitted) => unknown[][]) {
+  const emitted: Emitted[] = [];
+  let state: "idle" | "configured" | "active" | "finished" = "idle";
+  const transport = {
+    query: vi.fn(async (options: QueryOptions, params: unknown[]) => {
+      const query = recordQuery(options, params);
+      emitted.push(query);
+      if (query.sql === "set transaction isolation level repeatable read") {
+        expect(state).toBe("idle");
+        state = "configured";
+      } else if (query.sql === "start transaction read only") {
+        expect(state).toBe("configured");
+        state = "active";
+      } else if (query.sql === "commit" || query.sql === "rollback") {
+        expect(state).toBe("active");
+        state = "finished";
+      } else {
+        expect(state).toBe("active");
+        expect(options.rowsAsArray).toBe(true);
+        expect(query.sql).toMatch(/^select /i);
+        expect(query.sql).toMatch(/\bfrom `(audit_log|users)`/i);
+        expect(query.sql).not.toMatch(/\b(join|union|group by|case when)\b/i);
+        return [read(query), []];
+      }
+      // Transaction control statements use rawQuery, not rowsAsArray. Match
+      // mysql2's ResultSetHeader instead of pretending they are SELECT rows.
+      expect(options.rowsAsArray).toBeUndefined();
+      expect(params).toEqual([]);
+      return [{ fieldCount: 0, affectedRows: 0, insertId: 0, info: "", serverStatus: 2, warningStatus: 0, changedRows: 0 }, []];
+    }),
+    execute: vi.fn(() => { throw new Error("Expected mysql2 text-protocol query(), not execute()"); }),
+  };
+  holder.db = drizzle(transport as any, { schema, mode: "default" });
+  return { emitted, transport };
+}
+function fixtureRead(rows: unknown[][]) {
+  return (query: Emitted) => {
+    if (query.sql.includes("from `audit_log`")) return rows;
+    if (query.sql.includes("from `users`")) {
+      expect(query.params).toEqual([signedUser]);
+      return userRows;
+    }
+    throw new Error("Unexpected SQL in isolated audit regression");
+  };
+}
+function expectIdentity(logs: Array<{ userId: string | null; signedIn: boolean; identityState: string; userName: string | null; userRole: string | null }>) {
+  for (const log of logs) {
+    expect(log.signedIn).toBe(Boolean(log.userId));
+    expect(log.identityState).toBe(log.userId ? "authenticated" : "unknown");
+    expect(log.userName).toBe(log.userId ? "Synthetic User" : null);
+    expect(log.userRole).toBe(log.userId ? "user" : null);
+  }
+}
 
 describe("mounted getAuditLog grouped SQL regression", () => {
-  it("emits one aliased CASE and groups by its identifier through the real mysql2 driver", async () => {
-    const emitted: Emitted[] = [];
-    const transport = {
-      query: vi.fn(async (options: QueryOptions, params: unknown[]) => {
-        emitted.push(recordQuery(options, params));
-        expect(options.rowsAsArray).toBe(true);
-        if (/\bgroup by\b/i.test(options.sql)) return [groupedRows, []];
-        if (/^select COUNT\(\*\)/i.test(options.sql)) return [[[fixtures.length]], []];
-        if (/^select distinct /i.test(options.sql)) {
-          return [[...new Set(fixtures.map(([action]) => action))].sort().map((action) => [action]), []];
-        }
-        // Empty list/rescan avoids lookups; summary still uses both identity buckets.
-        if (options.sql.includes("from `audit_log`")) return [[], []];
-        throw new Error("Unexpected SQL in isolated audit regression");
-      }),
-      execute: vi.fn(() => { throw new Error("Expected mysql2 text-protocol query(), not execute()"); }),
-    };
-    holder.db = drizzle(transport as any, { schema, mode: "default" });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("replaces the legacy grouped CASE with snapshot classification through the real mysql2 driver", async () => {
+    const { emitted, transport } = isolatedTransport(fixtureRead(auditRows));
     const result = await callMountedRoute();
     expect(result.summary).toEqual(expectedSummary);
     expect(result.total).toBe(fixtures.length);
-    expect(result.logs).toEqual([]);
+    expect(result.logs).toHaveLength(fixtures.length);
+    expect(result.logs.map(log => [log.id, log.severity])).toEqual([
+      ["audit-regression-7", "admin"], ["audit-regression-6", "attack"],
+      ["audit-regression-5", "normal"], ["audit-regression-4", "signin_failure"],
+      ["audit-regression-3", "signin_failure"], ["audit-regression-2", "user_rejected"],
+      ["audit-regression-1", "attack"], ["audit-regression-0", "attack"],
+    ]);
+    expect(result.logs.filter(log => log.signedIn)).toHaveLength(5);
+    expectIdentity(result.logs);
+    expect(result.logs.every(log => log.createdAt instanceof Date && log.createdAt.toISOString() === "2026-11-25T12:00:00.000Z")).toBe(true);
+    expect(result.actions).toEqual([...new Set(fixtures.map(([action]) => action))].sort());
+    expect(result.filterScope).toEqual({ category: "all", startDate: input.startDate, endDate: input.endDate });
     expect(transport.query).toHaveBeenCalledTimes(5);
     expect(transport.execute).not.toHaveBeenCalled();
-    expectStableGroupedSql(groupedQuery(emitted));
+    expectTransaction(emitted);
+    expectClassificationSql(emitted);
+  });
+
+  it.each([
+    ["all", 12, ["rescan-3", "rescan-2", "rescan-1", "rescan-0", ...auditRows.map(row => row[0])]],
+    ["false_positives", 2, ["rescan-1", "rescan-0"]],
+    ["attacks", 4, ["rescan-2", "audit-regression-6", "audit-regression-1", "audit-regression-0"]],
+    ["user_rejected", 2, ["rescan-3", "audit-regression-2"]],
+  ] as const)("classifies recorded payloads and identity consistently for category %s", async (category, total, ids) => {
+    const safe = JSON.stringify({ location: "query.search", url: "/api/items?search=condition%3Dnew" });
+    const unsafe = JSON.stringify({ location: "url", url: "/api/../../etc/passwd" });
+    const rows = [
+      auditRow("rescan-3", "security_blocked", signedUser, unsafe),
+      auditRow("rescan-2", "security_blocked", null, unsafe),
+      auditRow("rescan-1", "security_blocked", signedUser, safe),
+      auditRow("rescan-0", "security_blocked", null, safe),
+      ...auditRows,
+    ];
+    const { emitted } = isolatedTransport(fixtureRead(rows));
+    const result = await callMountedRoute({ category });
+    expect(result.summary).toEqual({ ...expectedSummary, attacks: 4, userRejected: 2, falsePositives: 2 });
+    expect(result.total).toBe(total);
+    expect(result.logs.map(log => log.id)).toEqual(ids);
+    expectIdentity(result.logs);
+    for (const log of result.logs.filter(log => log.id.startsWith("rescan-"))) {
+      expect(log.rescan).toBe(["rescan-0", "rescan-1"].includes(log.id) ? "now_allowed" : "still_blocked");
+    }
+    expect(result.actions).toEqual([...new Set([...fixtures.map(([action]) => action), "security_blocked"])].sort());
+    expectTransaction(emitted);
+    expectClassificationSql(emitted);
+  });
+
+  it("counts every chunk beyond the old 2000-row sample and returns the exact last page", async () => {
+    const rows = Array.from({ length: 2001 }, (_, index) => auditRow(`chunk-${String(2000 - index).padStart(4, "0")}`, "ddos_blocked", null));
+    let offset = 0;
+    const { emitted, transport } = isolatedTransport(query => {
+      expect(query.sql).toContain("from `audit_log`");
+      if (offset > 0) {
+        expect(query.sql).toContain("`audit_log`.`id` < ?");
+        expect(query.params.at(-2)).toBe(rows[offset - 1][0]);
+      }
+      const chunk = rows.slice(offset, offset + 500);
+      offset += chunk.length;
+      return chunk;
+    });
+    const result = await callMountedRoute({ page: 41 });
+    expect(offset).toBe(2001);
+    expect(result.summary).toEqual({ ...expectedSummary, attacks: 2001, userRejected: 0, signinFailures: 0, signinSuccesses: 0, adminActions: 0 });
+    expect(result.total).toBe(2001);
+    expect(result.page).toBe(41);
+    expect(result.limit).toBe(50);
+    expect(result.logs.map(log => log.id)).toEqual(["chunk-0000"]);
+    expect(result.logs[0].severity).toBe("attack");
+    expectIdentity(result.logs);
+    expect(result.actions).toEqual(["ddos_blocked"]);
+    expect(transport.query).toHaveBeenCalledTimes(8);
+    expectTransaction(emitted);
+    expectClassificationSql(emitted, 5, 0);
+  });
+
+  it("rolls back rather than returning a partial summary when identity lookup fails", async () => {
+    const { emitted } = isolatedTransport(query => {
+      if (query.sql.includes("from `users`")) throw new Error("Synthetic identity read failure");
+      return fixtureRead(auditRows)(query);
+    });
+    await expect(callMountedRoute()).rejects.toThrow("Failed query: select");
+    expectTransaction(emitted, "rollback");
+    expect(emitted.some(query => query.sql === "commit")).toBe(false);
+    expectClassificationSql(emitted);
   });
 
   const target = localTestDatabase(process.env.REPORTS_TEST_DATABASE_URL);
@@ -134,6 +268,7 @@ describe("mounted getAuditLog grouped SQL regression", () => {
       connection = await createConnection(target!.url);
       const [database] = await connection.query("SELECT DATABASE() AS name");
       expect((database as Array<{ name: string }>)[0].name).toBe(target!.name);
+      await connection.query("SET SESSION time_zone = '+00:00'");
       // Session-only; retain the server's other SQL modes and do not change GLOBAL.
       await connection.query("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'ONLY_FULL_GROUP_BY')");
       const [mode] = await connection.query("SELECT @@SESSION.sql_mode AS mode");
@@ -156,22 +291,28 @@ describe("mounted getAuditLog grouped SQL regression", () => {
       const emitted: Emitted[] = [];
       const transport = {
         query: async (options: QueryOptions, params: unknown[]) => {
-          // Refuse every route query except reads of our shadowing temp tables.
-          expect(options.sql).toMatch(/^select /i);
-          expect(options.sql).toMatch(/\bfrom `(audit_log|users)`/i);
-          expect(options.sql).not.toMatch(/\b(join|union)\b/i);
+          // Only reads of our shadowing temp tables and exact read-only
+          // transaction controls may reach the already isolated connection.
+          if (["set transaction isolation level repeatable read", "start transaction read only", "commit", "rollback"].includes(options.sql)) {
+            expect(params).toEqual([]);
+          } else {
+            expect(options.sql).toMatch(/^select /i);
+            expect(options.sql).toMatch(/\bfrom `(audit_log|users)`/i);
+            expect(options.sql).not.toMatch(/\b(join|union)\b/i);
+          }
           emitted.push(recordQuery(options, params));
           return connection!.query(options, params);
         },
       };
       holder.db = drizzle(transport as any, { schema, mode: "default" });
       const result = await callMountedRoute();
-      expectStableGroupedSql(groupedQuery(emitted));
+      expectTransaction(emitted);
+      expectClassificationSql(emitted);
       expect(result.summary).toEqual(expectedSummary);
       expect(result.total).toBe(fixtures.length);
       expect(result.logs).toHaveLength(fixtures.length);
-      expect(result.logs.filter((log) => log.signedIn)).toHaveLength(5);
-      expect(result.logs.filter((log) => log.signedIn).every((log) => log.userName === "Synthetic User")).toBe(true);
+      expect(result.logs.filter(log => log.signedIn)).toHaveLength(5);
+      expectIdentity(result.logs);
     } finally {
       // No persistent DDL or cleanup statements, even when setup/the route fails.
       await connection?.end();

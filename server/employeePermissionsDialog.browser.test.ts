@@ -9,7 +9,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ permissions: { get: { invalidate: calls.invalidate } } }),
   permissions: {
     get: { useQuery: calls.query },
-    save: { useMutation: () => ({ mutate: calls.save, isPending: false }) },
+    save: { useMutation: () => ({ mutateAsync: calls.save, isPending: false }) },
   },
 } }));
 vi.mock("@/components/ui/dialog", () => ({
@@ -31,13 +31,16 @@ describe("EmployeePermissionsDialog", () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   beforeEach(() => {
+    vi.stubGlobal("React", React);
+    calls.save.mockResolvedValue({ success: true });
     calls.query.mockReturnValue({ data: { userId: "staff-1", ...RESTRICTED_EMPLOYEE_PERMISSIONS, hrPayrollView: true }, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() });
     container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
   });
-  afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.clearAllMocks(); });
+  afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
   it("loads all keys, reviews an HR grant, and sends only its delegable delta after both confirmations", async () => {
-    await act(async () => root.render(React.createElement(EmployeePermissionsDialog, { account: { openId: "staff-1", role: "user", username: "staff-one" }, onClose: vi.fn() })));
+    const close = vi.fn();
+    await act(async () => root.render(React.createElement(EmployeePermissionsDialog, { account: { openId: "staff-1", role: "user", username: "staff-one" }, onClose: close })));
     expect(calls.query).toHaveBeenCalledWith({ userId: "staff-1" }, expect.objectContaining({ enabled: true }));
     expect(container.querySelectorAll('[role="checkbox"]').length).toBeGreaterThan(45);
     const attendance = container.querySelector('[role="checkbox"][aria-label="عرض البصمة"]') as HTMLButtonElement;
@@ -58,5 +61,8 @@ describe("EmployeePermissionsDialog", () => {
     await act(async () => confirm.click());
     expect(calls.save).toHaveBeenCalledTimes(1);
     expect(calls.save.mock.calls[0][0]).toEqual({ userId: "staff-1", permissions: { hrAttendanceView: true } });
+    expect(calls.invalidate).toHaveBeenCalledTimes(1);
+    expect(calls.invalidate).toHaveBeenCalledWith({ userId: "staff-1" });
+    expect(close).toHaveBeenCalledOnce();
   });
 });

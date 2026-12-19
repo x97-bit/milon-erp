@@ -8,8 +8,10 @@ import { resolve } from "node:path";
 import ts from "typescript";
 import { EditSalesForm } from "@/components/EditSalesForm";
 import { ReceiptPlanReview } from "@/components/maintenance/ReceiptPlanReview";
+import { SalesRegisterSummary1218 } from "@/components/sales/SalesRegisterSummary1218";
 import { WorkspaceLocaleProvider } from "@/contexts/WorkspaceLocale";
 import type { SalesEntry } from "@/types/sales";
+import type { SalesRegisterSummary1218 as RegisterSummary } from "@shared/salesRegister1218";
 import type {
   MaintenanceCustomerAccountDebtPaymentPlan,
   MaintenanceCustomerAccountSettlementPlan,
@@ -299,7 +301,7 @@ describe("Workspace v7 source contracts", () => {
     expect(home).toMatch(
       /await updateEntryAsync\(id, data\);\s*setEditingEntry\(null\);\s*toast.success/
     );
-    expect(home).toContain("!isError && !isFetching && <SalesSummaryCards");
+    expect(home).toContain('registerView === "active" && !salesDateInvalid && !isError && !isFetching && summary && <SalesRegisterSummary1218 summary={summary} />');
     expect(home).not.toContain("if ((isLoading || isFetching)");
     expect(css).toMatch(/^\/\*[^]*?@media screen/);
     expect(css).not.toMatch(/@media print|body\.|html\.|\.preview-/);
@@ -309,5 +311,56 @@ describe("Workspace v7 source contracts", () => {
     expect(css).toContain("var(--v7-success) 12%, var(--v7-surface)");
     expect(css).toContain("var(--v7-warning) 12%, var(--v7-surface)");
     expect(plan).not.toMatch(/\.reduce\(|mutate|useMutation|useQuery/);
+  });
+  it("executes the real summary and review JSX guards: stale/error reads never expose invoice amounts or selected review", async () => {
+    const home = readFileSync(resolve(process.cwd(), "client/src/pages/Home.tsx"), "utf8");
+    const file = ts.createSourceFile("Home.tsx", home, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    let summaryExpression: ts.JsxExpression | undefined, reviewExpression: ts.JsxExpression | undefined;
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === "SalesRegisterSummary1218") {
+        let parent: ts.Node = node;
+        while (parent.parent && !ts.isJsxExpression(parent)) parent = parent.parent;
+        if (ts.isJsxExpression(parent)) summaryExpression = parent;
+      }
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "aside" && node.openingElement.getText(file).includes('aria-labelledby="pearl-sales-review-title"')) {
+        let parent: ts.Node = node;
+        while (parent.parent && !ts.isJsxExpression(parent)) parent = parent.parent;
+        if (ts.isJsxExpression(parent)) reviewExpression = parent;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    expect(summaryExpression?.expression).toBeDefined();
+    expect(reviewExpression?.expression).toBeDefined();
+    const summaryCode = summaryExpression!.expression!.getText(file);
+    const review = reviewExpression!.expression!;
+    expect(ts.isBinaryExpression(review) && review.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken).toBe(true);
+    if (!ts.isBinaryExpression(review)) throw new Error("Review guard missing");
+    // Transpile the real summary expression, not a test copy of its condition.
+    // For review only replace the large presentation subtree with a marker;
+    // execute its unmodified left-hand condition from the source AST.
+    const compiled = ts.transpileModule(`return (${summaryCode});`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const summaryNode = new Function("React", "SalesRegisterSummary1218", "registerView", "salesDateInvalid", "isError", "isFetching", "summary", compiled);
+    const reviewVisible = new Function("registerView", "isError", "isFetching", "reviewedEntry", `return Boolean(${review.left.getText(file)});`);
+    const summary: RegisterSummary = {
+      scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", customerIdentityBasis: "linked_customer_profile_id",
+      totalSales: 18, totalDinar: 987654, totalUSD: 0, uniqueCustomers: 7, guestInvoiceCount: 3, unlinkedInvoiceCount: 2, uniqueSellers: 4, totalDevicesSold: 21,
+    };
+    const before = JSON.stringify(summary);
+    await render(null, "en");
+    for (const view of ["active", "cancelled"]) for (const invalid of [false, true]) for (const error of [false, true]) for (const fetching of [false, true]) for (const data of [summary, null]) {
+      const node = summaryNode(React, SalesRegisterSummary1218, view, invalid, error, fetching, data);
+      await act(async () => root!.render(createElement(WorkspaceLocaleProvider, null, node)));
+      const visible = view === "active" && !invalid && !error && !fetching && !!data;
+      expect(container!.querySelector(".sales-summary") !== null).toBe(visible);
+      expect(container!.textContent!.includes("987,654")).toBe(visible);
+      if (visible) {
+        expect(container!.querySelectorAll(".sales-summary-card")).toHaveLength(4);
+        expect(container!.textContent).toContain("not cash collected or net of returns");
+        expect(container!.querySelector("[data-guest-invoice-count]")?.textContent).toContain("3");
+      }
+      for (const selected of [entry, null]) expect(reviewVisible(view, error, fetching, selected)).toBe(view === "active" && !error && !fetching && !!selected);
+    }
+    expect(JSON.stringify(summary)).toBe(before);
   });
 });

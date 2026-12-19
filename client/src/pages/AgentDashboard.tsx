@@ -1,3 +1,5 @@
+import { BRAND_LOGO_DARK_URL } from "@shared/brand";
+import type { CSSProperties } from "react";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Agent Dashboard
@@ -165,6 +167,7 @@ export default function AgentDashboard() {
   return (
     <div
       data-milon-page="AgentDashboard"
+      style={{ "--xm-agent-signature": `url("${BRAND_LOGO_DARK_URL}")` } as CSSProperties}
       className="milon-v8-page"
       dir={isRtl ? "rtl" : "ltr"}
       lang={locale}

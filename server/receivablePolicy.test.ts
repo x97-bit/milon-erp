@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildReceivablesReport, classifyReceivableDueDate, collectionPriority } from "./receivablePolicy";
 import { assembleConsolidatedAccountingExport } from "./accountingExport";
 import { buildConsolidatedAccountingPdfHtml } from "../client/src/utils/accountingReportExports";
+import { businessDayStartUtc, isCanonicalBusinessDate } from "../shared/businessDate";
 
 const debt = (id: string, remainingAmount: string, currency = "IQD", dueDate: string | null = "2026-12-15") => ({
   id, customerName: id, remainingAmount, totalAmount: remainingAmount, currency, dueDate,
@@ -20,6 +21,37 @@ describe("receivable policy", () => {
 
   it.each([null, "", "2026-02-30", "2026-13-01", "not-a-date", "2026-12-15T00:00:00Z"])("does not invent dates for %s", due => {
     expect(classifyReceivableDueDate(due, "2026-12-16")).toEqual({ daysOverdue: 0, agingBucket: "undated" });
+  });
+
+  it.each(["2026-02-29", "1900-02-29", "2100-02-29", "2026-04-31", "2026-00-15", "2026-12-00", "0999-12-31"])("tolerates legacy %s only on reads, without weakening strict date validation", due => {
+    expect(classifyReceivableDueDate(due, "2026-12-16")).toEqual({ daysOverdue: 0, agingBucket: "undated" });
+    expect(isCanonicalBusinessDate(due)).toBe(false);
+    expect(() => businessDayStartUtc(due)).toThrow(RangeError);
+  });
+
+  it.each(["2000-02-29", "2024-02-29"])("retains valid leap day %s", due => {
+    expect(classifyReceivableDueDate(due, `${due.slice(0, 4)}-03-01`)).toEqual({ daysOverdue: 1, agingBucket: "overdue_1_30" });
+  });
+
+  it("preserves legacy invalid dates and balances without crashing or aging them into another month", () => {
+    const report = buildReceivablesReport([debt("legacy-debt", "1250", "IQD", "2026-02-30")], [{
+      id: "legacy-plan", customerName: "plan", totalPrice: "20.00", remainingAmount: "12.34", currency: "USD",
+      nextPaymentDate: "2026-13-01", paidMonths: 1, numberOfMonths: 3,
+    }], [{ id: "delivery", name: "Delivery", pendingBalanceDinar: 250 }], "2026-12-16");
+
+    expect(report.debts.items).toEqual([expect.objectContaining({
+      id: "legacy-debt", dueDate: "2026-02-30", remaining: 1250, daysOverdue: 0, agingBucket: "undated",
+    })]);
+    expect(report.installments.items).toEqual([expect.objectContaining({
+      id: "legacy-plan", nextPayment: "2026-13-01", remaining: 12.34, daysOverdue: 0, agingBucket: "undated",
+    })]);
+    expect(report.aging).toEqual({ current: 0, overdue_1_30: 0, overdue_31_60: 0, overdue_61_90: 0, overdue_90_plus: 0, undated: 1250 });
+    expect(report.agingUSD).toEqual({ current: 0, overdue_1_30: 0, overdue_31_60: 0, overdue_61_90: 0, overdue_90_plus: 0, undated: 12.34 });
+    expect(report.debts).toMatchObject({ total: 1250, totalUSD: 0 });
+    expect(report.installments).toMatchObject({ total: 0, totalUSD: 12.34 });
+    expect(report.grandTotal).toBe(1500);
+    expect(report.grandTotalUSD).toBe(12.34);
+    expect(report.collectionPriority).toEqual([report.debts.items[0], report.installments.items[0]]);
   });
 
   it.each([[0, "current"], [1, "overdue_1_30"], [30, "overdue_1_30"], [31, "overdue_31_60"], [60, "overdue_31_60"], [61, "overdue_61_90"], [90, "overdue_61_90"], [91, "overdue_90_plus"]])("handles aging boundary %s", (days, agingBucket) => {

@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   session: { data: undefined as any, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() },
   settings: {} as any, returnPending: false, returnMutation: vi.fn(), returnOptions: null as any, closeMutation: vi.fn(),
   prizeMutation: vi.fn(), deliveryMutation: vi.fn(),
+  quote: { data: { maximumRefund: 900, maximumPayout: 900 } as any, isFetching: false, isError: false }, quoteInputs: [] as any[], replacementInputs: [] as any[],
 }));
 vi.mock("@/contexts/WorkspaceLocale", () => { const text = (_ar: string, en: string) => en; return { useWorkspaceLanguage: () => ({ text, isRtl: false, language: "en" }) }; });
 vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ isAdmin: state.admin, permissions: state.permissions, isLoading: state.loading, canView: () => state.view, canManage: () => state.manage }) }));
@@ -34,8 +35,8 @@ vi.mock("@/lib/trpc", () => {
   const invalidation: any = new Proxy(() => {}, { get: (_t, key) => key === "invalidate" ? vi.fn() : invalidation });
   return { trpc: {
     useUtils: () => invalidation,
-    inventory: { list: { useQuery: () => query([]) } },
-    returns: { create: { useMutation: (options: any) => { state.returnOptions = options; return { ...mutation(state.returnMutation), isPending: state.returnPending }; } } },
+    inventory: { list: { useQuery: () => query([]) }, listReplacements: { useQuery: (input: any, options: any) => { state.replacementInputs.push({ input, options }); return query({ items: [], pagination: { page: 1, totalPages: 0 } }); } } },
+    returns: { refundQuote: { useQuery: (input: any, options: any) => { state.quoteInputs.push({ input, options }); return state.quote; } }, create: { useMutation: (options: any) => { state.returnOptions = options; return { ...mutation(state.returnMutation), isPending: state.returnPending }; } } },
     exchanges: { create: { useMutation: () => mutation() } },
     cashRegister: {
       activeSession: { useQuery: () => state.session }, tillStatus: { useQuery: () => query({ session: state.session.data }) }, transactions: { useQuery: () => query([]) }, history: { useQuery: () => query([]) },
@@ -63,6 +64,7 @@ beforeEach(async () => {
   state.settings = { pointsPer1000Iqd: 1, pointsFor1000Discount: 8, maxDiscountPct: "0.0300", minInvoiceForSpin: 25000, raffleBudgetPct: "0.0500", maxLoyaltyCostPct: "0.4000", isActive: true, gameEnabled: true, gameDisabledMessage: "", spinLimitPerDay: 1 };
   state.returnPending = false; state.returnMutation.mockReset(); state.prizeMutation.mockReset(); state.deliveryMutation.mockReset(); state.closeMutation.mockReset();
   state.session = { data: undefined, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() };
+  state.quote = { data: { maximumRefund: 900, maximumPayout: 900 }, isFetching: false, isError: false }; state.quoteInputs = []; state.replacementInputs = [];
   host = document.createElement("div"); document.body.append(host); const { createRoot } = await import("react-dom/client"); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
@@ -89,10 +91,10 @@ describe("SALE-02,07 and delivery reader affordances", () => {
     state.loading = false; state.view = false; await render(Loyalty); expect(host.textContent).toContain("Loyalty viewing is unavailable");
   });
   it("settings draft and customer search survive section switches and refreshed settings", async () => {
-    await render(Loyalty); await click(button("Settings")); await type("#loyalty-field-6", "9"); await click(button("Customers")); await type("#loyalty-customer-search", "Synthetic");
+    await render(Loyalty); await click(button("Settings")); await type("#loyalty-field-6", "9"); await click(button("Loyalty members")); expect(button("Loyalty members").getAttribute("aria-pressed")).toBe("true"); await type("#loyalty-customer-search", "Synthetic");
     await click(button("Settings")); expect((q("#loyalty-field-6") as HTMLInputElement).value).toBe("9");
     state.settings = { ...state.settings, pointsPer1000Iqd: 2 }; await render(Loyalty); expect((q("#loyalty-field-6") as HTMLInputElement).value).toBe("9");
-    await click(button("Customers")); expect((q("#loyalty-customer-search") as HTMLInputElement).value).toBe("Synthetic");
+    await click(button("Loyalty members")); expect((q("#loyalty-customer-search") as HTMLInputElement).value).toBe("Synthetic"); expect(state.prizeMutation).not.toHaveBeenCalled();
   });
   it("delivery reader cannot add a company or collect; each granted key enables only its own action", async () => {
     state.admin = false; state.permissions = {}; await render(Delivery); expect(hasButton("Add company")).toBe(false); expect(hasButton("Record collection from Synthetic delivery")).toBe(false);
@@ -117,6 +119,23 @@ describe("SALE-06: cash count surface survives verification", () => {
 
 describe("SALE-10: pending return is not dismissible or repeatable", () => {
   const sale = { id: "sale", invoiceNumber: "FAKE", items: [] }; const item = { id: "item", name: "Synthetic item", priceDinar: 1000, quantity: 1, priceUSD: 0 };
+  it("requires a current refund quote and never substitutes the gross line price", async () => {
+    const props = { isOpen: true, sale, item, itemIndex: 0, onClose: vi.fn() };
+    state.quote.data = undefined; await render(ReturnExchangeModal, props); await type("#sale-return-reason", "Synthetic reason");
+    await click(button("Confirm return")); expect(state.returnMutation).not.toHaveBeenCalled();
+    expect(state.quoteInputs.at(-1)).toEqual({ input: { saleId: sale.id, saleItemId: item.id, quantity: 1 }, options: { enabled: true, staleTime: 0, retry: false } });
+    expect(state.replacementInputs.at(-1)).toEqual({ input: { page: 1, limit: 25, search: undefined }, options: { enabled: false } });
+    state.quote.data = { maximumRefund: 900, maximumPayout: 900 }; state.quote.isFetching = true; await render(ReturnExchangeModal, props);
+    await click(button("Confirm return")); expect(state.returnMutation).not.toHaveBeenCalled();
+    state.quote.isFetching = false; state.quote.isError = true; await render(ReturnExchangeModal, props);
+    await click(button("Confirm return")); expect(state.returnMutation).not.toHaveBeenCalled();
+    state.quote.isError = false; await render(ReturnExchangeModal, props);
+    expect((q("#sale-refund-iqd") as HTMLInputElement).max).toBe("900");
+    await type("#sale-refund-iqd", "1000"); await click(button("Confirm return")); expect(state.returnMutation).not.toHaveBeenCalled();
+    await type("#sale-refund-iqd", "0"); await click(button("Confirm return"));
+    expect(state.returnMutation).toHaveBeenCalledTimes(1);
+    expect(state.returnMutation).toHaveBeenCalledWith({ saleId: sale.id, saleItemId: item.id, returnDate: businessDate(), reason: "Synthetic reason", refundAmountDinar: 0, refundAmountUSD: 0, quantity: 1, notes: "", status: "completed" });
+  });
   it("double submit records once; Escape/X/outside do not dismiss pending, and rejection preserves reason", async () => {
     const close = vi.fn(); const props = { isOpen: true, sale, item, itemIndex: 0, onClose: close }; await render(ReturnExchangeModal, props); await type("#sale-return-reason", "Synthetic reason");
     const save = button("Confirm return"); await act(async () => { save.click(); save.click(); }); expect(state.returnMutation).toHaveBeenCalledTimes(1);

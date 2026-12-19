@@ -176,7 +176,18 @@ describe("Workspace v8 NewSale — presentation and protected sale flow", () => 
     expect(rows()[0].querySelector(".price")?.textContent).toContain(language === "ar" ? "سعر الوحدة" : "Unit price");
     expect(rows()[0].querySelector(".total")?.textContent).toContain(language === "ar" ? "مجموع السطر" : "Line total");
     expect(rows()[0].querySelector(".price bdi")?.getAttribute("dir")).toBe("ltr");
-    expect(q("#pos-checkout-reason")?.parentElement?.classList.contains("pos-ctrl")).toBe(true);
+    // Checkout moved from the old sidebar to one in-flow dock. Protect its
+    // accessible reason/context and singleton action rather than an obsolete class.
+    const dock = q('[data-testid="pos-checkout-dock"]')!;
+    const pay = q<HTMLButtonElement>('[data-testid="pos-pay"]')!;
+    const reason = q("#pos-checkout-reason")!;
+    expect(document.querySelectorAll('[data-testid="pos-pay"]')).toHaveLength(1);
+    expect(reason.parentElement).toBe(dock); expect(pay.parentElement).toBe(dock);
+    expect(pay.getAttribute("aria-describedby")).toBe("pos-checkout-context pos-checkout-reason");
+    expect(dock.contains(q("#pos-checkout-context"))).toBe(true);
+    expect(reason.textContent).toContain(language === "ar" ? "الرفض يحفظ السلة" : "Rejection keeps your cart");
+    expect(pay.getAttribute("aria-keyshortcuts")).toBe("F9");
+    expect(q("[data-testid=pos-review-dialog]")).toBeNull();
     expect(handler).not.toHaveBeenCalled(); expect(rows()).toHaveLength(1);
     await type("#pos-cust", "Synthetic valid name");
     expect(customer.hasAttribute("aria-describedby")).toBe(false); expect(q("#pos-error-customer")).toBeNull();

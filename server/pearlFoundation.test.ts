@@ -7,6 +7,8 @@ import { resolve } from "node:path";
 import { allNavItems } from "../client/src/config/storeNavigation";
 import { pearlNavigationGroups } from "../client/src/lib/pearlNavigation";
 import { WorkspaceLocaleProvider, useWorkspaceLanguage, WORKSPACE_LOCALE_KEY, WORKSPACE_LOCALE_EVENT } from "../client/src/contexts/WorkspaceLocale";
+import { BrandLogo } from "../client/src/components/branding/BrandLogo";
+import { containsCode } from "./fixtures/sourceSyntaxContains";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -103,7 +105,19 @@ describe("Scoped design contract", () => {
     // The shipped 3.2 signature already includes the X; the controls must not replace it with a mark.
     expect(layout).toContain('data-xm-brand="platform"');
     expect(layout).toContain('<BrandLogo variant="full"');
-    expect(layout).toContain("xm-workspace-signature");
+    expect(containsCode(layout, '<BrandLogo variant="full" tone="dark" alt="" width={104} height={28} />')).toBe(true);
+    expect(layout).toContain('aria-label={text("X-Milon — مساحة العمل", "X-Milon — workspace")}');
+    // The shared BrandLogo now supplies identity attributes instead of the retired CSS class.
+    act(() => root.render(React.createElement(BrandLogo, { variant: "full", tone: "dark", alt: "", width: 104, height: 28 })));
+    const signature = container.querySelector('img')!;
+    expect(container.querySelectorAll('img')).toHaveLength(1);
+    expect(signature.getAttribute('data-xm-brand')).toBe('platform');
+    expect(signature.getAttribute('data-xm-brand-variant')).toBe('full');
+    expect(signature.getAttribute('src')).toBe('/milon-brand/v3/milon-logo-dark.png');
+    expect(signature.getAttribute('alt')).toBe('');
+    expect(signature.getAttribute('width')).toBe('104'); expect(signature.getAttribute('height')).toBe('28');
+    expect(signature.getAttribute('decoding')).toBe('async');
+    expect(signature.getAttribute('draggable')).toBe('false');
     expect(layout).not.toContain("counter-desktop-sidebar");
   });
 });

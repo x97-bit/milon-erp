@@ -37,7 +37,7 @@ async function payment(name: string, currency: string, amount: number, date = "2
   await exec("INSERT INTO supplier_payments (id, store_id, supplier_id, payment_date, payment_currency, amount_original) VALUES (?, ?, ?, ?, ?, ?)", [id(name), store, id("supplier"), date, currency, amount]);
 }
 async function reversal(name: string, source: string, store = A, type = "supplier_payment", date = "2026-11-15") {
-  await exec("INSERT INTO financial_reversals (id, store_id, source_type, source_id, reversal_date, reason, reversed_by) VALUES (?, ?, ?, ?, ?, 'Synthetic review reversal', 'synthetic-owner')", [id(name), store, type, id(source), date]);
+  await exec("INSERT INTO financial_reversals (id, store_id, source_type, source_id, reversal_date, reason, reversed_by, amount_usd) VALUES (?, ?, ?, ?, ?, 'Synthetic review reversal', 'synthetic-owner', ?)", [id(name), store, type, id(source), date, source === "pay-reversed-usd" ? 20.25 : 0]);
 }
 
 describe.skipIf(!authorizedLocalDatabase(url))("purchase payment reports on authorized local MySQL (rollback only)", () => {
@@ -92,9 +92,15 @@ describe.skipIf(!authorizedLocalDatabase(url))("purchase payment reports on auth
     expect(row("credit-iqd")?.remaining).toBe(2000);
   });
 
-  it("flags reversal even outside the selected period and excludes reversed amounts from both paid aggregates", async () => {
+  it("preserves the November payment, reverses it in December only, and reconciles both paid aggregates", async () => {
     const { reportsRouter } = await import("./reportsRouter");
-    const report = await reportsRouter.createCaller(context(A)).purchases(range);
+    const caller = reportsRouter.createCaller(context(A));
+    const original = await caller.purchases(range);
+    expect(original.rows.find(r => r.id === id("reversed-usd"))).toMatchObject({paymentStatus: "paid", paidNow: 20.25, remaining: 0, paymentReversed: false});
+    expect(original.summary).toMatchObject({paidIQD: 2000, paidUSD: 60.05, paymentsCount: 5});
+    const reversed = await caller.purchases({startDate: "2026-12-01", endDate: "2026-12-31"});
+    expect(reversed.summary).toMatchObject({paidIQD: 0, paidUSD: -20.25, paymentsCount: 0});
+    const report = await caller.purchases({...range, endDate: "2026-12-31"});
     expect(report.rows.find((r) => r.id === id("reversed-usd"))).toMatchObject({ paymentStatus: "paid", paidNow: 20.25, remaining: 0, paymentReversed: true });
     expect(report.summary).toMatchObject({ paidIQD: 2000, paidUSD: 39.8, paymentsCount: 4 });
     expect(report.suppliers[0]).toMatchObject({ paidIQD: 2000, paidUSD: 39.8 });

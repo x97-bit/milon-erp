@@ -17,6 +17,8 @@
  * This module is pure (no database access) so the classification is unit-tested.
  */
 
+import { databaseTimestamp } from "./databaseTimestamp";
+
 export type MoneyDirection = "in" | "out";
 /** cash = recorded in the till; cash_outside_till = cash by method but no till record; non_cash = card/transfer/electronic. */
 export type MoneyChannel = "cash" | "non_cash" | "cash_outside_till";
@@ -498,9 +500,7 @@ function usd(value: unknown) {
 }
 
 function iso(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  const d = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  return databaseTimestamp(value)?.toISOString() ?? null;
 }
 
 function emptyTotals(): MoneyTotals {

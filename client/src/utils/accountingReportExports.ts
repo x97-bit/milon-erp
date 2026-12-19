@@ -144,7 +144,11 @@ function tableRows(rows: Array<[string, number | string, (number | string)?]>) {
 }
 
 export function buildConsolidatedAccountingPdfHtml(data: ConsolidatedAccountingExport, cairoFontBase64 = "") {
-  const report = data.report;
+  // Preserve legacy aggregate cost API while rendering each category once.
+  const report = data.report.itemBreakdown ? {
+    ...data.report,
+    costs: { ...data.report.costs, phonePurchase: data.report.itemBreakdown.categories.phones.netCost },
+  } : data.report;
   const extras = merchandiseRows(report);
   const noActivity = !hasConsolidatedAccountingActivity(data);
   const cashFlow = cashFlowWithUSD(data);
@@ -327,7 +331,7 @@ export async function buildConsolidatedAccountingWorkbook(data: ConsolidatedAcco
   ], "revenue and profit");
 
   addSheet("التكاليف", `التكاليف والمصروفات — ${data.store.name}`, ["البند", "المبلغ", "العدد"], [
-    ["كلفة الأجهزة المباعة", data.report.costs.phonePurchase, ""],
+    ["كلفة الأجهزة المباعة", data.report.itemBreakdown?.categories.phones.netCost ?? data.report.costs.phonePurchase, ""],
     ["كلفة الإكسسوارات", data.report.costs.accessories, ""],
     ...merchandiseRows(data.report).map(row => [`كلفة ${row.ar}`, row.cost, ""]),
     ["كلفة الصيانة الخارجية", data.report.costs.externalMaintenance, ""],

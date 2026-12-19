@@ -49,6 +49,7 @@ import {
 import { toast } from "sonner";
 import { CounterPage, CounterPageHeader, CounterPanel, CounterToolbar } from "@/components/counter/CounterPage";
 import { businessDate } from "@shared/businessDate";
+import { suggestedInstallmentPayment } from "@shared/installmentPaymentSuggestion";
 import { FinancialStatementDialog } from "@/components/FinancialStatementDialog";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
@@ -101,6 +102,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
   const detailsHandedOff = useRef(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const paymentRequests = useRef(new Map<string, string>());
 
   // Form state
   const [formData, setFormData] = useState({
@@ -147,7 +149,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
     if (!targetId || detailsData?.installment?.id !== targetId || openedTarget.current === targetId) return;
     openedTarget.current = targetId;
     if (startPayment && canManageInstallments) {
-      setPaymentData({ amount: String(Math.min(Number(detailsData.installment.monthlyPayment), Number(detailsData.installment.remainingAmount))), paymentDate: businessDate(), paymentMethod: "cash", notes: "" });
+      setPaymentData({ amount: suggestedInstallmentPayment(detailsData.installment), paymentDate: businessDate(), paymentMethod: "cash", notes: "" });
       setShowPaymentDialog(true);
     } else setShowDetailsDialog(true);
   }, [targetId, startPayment, canManageInstallments, detailsData]);
@@ -179,6 +181,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
 
   const addPaymentMutation = trpc.installments.addPayment.useMutation({
     onSuccess: (result) => {
+      paymentRequests.current.clear();
       invalidateFinancialQueries();
       if (!targetId) refetch();
       refetchDetails();
@@ -227,7 +230,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
     const totalPrice = parseFloat(formData.totalPrice);
     const downPayment = parseFloat(formData.downPayment || "0");
     if (downPayment >= totalPrice) {
-      toast.error(text("الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي", "The down payment must be less than the total amount"));
+      toast.error(text("الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي؛ استخدم البيع النقدي للدفع الكامل", "The down payment must be less than the total amount; use a cash sale for full payment"));
       return;
     }
     createMutation.mutate({
@@ -250,14 +253,20 @@ export default function Installments({ targetId, startPayment = false, onSettled
       toast.error(text("يرجى إدخال مبلغ صحيح", "Enter a valid amount"));
       return;
     }
-    addPaymentMutation.mutate({
+    const payment = {
       installmentId: selectedInstallmentId,
       ...(detailsData?.customerProfileId ? { customerProfileId: detailsData.customerProfileId } : {}),
       amount: parseFloat(paymentData.amount),
       paymentDate: paymentData.paymentDate,
       paymentMethod: paymentData.paymentMethod,
       notes: paymentData.notes || undefined,
-    });
+    };
+    // Keep ambiguous/failed submissions replayable, including after reopening
+    // the same draft. Different terms are a new collection, never key reuse.
+    const signature = JSON.stringify(payment);
+    const requestId = paymentRequests.current.get(signature) ?? crypto.randomUUID();
+    paymentRequests.current.set(signature, requestId);
+    addPaymentMutation.mutate({ ...payment, requestId });
   };
 
   const openCreateDialog = () => {
@@ -273,7 +282,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
     // Each opening is a new payment for this contract, not another contract's draft.
     // A rejected submission stays open with its complete draft for retry.
     setPaymentData({
-      amount: item.monthlyPayment || "",
+      amount: suggestedInstallmentPayment(item),
       paymentDate: businessDate(),
       paymentMethod: "cash",
       notes: "",

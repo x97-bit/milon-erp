@@ -1,7 +1,17 @@
 import { buildReceivablesReport } from "./receivablePolicy";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { discountFactorFor } from "./discountFactor";
+import { loadHistoricalProducts, loadHistoricalProductTotals } from "./historicalProductReport";
+
+const state = vi.hoisted(() => ({ execute: vi.fn() }));
+// Keep the real report builders and accounting fragments; only the I/O boundary
+// is replaced, so importing the moved helpers cannot start SQL/Redis services.
+vi.mock("./db", () => ({ db: { execute: state.execute } }));
+
+beforeEach(() => { state.execute.mockReset().mockResolvedValue([[], []]); });
 
 const root = path.resolve(__dirname, "..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -13,14 +23,38 @@ const returnsRouter = read("server/returnsRouter.ts");
 const cashRegister = read("server/cashRegisterRouter.ts");
 const fragments = read("server/accountingFragments.ts");
 
+async function historicalQueries() {
+  const input = { storeId: "synthetic-store", dateFrom: "2026-09-01", dateTo: "2026-09-30", productType: "phone", limit: 20 };
+  await loadHistoricalProducts(input, "quantity");
+  await loadHistoricalProducts(input, "profit");
+  await loadHistoricalProductTotals(input);
+  expect(state.execute).toHaveBeenCalledTimes(3);
+  return state.execute.mock.calls.map(([query]) => new MySqlDialect().sqlToQuery(query));
+}
+
+// Evaluate only the scalar arithmetic emitted by the real query builder, not
+// a hand-written twin of its discount formula. No database is loaded or used.
+function generatedLineRevenue(query: string, sale: { subtotalDinar: number | null; totalPriceDinar: number; discountAmount: number }, item: { price_dinar: number; quantity: number }) {
+  const match = query.match(/(si\.price_dinar \* [\s\S]*? \* si\.quantity) AS revenueDinar/);
+  expect(match, "report must allocate invoice discounts to line revenue").not.toBeNull();
+  const expression = match![1]
+    .replace(/\bCASE WHEN\b/g, "")
+    .replace(/\bAND\b/g, "&&")
+    .replace(/\bTHEN\b/g, "?")
+    .replace(/\bELSE\b/g, ":")
+    .replace(/\bEND\b/g, "");
+  const coalesce = (...values: Array<number | null | undefined>) => values.find(value => value != null) ?? null;
+  const nullif = (value: number | null, other: number) => value === other ? null : value;
+  return new Function("s", "si", "COALESCE", "NULLIF", `"use strict"; return ${expression};`)(sale, item, coalesce, nullif) as number;
+}
+
 /**
- * Source contracts for the nine accounting-accuracy fixes. Behaviour is
- * covered by caller tests and by the isolated lab probe
- * (milon-design-lab/accounting_probe_v2.py, 41 checks); these contracts stop a
- * later edit from silently reintroducing a fixed defect.
+ * Contracts for the nine accounting-accuracy fixes. Retain router wiring
+ * checks, and exercise moved report builders and generated discount arithmetic
+ * without a database. These complement the financial caller tests.
  */
 describe("accounting accuracy fixes 1-9 (source contracts)", () => {
-  it("1. exchanged-out items leave cost of goods sold in every profit report", () => {
+  it("1. exchanged-out items leave cost of goods sold in every profit report", async () => {
     expect(fragments).toContain("export function saleItemNotExchangedOut()");
     expect(fragments).toContain("export function rawSaleItemNotExchangedOut()");
     expect(fragments).toMatch(/exchanges\.status\} = 'completed'/);
@@ -39,7 +73,27 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
     }
     const saleProfit = accounting.slice(accounting.indexOf("saleProfit:"), accounting.indexOf("overview: protectedProcedure"));
     expect(saleProfit).toContain("saleItemNotExchangedOut()");
-    expect(count(salesRouter, "aleItemNotExchangedOut()")).toBeGreaterThanOrEqual(2);
+    const profitStats = salesRouter.slice(salesRouter.indexOf("profitStats:"), salesRouter.indexOf("bulkDelete:", salesRouter.indexOf("profitStats:")));
+    expect(profitStats).toContain("rawSaleItemNotExchangedOut()");
+    // Product turnover's second exclusion moved into the historical loader.
+    // Check every actual query, rather than counting calls in the old file.
+    const turnover = salesRouter.slice(salesRouter.indexOf("productTurnover:"));
+    expect(salesRouter).toMatch(/import \{ loadHistoricalProducts, loadHistoricalProductTotals \} from "\.\/historicalProductReport"/);
+    expect(turnover).toContain('loadHistoricalProducts(reportInput, "quantity")');
+    expect(turnover).toContain('loadHistoricalProducts(reportInput, "profit")');
+    expect(turnover).toContain("loadHistoricalProductTotals(reportInput)");
+    for (const query of await historicalQueries()) {
+      expect(query.sql).toContain("s.id = si.sale_id AND s.store_id = si.store_id");
+      expect(query.sql).toContain("s.status = 'posted' AND NOT EXISTS (SELECT 1 FROM exchanges ex WHERE ex.originalItemId = si.id AND ex.store_id = si.store_id AND ex.status = 'completed')");
+      expect(query.params).toEqual(["synthetic-store", "phone", "2026-09-01", "2026-09-30", "synthetic-store", "phone", "2026-09-01", "2026-09-30", ...(query.sql.includes(" LIMIT ") ? [20] : [])]);
+      // Completed dated return facts reverse costs once, on their own date.
+      expect(query.sql).toContain("UNION ALL");
+      expect(query.sql).toContain("-si.purchase_cost_dinar * r.quantity AS costDinar");
+      expect(query.sql).toContain("si.id = r.saleItemId AND si.sale_id = r.saleId AND si.store_id = r.store_id");
+      expect(query.sql).toContain("r.status = 'completed' AND s.status = 'posted'");
+      expect(query.sql).toContain("r.returnDate >= ? AND r.returnDate <= ?");
+      expect(query.sql).not.toContain("returned_quantity");
+    }
     // The exchanged original line is marked fully returned so voiding the
     // invoice cannot restore it to stock a second time.
     expect(returnsRouter).toContain('status: "returned", returnedQuantity: original.quantity || 1');
@@ -89,10 +143,36 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
     expect(salesRouter).toContain("grandTotalUSD: roundUsd(debtsPendingUSD + installmentsPendingUSD),");
   });
 
-  it("6. the invoice discount is allocated to item revenue and profit", () => {
+  it("6. the invoice discount is allocated to item revenue and profit", async () => {
     expect(fragments).toContain("export function saleDiscountFactor()");
     expect(count(accounting, "saleDiscountFactor()") + count(accounting, "discountFactorFor(")).toBeGreaterThanOrEqual(1);
-    expect(count(salesRouter, "saleDiscountFactor()") + count(salesRouter, "discountFactorFor(")).toBeGreaterThanOrEqual(1);
+    const cases = [
+      { subtotalDinar: 100000, totalPriceDinar: 90000, discountAmount: 10000, revenue: 90000, profit: 20000 },
+      { subtotalDinar: 0, totalPriceDinar: 90000, discountAmount: 10000, revenue: 90000, profit: 20000 },
+      { subtotalDinar: null, totalPriceDinar: 90000, discountAmount: 10000, revenue: 90000, profit: 20000 },
+      { subtotalDinar: 100000, totalPriceDinar: 100000, discountAmount: 0, revenue: 100000, profit: 30000 },
+      { subtotalDinar: 100000, totalPriceDinar: 0, discountAmount: 100000, revenue: 0, profit: -70000 },
+    ];
+    const items = [
+      { price_dinar: 60000, quantity: 1, cost: 40000 },
+      { price_dinar: 20000, quantity: 2, cost: 15000 },
+    ];
+    for (const query of await historicalQueries()) {
+      expect(query.sql).toContain("ROUND(SUM(e.revenueDinar - e.costDinar))");
+      expect(query.sql).toContain("si.purchase_cost_dinar * si.quantity AS costDinar");
+      expect(query.sql).toContain("-r.refundAmountDinar AS revenueDinar");
+      expect(query.sql).toContain("-r.refundAmountUSD AS revenueUSD");
+      for (const sale of cases) {
+        const revenues = items.map(item => generatedLineRevenue(query.sql, sale, item));
+        // The emitted SQL and accounting's pure JS helper must agree per line,
+        // and both must reconcile to the known net invoice revenue/profit.
+        for (const [index, item] of items.entries()) {
+          expect(revenues[index]).toBeCloseTo(item.price_dinar * item.quantity * discountFactorFor(sale), 8);
+        }
+        expect(revenues.reduce((total, amount) => total + amount, 0)).toBe(sale.revenue);
+        expect(revenues.reduce((total, amount, index) => total + amount - items[index].cost * items[index].quantity, 0)).toBe(sale.profit);
+      }
+    }
   });
 
   it("7. business dates and day bounds follow Asia/Baghdad, not the UTC clock", () => {

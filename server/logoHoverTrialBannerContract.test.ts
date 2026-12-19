@@ -1,8 +1,12 @@
+/* @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import postcss from "postcss";
+import { MilonBrand } from "@/components/branding/MilonBrand";
+import { publicHarness } from "./fixtures/brand/publicHarness";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
 
@@ -30,7 +34,8 @@ function value(node: ts.JsxOpeningElement | ts.JsxSelfClosingElement, name: stri
   return initializer && ts.isJsxExpression(initializer) ? initializer.expression?.getText() : initializer?.getText();
 }
 
-describe("octopus logo hover in headers and footers", () => {
+describe("approved horizontal signature and legacy motion boundaries", () => {
+  const ui = publicHarness();
   const brand = read("client/src/components/branding/MilonBrand.tsx");
   const css = read("client/src/index.css");
   const launcher = read("client/src/pages/StoreAppLauncher.tsx");
@@ -38,9 +43,48 @@ describe("octopus logo hover in headers and footers", () => {
   it("keeps the shared header/footer lockup interactive without restoring a redundant launcher logo", () => {
     expect(brand).toContain("milon-brand inline-flex");
     expect(brand).toContain('milon-brand--inverted');
-    expect(brand).toContain("milon-brand-mark relative");
+    // v3.1 contains the red X inside the full signature. Adding the retired
+    // separately animated octopus/mark would duplicate that identity.
+    expect(brand).toContain('className="xm-platform-signature-slot"');
+    expect(brand.match(/<BrandLogo\b/g)).toHaveLength(1);
+    expect(brand).toContain('variant="full"');
+    expect(brand).not.toContain('milon-brand-mark');
+    expect(brand).toContain('role="img"');
+    expect(brand).toContain('aria-label="X-Milon"');
     expect(launcher).not.toContain("BrandLogo");
     expect(launcher).not.toContain('className="launcher-brand milon-brand"');
+  });
+
+  it.each([false, true])("keeps the real signature in a keyboard-focusable link without an extra animated mark (inverted=%s)", async inverted => {
+    await ui.render(createElement("a", { href: "/", "aria-label": "X-Milon home" }, createElement(MilonBrand, { inverted })));
+    const link = ui.container.querySelector("a")!;
+    const lockup = link.querySelector('[role="img"][aria-label="X-Milon"]')!;
+    expect(lockup).not.toBeNull();
+    expect(lockup.querySelectorAll("img")).toHaveLength(1);
+    expect(lockup.querySelector('img[data-xm-brand-variant="full"]')).not.toBeNull();
+    expect(lockup.querySelector(".milon-brand-mark")).toBeNull();
+    expect(link.getAttribute("href")).toBe("/");
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    expect(lockup.classList.contains("milon-brand--inverted")).toBe(inverted);
+  });
+
+  it("keeps the current signature stationary and disables its duplicate pseudo artwork", () => {
+    const identity = postcss.parse(read("client/src/styles/milon-identity.css"));
+    const stationary = identity.nodes.flatMap(node => node.type === "atrule" && node.name === "media" && node.params === "screen" ? node.nodes ?? [] : [])
+      .filter((node): node is postcss.Rule => node.type === "rule" && node.selector === "html body .milon-brand");
+    expect(stationary.length).toBeGreaterThan(0);
+    const transforms = stationary.flatMap(rule => rule.nodes.filter(node => node.type === "decl" && node.prop === "transform"));
+    expect(transforms.map(node => node.type === "decl" && [node.value, node.important])).toEqual([["none", true]]);
+    const platform = postcss.parse(read("client/src/styles/xm-platform-brand.css"));
+    const duplicate: postcss.Rule[] = [];
+    platform.walkRules(rule => { if (rule.selector.endsWith(".xm-platform-signature-slot::before")) duplicate.push(rule); });
+    expect(duplicate).toHaveLength(1);
+    expect(duplicate[0].nodes.filter(node => node.type === "decl").map(node => node.type === "decl" && [node.prop, node.value, node.important]))
+      .toEqual([["content", "none", true], ["display", "none", true]]);
+    platform.walkDecls(declaration => {
+      expect(declaration.prop).not.toMatch(/^(?:animation(?:-.*)?|transition(?:-.*)?|transform)$/);
+    });
   });
 
   it("animates only transform and filter, never adding a box or circle behind the logo", () => {

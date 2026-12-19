@@ -15,7 +15,9 @@ const state = vi.hoisted(() => ({
   accounting: false,
   listError: false,
   detailsError: false,
+  customerProfileId: undefined as string | undefined,
   mutations: {} as Record<string, ReturnType<typeof vi.fn>>,
+  mutationOptions: {} as Record<string, { onError?: (error: Error) => void }>,
   queryCalls: [] as Array<{ path: string; input: unknown; options: any }>,
 }));
 const debts = [
@@ -28,7 +30,7 @@ function data(path: string, input?: unknown) {
   if (path === "debts.stats") return { allRecords: 2, netIQD: 80000, netUSD: -75, receivable: { remainingIQD: 80000, remainingUSD: 0, totalUSD: 0, count: 1, active: 1 }, payable: { remainingIQD: 0, remainingUSD: 75, totalUSD: 100.25, count: 1, active: 1 } };
   if (path === "installments.list") return { items: [installment] };
   if (path === "installments.stats") return { totalContracts: 1, activeContracts: 1, completedContracts: 0, overdueContracts: 0, collectedByCurrency: { IQD: 0, USD: 25 }, remainingByCurrency: { IQD: 0, USD: 75.01 } };
-  if (path === "installments.getById") return state.detailsError ? undefined : { installment, payments: [] };
+  if (path === "installments.getById") return state.detailsError ? undefined : { installment, payments: [], customerProfileId: state.customerProfileId };
   return [];
 }
 function node(path = ""): any {
@@ -40,7 +42,7 @@ function node(path = ""): any {
       state.queryCalls.push({ path, input, options });
       return { data: options?.enabled === false ? undefined : data(path, input), isLoading: false, isFetching: false, isError: path === "debts.searchPage" || path.endsWith(".list") ? state.listError : path.endsWith(".getById") && state.detailsError, refetch: vi.fn() };
     };
-    if (key === "useMutation") return () => { state.mutations[path] ||= vi.fn(); return { mutate: state.mutations[path], mutateAsync: state.mutations[path], isPending: false }; };
+    if (key === "useMutation") return (options: { onError?: (error: Error) => void }) => { state.mutationOptions[path] = options; state.mutations[path] ||= vi.fn(); return { mutate: state.mutations[path], mutateAsync: state.mutations[path], isPending: false }; };
     return node(path ? `${path}.${key}` : key);
   } });
 }
@@ -71,7 +73,7 @@ beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: vi.fn() });
   state.view = true; state.manage = true; state.accounting = false; state.listError = false; state.detailsError = false;
-  state.mutations = {}; state.queryCalls = [];
+  state.customerProfileId = undefined; state.mutations = {}; state.mutationOptions = {}; state.queryCalls = [];
   window.localStorage.clear(); window.localStorage.setItem(WORKSPACE_LOCALE_KEY, "en");
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
 });
@@ -234,6 +236,53 @@ describe("Pearl debt and installment presentation contracts", () => {
     visit(sf);
     expect(sf.getFullText()).toContain("...(detailsData?.customerProfileId ? { customerProfileId: detailsData.customerProfileId } : {})");
     expect(payloads).toContainEqual(["customerProfileId", "customerName", "customerPhone", "itemDescription", "currency", "totalPrice", "downPayment", "numberOfMonths", "startDate", "notes"]);
-    expect(payloads).toContainEqual(["installmentId", "", "amount", "paymentDate", "paymentMethod", "notes"]);
+    // Payment fields now reach mutate through a spread plus requestId; verify
+    // the submitted values below instead of depending on that object layout.
+  });
+  it.each([undefined, "test-customer-profile"])("preserves the exact payment payload and replay key with customer profile %s", async (customerProfileId) => {
+    state.customerProfileId = customerProfileId;
+    await render(Installments);
+    await click("Record payment");
+    expect(mutationsMade()).toBe(0);
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const set = (label: string, value: string) => {
+      const input = dialog().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      expect(input).toBeTruthy();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const submit = async () => {
+      const button = [...dialog().querySelectorAll("button")].find(el => el.textContent?.trim() === "Record payment")!;
+      expect(button).toBeTruthy();
+      expect(button.disabled).toBe(false);
+      await act(async () => button.click());
+    };
+    expect(dialog().querySelector<HTMLInputElement>('input[aria-label="Amount"]')?.value).toBe("25.01");
+    await act(async () => { set("Payment date", "2026-12-18"); set("Notes", "Synthetic payment only"); });
+    await submit();
+    const mutation = state.mutations["installments.addPayment"];
+    expect(mutation).toHaveBeenCalledTimes(1);
+    const payment = mutation.mock.calls[0][0];
+    expect(payment).toEqual({
+      installmentId: "test-contract",
+      ...(customerProfileId ? { customerProfileId } : {}),
+      amount: 25.01,
+      paymentDate: "2026-12-18",
+      paymentMethod: "cash",
+      notes: "Synthetic payment only",
+      requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i),
+    });
+    await act(async () => state.mutationOptions["installments.addPayment"].onError!(new Error("Synthetic ambiguous payment failure")));
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe("Synthetic ambiguous payment failure");
+    await submit();
+    expect(mutation).toHaveBeenCalledTimes(2);
+    expect(mutation.mock.calls[1]).toEqual([payment]);
+    await act(async () => set("Amount", "25.00"));
+    await submit();
+    expect(mutation).toHaveBeenCalledTimes(3);
+    const changedPayment = mutation.mock.calls[2][0];
+    expect(changedPayment).toEqual({ ...payment, amount: 25, requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i) });
+    expect(changedPayment.requestId).not.toBe(payment.requestId);
+    expect(mutationsMade()).toBe(3);
   });
 });

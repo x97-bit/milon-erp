@@ -6,6 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+const exportMocks = vi.hoisted(() => ({ pdf: vi.fn(), excel: vi.fn() }));
+vi.mock("@/utils/accountingReportExports", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/utils/accountingReportExports")>(),
+  downloadConsolidatedAccountingPdf: exportMocks.pdf,
+  downloadConsolidatedAccountingExcel: exportMocks.excel,
+}));
 const state = vi.hoisted(() => ({
   language: "ar",
   queries: {} as Record<string, any>,
@@ -124,9 +130,46 @@ async function selectAccount(label: string) {
   expect(button, `account ${label}`).toBeDefined();
   await act(async () => button?.click());
 }
+async function changeDate(id: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(`#${id}`);
+  expect(input, id).not.toBeNull();
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+    input!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+const exportData = () => ({
+  generatedAt: "2026-11-30T12:00:00Z",
+  store: { id: "synthetic-financial", name: "Synthetic store" },
+  period: { startDate: "2026-11-01", endDate: "2026-11-30" },
+  report: { revenue: { total: 100_000, phoneSalesUSD: 25.5 }, costs: { total: 60_000 }, profit: { net: 40_000 } },
+  cashFlow: { totalIn: 70_000, totalOut: 5_000, netFlow: 65_000 },
+  receivables: { grandTotal: 30_000, grandTotalUSD: 12.5 },
+  reconciliation: { status: "open", periods: [] },
+});
+async function prepareExport() {
+  const data = exportData();
+  const refetch = vi.fn().mockResolvedValue({ data, error: null });
+  state.queries["accounting.reports.consolidated"] = query(undefined, { refetch });
+  await render(createElement(Accounting, { initialExportPeriod: "custom" }));
+  await changeDate("accounting-export-start-date", data.period.startDate);
+  await changeDate("accounting-export-end-date", data.period.endDate);
+  return { data, refetch };
+}
 beforeEach(() => {
   vi.stubGlobal("React", React);
+  vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden in financial fixtures"); }));
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  window.history.replaceState(null, "", "/accounting");
+  exportMocks.pdf.mockReset().mockResolvedValue(undefined);
+  exportMocks.excel.mockReset().mockResolvedValue(undefined);
   state.language = "ar";
   state.queries = {};
   state.inputs = [];
@@ -141,6 +184,7 @@ afterEach(async () => {
   root = undefined;
   container = undefined;
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -333,6 +377,96 @@ describe("Pearl 09 financial presentation", () => {
     expect(container?.textContent).toContain("$50 USD");
     expect(container?.textContent).not.toContain("5,050");
   });
+  it.each([ ["PDF مجمّع", "pdf", "excel"], ["Excel مجمّع", "excel", "pdf"] ] as const)("exports %s independently using the exact scoped server response and a live pre-save guard", async (label, format, other) => {
+    const { data, refetch } = await prepareExport();
+    const before = JSON.stringify(data);
+    await click(label);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(state.inputs.filter(input => input.path === "accounting.reports.consolidated").at(-1)).toEqual({
+      path: "accounting.reports.consolidated", input: data.period, options: { enabled: false, retry: false },
+    });
+    expect(exportMocks[format]).toHaveBeenCalledTimes(1);
+    expect(exportMocks[format]).toHaveBeenCalledWith(data, expect.any(Function));
+    expect(exportMocks[format].mock.calls[0][0]).toBe(data);
+    const beforeSave = exportMocks[format].mock.calls[0][1];
+    expect(beforeSave).not.toThrow();
+    expect(exportMocks[other]).not.toHaveBeenCalled();
+    expect(state.mutations).toEqual([]);
+    expect(JSON.stringify(data)).toBe(before);
+    expect(fetch).not.toHaveBeenCalled();
+    await changeDate("accounting-export-start-date", "2026-11-02");
+    expect(beforeSave).toThrow("ACCOUNTING_EXPORT_SCOPE_CHANGED");
+  });
+  it("serializes export requests, disables both formats during download, then permits an independent retry", async () => {
+    const { refetch } = await prepareExport();
+    const pending = deferred<void>();
+    exportMocks.pdf.mockReturnValueOnce(pending.promise);
+    await click("PDF مجمّع");
+    const controls = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .filter(button => ["PDF مجمّع", "Excel مجمّع"].includes(button.textContent!.trim()));
+    expect(controls).toHaveLength(2);
+    expect(controls.map(button => button.disabled)).toEqual([true, true]);
+    await act(async () => controls.forEach(button => button.click()));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(exportMocks.pdf).toHaveBeenCalledTimes(1);
+    expect(exportMocks.excel).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    expect(controls.map(button => button.disabled)).toEqual([false, false]);
+    await click("Excel مجمّع");
+    expect(refetch).toHaveBeenCalledTimes(2);
+    expect(exportMocks.excel).toHaveBeenCalledTimes(1);
+    expect(state.mutations).toEqual([]);
+  });
+  it.each(["mismatched period", "query error", "empty response"])("refuses both exports for a %s without changing financial records", async (failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { data, refetch } = await prepareExport();
+    refetch.mockResolvedValue(failure === "mismatched period"
+      ? { data: { ...data, period: { ...data.period, endDate: "2026-11-29" } }, error: null }
+      : failure === "query error" ? { data, error: new Error("Synthetic unavailable report") } : { data: undefined, error: null });
+    await click("PDF مجمّع");
+    await click("Excel مجمّع");
+    expect(refetch).toHaveBeenCalledTimes(2);
+    expect(exportMocks.pdf).not.toHaveBeenCalled();
+    expect(exportMocks.excel).not.toHaveBeenCalled();
+    expect(state.mutations).toEqual([]);
+    expect(console.error).toHaveBeenCalledTimes(2);
+  });
+  it("rejects an in-flight response after the selected date scope changes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { data, refetch } = await prepareExport();
+    const pending = deferred<{ data: ReturnType<typeof exportData>; error: null }>();
+    refetch.mockReturnValueOnce(pending.promise);
+    await click("PDF مجمّع");
+    await changeDate("accounting-export-start-date", "2026-11-02");
+    await act(async () => pending.resolve({ data, error: null }));
+    expect(exportMocks.pdf).not.toHaveBeenCalled();
+    expect(exportMocks.excel).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith("Consolidated accounting export failed", expect.objectContaining({ message: "ACCOUNTING_EXPORT_SCOPE_CHANGED" }));
+    expect(state.mutations).toEqual([]);
+  });
+  it("invalidates the download guard when the accounting screen unmounts", async () => {
+    await prepareExport();
+    await click("PDF مجمّع");
+    const beforeSave = exportMocks.pdf.mock.calls[0][1];
+    expect(beforeSave).not.toThrow();
+    await act(async () => root!.unmount());
+    root = undefined;
+    expect(beforeSave).toThrow("ACCOUNTING_EXPORT_SCOPE_CHANGED");
+    expect(state.mutations).toEqual([]);
+  });
+  it("disables both export formats for reversed dates without querying or mutating", async () => {
+    const { refetch } = await prepareExport();
+    await changeDate("accounting-export-start-date", "2026-12-01");
+    const controls = Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .filter(button => ["PDF مجمّع", "Excel مجمّع"].includes(button.textContent!.trim()));
+    expect(controls).toHaveLength(2);
+    expect(controls.map(button => button.disabled)).toEqual([true, true]);
+    await act(async () => controls.forEach(button => button.click()));
+    expect(refetch).not.toHaveBeenCalled();
+    expect(exportMocks.pdf).not.toHaveBeenCalled();
+    expect(exportMocks.excel).not.toHaveBeenCalled();
+    expect(state.mutations).toEqual([]);
+  });
   it("preserves financial expressions, lock permissions, independent exports and local mobile CSS", () => {
     const project = path.resolve(__dirname, "..");
     const read = (file: string) =>
@@ -354,10 +488,10 @@ describe("Pearl 09 financial presentation", () => {
       /constnetProfit=typeofoverview\.profit\.net==="number"\?overview\.profit\.net:\(?grossProfit-operatingExpenses\)?;/
     );
     expect(accounting).toContain(
-      "downloadConsolidatedAccountingPdf(result.data)"
+      "downloadConsolidatedAccountingPdf(result.data, checkRange)"
     );
     expect(accounting).toContain(
-      "downloadConsolidatedAccountingExcel(result.data)"
+      "downloadConsolidatedAccountingExcel(result.data, checkRange)"
     );
     expect(journal).toContain("trpc.cashRegister.journal.useQuery(queryInput");
     expect(journal).toContain(

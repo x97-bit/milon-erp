@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import * as directory from "./backupCustomerDirectory";
 import { localTestDatabase } from "./testSupport/localTestDatabase";
 /**
  * Batch 9 DBP-10: real SQL on an allowlisted loopback *_test database with
@@ -53,10 +54,19 @@ describe.skipIf(!target)("DBP-10 clear-existing import guard on allowlisted loca
     backup = (storeId) => backupDataRouter.createCaller(ctx(storeId) as any);
   });
   afterAll(async () => {
+    vi.restoreAllMocks();
     await cleanup().catch(() => undefined);
     await holder.pool?.end();
   });
+  it("refuses even an empty-finance import on a physically installed profile schema", async () => {
+    expect((await directory.readCustomerDirectoryBackupShape(holder.db, false)).installed).toBe(true);
+    await expect(backup(B).import({ data: { suppliers: [] }, clearExisting: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await q("SELECT id FROM suppliers WHERE store_id=?", [B])).toEqual([{ id: "b9s-b" }]);
+  });
+  // The full CI bootstrap now contains the directory. Exercise both legacy
+  // branches by varying only that metadata result; all SQL and guards are real.
   it("refuses to clear a store with posted cash/journal evidence and leaves every row in place", async () => {
+    vi.spyOn(directory, "readCustomerDirectoryBackupShape").mockResolvedValueOnce({installed:false});
     await expect(backup(A).import({ data: { suppliers: [] }, clearExisting: true }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(await q("SELECT id FROM supplier_payments WHERE store_id=?", [A])).toEqual([{ id: "b9pay-a" }]);
@@ -65,6 +75,7 @@ describe.skipIf(!target)("DBP-10 clear-existing import guard on allowlisted loca
     expect((await q("SELECT COUNT(*) n FROM journal_entries WHERE store_id=?", [A]))[0].n).toBe(1);
   });
   it("still clears and re-imports a store with no posted finance, without touching the other store", async () => {
+    vi.spyOn(directory, "readCustomerDirectoryBackupShape").mockResolvedValueOnce({installed:false});
     await expect(backup(B).import({ data: { suppliers: [{ id: "b9s-b2", name: "Imported supplier" }] }, clearExisting: true }))
       .resolves.toMatchObject({ success: true, imported: { suppliers: 1 } });
     expect(await q("SELECT id FROM suppliers WHERE store_id=? ORDER BY id", [B])).toEqual([{ id: "b9s-b2" }]);

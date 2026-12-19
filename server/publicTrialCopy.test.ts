@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { JSDOM } from "jsdom";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -53,9 +53,13 @@ function publicSsr(path: string) {
 
 describe("public new-registration trial copy", () => {
   it("keeps all existing HTML schemas and non-trial FAQ fields unchanged against the production snapshot", () => {
-    const originalHtml = execFileSync("git", ["show", `${productionCommit}:client/index.html`], {
-      cwd: process.cwd(), encoding: "utf8", env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
-    }).replaceAll("الموبايل في العراق", "الموبايل"); // Approved product copy only, not local article titles.
+    // Exact `git show 7ae19a8dc3ae4a28170dbfa165d4823dc815f8bd:client/index.html`.
+    // Preserve the original snapshot in ZIP deliveries; do not baseline candidate HTML.
+    const historicalHtml = readFileSync(resolve(import.meta.dirname,
+      `fixtures/history/public-trial-${productionCommit}/client-index.html.txt`), "utf8");
+    expect(createHash("sha256").update(historicalHtml).digest("hex"))
+      .toBe("3d80e85ee29be4e8227ca9b35b14217dfee915ec80051430785ee04fecdc206c");
+    const originalHtml = historicalHtml.replaceAll("الموبايل في العراق", "الموبايل"); // Approved product copy only, not local article titles.
     const originalSchemas = schemas(originalHtml);
     const currentSchemas = schemas(html);
     expect(currentSchemas).toHaveLength(5);

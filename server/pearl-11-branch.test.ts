@@ -120,15 +120,27 @@ describe("Pearl staff/grants — presentation preserves real contracts", () => {
 
   it("workspace locale changes all editor copy/direction without changing any grants", async () => {
     await render(React.createElement(DraftHarness));
-    const selected = container.querySelectorAll('[data-permission-leaf][data-selected="true"]').length;
-    await act(async () => button(container, "English").click());
+    const grants = () => Array.from(container.querySelectorAll('[data-permission-leaf]'), leaf => ({
+      id: leaf.getAttribute("data-permission-id"), selected: leaf.getAttribute("data-selected"),
+    }));
+    const before = grants();
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="لغة مساحة العمل"]');
+    expect(select).not.toBeNull();
+    expect(select!.value).toBe("ar");
+    expect(select!.disabled).toBe(false);
+    expect(Array.from(select!.options, option => option.value)).toEqual(["ar", "en", "ckb"]);
+    await act(async () => { select!.value = "en"; select!.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(select!.value).toBe("en");
+    expect(select!.getAttribute("aria-label")).toBe("Workspace language");
     expect(document.documentElement.lang).toBe("en"); expect(document.documentElement.dir).toBe("ltr");
     expect(container.querySelector("[data-permission-editor]")?.getAttribute("dir")).toBe("ltr");
     expect(container.textContent).toContain("Workspace language");
     expect(container.textContent).toContain("A title is not a grant");
     expect(checkbox(container, "View payroll")).toBeTruthy();
-    expect(container.querySelectorAll('[data-permission-leaf][data-selected="true"]')).toHaveLength(selected);
+    expect(grants()).toEqual(before);
     expect(calls.save).not.toHaveBeenCalled();
+    expect(calls.create).not.toHaveBeenCalled();
+    expect(calls.update).not.toHaveBeenCalled();
   });
 
   it("review requires sensitive-grant confirmation and saves only the changed scoped key", async () => {

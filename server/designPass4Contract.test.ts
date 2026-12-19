@@ -1,7 +1,68 @@
+/* @vitest-environment jsdom */
 import { containsCode } from "./fixtures/sourceSyntaxContains";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceLocaleProvider } from "@/contexts/WorkspaceLocale";
+import { DisplayLocaleContext } from "@/lib/displayCopy";
+import { loadSorani } from "@/lib/sorani";
+
+const state = vi.hoisted(() => ({
+  inputs: [] as { path: string; input: unknown }[],
+  queries: {} as Record<string, unknown>,
+  manage: true,
+}));
+function trpcNode(route = ""): any {
+  return new Proxy(() => undefined, {
+    get: (_target, property) => {
+      const key = String(property);
+      if (key === "useQuery") return (input: unknown) => {
+        state.inputs.push({ path: route, input });
+        return state.queries[route] ?? { data: [], isLoading: false, isFetching: false, isError: false, refetch: vi.fn() };
+      };
+      if (key === "useMutation") return () => ({ mutate: vi.fn(), isPending: false });
+      if (key === "useUtils") return () => trpcNode("utils");
+      if (key === "invalidate") return vi.fn();
+      return trpcNode(route ? `${route}.${key}` : key);
+    },
+  });
+}
+vi.mock("@/lib/trpc", () => ({ trpc: trpcNode() }));
+vi.mock("@/hooks/usePermissions", () => ({
+  usePermissions: () => ({ canView: () => true, canManage: () => state.manage }),
+}));
+import { CustomerStatement } from "@/pages/AccountStatements";
+import { HREmployees } from "@/components/hr/HREmployees";
+
+let domRoot: Root | undefined;
+let container: HTMLDivElement;
+async function render(node: React.ReactNode, locale: "ar" | "ckb" = "ar") {
+  if (!domRoot) {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    domRoot = createRoot(container);
+  }
+  await act(async () => domRoot!.render(createElement(WorkspaceLocaleProvider, null,
+    createElement(DisplayLocaleContext.Provider, { value: locale }, node))));
+}
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  state.inputs = [];
+  state.queries = {};
+  state.manage = true;
+  window.localStorage.setItem("milon-workspace-locale", "ar");
+});
+afterEach(async () => {
+  await act(async () => domRoot?.unmount());
+  domRoot = undefined;
+  document.body.innerHTML = "";
+  window.localStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 /*
  * Design pass 4 source contracts. Each assertion corresponds to a defect found
@@ -30,10 +91,34 @@ describe("design pass 4 contracts", () => {
     const page = read("client/src/pages/AccountStatements.tsx");
     const router = read("server/accountingRouter.ts");
     expect(page).not.toContain("trpc.sales.list.useQuery({ limit: 500 })");
-    expect(containsCode(page, "trpc.accounting.statements.customers.useQuery()"), "trpc.accounting.statements.customers.useQuery()").toBe(true);
+    expect(containsCode(page, "trpc.accounting.statements.customers.useQuery(profileId ? { customerProfileId: profileId } : undefined)"), "profile-scoped directory query").toBe(true);
     expect(page).toMatch(/title=\{text\(\s*"تعذر تحميل قائمة العملاء",\s*"Unable to load customers"\s*\)\}/);
     expect(containsCode(page, "onRetry={() => void directory.refetch()}"), "onRetry={() => void directory.refetch()}").toBe(true);
     expect(router).toMatch(/customers: protectedProcedure\.use\(requirePermission\("accountingView"\)\)/);
+  });
+
+  it.each([undefined, "synthetic-profile-4"])("requests the server directory with profile %s and never fetches sales", async (profileId) => {
+    await render(createElement(CustomerStatement, { profileId }));
+    expect(state.inputs.filter(input => input.path === "accounting.statements.customers")).toEqual([
+      { path: "accounting.statements.customers", input: profileId ? { customerProfileId: profileId } : undefined },
+    ]);
+    expect(state.inputs.some(input => input.path.startsWith("sales."))).toBe(false);
+  });
+
+  it("does not show stale customers or fake zero balances on directory failure and retries that query", async () => {
+    const refetch = vi.fn();
+    state.queries["accounting.statements.customers"] = {
+      data: [{ name: "STALE-CUSTOMER", salesTotal: { IQD: 0 }, openDebt: { IQD: 0 }, openInstallments: { IQD: 0 } }],
+      isLoading: false, isFetching: false, isError: true, refetch,
+    };
+    await render(createElement(CustomerStatement));
+    expect(container.textContent).toContain("تعذر تحميل قائمة العملاء");
+    expect(container.textContent).not.toContain("STALE-CUSTOMER");
+    expect(container.querySelectorAll("button[aria-pressed]")).toHaveLength(0);
+    const retry = Array.from(container.querySelectorAll("button")).find(button => button.textContent?.includes("إعادة المحاولة"));
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it("shows installment money per currency instead of a cross-currency sum", () => {
@@ -184,7 +269,26 @@ describe("design pass 4 contracts", () => {
 
   it("keeps HR employee row actions reachable without hover", () => {
     const employees = read("client/src/components/hr/HREmployees.tsx");
-    expect(containsCode(employees, 'aria-label="إجراءات الموظف"'), 'aria-label="إجراءات الموظف"').toBe(true);
+    expect(containsCode(employees, 'aria-label={uiCopy("إجراءات الموظف")}'), "localized employee actions accessible name").toBe(true);
+    expect(containsCode(employees, "const uiCopy = useDisplayCopy();"), "real display-copy hook").toBe(true);
     expect(employees).not.toContain("opacity-0 group-hover:opacity-100");
+  });
+
+  it.each([ ["ar", "إجراءات الموظف"], ["ckb", "کردارەکانی کارمەند"] ] as const)("keeps a named, enabled HR action trigger in %s without a hover event", async (locale, label) => {
+    await loadSorani();
+    state.queries["hr.employees.list"] = {
+      data: [{ id: "employee-4", name: "Synthetic employee", status: "active", employmentType: "full_time", baseSalary: 0 }],
+      isLoading: false,
+    };
+    await render(createElement(HREmployees), locale);
+    const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    expect(trigger).not.toBeNull();
+    expect(trigger!.disabled).toBe(false);
+    expect(trigger!.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger!.className).not.toMatch(/opacity-0|invisible|(?:^|\s)hidden(?:\s|$)/);
+    expect(trigger!.closest('[hidden], [aria-hidden="true"]')).toBeNull();
+    state.manage = false;
+    await render(createElement(HREmployees), locale);
+    expect(container.querySelector('button[aria-haspopup="menu"]')).toBeNull();
   });
 });

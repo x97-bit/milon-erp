@@ -92,6 +92,20 @@ async function cleanupFixture(root: ReturnType<typeof createRoot>, container: HT
 const account = { openId: "staff-1", role: "user", username: "staff-one" };
 const buttonByText = (root: ParentNode, text: string) => Array.from(root.querySelectorAll("button")).find(button => button.textContent?.replace(/\s+/g, " ").includes(text)) as HTMLButtonElement | undefined;
 const checkbox = (root: ParentNode, label: string) => root.querySelector(`[role="checkbox"][aria-label="${label}"]`) as HTMLButtonElement;
+async function selectEnglish(root: ParentNode) {
+  const select = root.querySelector<HTMLSelectElement>('select[aria-label="لغة مساحة العمل"]');
+  expect(select).not.toBeNull();
+  expect(select!.disabled).toBe(false);
+  expect(Array.from(select!.options, option => [option.value, option.text])).toEqual([
+    ["ar", "العربية"], ["en", "English"], ["ckb", "کوردی (سۆرانی)"],
+  ]);
+  await act(async () => {
+    select!.value = "en";
+    select!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(select!.value).toBe("en");
+  expect(select!.getAttribute("aria-label")).toBe("Workspace language");
+}
 function typeInto(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   setter.call(input, value);
@@ -169,7 +183,7 @@ describe("permission fix editor bulk controls", () => {
     expect(document.documentElement.getAttribute("lang")).toBe("ar");
     expect(document.documentElement.getAttribute("dir")).toBe("rtl");
     expect(container.textContent).toContain("لغة مساحة العمل");
-    await act(async () => buttonByText(container, "English")!.click());
+    await selectEnglish(container);
     expect(container.querySelector("[data-permission-editor]")?.getAttribute("dir")).toBe("ltr");
     expect(document.documentElement.getAttribute("lang")).toBe("en");
     expect(document.documentElement.getAttribute("dir")).toBe("ltr");
@@ -262,7 +276,7 @@ describe("permission fix employee creation", () => {
     await act(async () => buttonByText(dialog(), "التالي: الصلاحيات")!.click());
     expect(dialog().getAttribute("data-create-account-step")).toBe("permissions");
     expect(calls.create).not.toHaveBeenCalled();
-    await act(async () => buttonByText(dialog(), "English")!.click());
+    await selectEnglish(dialog());
     expect(dialog().textContent).toContain("Workspace language");
     expect(dialog().getAttribute("dir")).toBe("ltr");
     expect(document.documentElement.getAttribute("lang")).toBe("en");

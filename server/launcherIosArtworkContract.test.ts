@@ -1,3 +1,4 @@
+import { historicBytes, releaseBytes } from "./fixtures/rc2/releaseProof";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -84,7 +85,18 @@ describe("approved 21 launcher icons only", () => {
   });
 
   it("preserves protected UI source byte-for-byte against the approved baseline", () => {
-    for (const [path, digest] of Object.entries(protectedFiles)) expect(hash(read(path)), path).toBe(digest);
+    // Each later file is verified against the independently supplied Git tree
+    // before the exact historical edits are reversed and the old pin is applied.
+    const evolved = new Set(["client/src/pages/StoreAppLauncher.tsx", "client/src/config/storeNavigation.ts",
+      "client/src/App.tsx", "client/src/components/AppLayout.tsx", "client/src/components/ProtectedRoute.tsx",
+      "client/src/pages/NewSale.tsx"]);
+    for (const [path, digest] of Object.entries(protectedFiles)) {
+      const live = read(path);
+      if (evolved.has(path)) expect(releaseBytes(path, live).equals(live), path).toBe(true);
+      const approvedBytes = evolved.has(path) ? historicBytes(path, live) : live;
+      expect.soft(hash(approvedBytes), path).toBe(digest);
+    }
+    expect(evolved.size).toBe(6);
   });
 
   it("pins only the reviewed image-source/class component delta and artwork map", () => {

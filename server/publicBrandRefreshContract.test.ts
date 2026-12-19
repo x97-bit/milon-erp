@@ -1,12 +1,19 @@
+/* @vitest-environment jsdom */
 import { containsCode } from "./fixtures/sourceSyntaxContains";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createElement } from "react";
+import { Route } from "wouter";
 import { describe, expect, it } from "vitest";
 import { BRAND_LOGO_ABSOLUTE_URL, BRAND_LOGO_MASTER_URL, LEGACY_LOGO_KEYS } from "../shared/brand";
+import Blog from "@/pages/Blog";
+import { loadSorani } from "@/lib/sorani";
+import { publicHarness } from "./fixtures/brand/publicHarness";
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 
 describe("public Milon brand refresh contract", () => {
+  const ui = publicHarness("/blog");
   const landing = source("client/src/pages/Landing.tsx");
   const login = source("client/src/pages/Login.tsx");
   const about = source("client/src/pages/About.tsx");
@@ -155,8 +162,14 @@ describe("public Milon brand refresh contract", () => {
     expect(containsCode(blog, '<PublicShell page="blog-article" className="secondary-site">'), '<PublicShell page="blog-article" className="secondary-site">').toBe(true);
     expect(containsCode(blog, '<PublicHeader mode="secondary" activePath="/blog" />'), '<PublicHeader mode="secondary" activePath="/blog" />').toBe(true);
     expect(containsCode(blog, "<PublicFooter />"), "<PublicFooter />").toBe(true);
-    expect(containsCode(blog, 'dir={language === "ar" ? "rtl" : "ltr"}')).toBe(true);
-    expect(containsCode(blog, 'lang={language}')).toBe(true);
+    // Dictionary base remains binary, but locale must expose Sorani as ckb;
+    // English alone is LTR. Check all listing/article/missing-page roots.
+    const roots = blog.match(/<main\b[\s\S]*?>/g) ?? [];
+    expect(roots).toHaveLength(3);
+    for (const main of roots) {
+      expect(containsCode(main, 'dir={language === "en" ? "ltr" : "rtl"}')).toBe(true);
+      expect(containsCode(main, 'lang={locale}')).toBe(true);
+    }
     expect(blog).not.toContain("linear-gradient");
     expect(containsCode(blog, "useArticleMeta(selectedArticle)"), "useArticleMeta(selectedArticle)").toBe(true);
     expect(containsCode(blog, "useArticleStructuredData(selectedArticle)"), "useArticleStructuredData(selectedArticle)").toBe(true);
@@ -165,6 +178,48 @@ describe("public Milon brand refresh contract", () => {
     expect(containsCode(blog, "لا توجد مقالات منشورة حالياً"), "لا توجد مقالات منشورة حالياً").toBe(true);
     expect(blog).not.toContain("#0f3d2c");
   });
+
+  for (const path of ["/blog", "/blog/best-mobile-shop-management-software-iraq", "/blog/not-a-published-article"]) {
+    it.each(["ar", "en", "ckb"] as const)(`${path} renders real shared chrome and locale %s while preserving editorial language`, async locale => {
+      await loadSorani();
+      localStorage.setItem("milon-public-language", locale);
+      ui.route.navigate(path);
+      await ui.render(createElement(Route, { path: "/blog/:slug?" }, createElement(Blog)));
+      await ui.flush();
+      const main = ui.container.querySelector("main[data-milon-page='Blog']")!;
+      expect(main).not.toBeNull();
+      expect(main.getAttribute("lang")).toBe(locale);
+      expect(main.getAttribute("dir")).toBe(locale === "en" ? "ltr" : "rtl");
+      expect(ui.container.querySelectorAll(".public-header")).toHaveLength(1);
+      expect(ui.container.querySelectorAll(".public-footer")).toHaveLength(1);
+      expect(ui.container.querySelector('.public-header a[aria-current="page"]')?.getAttribute("href")).toBe("/blog");
+      expect(ui.container.querySelectorAll('.public-header [role="img"][aria-label="X-Milon"]')).toHaveLength(1);
+      expect(ui.container.querySelector('.public-footer a[href="/privacy"]')).not.toBeNull();
+      expect(ui.container.querySelector<HTMLSelectElement>(".public-header select")?.value).toBe(locale);
+      if (path === "/blog") {
+        const articles = main.querySelectorAll(".blog-card");
+        expect(articles).toHaveLength(10);
+        for (const article of articles) {
+          const link = article.querySelector("a")!;
+          expect(link.getAttribute("href")).toMatch(/^\/blog\/[a-z-]+$/);
+          expect(article.querySelector("h2")?.getAttribute("lang")).toBe("ar");
+          expect(article.querySelector("h2")?.getAttribute("dir")).toBe("rtl");
+        }
+      } else if (path.endsWith("not-a-published-article")) {
+        expect(main.querySelector("#blog-missing-title")).not.toBeNull();
+        expect(main.querySelector('a[href="/blog"]')).not.toBeNull();
+        expect(main.querySelector(".blog-copy")).toBeNull();
+      } else {
+        const copy = main.querySelector(".blog-copy")!;
+        expect(copy.getAttribute("lang")).toBe("ar");
+        expect(copy.getAttribute("dir")).toBe("rtl");
+        expect(copy.textContent).toContain("إدارة محل موبايلات في العراق تتطلب نظاماً متكاملاً");
+        const data = JSON.parse(document.querySelector("#article-jsonld")!.textContent!);
+        expect(data.inLanguage).toBe("ar");
+        expect(data.publisher.logo.url).toBe(BRAND_LOGO_ABSOLUTE_URL);
+      }
+    });
+  }
 
   it("uses the current Milon identity in server-rendered blog sharing metadata", () => {
     expect(containsCode(blogSeo, "milon-erp-hero_58fce3cd.webp"), "milon-erp-hero_58fce3cd.webp").toBe(true);

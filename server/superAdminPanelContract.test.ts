@@ -5,6 +5,9 @@ import path from "node:path";
 import ts from "typescript";
 import { TRPCError } from "@trpc/server";
 import { addBusinessDays, businessDate, businessDayEndUtcExclusive, businessDayStartUtc } from "../shared/businessDate";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DisplayLocaleContext, useDisplayCopy } from "../client/src/lib/displayCopy";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(path.resolve(root, file), "utf8");
@@ -165,7 +168,43 @@ describe("super-admin pages", () => {
   it("names the selection checkboxes on the store management page", () => {
     const management = read("client/src/pages/SuperAdminManagement.tsx");
     expect(containsCode(management, 'aria-label={text("تحديد النتائج المعروضة", "Select displayed results")}'), 'aria-label={text("تحديد النتائج المعروضة", "Select displayed results")}').toBe(true);
-    expect(containsCode(management, 'aria-label={text(`تحديد المتجر ${store.name}`, `Select ${store.name}`)}')).toBe(true);
+    expect(containsCode(management, 'aria-label={text(uiCopy`تحديد المتجر ${store.name}`, `Select ${store.name}`)}')).toBe(true);
+
+    // Execute the actual Checkbox label expressions with the real display-copy
+    // hook: adding the translation tag must not drop either locale or the store name.
+    const file = ts.createSourceFile("management.tsx", management, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const labels: ts.Expression[] = [];
+    function visit(node: ts.Node) {
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === "Checkbox") {
+        const label = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(file) === "aria-label");
+        if (!label || !ts.isJsxAttribute(label) || !label.initializer || !ts.isJsxExpression(label.initializer) || !label.initializer.expression) {
+          throw new Error("Every actual store selection Checkbox needs an accessible label");
+        }
+        labels.push(label.initializer.expression);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(file);
+    expect(labels).toHaveLength(2);
+    const actualLabels = labels.map(expression => new Function("text", "uiCopy", "store", ts.transpileModule(
+      `return (${expression.getText(file)});`,
+      { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } },
+    ).outputText) as (text: (ar: string, en: string) => string, uiCopy: ReturnType<typeof useDisplayCopy>, store: { name: string }) => string);
+    for (const locale of ["ar", "en"] as const) {
+      for (const name of ["Synthetic Alpha", "متجر تجريبي باء"]) {
+        let renderedLabels: string[] = [];
+        function Probe() {
+          const uiCopy = useDisplayCopy();
+          const text = (ar: string, en: string) => locale === "ar" ? ar : en;
+          renderedLabels = actualLabels.map(label => label(text, uiCopy, { name }));
+          return null;
+        }
+        renderToStaticMarkup(createElement(DisplayLocaleContext.Provider, { value: locale }, createElement(Probe)));
+        expect(renderedLabels).toEqual(locale === "ar"
+          ? ["تحديد النتائج المعروضة", `تحديد المتجر ${name}`]
+          : ["Select displayed results", `Select ${name}`]);
+      }
+    }
   });
 
   it("keeps unrouted legacy super-admin pages deleted", () => {

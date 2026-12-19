@@ -15,6 +15,7 @@ import { businessDate } from "../shared/businessDate";
 import { writeInventoryEdit } from "./inventoryCostEdit";
 import { assertInventoryCreateMoney, assertInventoryEditMoney } from "./purchaseMoney";
 import { assertImeisAvailable, normalizeImei, normalizeImeiList } from "./imeiGuard";
+import { replacementInventoryConditions } from "./replacementInventory";
 
 import { inventoryDeleteReason, validateInventoryCount } from "./inventorySafety";
 
@@ -118,6 +119,27 @@ async function assertImeiEditAllowed(storeId: string, id: string, data: { imei?:
   });
 }
 export const inventoryRouter = router({
+  // Filter before pagination: exchanges must be able to find stock beyond the first page.
+  listReplacements: protectedProcedure.use(requirePermission("inventoryView")).input(z.object({
+    page: z.number().int().min(1).default(1),
+    limit: z.number().int().min(1).max(200).default(25),
+    search: z.string().trim().max(200).optional(),
+  }).default({ page: 1, limit: 25 })).query(async ({ input, ctx }) => {
+    const { page, limit, search } = input;
+    const whereClause = and(
+      replacementInventoryConditions(ctx.user.storeId),
+      search ? sql`(${schema.inventory.name} LIKE ${`%${search}%`} OR ${schema.inventory.model} LIKE ${`%${search}%`} OR ${schema.inventory.imei} LIKE ${`%${search}%`} OR ${schema.inventory.barcode} LIKE ${`%${search}%`})` : undefined,
+    );
+    const [items, [countResult]] = await Promise.all([
+      db.select().from(schema.inventory).where(whereClause)
+        .orderBy(desc(schema.inventory.createdAt), desc(schema.inventory.id))
+        .limit(limit).offset((page - 1) * limit),
+      db.select({ count: sql<number>`COUNT(*)` }).from(schema.inventory).where(whereClause),
+    ]);
+    const total = Number(countResult?.count || 0);
+    return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit), hasNext: page * limit < total, hasPrev: page > 1 } };
+  }),
+
   // Paginated inventory list. The same predicate powers the authoritative summary.
   list: protectedProcedure.use(requirePermission("inventoryView")).input(inventoryListInput).query(async ({ input, ctx }) => {
     const storeId = ctx.user.storeId;

@@ -19,7 +19,7 @@ import { calculateWarrantyClaimCost } from "./warrantyCost";
 import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
-import { businessDate, addBusinessDays } from "../shared/businessDate";
+import { businessDate, addBusinessDays, isCanonicalBusinessDate } from "../shared/businessDate";
 import { signWarrantyVerifyKey } from "./warrantyVerifyKey";
 import { reserveWarrantyNumbers } from "./warrantySequence";
 
@@ -140,7 +140,7 @@ export const warrantyRouter = router({
       deviceImei: z.string().optional(),
       deviceStorage: z.string().optional(),
       warrantyType: z.enum(["comprehensive", "screen", "battery", "software", "custom"]).default("comprehensive"),
-      startDate: z.string(),
+      startDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
       durationDays: z.number().int().min(1).max(3650),
       conditions: z.string().optional(),
       exclusions: z.string().optional(),

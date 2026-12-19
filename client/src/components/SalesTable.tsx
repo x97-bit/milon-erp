@@ -29,6 +29,7 @@ import { useState, Fragment } from "react";
 import { MobileSaleCard } from "@/components/MobileSaleCard";
 import { SaleVoidDialog } from "@/components/SaleVoidDialog";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
 
 interface SalesTableProps {
   entries: SalesEntry[];
@@ -378,18 +379,18 @@ export function SalesTable({
                             entry.status !== "voided" &&
                             onReturnExchange &&
                             entry.items &&
-                            entry.items.some(i => i.status !== "returned") && (
+                            entry.items.some(canReturnSaleItem) && (
                               <Button
                                 variant="ghost"
                                 size="icon"
                                 className="pearl-sales-icon-action"
                                 onClick={() => {
                                   const firstActiveItem = entry.items!.find(
-                                    i => i.status !== "returned"
+                                    canReturnSaleItem
                                   );
                                   const firstActiveIndex =
                                     entry.items!.findIndex(
-                                      i => i.status !== "returned"
+                                      canReturnSaleItem
                                     );
                                   if (firstActiveItem)
                                     onReturnExchange(
@@ -513,7 +514,8 @@ export function SalesTable({
                                     <div className="pearl-sales-row-actions">
                                       {canReturnOrExchange &&
                                         onReturnExchange &&
-                                        item.status !== "returned" && (
+                                        entry.status !== "voided" &&
+                                        canReturnSaleItem(item) && (
                                           <Button
                                             variant="ghost"
                                             size="icon"

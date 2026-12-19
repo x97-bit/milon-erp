@@ -56,7 +56,12 @@ describe("category accounting route aggregate contracts (synthetic reads only)",
   it("daily retains totals, expenses, maintenance and operating costs while reclassifying mixed sales", async () => {
     const report = await caller().reports.daily({ date: "2026-12-18" });
     expect(report.revenue).toMatchObject({ phoneSales: 90, accessories: 64, invoiceSales: 144, externalMaintenance: 50, returns: 18, total: 186, phoneSalesUSD: 2 });
-    expect(report.costs).toMatchObject({ phonePurchase: 60, accessories: 22, externalMaintenance: 20, expenses: 7, payroll: 3, payrollUSD: 11, returns: 8, total: 118 });
+    // R2: phonePurchase remains the legacy all-merchandise compatibility alias;
+    // exact product classification is retained separately and must still reconcile.
+    expect(report.costs).toMatchObject({ phonePurchase: 82, phones: 60, accessories: 22, externalMaintenance: 20, expenses: 7, payroll: 3, payrollUSD: 11, returns: 8, total: 118 });
+    expect(report.itemBreakdown.categories.phones.netCost).toBe(60);
+    expect(report.itemBreakdown.categories.accessories.netCost).toBe(22);
+    expect(report.costs.phonePurchase).toBe(report.itemBreakdown.totals.netCost);
     expect(report.profit).toMatchObject({ gross: 84, net: 68 });
     expect(report.counts).toMatchObject({ invoices: 1, phoneSales: 1, accessories: 2, returns: 1 });
   });
@@ -97,7 +102,9 @@ describe("category accounting route aggregate contracts (synthetic reads only)",
     fixture.refunds = []; fixture.legacy = [];
     const report = await caller().reports.daily({ date: "2026-12-18" });
     expect(report.revenue).toMatchObject({ phoneSales: 0, accessories: 0, spareParts: 20, other: 10, unknown: 15, invoiceAdjustments: 7, total: 102 });
-    expect(report.costs).toMatchObject({ phonePurchase: 0, accessories: 0, spareParts: 6, other: 2, unknown: 4, total: 48 });
+    expect(report.costs).toMatchObject({ phonePurchase: 12, phones: 0, accessories: 0, spareParts: 6, other: 2, unknown: 4, total: 48 });
+    expect(report.itemBreakdown.categories.phones.netCost).toBe(0);
+    expect(report.costs.phonePurchase).toBe(report.itemBreakdown.totals.netCost);
   });
 
   it("retains negative net categories on a return-only reporting day", async () => {

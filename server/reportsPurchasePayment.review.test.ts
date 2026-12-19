@@ -65,7 +65,7 @@ describe("purchase report payment facts are initial snapshots, not allocated cur
     });
   });
 
-  it("query is store/range scoped, excludes voided purchases, excludes reversals from both payment aggregates", async () => {
+  it("query is store/range scoped, excludes voided purchases, and counts dated reversals once in both payment aggregates", async () => {
     state.results.push([], [], [], [], [{ ...initial, id: "snapshot-a", purchaseDate: "2026-11-10", purchaseCurrency: "USD", name: "Synthetic item", quantity: 1, unitPrice: "100.10", status: "in_stock" }]);
     const report = await reportsRouter.createCaller(ctx).purchases({ startDate: "2026-11-01", endDate: "2026-11-30" });
     expect(report.rows[0]).toMatchObject({ paymentStatus: "partial", paidNow: 40.05, remaining: 60.05, dueDate: "2026-12-01", paymentBasis: "initial" });
@@ -73,10 +73,19 @@ describe("purchase report payment facts are initial snapshots, not allocated cur
     expect(queries).toHaveLength(5);
     for (const q of queries) expect(q.params).toContain(ctx.user.storeId);
     for (const i of [2, 3]) {
-      expect(queries[i].sql).toContain("NOT EXISTS (SELECT 1 FROM financial_reversals");
-      expect(queries[i].sql).toContain("fr.store_id = pay.store_id");
+      // R2: erasing reversed source payments rewrote their original (possibly
+      // closed) month. Preserve them and subtract only on fr.reversal_date.
+      expect(queries[i].sql).toContain("UNION ALL");
+      expect(queries[i].sql).toContain("pay.id = fr.source_id AND pay.store_id = fr.store_id");
       expect(queries[i].sql).toContain("fr.source_type = 'supplier_payment'");
       expect(queries[i].sql).toContain("pay.payment_date >=");
+      expect(queries[i].sql).toContain("pay.payment_date <=");
+      expect(queries[i].sql).toContain("fr.reversal_date >=");
+      expect(queries[i].sql).toContain("fr.reversal_date <=");
+      expect(queries[i].sql).toContain("-CASE WHEN pay.payment_currency = 'USD' THEN fr.amount_usd ELSE fr.amount_iqd END");
+      expect(queries[i].sql).not.toContain("NOT EXISTS");
+      expect(queries[i].params.filter(value => value === "2026-11-01").length).toBeGreaterThanOrEqual(2);
+      expect(queries[i].params.filter(value => value === "2026-11-30").length).toBeGreaterThanOrEqual(2);
     }
     for (const i of [0, 1, 3, 4]) expect(queries[i].sql).toContain("sp.status <> 'voided'");
     expect(queries[4].sql).toContain("ppt.total_amount AS paymentTotal");

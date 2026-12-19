@@ -4,6 +4,9 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import postcss from "postcss";
 
 const mocks = vi.hoisted(() => ({
   permissions: {
@@ -126,6 +129,39 @@ function launcherGrid(groupId?: string) {
   return grids[0];
 }
 
+// jsdom has no layout engine. Inspect the real, last-imported stylesheet rather
+// than pretending getBoundingClientRect drives the now CSS-only equal slots.
+function assertEqualSlotLayout() {
+  const source = readFileSync(resolve(process.cwd(), "client/src/pages/StoreAppLauncher.tsx"), "utf8");
+  expect(source.indexOf('import "@/styles/workspace-launcher-layout.css"')).toBeGreaterThan(source.indexOf('import "@/styles/pearl-01-workspace.css"'));
+  const css = postcss.parse(readFileSync(resolve(process.cwd(), "client/src/styles/workspace-launcher-layout.css"), "utf8"));
+  expect(css.nodes.filter(node => node.type !== "comment").every(node => node.type === "atrule" && node.name === "media" && node.params.startsWith("screen"))).toBe(true);
+  const columns: Record<string, string> = {};
+  let grids = 0, tiles = 0;
+  css.walkRules(rule => {
+    const selector = rule.selector.replace(/\s+/g, " ").trim();
+    const parent = rule.parent;
+    expect(parent?.type).toBe("atrule");
+    if (parent?.type !== "atrule") throw new Error("Launcher rule escaped screen scope");
+    expect(selector).toContain('.counter-launcher-page.launcher-page[data-counter-page="store-launcher"]');
+    expect(selector).toContain('[data-workspace-launcher-layout="grouped"]');
+    rule.walkDecls("--workspace-launcher-columns", decl => { columns[parent.params] = decl.value; });
+    if (selector.endsWith(" .launcher-grid") && parent.params === "screen") {
+      grids++;
+      const declarations: Record<string, string> = {};
+      rule.walkDecls(decl => { declarations[decl.prop] = decl.value.replace(/\s+/g, ""); expect(decl.important).toBe(true); });
+      expect(declarations).toMatchObject({ display: "grid", "grid-template-columns": "repeat(var(--workspace-launcher-columns),minmax(0,1fr))", "grid-auto-flow": "row", "align-items": "stretch", "inline-size": "100%", "min-inline-size": "0" });
+    }
+    if (selector.endsWith(" .launcher-grid > .launcher-tile")) {
+      tiles++;
+      expect(rule.nodes.filter(node => node.type === "decl").map(decl => [decl.prop, decl.value, decl.important])).toEqual([["grid-column", "auto", true]]);
+    }
+  });
+  expect(grids).toBe(1);
+  expect(tiles).toBe(1);
+  expect(columns).toEqual({ screen: "4", "screen and (min-width: 1200px)": "7", "screen and (max-width: 650px)": "3" });
+}
+
 beforeEach(() => {
   originalDocumentLang = document.documentElement.getAttribute("lang");
   originalDocumentDir = document.documentElement.getAttribute("dir");
@@ -195,7 +231,7 @@ afterEach(async () => {
 });
 
 describe("StoreAppLauncher quiet workspace", () => {
-  it("keeps loading isolated to a skeleton, with no app cards, filters, or counts", async () => {
+  it("keeps loading isolated to skeletons and a disabled category control without exposing apps, granted categories, or counts", async () => {
     mocks.permissions = permissionState({ isLoading: true, grants: ["sales"] });
     await mountWorkspace();
 
@@ -204,10 +240,28 @@ describe("StoreAppLauncher quiet workspace", () => {
     expect([...container.querySelectorAll(".workspace-launcher-loading-grid")]
       .map(grid => grid.querySelectorAll(".launcher-skeleton").length)).toEqual([6, 6, 5, 4]);
     expect(container.querySelectorAll(".launcher-tile")).toHaveLength(0);
-    expect(container.querySelector("#launcher-category")).toBeNull();
+    const select = categorySelect();
+    expect(select.disabled).toBe(true);
+    expect([...select.options].map(option => [option.value, option.textContent])).toEqual([["all", "كل الأقسام"]]);
+    expect(container.querySelector('.launcher-main')?.getAttribute("aria-busy")).toBe("true");
+    expect(container.querySelectorAll("section[data-launcher-group], [role=option]")).toHaveLength(0);
     expect(container.querySelector(".launcher-filter-toolbar")).toBeNull();
     expect(container.querySelector(".launcher-result-count")).toBeNull();
     expect(container.querySelectorAll("a.launcher-tile")).toHaveLength(0);
+    await searchFor("sales");
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(tileHrefs()).toEqual([]);
+    expect(mocks.permissions.canView).not.toHaveBeenCalled();
+    mocks.permissions = permissionState({ grants: ["sales"] });
+    await act(async () => root?.render(createElement(WorkspaceLocaleProvider, null, createElement(StoreAppLauncher))));
+    expect(categorySelect()).toBe(select);
+    expect(select.disabled).toBe(false);
+    expect([...select.options].map(option => option.value)).toEqual(["all", "daily", "service", "system"]);
+    expect(searchInput().value).toBe("sales");
+    expect(tileHrefs()).toEqual(["/sales"]);
+    expect(container.querySelector('.launcher-main')?.getAttribute("aria-busy")).toBe("false");
+    expect(container.querySelectorAll(".launcher-skeleton")).toHaveLength(0);
+    expect(mocks.setLocation).not.toHaveBeenCalled();
   });
 
   it("blocks app keyboard shortcuts until permissions finish loading", async () => {
@@ -259,7 +313,7 @@ describe("StoreAppLauncher quiet workspace", () => {
     expect(container.querySelector(".launcher-empty")?.textContent).toContain("لا توجد تطبيقات مطابقة");
   });
 
-  it("applies the measured flex rowColumns contract to the four owner service cards and rebalances after ResizeObserver", async () => {
+  it("applies screen-scoped equal CSS slots to the four real owner service cards without JS measurement", async () => {
     mocks.permissions = permissionState({ isAdmin: true });
     mocks.gridWidth = 1000;
     await mountWorkspace();
@@ -271,19 +325,24 @@ describe("StoreAppLauncher quiet workspace", () => {
     expect(cards).toHaveLength(4);
     expect(cards.map((card) => card.getAttribute("href"))).toEqual(["/maintenance", "/warranties", "/hr", "/loyalty"]);
     expect(container.querySelector('a[href="/admin"], a[href="/attendance"]')).toBeNull();
-    expect(grid?.getAttribute("data-grid-columns")).toBe("4");
-    expect(cards.map((card) => card.getAttribute("data-row-columns"))).toEqual(["4", "4", "4", "4"]);
+    expect(grid.getAttribute("role")).toBe("group");
+    expect(grid.getAttribute("aria-labelledby")).toBe("launcher-group-service");
+    expect([...grid.children]).toEqual(cards);
+    assertEqualSlotLayout();
+    expect(mocks.resizeCallbacks).toHaveLength(0);
 
     await act(async () => {
       mocks.gridWidth = 358;
-      for (const callback of mocks.resizeCallbacks) callback([], {} as ResizeObserver);
+      window.dispatchEvent(new Event("resize"));
     });
 
-    expect(grid?.getAttribute("data-grid-columns")).toBe("2");
-    expect(cards.map((card) => card.getAttribute("data-row-columns"))).toEqual(["2", "2", "2", "2"]);
+    expect(launcherGrid()).toBe(grid);
+    expect([...grid.children]).toEqual(cards);
+    expect(categorySelect().value).toBe("service");
+    expect(tileHrefs()).toEqual(["/maintenance", "/warranties", "/hr", "/loyalty"]);
   });
 
-  it("keeps six daily cards balanced with real links only as the measured width grows", async () => {
+  it("keeps all six daily cards in DOM order with equal responsive CSS slots and no filler links", async () => {
     mocks.permissions = permissionState({ isAdmin: true });
     mocks.gridWidth = 358;
     await mountWorkspace();
@@ -292,22 +351,24 @@ describe("StoreAppLauncher quiet workspace", () => {
     const grid = launcherGrid();
     const cards = [...grid.querySelectorAll<HTMLElement>(".launcher-tile")];
     expect(grid?.getAttribute("data-card-count")).toBe("6");
-    expect(grid?.getAttribute("data-grid-columns")).toBe("3");
+    assertEqualSlotLayout();
     expect(cards).toHaveLength(6);
     expect([...grid!.children].every((child) => child.matches("a.launcher-tile"))).toBe(true);
-    expect(cards.map((card) => card.getAttribute("data-row-columns"))).toEqual(["3", "3", "3", "3", "3", "3"]);
+    expect(grid.getAttribute("aria-labelledby")).toBe("launcher-group-daily");
     expect(cards.map((card) => card.getAttribute("href"))).toEqual(["/new-sale", "/sales", "/inventory", "/purchases", "/suppliers", "/delivery"]);
 
     await act(async () => {
       mocks.gridWidth = 1440;
-      for (const callback of mocks.resizeCallbacks) callback([], {} as ResizeObserver);
+      window.dispatchEvent(new Event("resize"));
     });
 
-    expect(grid?.getAttribute("data-grid-columns")).toBe("6");
-    expect(cards.map((card) => card.getAttribute("data-row-columns"))).toEqual(["6", "6", "6", "6", "6", "6"]);
+    expect(launcherGrid()).toBe(grid);
+    expect([...grid.children]).toEqual(cards);
+    expect(tileHrefs()).toEqual(["/new-sale", "/sales", "/inventory", "/purchases", "/suppliers", "/delivery"]);
+    expect(mocks.setLocation).not.toHaveBeenCalled();
   });
 
-  it("does not commit another React render when resizing inside the same capacity bucket", async () => {
+  it("does not commit a React render or remount links on viewport resize, including across CSS breakpoints", async () => {
     mocks.permissions = permissionState({ isAdmin: true });
     const commits = vi.fn();
     container = document.createElement("div");
@@ -317,13 +378,28 @@ describe("StoreAppLauncher quiet workspace", () => {
       root?.render(createElement(WorkspaceLocaleProvider, null, createElement(React.Profiler, { id: "workspace", onRender: commits }, createElement(StoreAppLauncher))));
     });
     await chooseCategory("service");
+    const grid = launcherGrid();
+    const links = [...grid.children];
+    const input = searchInput();
+    await act(async () => input.focus());
     commits.mockClear();
-    await act(async () => {
-      mocks.gridWidth = 1001;
-      for (const callback of mocks.resizeCallbacks) callback([], {} as ResizeObserver);
-    });
-    expect(commits).not.toHaveBeenCalled();
-    expect(launcherGrid().getAttribute("data-grid-columns")).toBe("4");
+    const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    bounds.mockClear();
+    for (const width of [1001, 650, 358, 1200, 1440]) {
+      await act(async () => {
+        mocks.gridWidth = width;
+        vi.stubGlobal("innerWidth", width);
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(commits).not.toHaveBeenCalled();
+      expect(launcherGrid()).toBe(grid);
+      expect([...grid.children]).toEqual(links);
+      expect(document.activeElement).toBe(input);
+      expect(categorySelect().value).toBe("service");
+    }
+    expect(bounds).not.toHaveBeenCalled();
+    expect(mocks.resizeCallbacks).toHaveLength(0);
+    assertEqualSlotLayout();
   });
 
   it("switches the shared workspace locale while preserving permissions, rehydrates it, and restores document language and direction", async () => {

@@ -4,10 +4,10 @@ import type * as Schema from "../drizzle/schema";
 import { normalizeSalesRegisterSearch1218, type SalesRegisterSummary1218 } from "../shared/salesRegister1218";
 import { customerDirectoryEnabled } from "./customerProfileGate";
 import { customerWorkflowEnabled } from "./customerWorkflow";
+import { isCanonicalBusinessDate } from "../shared/businessDate";
 
 function canonicalDate(value: string): boolean {
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  return isCanonicalBusinessDate(value);
 }
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(canonicalDate, "تاريخ غير صالح");
 

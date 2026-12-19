@@ -1,7 +1,9 @@
+import { originalUi, releaseUi } from "./fixtures/rc2/releaseProof";
 import { containsCode } from "./fixtures/sourceSyntaxContains";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { evaluate, jsxCallbacks, namedFunction, nodes, parse, ReactTree, ts, variable } from "./fixtures/css/sourceBehavior";
 
 const clientFile = (relativePath: string) => fs.readFileSync(
   path.join(import.meta.dirname, "../client/src", relativePath),
@@ -50,8 +52,44 @@ describe("internal navigation and progressive loading contract", () => {
   it("loads only the active accounting section and renders a retryable error state", () => {
     const source = clientFile("pages/Accounting.tsx");
     expect(containsCode(source, '{ enabled: activeTab === "overview" }'), '{ enabled: activeTab === "overview" }').toBe(true);
-    expect(containsCode(source, '{ enabled: activeTab === "expenses" }'), '{ enabled: activeTab === "expenses" }').toBe(true);
-    expect(containsCode(source, '{ enabled: activeTab === "reports" }'), '{ enabled: activeTab === "reports" }').toBe(true);
+    expect(containsCode(source, '{ enabled: activeTab === "expenses" && !sectionInvalid }'), 'expenses requires the active tab AND a valid financial date range').toBe(true);
+    expect(containsCode(source, '{ enabled: activeTab === "reports" && !sectionInvalid }'), 'reports requires the active tab AND a valid financial date range').toBe(true);
+    const accounting = namedFunction(parse(source), "Accounting");
+    const queries = nodes(accounting, ts.isCallExpression).filter(call => call.expression.getText().endsWith(".useQuery"));
+    const queryTabs = [
+      ["trpc.accounting.overview.useQuery", "overview"],
+      ["trpc.accounting.expenses.list.useQuery", "expenses"],
+      ["trpc.accounting.reports.period.useQuery", "reports"],
+      ["trpc.accounting.receivables.useQuery", "receivables"],
+      ["trpc.accounting.periods.list.useQuery", "periods"],
+      ["trpc.accounting.reports.consolidated.useQuery", null],
+    ] as const;
+    expect(queries).toHaveLength(queryTabs.length);
+    for (const activeTab of ["overview", "expenses", "reports", "analysis", "receivables", "periods"]) {
+      for (const sectionInvalid of [false, true]) {
+        for (const [queryName, tab] of queryTabs) {
+          const matches = queries.filter(call => call.expression.getText() === queryName);
+          expect(matches, queryName).toHaveLength(1);
+          const options = evaluate<{ enabled: boolean }>(matches[0].arguments[1], { activeTab, sectionInvalid });
+          expect(options.enabled, `${queryName}: ${activeTab}, invalid=${sectionInvalid}`).toBe(tab !== null && activeTab === tab && (!(tab === "expenses" || tab === "reports") || !sectionInvalid));
+        }
+      }
+      const refetches: string[] = [];
+      const queryState = Object.fromEntries(["overview", "expensesList", "periodReport", "receivables", "accountingPeriods"].map(name => [name, {
+        error: `${name}-error`, isLoading: false, isFetching: false,
+        refetch: () => { refetches.push(name); },
+      }]));
+      const selectedQuery = { overview: "overview", expenses: "expensesList", reports: "periodReport", receivables: "receivables", periods: "accountingPeriods" }[activeTab];
+      expect(evaluate(variable(accounting, "activeQueryError"), { activeTab, ...queryState })).toBe(selectedQuery ? `${selectedQuery}-error` : null);
+      evaluate<() => void>(variable(accounting, "retryActiveQuery"), { activeTab, ...queryState })();
+      expect(refetches).toEqual(selectedQuery ? [selectedQuery] : []);
+      for (const name of Object.keys(queryState)) {
+        for (const pending of ["isLoading", "isFetching"] as const) {
+          const states = { ...queryState, [name]: { ...queryState[name], [pending]: true } };
+          expect(evaluate(variable(accounting, "activeQueryLoading"), { activeTab, ...states })).toBe(selectedQuery === name);
+        }
+      }
+    }
     expect(containsCode(source, "تعذر تحميل هذا القسم"), "تعذر تحميل هذا القسم").toBe(true);
     expect(containsCode(source, "retryActiveQuery"), "retryActiveQuery").toBe(true);
     expect(containsCode(source, "الفترة المختارة بلا حركة مالية"), "الفترة المختارة بلا حركة مالية").toBe(true);
@@ -84,9 +122,11 @@ describe("internal navigation and progressive loading contract", () => {
     expect(source).not.toContain("app.use(globalLimiter)");
   });
 
-  it("uses one shell-owned page Return below the header without a persistent sidebar or page-local duplicates", () => {
+  it("keeps one shell-owned Return, from the historical rail to the current header, with no sidebar or duplicate", () => {
     const source = clientFile("components/AppLayout.tsx");
     const navigationCss = clientFile("styles/workspace-navigation.css");
+    const rail = originalUi("client/src/components/AppLayout.tsx");
+    expect(releaseUi("client/src/components/AppLayout.tsx")).toBe(source);
     const pageReturn = clientFile("contexts/WorkspacePageReturn.tsx");
     const counterPage = clientFile("components/counter/CounterPage.tsx");
     expect(source).not.toContain("Sidebar"); expect(source).not.toContain("MobileBottomNav");
@@ -99,8 +139,17 @@ describe("internal navigation and progressive loading contract", () => {
     expect(history).not.toMatch(/(?:window\.)?sessionStorage\s*\.|document\.referrer/);
     expect(containsCode(source, 'const showPageReturn = !isLauncher && location !== "/new-sale";')).toBe(true);
     expect((source.match(/<PageReturnButton\b/g) || [])).toHaveLength(1);
-    expect(containsCode(source, '<PageReturnContext.Provider value={!isLauncher && location !== "/new-sale" ? handleBack : null}>')).toBe(true);
-    expect(containsCode(source, '<div className="xm-page-context-rail print:hidden" hidden={!showPageReturn}>')).toBe(true);
+    expect(containsCode(rail, '<PageReturnContext.Provider value={!isLauncher && location !== "/new-sale" ? handleBack : null}>')).toBe(true);
+    expect(containsCode(rail, '<div className="xm-page-context-rail print:hidden" hidden={!showPageReturn}>')).toBe(true);
+    // 7509346 moved the same single, conditional action into the persistent header.
+    const header = source.slice(source.indexOf('<header '), source.indexOf('</header>'));
+    expect(containsCode(header, '{showPageReturn && <PageReturnContext.Provider value={handleBack}><PageReturnButton /></PageReturnContext.Provider>}')).toBe(true);
+    expect(header).toContain('inert={location === "/new-sale"}');
+    expect(source).not.toContain('xm-page-context-rail');
+    expect(releaseUi("client/src/contexts/WorkspacePageReturn.tsx")).toBe(pageReturn);
+    expect(releaseUi("client/src/lib/workspaceHistory.ts")).toBe(history);
+    expect(releaseUi("client/src/styles/workspace-navigation.css")).toBe(navigationCss);
+    expect(releaseUi("client/src/styles/pearl-system.css")).toBe(clientFile("styles/pearl-system.css"));
     expect(counterPage).not.toMatch(/PageReturnButton|PageReturnContext|xm-page-return/);
     expect(containsCode(pageReturn, 'const goBack = useContext(PageReturnContext)')).toBe(true);
     expect(containsCode(pageReturn, 'if (!goBack) return null')).toBe(true);
@@ -124,16 +173,37 @@ describe("internal navigation and progressive loading contract", () => {
     expect(containsCode(layout, 'pearlNavigationGroups(navigationItems)'), 'pearlNavigationGroups(navigationItems)').toBe(true);
     expect(layout).not.toContain('className="pearl-context"');
     expect(layout).not.toContain('groups.map(group => <Link');
-    expect(containsCode(layout, '<WorkspaceDock'), 'the actual shell renders the extracted dock').toBe(true);
-    expect(containsCode(layout, 'label={text("وجهات القسم", "Section destinations")}'), 'the parent owns the bilingual navigation landmark name').toBe(true);
-    expect(containsCode(layout, 'items={currentGroup.items.map(item => ({ href: item.href, label: text(item.label, item.labelEn || item.label) }))}'), 'dock destinations come only from the permission-filtered current group').toBe(true);
-    expect(containsCode(layout, 'activeHref={currentSection?.href}'), 'nested routes retain their matching section').toBe(true);
-    expect(containsCode(layout, 'onWarm={prefetchRoute}'), 'the real route prefetcher is passed to the dock').toBe(true);
+    const dock = originalUi("client/src/components/AppLayout.tsx");
+    expect(containsCode(dock, '<WorkspaceDock'), 'the archived shell rendered the extracted dock').toBe(true);
+    expect(containsCode(dock, 'label={text("وجهات القسم", "Section destinations")}'), 'the parent owns the bilingual navigation landmark name').toBe(true);
+    expect(containsCode(dock, 'items={currentGroup.items.map(item => ({ href: item.href, label: text(item.label, item.labelEn || item.label) }))}'), 'dock destinations come only from the permission-filtered current group').toBe(true);
+    expect(containsCode(dock, 'activeHref={currentSection?.href}'), 'nested routes retain their matching section').toBe(true);
+    expect(containsCode(dock, 'onWarm={prefetchRoute}'), 'the real route prefetcher is passed to the dock').toBe(true);
+    // Current component renders only the items of the selected permitted family.
+    const shortcuts = releaseUi("client/src/components/WorkspaceShortcuts.tsx");
+    expect(releaseUi("client/src/components/AppLayout.tsx")).toBe(layout);
+    expect(layout.match(/<WorkspaceShortcuts\b/g)).toHaveLength(1);
+    expect(layout).not.toContain('<WorkspaceDock');
+    expect(layout).toContain('<WorkspaceShortcuts groups={groups} current={currentSection?.href ?? location}');
+    expect(layout).toContain('location.startsWith(`${item.href}/`)');
+    expect(layout).toContain('second.href.length - first.href.length');
+    expect(layout).toContain('{location !== "/new-sale" && shortcuts}');
+    for (const invariant of ['groups.find((g) => g.items.some((it) => it.href === current))',
+      'groups.find((g) => g.id === choice) ?? here', 'if (!groups.length) return null',
+      'aria-label={text("اختصارات المتجر", "Store shortcuts")}', 'aria-labelledby={selected ? base + selected.id : undefined}',
+      'selected?.items.map((it) =>', 'text(it.label, it.labelEn || it.label)', 'href={it.href}',
+      'aria-current={it.href === current ? "page" : undefined}', 'onFocus={() => prefetchRoute(it.href)}',
+      'onTouchStart={() => prefetchRoute(it.href)}', 'if (isPlainWorkspaceClick(e)) onIntent(it.href)']) {
+      expect(shortcuts, invariant).toContain(invariant);
+    }
+    expect(shortcuts.match(/prefetchRoute\(it.href\)/g)).toHaveLength(3);
     expect(containsCode(layout, 'href="/dashboard"'), 'href="/dashboard"').toBe(true);
     expect(layout).not.toContain('className="counter-desktop-sidebar print:hidden"');
-    expect(containsCode(layout, 'className="counter-store-drawer pearl-apps-drawer"'), 'className="counter-store-drawer pearl-apps-drawer"').toBe(true);
-    expect(containsCode(layout, '<CounterStoreNavigation {...navigationProps} onNavigate={() => setMenuOpen(false)}'), '<CounterStoreNavigation {...navigationProps} onNavigate={() => setMenuOpen(false)}').toBe(true);
-    expect(containsCode(layout, 'loading: permissionsLoading'), 'loading: permissionsLoading').toBe(true);
+    expect(containsCode(dock, 'className="counter-store-drawer pearl-apps-drawer"'), 'className="counter-store-drawer pearl-apps-drawer"').toBe(true);
+    expect(containsCode(dock, '<CounterStoreNavigation {...navigationProps} onNavigate={() => setMenuOpen(false)}'), '<CounterStoreNavigation {...navigationProps} onNavigate={() => setMenuOpen(false)}').toBe(true);
+    expect(layout).toContain('className={`counter-store-drawer pearl-apps-drawer ${styles.appsDrawer}`}');
+    expect(layout).toContain('<CounterStoreNavigation searchRef={drawerSearch} {...navigationProps} onNavigate={() => setMenuOpen(false)}');
+    expect(containsCode(layout, 'loading: permissionsLoading' ), 'loading: permissionsLoading').toBe(true);
     expect(containsCode(layout, 'footer: <LogoutFooter isLoggingOut={isLoggingOut} onLogout={handleLogout} />'), 'footer: <LogoutFooter isLoggingOut={isLoggingOut} onLogout={handleLogout} />').toBe(true);
   });
 
@@ -157,11 +227,52 @@ describe("internal navigation and progressive loading contract", () => {
     expect(containsCode(inventory, 'قيم المخزون — الكلفة والبيع'), 'قيم المخزون — الكلفة والبيع').toBe(true);
     expect(containsCode(inventory, 'aria-expanded={showLowStockPanel}'), 'aria-expanded={showLowStockPanel}').toBe(true);
     expect(containsCode(inventory, 'const canManageInventory = permissions.inventoryManage;'), 'const canManageInventory = permissions.inventoryManage;').toBe(true);
-    expect(inventory).toMatch(/onCount=\{\(\) => \{\s*if \(!canManageInventory\) return;\s*setStockCountItem\(item\);/);
+    // The count workflow now clears stale damage/loss mode, error and notes.
+    // Execute every real row/detail callback instead of requiring adjacency.
+    const inventoryAst = parse(inventory);
+    const countCallbacks = jsxCallbacks(inventoryAst, "onCount").filter(callback => callback.getText().includes("setStockCountItem"));
+    expect(countCallbacks).toHaveLength(3); // mobile row, desktop row, selected detail
+    for (const [index, callback] of countCallbacks.entries()) {
+      for (const canManageInventory of [false, true]) {
+        for (const quantity of [undefined, 0, 7]) {
+          const item = { id: "synthetic-row", quantity };
+          const selectedItem = { id: "synthetic-detail", quantity };
+          const updates: unknown[] = [];
+          const setters = Object.fromEntries(["setStockOperation", "setCountError", "setStockCountNotes", "setStockCountItem", "setPhysicalQuantity"].map(name => [name, (value: unknown) => updates.push([name, value])]));
+          evaluate<() => void>(callback, { canManageInventory, item, selectedItem, ...setters })();
+          expect(updates, `count callback ${index}, grant=${canManageInventory}`).toEqual(canManageInventory ? [
+            ["setStockOperation", "count"], ["setCountError", ""], ["setStockCountNotes", ""],
+            ["setStockCountItem", index === 2 ? selectedItem : item], ["setPhysicalQuantity", String(quantity ?? 0)],
+          ] : []);
+        }
+      }
+    }
     expect(inventory).toMatch(/onMaintenance=\{\(\) =>\s*openSendToMaintenance\(item\)\s*\}/);
     expect(inventory).toMatch(/const canSendToMaintenance\s*=\s*canManageInventory && permissions\.purchasesManage;/);
     expect(containsCode(inventory, 'trpc.supplierPurchases.sendToMaintenance.useMutation'), 'trpc.supplierPurchases.sendToMaintenance.useMutation').toBe(true);
     expect(inventory).toMatch(/onDelete=\{\(\) => \{\s*if \(canManageInventory\)\s*setDeleteId\(item\.id\);\s*\}\}/);
+    for (const canManageInventory of [false, true]) {
+      for (const purchasesManage of [false, true]) {
+        expect(evaluate(variable(inventoryAst, "canSendToMaintenance"), { canManageInventory, permissions: { purchasesManage } })).toBe(canManageInventory && purchasesManage);
+      }
+      const callbacks = jsxCallbacks(inventoryAst, "onDelete").filter(callback => callback.getText().includes("setDeleteId"));
+      expect(callbacks).toHaveLength(3);
+      for (const [index, callback] of callbacks.entries()) {
+        const deleted: string[] = [];
+        evaluate<() => void>(callback, { canManageInventory, item: { id: "row" }, selectedItem: { id: "detail" }, setDeleteId: (id: string) => deleted.push(id) })();
+        expect(deleted).toEqual(canManageInventory ? [index === 2 ? "detail" : "row"] : []);
+      }
+    }
+    const maintenanceCallbacks = jsxCallbacks(inventoryAst, "onMaintenance");
+    expect(maintenanceCallbacks).toHaveLength(3);
+    for (const [index, callback] of maintenanceCallbacks.entries()) {
+      const opened: unknown[] = [];
+      const item = { id: "synthetic-row" }; const selectedItem = { id: "synthetic-detail" };
+      evaluate<() => void>(callback, { item, selectedItem, openSendToMaintenance: (value: unknown) => opened.push(value) })();
+      expect(opened).toEqual([index === 2 ? selectedItem : item]);
+    }
+    expect(containsCode(inventory, 'if (!canSendToMaintenance)')).toBe(true);
+    expect(containsCode(inventory, 'if (!canShowInventory)')).toBe(true);
     expect(containsCode(actions, 'aria-label={`${text("تعديل", "Edit")} ${name}`}'), 'aria-label={`${text("تعديل", "Edit")} ${name}`}').toBe(true);
     expect(containsCode(actions, 'aria-label={`${text("إجراءات", "Actions")} ${name}`}'), 'aria-label={`${text("إجراءات", "Actions")} ${name}`}').toBe(true);
     for (const action of ['جرد فعلي', 'إرسال للصيانة', '{text("حذف", "Delete")} {name}']) expect(containsCode(actions, action), action).toBe(true);
@@ -171,7 +282,25 @@ describe("internal navigation and progressive loading contract", () => {
   it("shows page-scoped sales and supplier purchases, not cached finance data on failed or pending requests", () => {
     const sales = clientFile("pages/Home.tsx");
     expect(containsCode(sales, 'registerView === "active" && !isError'), 'registerView === "active" && !isError').toBe(true);
-    expect(containsCode(sales, 'if (isLoading && !isError && registerView === "active")')).toBe(true);
+    expect(containsCode(sales, 'if (isLoading && !registerHasLoaded.current && !salesDateInvalid && !isError && registerView === "active")'), 'cold start only; retained controls must not mask invalid dates or errors').toBe(true);
+    const salesAst = parse(sales);
+    const loadingGuards = nodes(salesAst, ts.isIfStatement).filter(statement => statement.expression.getText().includes("registerHasLoaded.current"));
+    expect(loadingGuards).toHaveLength(1);
+    const summaries = nodes(salesAst, ts.isJsxSelfClosingElement).filter(node => node.tagName.getText() === "SalesRegisterSummary1218");
+    expect(summaries).toHaveLength(1);
+    const summaryGate = summaries[0].parent;
+    expect(ts.isBinaryExpression(summaryGate)).toBe(true);
+    for (const isLoading of [false, true]) for (const loaded of [false, true])
+    for (const salesDateInvalid of [false, true]) for (const isError of [false, true])
+    for (const registerView of ["active", "archive"]) for (const isFetching of [false, true]) {
+      const bindings = { isLoading, registerHasLoaded: { current: loaded }, salesDateInvalid, isError, registerView, isFetching };
+      expect(evaluate(loadingGuards[0].expression, bindings)).toBe(isLoading && !loaded && !salesDateInvalid && !isError && registerView === "active");
+      for (const summary of [null, { total: 90000 }]) {
+        const rendered = evaluate(summaryGate, { ...bindings, summary, React: ReactTree, SalesRegisterSummary1218: "SalesRegisterSummary1218" });
+        expect(Boolean(rendered), `summary: ${JSON.stringify({ ...bindings, summary })}`).toBe(registerView === "active" && !salesDateInvalid && !isError && !isFetching && summary !== null);
+        if (rendered) expect(rendered).toMatchObject({ type: "SalesRegisterSummary1218", props: { summary } });
+      }
+    }
     expect(containsCode(sales, 'isLoading={isFetching}')).toBe(true);
     expect(containsCode(sales, '!isError && !isFetching')).toBe(true);
     // Page-scoped CSV/PDF exports moved to «التقارير»; the sales page links to the full report instead.
@@ -186,7 +315,7 @@ describe("internal navigation and progressive loading contract", () => {
     expect(purchases.indexOf('if (hasPrimaryError)')).toBeLessThan(purchases.indexOf('if (isLoading && !hasLoadedPrimary.current)'));
     expect(purchases).toMatch(/aria-label=\{text\(\s*"مؤشرات صفحة المشتريات الحالية",\s*"Current purchase page metrics"\s*\)\}/);
     expect(containsCode(purchases, 'purchaseActions(purchase)'), 'purchaseActions(purchase)').toBe(true);
-    expect(containsCode(purchases, 'createPayment.isPending || paymentsError || loadingPayments || refreshingPayments || !paymentSupplierId || paymentFormData.amountOriginal <= 0')).toBe(true);
+    expect(containsCode(purchases, 'createPayment.isPending || paymentsError || loadingPayments || refreshingPayments || !paymentSupplierId || paymentFormData.amountOriginal <= 0 || paymentUnresolved || isLoading || hasPrimaryError || !selectedPaymentSupplier || !paymentAmountValid || !Number.isFinite(outstanding) || paymentFormData.amountOriginal > outstanding || (paymentFormData.paymentMethod === "bank_transfer" && paymentFormData.reference.trim().length < 3)'), 'retain original payment blockers and require the stronger current validation').toBe(true);
     const actions = clientFile("components/purchases/PurchaseRowActions.tsx");
     expect(containsCode(actions, 'canSendToMaintenance &&'), 'canSendToMaintenance &&').toBe(true);
     expect(containsCode(actions, 'canDelete &&'), 'canDelete &&').toBe(true);

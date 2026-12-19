@@ -203,19 +203,27 @@
       accent-color: var(--public-action) !important;
     }
 
+    /* Layered important declarations outrank the unlayered minimal underline.
+       Keep the shared type and hit area, but let the two screen headers own paint. */
     :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
       :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back) {
+      min-height: 44px !important;
+      font-family: inherit !important;
+      font-weight: 750 !important;
+    }
+    .milon-public.milon-landing .public-header .public-mobile-menu > a.public-button {
+      color: var(--public-ink) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
+      :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back):not(:where(.milon-landing .public-header .public-header-login, .milon-landing .public-header .public-mobile-menu > a)) {
       background: var(--public-action) !important;
       border: 1px solid var(--public-action) !important;
       color: #ffffff !important;
       border-radius: 10px !important;
-      min-height: 44px !important;
       box-shadow: 0 3px 8px rgb(223 25 72 / 13%) !important;
-      font-family: inherit !important;
-      font-weight: 750 !important;
     }
     :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
-      :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back):hover:not(:disabled):not([aria-disabled="true"]) {
+      :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back):not(:where(.milon-landing .public-header .public-header-login, .milon-landing .public-header .public-mobile-menu > a)):hover:not(:disabled):not([aria-disabled="true"]) {
       background: var(--public-action-hover) !important;
       border-color: var(--public-action-hover) !important;
     }
@@ -234,11 +242,24 @@
       border-color: var(--public-control-border) !important;
     }
     :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
-      :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+      :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible:not(:where(:is(.milon-landing,.milon-login) .public-header .public-header-row :is(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle))) {
       outline: 2px solid var(--public-focus) !important;
       outline-offset: 3px !important;
     }
-    .milon-public :is(.public-language, .public-back, .public-menu-toggle, .login-password-toggle, .login-access-help-summary) {
+    /* The global Trellis ring otherwise wins over identity even without the rule above.
+       Keep the stronger red on the white flyout, logo, form and nested select. */
+    .milon-public:is(.milon-landing,.milon-login) .public-header .public-header-row
+      :is(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle):focus-visible {
+      outline: 2px solid #f18c95 !important;
+      outline-offset: 2px !important;
+    }
+    @media (forced-colors: active) {
+      .milon-public:is(.milon-landing,.milon-login) .public-header .public-header-row
+        :is(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle):focus-visible {
+        outline-color: Highlight !important;
+      }
+    }
+    .milon-public :is(.public-language, .public-back, .public-menu-toggle, .login-password-toggle, .login-access-help-summary):not(:where(:is(.milon-landing,.milon-login) .public-header *)) {
       color: var(--public-ink) !important;
       border-color: var(--public-line-soft) !important;
     }

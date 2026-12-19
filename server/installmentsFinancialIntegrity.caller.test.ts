@@ -19,13 +19,17 @@ const mocks = vi.hoisted(() => ({
 
 function chain(): any {
   const result: any = {};
-  result.from = vi.fn(() => result);
+  let storeLock = false;
+  result.from = vi.fn((table: any) => {
+    storeLock = table?.id === "stores.id";
+    return result;
+  });
   result.where = vi.fn(() => result);
   result.orderBy = vi.fn(() => result);
   result.limit = vi.fn(() => result);
   result.for = vi.fn(() => result);
   result.then = (resolve: any, reject: any) =>
-    Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+    Promise.resolve(storeLock ? [{ id: "store-a" }] : mocks.queue.shift() || []).then(resolve, reject);
   return result;
 }
 
@@ -53,6 +57,7 @@ vi.mock("./db", () => ({
       createdAt: "createdAt",
     },
     subscriptions: { storeId: "storeId" },
+    stores: { id: "stores.id" },
   },
   queryCache: {
     get: vi.fn(async () => undefined),

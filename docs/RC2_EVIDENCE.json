@@ -1,0 +1,1236 @@
+{
+  "base": "7f154359c07306d1fe6d5a0279b504bc3d820214",
+  "priorArchiveSHA256": "137884cfa61369b0b1336f2fd38e1bde0fc6182badacb9c73dbcdc69496e71ba",
+  "runtime": {
+    "node": "22.23.4",
+    "pnpm": "10.4.1",
+    "chromium": "Chromium 156.0.8078.73"
+  },
+  "vitest": {
+    "rc1": {
+      "files": 683,
+      "passed": 8495,
+      "failed": 6,
+      "pending": 418,
+      "total": 8919
+    },
+    "rc2": {
+      "files": 690,
+      "passed": 8694,
+      "failed": 0,
+      "pending": 418,
+      "total": 9112
+    },
+    "beforeFocused": {
+      "files": 4,
+      "passed": 47,
+      "failed": 6,
+      "pending": 0,
+      "total": 53
+    },
+    "rc2Focused": {
+      "files": 11,
+      "passed": 246,
+      "failed": 0,
+      "pending": 0,
+      "total": 246
+    },
+    "newTests": 193,
+    "newSkips": 0,
+    "removedTests": 0,
+    "matchedOriginalFailures": [
+      {
+        "file": "server/internalUxPerformanceContract.test.ts",
+        "original": "internal navigation and progressive loading contract uses one shell-owned page Return below the header without a persistent sidebar or page-local duplicates",
+        "current": "internal navigation and progressive loading contract keeps one shell-owned Return, from the historical rail to the current header, with no sidebar or duplicate",
+        "before": "failed",
+        "after": "passed"
+      },
+      {
+        "file": "server/internalUxPerformanceContract.test.ts",
+        "original": "internal navigation and progressive loading contract keeps permission-scoped section destinations without a duplicated work-group row, leaving history and logout intact",
+        "current": "internal navigation and progressive loading contract keeps permission-scoped section destinations without a duplicated work-group row, leaving history and logout intact",
+        "before": "failed",
+        "after": "passed"
+      },
+      {
+        "file": "server/launcherIosArtworkContract.test.ts",
+        "original": "approved 21 launcher icons only preserves protected UI source byte-for-byte against the approved baseline",
+        "current": "approved 21 launcher icons only preserves protected UI source byte-for-byte against the approved baseline",
+        "before": "failed",
+        "after": "passed"
+      },
+      {
+        "file": "server/publicHeaderMinimalUnderlineContract.test.ts",
+        "original": "approved public header minimal underline appends one isolated block without changing any inherited identity CSS",
+        "current": "approved public header minimal underline appends one isolated block without changing any inherited identity CSS",
+        "before": "failed",
+        "after": "passed"
+      },
+      {
+        "file": "server/publicHeaderMinimalUnderlineContract.test.ts",
+        "original": "approved public header minimal underline does not revive obsolete hidden-label hacks, change resources, or replace native navigation",
+        "current": "approved public header minimal underline does not revive obsolete hidden-label hacks, change resources, or replace native navigation",
+        "before": "failed",
+        "after": "passed"
+      },
+      {
+        "file": "server/workspaceV8-integration-contracts.test.ts",
+        "original": "Workspace v8 protected contracts keeps all v7 endpoints, inputs, financial payloads, permission calls and storage keys with exact documented UI adapters",
+        "current": "Workspace v8 protected contracts keeps all v7 endpoints, inputs, financial payloads, permission calls and storage keys with exact documented UI adapters",
+        "before": "failed",
+        "after": "passed"
+      }
+    ],
+    "focusedPassedByFile": {
+      "server/internalUxPerformanceContract.test.ts": 10,
+      "server/launcherIosArtworkContract.test.ts": 5,
+      "server/publicHeaderMinimalUnderlineContract.test.ts": 11,
+      "server/rc2-finance.test.ts": 38,
+      "server/rc2-header.test.ts": 26,
+      "server/rc2-launcher.test.ts": 25,
+      "server/rc2-lineage.test.ts": 11,
+      "server/rc2-nav.test.ts": 9,
+      "server/rc2-return.test.ts": 26,
+      "server/rc2-underline.test.ts": 28,
+      "server/workspaceV8-integration-contracts.test.ts": 57
+    }
+  },
+  "browser": {
+    "header": {
+      "before": [
+        {
+          "case": [
+            "ar",
+            "/",
+            1366
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 130.6875,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ar",
+            "/",
+            390
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 112.6875,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": {
+            "name": "public-button",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 309,
+            "h": 51.59375,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          }
+        },
+        {
+          "case": [
+            "ar",
+            "/login",
+            1366
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgb(228, 228, 231)",
+            "w": 112.28125,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ar",
+            "/login",
+            390
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgb(228, 228, 231)",
+            "w": 112.28125,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "en",
+            "/",
+            1366
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 80.859375,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "en",
+            "/",
+            390
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 62.859375,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": {
+            "name": "public-button",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 309,
+            "h": 51.59375,
+            "dir": "ltr",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          }
+        },
+        {
+          "case": [
+            "en",
+            "/login",
+            1366
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgb(228, 228, 231)",
+            "w": 106.171875,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "en",
+            "/login",
+            390
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgb(228, 228, 231)",
+            "w": 106.171875,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ckb",
+            "/",
+            1366
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 125.9375,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ckb",
+            "/",
+            390
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 107.9375,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": {
+            "name": "public-button",
+            "color": "rgb(255, 255, 255)",
+            "bg": "rgb(223, 25, 72)",
+            "border": "rgb(223, 25, 72)",
+            "w": 309,
+            "h": 77.1875,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(255, 255, 255)"
+            ]
+          }
+        },
+        {
+          "case": [
+            "ckb",
+            "/login",
+            1366
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgb(228, 228, 231)",
+            "w": 136.5625,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ckb",
+            "/login",
+            390
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgb(228, 228, 231)",
+            "w": 136.5625,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "3px",
+            "rgb(223, 25, 72)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "3px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        }
+      ],
+      "after": [
+        {
+          "case": [
+            "ar",
+            "/",
+            1366
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(246, 241, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 130.6875,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(246, 241, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ar",
+            "/",
+            390
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(246, 241, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 112.6875,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(246, 241, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": {
+            "name": "public-button",
+            "color": "rgb(25, 25, 27)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 309,
+            "h": 51.59375,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(25, 25, 27)"
+            ]
+          }
+        },
+        {
+          "case": [
+            "ar",
+            "/login",
+            1366
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 112.28125,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ar",
+            "/login",
+            390
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 112.28125,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "en",
+            "/",
+            1366
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(246, 241, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 80.859375,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(246, 241, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "en",
+            "/",
+            390
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(246, 241, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 62.859375,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(246, 241, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": {
+            "name": "public-button",
+            "color": "rgb(25, 25, 27)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 309,
+            "h": 51.59375,
+            "dir": "ltr",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(25, 25, 27)"
+            ]
+          }
+        },
+        {
+          "case": [
+            "en",
+            "/login",
+            1366
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 106.171875,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "en",
+            "/login",
+            390
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 106.171875,
+            "h": 44,
+            "dir": "ltr",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ckb",
+            "/",
+            1366
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(246, 241, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 125.9375,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(246, 241, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ckb",
+            "/",
+            390
+          ],
+          "button": {
+            "name": "public-button public-button-small public-header-login",
+            "color": "rgb(246, 241, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 107.9375,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "2px",
+              "1",
+              "rgb(214, 77, 92)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(246, 241, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": {
+            "name": "public-button",
+            "color": "rgb(25, 25, 27)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 309,
+            "h": 77.1875,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(25, 25, 27)"
+            ]
+          }
+        },
+        {
+          "case": [
+            "ckb",
+            "/login",
+            1366
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 136.5625,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        },
+        {
+          "case": [
+            "ckb",
+            "/login",
+            390
+          ],
+          "button": {
+            "name": "public-back",
+            "color": "rgb(235, 235, 238)",
+            "bg": "rgba(0, 0, 0, 0)",
+            "border": "rgba(0, 0, 0, 0)",
+            "w": 136.5625,
+            "h": 44,
+            "dir": "rtl",
+            "line": [
+              "1px",
+              "0",
+              "rgb(87, 84, 86)"
+            ],
+            "transition": "0.14s, 0.14s",
+            "focus": [
+              false,
+              "3px",
+              "0px",
+              "rgb(235, 235, 238)"
+            ]
+          },
+          "focus": [
+            true,
+            "2px",
+            "2px",
+            "rgb(241, 140, 149)"
+          ],
+          "forced": [
+            true,
+            "2px",
+            "2px",
+            "rgba(5, 0, 73, 0.8)"
+          ],
+          "menu": null
+        }
+      ],
+      "sameSizes": true,
+      "errors": []
+    },
+    "sales": {
+      "cases": 6,
+      "quantityLimit": 2,
+      "refundLimitIQD": 90000,
+      "errors": []
+    }
+  },
+  "exitCodes": {
+    "all": 0,
+    "green": 0,
+    "ts2": 0,
+    "lint2": 0,
+    "build3": 0,
+    "browser-final": 0,
+    "sales-final": 0
+  },
+  "sha256": {
+    "server/fixtures/workspaceV8-call-contracts.json": "4bfc7f3ead5bb4ca3470db547b9f06f43bec172864d1b9ab170da992d3208ea3",
+    "server/fixtures/rc2/lineage.json.txt": "4863c6119f71cd07ac23e9daf0442dbd9f795604ee017ce63f9a1e9db52e20ed",
+    "server/fixtures/rc2/calls.json": "1e5ae1b50de0aca616e199c8311ff67ba733e16e98878494d6a755322a95fd2b",
+    "dist/index.js": "10029b0984dc572efeefcdd09b0af5b985c13c758482bb79eee40b61dbc05feb",
+    "dist/face-worker.js": "387f5f579818cacd041cac2943b69aece2ba535ed0af92f0295ad2c1127cdedf",
+    "dist/public/index.html": "e64d0034e5e1a53c6ce7f260c65168dc955f89a062e505ded5381dbfed66c1f2"
+  }
+}

@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { describe, expect, it, vi } from "vitest";
+import { usePosPresentation } from "../client/src/components/sales/pos/PosPresentation";
+import { loadSorani } from "../client/src/lib/sorani";
 import {
   AUTH_STATE_ANONYMOUS,
   AUTH_STATE_HEADER,
@@ -10,6 +14,11 @@ import {
   isPublicPagePath,
   isSessionExpiredResponse,
 } from "../shared/sessionExpiry";
+
+// Mock only React's locale context; exercise the real error presenter, helper,
+// and local Sorani catalog without a browser or any application services.
+const workspaceLanguage = vi.hoisted(() => ({ useWorkspaceLanguage: vi.fn() }));
+vi.mock("@/contexts/WorkspaceLocale", () => workspaceLanguage);
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -79,14 +88,52 @@ describe("describeQueryFailure", () => {
 });
 
 describe("session-expiry wiring contracts", () => {
-  it("server marks anonymous tRPC requests from the cookie alone, for every path", () => {
+  it("server marks anonymous tRPC requests from extracted auth alone, for every path", () => {
     const source = read("server/index.ts");
     expect(source).toContain('from "../shared/sessionExpiry"');
-    const ctx = source.slice(source.indexOf("createContext: ({ req, res })"), source.indexOf("createContext: ({ req, res })") + 900);
+    // Extract the actual callback, not a fixed-width slice or a recreated
+    // implementation. Never import index.ts: doing so would start services.
+    const file = ts.createSourceFile("index.ts", source, ts.ScriptTarget.Latest, true);
+    const contexts: ts.Expression[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) && node.name.getText(file) === "createContext") {
+        contexts.push(node.initializer);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    expect(contexts).toHaveLength(1);
+    const ctx = contexts[0].getText(file);
     expect(ctx).toContain("const authUser = extractAuthFromRequest(req);");
     expect(ctx).toContain("if (!authUser) res.setHeader(AUTH_STATE_HEADER, AUTH_STATE_ANONYMOUS);");
-    // No path-dependent condition: the header must not reveal which routes exist.
-    expect(ctx.slice(0, ctx.indexOf("return {"))).not.toMatch(/req\.(path|url|originalUrl)/);
+    // Customer-directory paths legitimately set cache headers. That must not
+    // affect the session marker, including on missing routes and mixed batches.
+    const authUser = { openId: "u-1" };
+    const extractAuthFromRequest = vi.fn();
+    const compiled = ts.transpileModule(`(${ctx})`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const createContext = runInNewContext(compiled, {
+      extractAuthFromRequest, AUTH_STATE_HEADER, AUTH_STATE_ANONYMOUS,
+    });
+    for (const user of [null, authUser]) {
+      for (const requestPath of ["/", "/auth.login", "/auth.logout", "/sales.list", "/missing.procedure",
+        "/customerDirectory.list", "/customerDirectory.missing", "/sales.list,customerDirectory.list",
+        "/customerDirectory.list,missing.procedure", "/missing.procedure,sales.list"]) {
+        const req = { path: requestPath, url: requestPath, originalUrl: requestPath,
+          headers: { cookie: user ? "session=synthetic" : "" } };
+        const res = { setHeader: vi.fn(), vary: vi.fn() };
+        extractAuthFromRequest.mockReset().mockReturnValue(user);
+        const result = createContext({ req, res });
+        expect(extractAuthFromRequest, requestPath).toHaveBeenCalledTimes(1);
+        expect(extractAuthFromRequest, requestPath).toHaveBeenCalledWith(req);
+        expect(result.req).toBe(req);
+        expect(result.res).toBe(res);
+        expect(result.user).toBe(user);
+        expect(res.setHeader.mock.calls.filter(([header]) => header === AUTH_STATE_HEADER), requestPath)
+          .toEqual(user ? [] : [[AUTH_STATE_HEADER, AUTH_STATE_ANONYMOUS]]);
+      }
+    }
     expect(AUTH_STATE_HEADER).toBe("x-milon-auth");
     expect(AUTH_STATE_ANONYMOUS).toBe("none");
   });
@@ -113,7 +160,7 @@ describe("session-expiry wiring contracts", () => {
     expect(SESSION_ENDED_EXPIRED).toBe("expired");
   });
 
-  it("till and stock errors on the cashier screen show the real reason with the old text as fallback", () => {
+  it("till and stock errors on the cashier screen show the real reason with the old text as fallback", async () => {
     const till = read("client/src/components/sales/SalesTillBar.tsx");
     const form = read("client/src/components/SalesForm.tsx");
     const presentation = read("client/src/components/sales/pos/PosPresentation.tsx");
@@ -124,8 +171,44 @@ describe("session-expiry wiring contracts", () => {
     expect(form).toContain('queryFailure(stockQuery.error, text("تعذر تحميل المخزون.", "Could not load stock."))');
     expect(form).toContain('stockQuery.isError ? (');
     expect(presentation).toContain('import { describeQueryFailure } from "@shared/sessionExpiry";');
-    expect(presentation).toMatch(/queryFailure: \(error: unknown, fallback: string\) => \{\s*const result = describeQueryFailure\(error, fallback\);\s*if \(language === "ar"\) return result;/);
+    expect(presentation).toMatch(/queryFailure: \(error: unknown, fallback: string\) => \{\s*const result = describeQueryFailure\(error, fallback\);/);
+    expect(presentation).toContain('if (language === "ar") return result;');
     expect(presentation).toMatch(/if \(code === "TOO_MANY_REQUESTS"\)[^;]+;\s*return result;/);
+
+    await loadSorani(); // Bundled JSON only; no translation service.
+    const permission = { message: "لا تملك صلاحية تنفيذ هذه العملية.", data: { code: "FORBIDDEN", httpStatus: 403 } };
+    const rateLimit = { message: "طلبات كثيرة", data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 } };
+    const unavailable = { message: "internal gateway details", data: { httpStatus: 503 } };
+    const disconnected = { message: "Failed to fetch" };
+    for (const locale of ["ar", "en", "ckb"] as const) {
+      const language = locale === "en" ? "en" : "ar";
+      workspaceLanguage.useWorkspaceLanguage.mockReturnValue({ locale, language, text: (ar: string, en: string) => language === "en" ? en : ar });
+      const { queryFailure } = usePosPresentation();
+      const expected = {
+        ar: [permission.message, rateLimit.message, "الخادم غير متاح مؤقتاً. أعد المحاولة بعد لحظات.", "انقطع الاتصال بالخادم. تحقق من الإنترنت ثم أعد المحاولة."],
+        en: ["Access denied by the server. Check your permission before retrying.", "Too many requests. Wait before retrying.", "The server is temporarily unavailable. Try again shortly.", "Connection lost. Check your internet connection before retrying."],
+        ckb: ["دەسەڵاتی جێبەجێکردنی ئەم کردارەت نییە.", rateLimit.message, "سێرڤەر بۆ ماوەیەکی کاتی بەردەست نییە. دوای چەند چرکەیەک دووبارە هەوڵ بدەرەوە.", "پەیوەندی بە ڕاژەوە پچڕا. ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەوە."],
+      }[locale];
+      const fallbacks = {
+        ar: ["تعذر التحقق من حالة القاصة؛ أعد المحاولة قبل البيع", "تعذر تحميل المخزون."],
+        en: ["Could not verify the till. Retry before selling.", "Could not load stock."],
+        ckb: ["نەتوانرا دۆخی سندووق بپشکنرێت؛ پێش فرۆشتن دووبارە هەوڵ بدەوە", "نەتوانرا کۆگا بار بکرێت."],
+      }[locale];
+      for (const fallback of fallbacks) {
+        [permission, rateLimit, unavailable, disconnected].forEach((error, i) => {
+          expect(queryFailure(error, fallback), `${locale}: ${error.message}`).toBe(expected[i]);
+        });
+        for (const error of [null,
+          { message: 'No procedure found on path "x"', data: { code: "NOT_FOUND", httpStatus: 404 } },
+          { message: "internal database details", data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } },
+          { message: "خطأ داخلي", data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } }]) {
+          expect(queryFailure(error, fallback), `${locale}: fallback`).toBe(fallback);
+        }
+      }
+    }
+    // Also exercise the presenter's Sorani translation of an untranslated
+    // caller fallback, rather than merely preserving an already-localized one.
+    expect(usePosPresentation().queryFailure(null, "تعذر تحميل المخزون.")).toBe("نەتوانرا کۆگا بار بکرێت.");
   });
 
   it("the 12-hour session lifetime is unchanged", () => {

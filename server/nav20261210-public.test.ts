@@ -240,6 +240,33 @@ describe("public navigation fixes, mounted and hermetic", () => {
   it.each(["ar", "en"])("P07 login exposes a focusable native signup link in %s without submitting", async lang => {
     localStorage.setItem(PUBLIC_LANGUAGE_KEY, lang); await mount(createElement(Login)); const link = document.querySelector<HTMLAnchorElement>('main a[href="/register"]')!; expect(link.textContent).toBe(lang === "ar" ? "إنشاء حساب" : "Create an account"); expect(link.closest("form")).toBeNull(); link.focus(); expect(document.activeElement).toBe(link); expect(calls).toEqual([]);
   });
+  it.each(["ar", "en"])("registration announces and validates all three guided steps in %s without submitting credentials", async lang => {
+    history.replaceState(null, "", "/register?ref=synthetic-guided-ref");
+    localStorage.setItem(PUBLIC_LANGUAGE_KEY, lang); await mount(routes());
+    const assertStep = (step: number) => {
+      const titles = lang === "ar" ? ["معلوماتك", "معلومات المتجر", "بيانات الدخول"] : ["Your details", "Store details", "Sign-in details"];
+      const shorts = lang === "ar" ? ["المالك", "المتجر", "الحساب"] : ["Owner", "Store", "Account"];
+      const status = document.querySelector<HTMLElement>('.register-form-top [role="status"]')!;
+      expect(status).not.toBeNull(); expect(status.getAttribute("aria-live")).toBe("polite"); expect(status.getAttribute("aria-atomic")).toBe("true");
+      expect(status.textContent).toBe(`${lang === "ar" ? `الخطوة ${step} من 3` : `Step ${step} of 3`} — ${titles[step - 1]}`);
+      const steps = [...document.querySelectorAll(".register-stepper li")]; expect(steps).toHaveLength(3);
+      expect(steps.filter(item => item.getAttribute("aria-current") === "step")).toEqual([steps[step - 1]]);
+      expect(steps[step - 1].textContent).toBe(`${step}${shorts[step - 1]}`);
+      for (const completed of steps.slice(0, step - 1)) expect(completed.getAttribute("aria-label")).toContain(lang === "ar" ? "مكتملة" : "completed");
+    };
+    assertStep(1); await submit(); assertStep(1);
+    expect(document.querySelector('#registration-fullName[aria-invalid="true"]')).not.toBeNull();
+    await enter("#registration-fullName", "Synthetic Owner"); await enter("#registration-phone", "07701234567"); await submit(); assertStep(2);
+    await submit(); assertStep(2); expect(document.querySelector('#registration-storeName[aria-invalid="true"]')).not.toBeNull();
+    await enter("#registration-storeName", "Synthetic Store"); await enter("#registration-city", "Baghdad"); await submit(); assertStep(3);
+    await enter("#registration-email", "fixture@example.invalid"); await enter("#registration-password", "Synthetic123"); await enter("#registration-confirmPassword", "different123");
+    await submit(); assertStep(3); expect(document.querySelector('#registration-confirmPassword[aria-invalid="true"]')).not.toBeNull();
+    await click("form .counter-action-secondary"); assertStep(2); expect(document.querySelector<HTMLInputElement>("#registration-storeName")?.value).toBe("Synthetic Store");
+    await click("form .counter-action-secondary"); assertStep(1); expect(document.querySelector<HTMLInputElement>("#registration-fullName")?.value).toBe("Synthetic Owner");
+    expect(location.search).toBe("?ref=synthetic-guided-ref"); expect(calls).toEqual([]); expect(http).not.toHaveBeenCalled(); expect(sessionStorage.length).toBe(0);
+    expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index))).toEqual([PUBLIC_LANGUAGE_KEY]);
+    expect(JSON.stringify(history.state)).not.toMatch(/Synthetic123|different123|fixture@example/);
+  });
   it.each(["ar", "en"])("ADM07 %s exposes only public secondary login destinations and follows the native agent entry without submitting credentials", async lang => {
     history.replaceState(null, "", "/login"); localStorage.setItem(PUBLIC_LANGUAGE_KEY, lang);
     await mount(createElement(Switch, null,
@@ -254,11 +281,19 @@ describe("public navigation fixes, mounted and hermetic", () => {
     expect(agent.closest("nav")).toBe(links[0].closest("nav"));
     expect(agent.closest("nav")?.getAttribute("aria-label")).toBe(lang === "ar" ? "خيارات تسجيل الدخول" : "Sign-in options");
     for (const link of links) { expect(link.closest("form")).toBeNull(); expect(link.tabIndex).toBe(0); expect(link.className).toContain("min-h-11"); link.focus(); expect(document.activeElement).toBe(link); }
-    const toggle = document.querySelector<HTMLButtonElement>(".public-language")!;
-    await act(async () => toggle.click());
+    const language = document.querySelector<HTMLSelectElement>('header .public-language select')!;
+    expect(language).not.toBeNull(); expect(language.getAttribute("aria-label")).toBe(lang === "ar" ? "لغة الموقع" : "Site language");
+    expect([...language.options].map(option => option.value)).toEqual(["ar", "en", "ckb"]);
+    expect(language.value).toBe(lang); expect(language.disabled).toBe(false); language.focus(); expect(document.activeElement).toBe(language);
+    const nextLanguage = lang === "ar" ? "en" : "ar";
+    await act(async () => { language.value = nextLanguage; language.dispatchEvent(new Event("change", { bubbles: true })); }); await flush();
+    expect(language.value).toBe(nextLanguage); expect(localStorage.getItem(PUBLIC_LANGUAGE_KEY)).toBe(nextLanguage);
+    expect(document.documentElement.lang).toBe(nextLanguage); expect(document.documentElement.dir).toBe(nextLanguage === "ar" ? "rtl" : "ltr");
     expect(document.querySelector("#username")).toBe(username); expect(username.value).toBe("synthetic-private-identity");
     expect(document.querySelector("#password")).toBe(password); expect(password.value).toBe("synthetic-private-password");
     expect(agent.textContent?.trim()).toBe(lang === "ar" ? "Agent sign in" : "تسجيل دخول الوكيل");
+    expect(links[0].textContent).toBe(lang === "ar" ? "Create an account" : "إنشاء حساب");
+    expect(agent.closest("nav")?.getAttribute("aria-label")).toBe(lang === "ar" ? "Sign-in options" : "خيارات تسجيل الدخول");
     expect(document.querySelector('a[href^="/super-admin"], a[href="/agent/dashboard"], a[href="/platform-access"]')).toBeNull();
     expect(calls).toEqual([]); expect(http).not.toHaveBeenCalled(); expect(sessionStorage.length).toBe(0);
     expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index))).toEqual([PUBLIC_LANGUAGE_KEY]);

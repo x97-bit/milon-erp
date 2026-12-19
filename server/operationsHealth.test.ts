@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { containsCode } from "./fixtures/sourceSyntaxContains";
+import { buildBackupMonitoring, BACKUP_MAX_AGE_MS, RESTORE_MAX_AGE_MS, type BackupMonitoringRun } from "./backupMonitoring";
 
 vi.mock("./db", () => ({
   db: {},
@@ -61,10 +63,61 @@ describe("operations health contracts", () => {
   it("keeps the monitoring endpoint degraded until backup integrity and a recent restore pass both succeed", () => {
     const source = read("server/superAdminRouter.ts");
 
-    expect(source).toContain("const restoreDrill = assessRestoreDrillHealth");
-    expect(source).toContain('latest?.status === "succeeded" && latest.integrityCheckedAt && restoreDrill.ok');
-    expect(source).toContain('health: ok ? "healthy" : "degraded"');
-    expect(source).toContain("restoreDrill,");
+    // Monitoring moved out of the large router. Keep the authorization and actual
+    // adapter wiring protected, then execute the health decision rather than pin its spelling.
+    expect(containsCode(source, 'import { backupMonitoringProcedures } from "./backupMonitoringRouter"')).toBe(true);
+    expect(containsCode(source, "...backupMonitoringProcedures")).toBe(true);
+    expect(containsCode(read("server/backupMonitoringRouter.ts"),
+      "backupMonitoring: superAdminProcedure.query(() => readBackupMonitoring(db))")).toBe(true);
+    expect(containsCode(read("server/backupMonitoring.ts"),
+      "return buildBackupMonitoring({ runs, failures, lastSuccess: success[0] ?? null, lastRestoreDrill: drills[0] ?? null, now })")).toBe(true);
+
+    const successfulRun: BackupMonitoringRun = {
+      id: "synthetic-backup", status: "succeeded", encryption: "aes-256-gcm",
+      tableCount: 2, totalRows: 10, sizeBytes: 128,
+      createdAt: new Date(now.getTime() - 60_000),
+      retentionUntil: new Date(now.getTime() + 60_000),
+      integrityCheckedAt: new Date(now.getTime() - 30_000),
+      restoreDrillStatus: "passed", restoreDrillAt: new Date(now.getTime() - 1_000),
+      restoreDrillSummary: null, expiresAt: null,
+    };
+    const monitor = (patch: Partial<BackupMonitoringRun> = {}) => {
+      const run = { ...successfulRun, ...patch };
+      return buildBackupMonitoring({ runs: [run], failures: [], lastSuccess: run, lastRestoreDrill: run, now });
+    };
+    expect(monitor()).toMatchObject({
+      ok: true, health: "healthy", backup: { ok: true, retained: true },
+      restoreDrill: { status: "passed", ok: true },
+    });
+    for (const patch of [
+      { status: "failed" },
+      { integrityCheckedAt: null },
+      { integrityCheckedAt: new Date(now.getTime() + 1) },
+      { integrityCheckedAt: new Date("invalid") },
+      { retentionUntil: null },
+      { retentionUntil: now },
+      { createdAt: new Date(now.getTime() - BACKUP_MAX_AGE_MS - 1) },
+      { createdAt: new Date(now.getTime() + 1) },
+      ...["pending", "failed", "not_configured", "unexpected"].map(restoreDrillStatus => ({ restoreDrillStatus })),
+      { restoreDrillAt: null },
+      { restoreDrillAt: new Date("invalid") },
+      { restoreDrillAt: new Date(now.getTime() + 1) },
+      { restoreDrillAt: new Date(now.getTime() - RESTORE_MAX_AGE_MS - 1) },
+    ] satisfies Partial<BackupMonitoringRun>[]) {
+      expect(monitor(patch), `unsafe monitoring input ${JSON.stringify(patch)}`)
+        .toMatchObject({ ok: false, health: "degraded" });
+    }
+    // A previous success and passed drill must not conceal a newer failed attempt.
+    expect(buildBackupMonitoring({
+      runs: [successfulRun],
+      failures: [{ id: "synthetic-failure", createdAt: now, details: null }],
+      lastSuccess: successfulRun, lastRestoreDrill: successfulRun, now,
+    })).toMatchObject({ ok: false, health: "degraded", lastAttempt: { status: "failed" }, restoreDrill: { ok: true } });
+    for (const missing of [{ lastSuccess: null }, { lastRestoreDrill: null }]) {
+      expect(buildBackupMonitoring({
+        runs: [successfulRun], failures: [], lastSuccess: successfulRun, lastRestoreDrill: successfulRun, now, ...missing,
+      })).toMatchObject({ ok: false, health: "degraded" });
+    }
   });
 
   it("does not report a skipped or unconfigured scheduled restore drill as ok", () => {

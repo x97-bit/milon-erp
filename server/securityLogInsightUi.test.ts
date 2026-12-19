@@ -427,7 +427,6 @@ describe("SEC-F2 security log insight UI", () => {
 
   it("filters to one saved user from the dialog and describes a possibly shared network address", async () => {
     await render();
-    const target = launcher("user");
     const dialog = await openRow("user");
     expect(dialog.textContent).toContain(
       "A possibly shared network address; not proof of identity, a shop address or a device location",
@@ -449,7 +448,46 @@ describe("SEC-F2 security log insight UI", () => {
       category: undefined,
     });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(target);
+    // Following a dialog's filter action intentionally moves focus to the new
+    // scope control, not to the row whose result position may now have changed.
+    const scope = document.getElementById("audit-user-scope") as HTMLButtonElement;
+    expect(scope).not.toBeNull();
+    expect(scope.tagName).toBe("BUTTON");
+    expect(scope.disabled).toBe(false);
+    expect(scope.getAttribute("aria-label")).toBe("Remove user filter");
+    expect(document.activeElement).toBe(scope);
+    expect(scope.parentElement?.textContent).toContain("Synthetic Ali");
+    expect(document.querySelectorAll("table tbody tr")).toHaveLength(1);
+    expect(document.querySelector("table")?.textContent).toContain("Synthetic Ali");
+    expect(document.querySelector('table [data-severity="false_positive"]')).toBeNull();
+    expect(transport.mutate).not.toHaveBeenCalled();
+
+    await click(scope);
+    expect(lastRead()).toMatchObject({ userId: undefined, page: 1 });
+    expect(document.getElementById("audit-user-scope")).toBeNull();
+    expect(document.getElementById("audit-user")).not.toBeNull();
+    expect(document.querySelectorAll("table tbody tr")).toHaveLength(2);
+    expect(document.querySelector('table [data-severity="false_positive"]')).not.toBeNull();
+    expect(transport.mutate).not.toHaveBeenCalled();
+  });
+
+  it("focuses the applied IP filter without treating a shared address as one saved user", async () => {
+    await render();
+    await openRow("false");
+    await click(button("All events from this IP"));
+    expect(lastRead()).toMatchObject({
+      ip: "169.224.13.229", userId: undefined, page: 1,
+      action: undefined, category: undefined,
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const input = document.getElementById("audit-ip") as HTMLInputElement;
+    expect(input.value).toBe("169.224.13.229");
+    expect(document.activeElement).toBe(input);
+    expect(document.getElementById("audit-user-scope")).toBeNull();
+    expect(document.querySelectorAll("table tbody tr")).toHaveLength(2);
+    expect(document.querySelector("table")?.textContent).toContain("Visitor / unknown identity");
+    expect(document.querySelector("table")?.textContent).toContain("Synthetic Ali");
+    expect(transport.mutate).not.toHaveBeenCalled();
   });
 
   it("asks for confirmation before blocking an IP or ending sessions, and sends exactly the chosen action", async () => {

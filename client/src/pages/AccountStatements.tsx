@@ -1429,7 +1429,7 @@ function SupplierStatement() {
 function DeliveryStatement() {
   const uiCopy = useDisplayCopy();
   const { text } = useWorkspaceLanguage();
-  const companiesQuery = trpc.delivery.listCompanies.useQuery();
+  const companiesQuery = trpc.delivery.listCompanies.useQuery({ includeInactive: true });
   const companies =
     companiesQuery.isError || companiesQuery.isFetching
       ? undefined

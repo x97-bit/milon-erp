@@ -1,6 +1,6 @@
 /* @vitest-environment node */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import postcss from "postcss";
 import ts from "typescript";
@@ -21,7 +21,13 @@ const envPattern = /^(DATABASE|DB|MYSQL|MARIADB|TEST_DATABASE|INTEGRATION_DATABA
 const sanitizedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !envPattern.test(key)));
 const git = (...args: string[]) => execFileSync("git", args, { cwd: repository, env: sanitizedEnv, encoding: "utf8" });
 const css = postcss.parse(readFileSync(resolve(repository, cssPath), "utf8"));
-const baselineAvailable = baselineReachable(repository, BASELINE);
+// This delivery ZIP has no .git metadata. Do not spawn git in an archive;
+// preserve the visible historical dependency, never fabricate a baseline.
+const hasRepositoryMetadata = existsSync(resolve(repository, ".git"));
+if (!hasRepositoryMetadata && process.env.REQUIRE_GIT_BASELINES === "1") {
+  throw new Error(`REQUIRE_GIT_BASELINES=1 but commit ${BASELINE} is unavailable in this history-free archive`);
+}
+const baselineAvailable = hasRepositoryMetadata && baselineReachable(repository, BASELINE);
 const baselineCssText = baselineAvailable ? gitShowOrNull(repository, BASELINE, cssPath) : null;
 const baselineLauncherQuiet = baselineAvailable ? gitShowOrNull(repository, BASELINE, "client/src/styles/launcher-quiet.css") : null;
 const originalCss = postcss.parse(baselineCssText ?? "");
@@ -279,7 +285,14 @@ describe("Workspace v13/v14 visual protections under authorized grouped dashboar
     expect(source).toContain('const label = text(item.label, item.labelEn || item.label);');
     for (const preserved of ["aria-label={label}", 'className="launcher-tile-label">{label}']) expect(source).toContain(preserved);
     for (const preserved of ["useTheme()", "onClick={toggleTheme}", 'aria-pressed={theme === "dark"}', 'text("تفعيل الوضع النهاري", "Enable light mode")', 'text("تفعيل الوضع الليلي", "Enable dark mode")']) expect(themeSource).toContain(preserved);
-    expect(containsCode(layoutSource, '<div className="workspace-launcher-header-end">{headerBell}{headerLocale}<LauncherHeaderThemeToggle /></div>')).toBe(true);
+    // The shared shell now owns the persistent setter. The legacy exported
+    // toggle retains its contract above, but is no longer mounted by the header.
+    expect(containsCode(layoutSource, '<div className="pure-topbar-utilities">{headerLocale}<button type="button" className="pure-theme-toggle launcher-theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-pressed={theme === "dark"}')).toBe(true);
+    expect(containsCode(layoutSource, '</button>{headerBell}</div>')).toBe(true);
+    expect(layoutSource.match(/className="pure-theme-toggle launcher-theme-toggle"/g)).toHaveLength(1);
+    expect(containsCode(layoutSource, '<header inert={location === "/new-sale"} className="pearl-topbar pure-topbar print:hidden">')).toBe(true);
+    expect(layoutSource).toContain('text("تفعيل الوضع النهاري", "Enable light mode")');
+    expect(layoutSource).toContain('text("تفعيل الوضع الليلي", "Enable dark mode")');
     expect(source).not.toMatch(/LauncherHeaderThemeToggle|toggleTheme/);
   });
   withBaseline("changes no declarations outside the explicitly authorized exact selector/property/scope list", () => {

@@ -188,8 +188,14 @@ describe("Workspace v10 freestanding 3D icons, grouped workspace presentation", 
   it("places the existing theme control in the scoped shell header with only search and category in the toolbar", () => {
     const shell = read("components/AppLayout.tsx");
     const theme = read("components/launcher/LauncherHeaderThemeToggle.tsx");
-    expect(containsCode(shell, '<div className="workspace-launcher-header-start">{headerBrand}{headerApps}</div>')).toBe(true);
-    expect(containsCode(shell, '<div className="workspace-launcher-header-end">{headerBell}{headerLocale}<LauncherHeaderThemeToggle /></div>')).toBe(true);
+    expect(containsCode(shell, '<header inert={location === "/new-sale"} className="pearl-topbar pure-topbar print:hidden">')).toBe(true);
+    expect(containsCode(shell, '{headerBrand}{headerApps}{location !== "/new-sale" && shortcuts}<div className="pure-topbar-utilities">')).toBe(true);
+    expect(containsCode(shell, '{headerLocale}<button type="button" className="pure-theme-toggle launcher-theme-toggle" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-pressed={theme === "dark"}')).toBe(true);
+    expect(containsCode(shell, '</button>{headerBell}</div>')).toBe(true);
+    expect(shell.match(/className="pure-theme-toggle launcher-theme-toggle"/g)).toHaveLength(1);
+    expect(shell).toContain('label={text("لغة مساحة العمل", "Workspace language")}');
+    expect(shell).toContain('text("تفعيل الوضع النهاري", "Enable light mode")');
+    expect(shell).toContain('text("تفعيل الوضع الليلي", "Enable dark mode")');
     expect(shell).toContain('import "@/styles/workspace-launcher-header.css"');
     expect(theme).toContain('className="launcher-utility-button launcher-theme-toggle"');
     expect(theme).toContain('onClick={toggleTheme}');

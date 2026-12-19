@@ -311,8 +311,11 @@ describe("Workspace v12 launcher grouped-column alignment", () => {
     expect(container!.querySelector(".launcher-container")!.getAttribute("data-workspace-launcher-layout")).toBe("grouped");
     expect([...container!.querySelector(".launcher-discovery")!.children].map(element => element.className)).toEqual(["launcher-search-area", "launcher-category-field"]);
     const focusOrder = [...container!.querySelectorAll("input, select, button, a")];
-    expect(focusOrder.slice(0, 2)).toEqual([search(), category()]);
-    expect(focusOrder.slice(2)).toEqual(tiles());
+    const customize = container!.querySelector('button.studio-customize')!;
+    expect(customize.textContent).toBe('Customize');
+    expect(customize.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(customize.getAttribute('aria-expanded')).toBe('false');
+    expect(focusOrder).toEqual([customize, search(), category(), ...tiles()]);
     expect(container!.querySelector(".launcher-motion-toggle")).toBeNull();
     expect(container!.querySelector('label[for="launcher-category"]')!.textContent).toBe("Filter applications by category");
     expect(category().disabled).toBe(false);
@@ -332,12 +335,18 @@ describe("Workspace v12 launcher grouped-column alignment", () => {
     });
     expect(hrefs()).not.toContain("/dashboard"); expect(hrefs()).not.toContain("/attendance");
     expect(hrefs().indexOf("/settings")).toBe(hrefs().indexOf("/reports") + 1);
-    // The sole observer measures the status footer, never the application grid.
-    expect(observers).toHaveLength(1);
-    expect(observers[0].observe).toHaveBeenCalledWith(document.querySelector(".workspace-status-strip"));
+    // Both grid and footer now use CSS flow; neither needs measurement.
+    expect(observers).toHaveLength(0);
+    const footer = container!.querySelector('footer.workspace-status-strip.studio-status')!;
+    expect(footer).not.toBeNull();
+    expect(footer.previousElementSibling).toBe(container!.querySelector('.launcher-container'));
+    expect(footer.querySelector('time')?.getAttribute('datetime')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect([...footer.querySelectorAll('.workspace-status-field bdi')].map(field => field.textContent)).toEqual(['Synthetic Store', 'Synthetic User']);
     for (const width of [1920, 1440, 1200, 1199, 1024, 768, 651, 650, 390, 358, 1440]) {
       await resize(width); expectGroups(ownerHrefs); expectSameNodes(anchors, images);
       grids().forEach((grid, index) => expect(grid).toBe(originalGrids[index]));
+      expect(container!.querySelector('.workspace-status-strip')).toBe(footer);
+      expect(observers).toHaveLength(0);
     }
   });
 
@@ -362,18 +371,42 @@ describe("Workspace v12 launcher grouped-column alignment", () => {
     }
   });
 
-  it("needs no grid resize observer or JS fallback and cleans up the status-footer fallback listener exactly", async () => {
+  it("needs no resize observer or fallback with a flow-positioned footer and cleans up its live status listeners exactly", async () => {
     vi.stubGlobal("ResizeObserver", undefined);
     const add = vi.spyOn(window, "addEventListener"); const remove = vi.spyOn(window, "removeEventListener");
+    const addDocument = vi.spyOn(document, 'addEventListener'); const removeDocument = vi.spyOn(document, 'removeEventListener');
+    const network = vi.spyOn(navigator, 'onLine', 'get'); network.mockReturnValue(true);
     await render(); await selectCategory("finance");
     expectGroups(financeHrefs);
     const anchors = tiles(); const images = [...container!.querySelectorAll(".launcher-3d-image")];
     await resize(390); expectGroups(financeHrefs); expectSameNodes(anchors, images);
     const registrations = add.mock.calls.filter(call => call[0] === "resize");
-    // The remaining resize listener belongs to footer clearance, not a planner.
-    expect(registrations).toHaveLength(1);
+    expect(registrations).toHaveLength(0);
     expect(source).not.toMatch(/addEventListener\(["']resize["']/);
-    await unmount(); expect(remove).toHaveBeenCalledWith("resize", registrations[0][1]);
+    const footerSource = read('components/launcher/WorkspaceStatusStrip.tsx');
+    expect(footerSource).not.toMatch(/ResizeObserver|getBoundingClientRect|addEventListener\(["']resize["']/);
+    // Parsed CSS proves flow/no-overlap intent; jsdom does not prove pixels.
+    const studio = postcss.parse(read('styles/graphite/studio.css'));
+    const footerRule = ruleWithin(studio, '.launcher-shell footer.studio-status');
+    expect(values(footerRule)).toMatchObject({ position: 'static', inset: 'auto', display: 'flex', 'margin-top': 'auto', 'z-index': 'auto' });
+    expect(values(footerRule).padding).toContain('env(safe-area-inset-bottom)');
+    expect(footerRule.nodes.find(node => node.type === 'decl' && node.prop === 'position')).toMatchObject({ important: true });
+    expect(read('main.tsx')).toContain('import "./styles/graphite/studio.css"');
+    const status = container!.querySelector('[data-workspace-network]')!;
+    expect(status.getAttribute('role')).toBe('status'); expect(status.getAttribute('aria-live')).toBe('polite');
+    expect(status.getAttribute('data-workspace-network')).toBe('online'); expect(status.textContent).toBe('Online');
+    await act(async () => { network.mockReturnValue(false); window.dispatchEvent(new Event('offline')); });
+    expect(status.getAttribute('data-workspace-network')).toBe('offline'); expect(status.textContent).toBe('Offline');
+    await act(async () => { network.mockReturnValue(true); window.dispatchEvent(new Event('online')); });
+    expect(status.getAttribute('data-workspace-network')).toBe('online'); expect(status.textContent).toBe('Online');
+    const connectivity = add.mock.calls.filter(call => call[0] === 'online' || call[0] === 'offline');
+    expect(connectivity.map(call => call[0])).toEqual(['online', 'offline']);
+    const visibility = addDocument.mock.calls.filter(call => call[0] === 'visibilitychange');
+    expect(visibility).toHaveLength(1);
+    await unmount();
+    for (const [event, listener] of connectivity) expect(remove.mock.calls.filter(call => call[0] === event && call[1] === listener)).toHaveLength(1);
+    expect(removeDocument.mock.calls.filter(call => call[0] === 'visibilitychange' && call[1] === visibility[0][1])).toHaveLength(1);
+    expect(remove.mock.calls.filter(call => call[0] === 'resize')).toHaveLength(0);
     expect(observers).toHaveLength(0);
   });
 

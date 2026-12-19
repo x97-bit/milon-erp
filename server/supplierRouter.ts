@@ -17,7 +17,7 @@ import { calculatePurchaseUnitCostIQD } from "./maintenanceCost";
 import { appendMaintenanceEvent } from "./maintenanceWorkflow";
 import { MAINTENANCE_PRIORITIES } from "./maintenanceAssignment";
 import { assignMaintenanceTechnician } from "./maintenanceQueue";
-import { businessDate } from "../shared/businessDate";
+import { businessDate, isCanonicalBusinessDate } from "../shared/businessDate";
 import { purchasePrincipal } from "./supplierStatement";
 import {
   getPurchaseInventoryAvailabilityEnrichment,
@@ -78,11 +78,7 @@ async function enrichPurchaseReadsWithInventoryAvailability<T extends { id: stri
 }
 
 /** Canonical business dates avoid lexical accounting-period bypasses. */
-const isoDate = z.string().regex(ISO_DATE_PATTERN, "التاريخ يجب أن يكون بصيغة YYYY-MM-DD").refine(value => {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}, "التاريخ غير صالح");
+const isoDate = z.string().regex(ISO_DATE_PATTERN, "التاريخ يجب أن يكون بصيغة YYYY-MM-DD").refine(isCanonicalBusinessDate, "التاريخ غير صالح");
 
 // ============ SUPPLIERS ROUTER ============
 // Contains: suppliers, supplierPurchases, supplierPayments
@@ -235,7 +231,7 @@ export const supplierPurchasesRouter = router({
       paidAmount: z.number().finite().positive().optional(),
       channel: z.enum(PURCHASE_PAYMENT_CHANNELS).optional(),
       reference: z.string().trim().max(100).optional(),
-      dueDate: z.string().regex(ISO_DATE_PATTERN).optional(),
+      dueDate: isoDate.optional(),
     }).strict().optional(),
   }).superRefine((input, refinement) => {
     if (input.productType === "phone" && input.quantity !== 1) {

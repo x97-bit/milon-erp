@@ -46,7 +46,11 @@ interface StatementLine {
 const n = (value: number | null | undefined) => (Number.isFinite(value) ? Number(value) : 0);
 
 export function dailyProfitStatement(report: DailyProfitData): StatementLine[] {
-  const { revenue, costs, profit, counts } = report;
+  const { revenue, costs: reportedCosts, profit, counts } = report;
+  // phonePurchase is a legacy aggregate alias; never add it to item categories.
+  const costs = report.itemBreakdown
+    ? { ...reportedCosts, phonePurchase: report.itemBreakdown.categories.phones.netCost }
+    : reportedCosts;
   const extras = merchandiseRows(report);
   const sales = extras.reduce((sum, row) => sum + row.revenue, 0) + n(revenue.phoneSales) + n(revenue.accessories) + n(revenue.externalMaintenance);
   const cogs = extras.reduce((sum, row) => sum + row.cost, 0) + n(costs.phonePurchase) + n(costs.accessories) + n(costs.externalMaintenance);

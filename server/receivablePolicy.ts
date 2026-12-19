@@ -1,15 +1,15 @@
-import { businessDate, businessDayStartUtc } from "../shared/businessDate";
+import { businessDate, businessDayStartUtc, isCanonicalBusinessDate } from "../shared/businessDate";
 
 // Both ledgers already use these statuses; completed/paid/cancelled are closed.
 export const OPEN_RECEIVABLE_STATUSES = ["active", "overdue"];
 
 export function classifyReceivableDueDate(dueDate?: string | null, today = businessDate()) {
-  if (!dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+  // Legacy records may contain impossible dates; reads must not roll them over
+  // or throw, while shared date conversion remains strict for financial writes.
+  if (!isCanonicalBusinessDate(dueDate)) {
     return { daysOverdue: 0, agingBucket: "undated" as const };
   }
   const due = businessDayStartUtc(dueDate);
-  // Reject impossible dates rather than silently rolling them into another month.
-  if (businessDate(due) !== dueDate) return { daysOverdue: 0, agingBucket: "undated" as const };
   const daysOverdue = Math.max(0, Math.round((businessDayStartUtc(today).getTime() - due.getTime()) / 86_400_000));
   if (daysOverdue === 0) return { daysOverdue, agingBucket: "current" as const };
   if (daysOverdue <= 30) return { daysOverdue, agingBucket: "overdue_1_30" as const };

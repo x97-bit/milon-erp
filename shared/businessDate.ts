@@ -15,6 +15,21 @@ export const BUSINESS_UTC_OFFSET_MINUTES = 180;
 const OFFSET_MS = BUSINESS_UTC_OFFSET_MINUTES * 60_000;
 const DAY_MS = 86_400_000;
 
+/** Real Gregorian dates supported by financial storage (years 1000–9999). */
+export function isCanonicalBusinessDate(value: unknown): value is string {
+  if (typeof value !== "string" || value.length !== 10 || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  if (year < 1000 || month < 1 || month > 12 || day < 1) return false;
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
+
+/** Missing endpoints are open bounds; equal endpoints describe one day. */
+export function isBusinessDateRangeOrdered(start?: string, end?: string): boolean {
+  return start === undefined || end === undefined || start <= end;
+}
+
 /** Business calendar date (YYYY-MM-DD) for an instant; defaults to now. */
 export function businessDate(at: Date | number = Date.now()): string {
   const ms = typeof at === "number" ? at : at.getTime();
@@ -30,9 +45,9 @@ export function addBusinessDays(date: string, days: number): string {
 
 /** UTC instant at which the business day starts (00:00 Baghdad). */
 export function businessDayStartUtc(date: string): Date {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (!match) throw new RangeError(`Invalid business date: ${date}`);
-  const utcMidnight = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (!isCanonicalBusinessDate(date)) throw new RangeError(`Invalid business date: ${date}`);
+  const [year, month, day] = date.split("-").map(Number);
+  const utcMidnight = Date.UTC(year, month - 1, day);
   return new Date(utcMidnight - OFFSET_MS);
 }
 
@@ -43,5 +58,6 @@ export function businessDayEndUtcExclusive(date: string): Date {
 
 /** First day of the business month containing `date`. */
 export function businessMonthStart(date: string = businessDate()): string {
+  if (!isCanonicalBusinessDate(date)) throw new RangeError(`Invalid business date: ${date}`);
   return `${date.slice(0, 8)}01`;
 }

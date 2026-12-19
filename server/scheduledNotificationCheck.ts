@@ -14,7 +14,7 @@
  */
 import type { Request, Response } from "express";
 import { db, schema } from "./db";
-import { eq, and, gte, lte, sql, lt } from "drizzle-orm";
+import { eq, and, gt, gte, lte, sql, lt } from "drizzle-orm";
 import { createStoreNotification, isNotificationEnabled, getNotificationPreferences } from "./notificationRouter";
 import { businessDate, businessDayStartUtc, addBusinessDays } from "../shared/businessDate";
 
@@ -44,6 +44,7 @@ export async function notificationCheckHandler(req: Request, res: Response): Pro
           .where(and(
             eq(schema.installments.storeId, store.id),
             eq(schema.installments.status, "active"),
+            gt(schema.installments.remainingAmount, "0"),
             lt(schema.installments.nextPaymentDate, today)
           ));
 

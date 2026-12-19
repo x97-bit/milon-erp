@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import postcss from "postcss";
 import { containsCode } from "./fixtures/sourceSyntaxContains";
+import { launcherPresentationCapacity, planLauncherPresentationGrid } from "../client/src/lib/launcherPresentationGrid";
 
 // Source contracts complement (not replace) the parent's actual browser resize QA.
 // Parse declarations/at-rules so indentation, line breaks and declaration order
@@ -202,14 +203,28 @@ describe("Workspace v11 bounded window-fit extension", () => {
     });
   });
 
-  it("retains measured-grid resizing instead of adding a viewport scaling runtime", () => {
+  it("uses first-paint CSS tracks instead of measuring the grouped grid or scaling the viewport, preserving the public planner", () => {
     const source = read("pages/StoreAppLauncher.tsx");
     expect(containsCode(read("lib/launcherPresentationGrid.ts"), "launcherGridCapacity(width, 100)")).toBe(true);
-    expect(containsCode(source, "const observer = new ResizeObserver(measure);")).toBe(true);
-    expect(containsCode(source, "observer.observe(grid);")).toBe(true);
-    expect(containsCode(source, "return () => observer.disconnect();")).toBe(true);
-    expect(containsCode(source, "const nextWidth = grid.getBoundingClientRect().width;")).toBe(true);
-    expect(containsCode(source, "planLauncherPresentationGrid(items.length, width)")).toBe(true);
+    expect(source).not.toMatch(/ResizeObserver|planLauncherPresentationGrid|data-grid-columns|data-row-columns|--launcher-columns/);
+    expect(source).toContain('data-workspace-launcher-layout="grouped"');
+    expect(source).toContain('import "@/styles/workspace-launcher-layout.css"');
+    const grouped = postcss.parse(read("styles/workspace-launcher-layout.css"));
+    const groupedScope = 'html body.milon-unified-screen.milon-counter-active .counter-launcher-page.launcher-page[data-counter-page="store-launcher"] .launcher-container[data-milon-page][data-workspace-launcher-layout="grouped"]';
+    const grid = declarations(baseRule(grouped, `${groupedScope} .launcher-grid`));
+    expect(compact(grid['grid-template-columns'])).toBe('repeat(var(--workspace-launcher-columns),minmax(0,1fr))');
+    expect(grid).toMatchObject({ display: 'grid', 'grid-auto-flow': 'row', 'inline-size': '100%', 'min-inline-size': '0' });
+    expect(declarations(baseRule(grouped, groupedScope))['--workspace-launcher-columns']).toBe('4');
+    for (const [query, count] of [['screen and (min-width: 1200px)', '7'], ['screen and (max-width: 650px)', '3']]) {
+      expect(declarations(ruleIn(atRule(grouped, 'media', query), groupedScope))['--workspace-launcher-columns']).toBe(count);
+    }
+    expect(declarations(baseRule(grouped, `${groupedScope} .launcher-grid > .launcher-tile`))).toEqual({ 'grid-column': 'auto' });
+    for (const [width, columns, rows] of [[358, 3, [3, 2]], [1007, 6, [5]], [1008, 7, [5]]] as const) {
+      expect(launcherPresentationCapacity(width)).toBe(columns);
+      const plan = planLauncherPresentationGrid(5, width);
+      expect(plan.rowCounts).toEqual(rows);
+      expect(plan.rowColumns).toEqual(rows.flatMap(count => Array(count).fill(count)));
+    }
     expect(source).not.toMatch(/requestAnimationFrame|setInterval|window\.inner(?:Width|Height)|visualViewport|transform\s*:\s*["'`]scale/);
     expect(declarations(baseRule(launcher, ".counter-launcher-page .launcher-grid"))).toMatchObject({ display: "grid", "grid-template-columns": "repeat(calc(var(--launcher-columns, 1) * 2), minmax(0, 1fr))", gap: "16px", "row-gap": "8px", "min-inline-size": "0" });
     expect(containsCode(read("lib/launcherGrid.ts"), "export const LAUNCHER_MAX_COLUMNS = 6;")).toBe(true);

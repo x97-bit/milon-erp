@@ -583,7 +583,7 @@ function CashierSession({ onSubmit, isOpen, onClose, storeNumber }: SalesFormPro
     if (saleType === "delivery" && !deliveryCompanyId) return markInvalid("dco", text("اختر شركة التوصيل حتى يُتابَع المبلغ عندها حتى التسوية", "Choose the delivery company so its outstanding amount can be tracked until settlement"));
     if (saleType === "installment") {
       if (monthsNumber < 1) return markInvalid("months", text("عدد أشهر التقسيط يجب أن يكون 1 أو أكثر", "Installment duration must be at least 1 month"));
-      if (downPaymentNumber > totals.net) return markInvalid("down", text("الدفعة الأولى لا يمكن أن تتجاوز إجمالي البيع", "Down payment cannot exceed the net total"));
+      if (downPaymentNumber >= totals.net) return markInvalid("down", text("الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي؛ استخدم البيع النقدي للدفع الكامل", "The down payment must be less than the total amount; use a cash sale for full payment"));
     }
     if (discountType === "percentage" && discountNumber > 100) return markInvalid("disc", text("نسبة الخصم لا تتجاوز 100%", "Discount cannot exceed 100%"));
     if (discountType === "fixed" && discountNumber > totals.subtotal) return markInvalid("disc", text("الخصم أكبر من إجمالي البيع", "Discount exceeds the subtotal"));

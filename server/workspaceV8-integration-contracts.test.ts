@@ -1,6 +1,8 @@
+import { checkedJson, historicBytes, releaseUi } from './fixtures/rc2/releaseProof';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { MILON_APP_HUES, getMilonAppHue } from '@/lib/milonAppHues';
 import baseline from './fixtures/workspaceV8-call-contracts.json';
@@ -103,6 +105,29 @@ const APPROVED_PARTIAL_SALES_CREATE_PAYLOAD = ORIGINAL_SALES_CREATE_PAYLOAD.repl
   'existingDebtId: data.saleType === "credit" ? data.existingDebtId : undefined,',
   'existingDebtId: data.saleType === "credit" || data.saleType === "partial" ? data.existingDebtId : undefined, paidNow: data.saleType === "partial" ? data.paidNow : undefined,'
 );
+// Saved-profile checkout adds identity, replay and stale-read guards. The legacy
+// contract remains above; approve only these exact extensions, never a new dump.
+const APPROVED_WORKFLOW_SALES_CREATE_PAYLOAD = APPROVED_PARTIAL_SALES_CREATE_PAYLOAD
+  .replace('{ sellerName:', '{ guest: data.guest, requestId: data.requestId, customerBalanceVersion: data.customerBalanceVersion, sellerName:')
+  .replace('customerPhone: data.customerPhone,', 'customerPhone: data.customerPhone, customerProfileId: data.customerProfileId,')
+  .replace('existingDebtId: data.saleType === "credit" || data.saleType === "partial" ?', 'existingDebtId: !data.customerProfileId && (data.saleType === "credit" || data.saleType === "partial") ?')
+  .replace('quantity: item.quantity || 1,', 'quantity: item.quantity || 1, ...(data.requestId && item.expectedCatalogPriceDinar != null ? { expectedCatalogPriceDinar: item.expectedCatalogPriceDinar } : {}),');
+function salesCreateDeclaration() {
+  const filename = 'client/src/hooks/useSalesStore.ts';
+  const source = readFileSync(resolve(process.cwd(), filename), 'utf8');
+  const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'buildSalesCreatePayload') as ts.FunctionDeclaration;
+  expect(declaration?.body).toBeDefined();
+  return { source, file, declaration };
+}
+function executableSalesPayload(): (data: Record<string, any>) => Record<string, any> {
+  const { file, declaration } = salesCreateDeclaration();
+  // Execute just the real pure builder, not the hook's imports or any API client.
+  const code = ts.transpileModule(printer.printNode(ts.EmitHint.Unspecified, declaration, file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const scope = { exports: {} as { buildSalesCreatePayload: (data: Record<string, any>) => Record<string, any> } };
+  runInNewContext(code, scope, { timeout: 1000 });
+  return scope.exports.buildSalesCreatePayload;
+}
 const supplierLookup: Call = { expression: 'trpc.supplierPurchases.list.useQuery', argument: '{page: purchasePage, limit: purchasePageLimit, search: searchQuery || undefined, ...(linkedPurchaseId && searchQuery === linkedPurchaseId && linkedPurchaseId.length <= 64 ? {purchaseId: linkedPurchaseId} : {})}' };
 function presentationAdapters(filename: string, input: Call[]): Call[] {
   const rows = input.map(row => ({...row}));
@@ -258,16 +283,107 @@ function verifyRetired(filename: string, original: Call[]) {
     expect(row.expression, `undocumented retirement of ${row.expression}`).toMatch(allowedReplaced);
   }
 }
+// Each layer must match in both directions. A delta never drops all calls to
+// an endpoint: it consumes the exact number of exact ASTs in its row. Only
+// the four reviewed RC transitions may differ from the Git-verified release.
+type Edits = {added: Call[]; removed: Call[]};
+type Transition = {bridge: string | null; history: Edits; release: Edits};
+const evidence = checkedJson<Record<string,Transition>>('calls.json', '1e5ae1b50de0aca616e199c8311ff67ba733e16e98878494d6a755322a95fd2b');
+const keysOf = (input: Call[]) => input.map(key).sort();
+function reverseEdits(filename: string, input: Call[], edits: Edits): Call[] {
+  const rows = [...input];
+  for (const expected of edits.added) {
+    const wanted = key(expected);
+    const index = rows.findIndex(r => key(r) === wanted);
+    if (index === -1) throw new Error(`${filename}: missing or altered ${expected.expression} ${expected.argument}`);
+    rows.splice(index,1);
+  }
+  return rows.concat(edits.removed);
+}
+function frozenCalls(filename: string, input: Call[]): Call[] {
+  const plan = evidence[filename];
+  if (!plan) return presentationAdapters(filename, input);
+  const released = protectedCalls(releaseUi(filename), filename);
+  const projected = reverseEdits(filename, input, plan.release);
+  expect(keysOf(projected), `${filename}: RC to 7f15435`).toEqual(keysOf(released));
+  if (plan.bridge) {
+    // Debt creation, audit action state and server-confirmed identity replaced
+    // three earlier adapters. Re-run those adapters on their actual predecessor.
+    const before = historicBytes(filename, undefined, plan.bridge).toString('utf8');
+    const predecessor = reverseEdits(filename, projected, plan.history);
+    expect(keysOf(predecessor), `${filename}: pre-adapter revision`).toEqual(keysOf(protectedCalls(before, filename)));
+    return presentationAdapters(filename, predecessor);
+  }
+  return reverseEdits(filename, presentationAdapters(filename, projected), plan.history);
+}
 describe('Workspace v8 protected contracts', () => {
   it('keeps all v7 endpoints, inputs, financial payloads, permission calls and storage keys with exact documented UI adapters', () => {
     const differences: string[] = [];
     for (const [filename, original] of Object.entries(baseline.contracts)) {
-      if (RETIRED_FILES[filename]) { verifyRetired(filename, original as Call[]); continue; }
-      const current = presentationAdapters(filename, currentProtectedCalls(filename));
-      // Source call placement can change when markup is formatted; the call multiset cannot.
-      if (JSON.stringify(current.map(key).sort()) !== JSON.stringify(original.map(key).sort())) differences.push(filename);
+      try {
+        if (RETIRED_FILES[filename]) { verifyRetired(filename, original as Call[]); continue; }
+        const current = frozenCalls(filename, currentProtectedCalls(filename));
+        // Source call placement can change when markup is formatted; the call multiset cannot.
+        if (JSON.stringify(current.map(key).sort()) !== JSON.stringify(original.map(key).sort())) differences.push(filename);
+      } catch (error) {
+        // Keep failures fatal, but inspect EVERY frozen entry instead of hiding
+        // later drift behind the first obsolete adapter. No entry is allowlisted.
+        differences.push(`${filename}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     expect(differences, 'No unreviewed API, query, permission, storage or financial change is allowed.').toEqual([]);
+  });
+  it('preserves all historical rows and distinguishes the four RC changes from inherited drift', () => {
+    const historic = checkedJson<typeof baseline>('../workspaceV8-call-contracts.json', '4bfc7f3ead5bb4ca3470db547b9f06f43bec172864d1b9ab170da992d3208ea3');
+    expect(historic).toEqual(baseline);
+    expect(Object.keys(baseline.contracts)).toHaveLength(128);
+    expect(Object.values(baseline.contracts).flat()).toHaveLength(703);
+    expect(Object.keys(evidence)).toHaveLength(28);
+    for (const f of Object.keys(evidence)) expect(Object.hasOwn(baseline.contracts,f)).toBe(true);
+    const changed = Object.entries(evidence).filter(([,p])=>p.release.added.length || p.release.removed.length);
+    expect(changed.map(([f])=>f).sort()).toEqual([
+      'client/src/components/ReturnExchangeModal.tsx', 'client/src/pages/AccountStatements.tsx',
+      'client/src/pages/Delivery.tsx','client/src/pages/Installments.tsx',
+    ]);
+    // Include the actual destinations of moved identity, history and statement reads.
+    for (const f of ['components/statements/Hub.tsx','contexts/WorkspaceLocale.tsx','lib/workspaceHistory.ts','hooks/useSalesStore.ts']) {
+      expect(releaseUi(`client/src/${f}`).length).toBeGreaterThan(0);
+    }
+  });
+  it.each(Object.keys(evidence))('rejects missing, duplicate, changed or unscoped protected calls: %s', filename => {
+    const actual = currentProtectedCalls(filename);
+    const expected = keysOf(protectedCalls(releaseUi(filename), filename));
+    const project = (calls: Call[]) => keysOf(reverseEdits(filename, calls, evidence[filename].release));
+    const rejects = (calls: Call[]) => {
+      let projected: string[];
+      try { projected = project(calls); }
+      catch (err) { expect(String(err)).toContain('missing or altered'); return; }
+      expect(projected).not.toEqual(expected);
+    };
+    expect(project(actual)).toEqual(expected);
+    rejects([...actual,{expression:'canView',argument:'"unreviewed"'}]);
+    rejects([...actual,{expression:'sessionStorage.getItem',argument:'"authRole"'}]);
+    rejects([...actual,{expression:'payment.mutate',argument:'{amount:1}'}]);
+    if (actual.length) {
+      const sample = evidence[filename].release.added[0] ?? actual[0];
+      const i = actual.findIndex(x => key(x) === key(sample));
+      expect(i).toBeGreaterThanOrEqual(0);
+      rejects([...actual, sample]);
+      rejects(actual.filter((_,j)=>j!==i));
+      rejects(actual.map((r,j)=>j===i?{...r,argument:'{amount:0,customerProfileId:null}'}:r));
+    }
+  });
+  it('rejects a changed outgoing settlement direction, a stripped receipt and an unscoped replacement query', () => {
+    for (const [filename, expr, from, to] of [
+      ['pages/Delivery.tsx','recordSettlement.mutateAsync','"out"','"in"'],
+      ['pages/Installments.tsx','addPaymentMutation.mutate','requestId','anotherId'],
+      ['components/ReturnExchangeModal.tsx','trpc.inventory.listReplacements.useQuery','25','200'],
+      ['pages/AccountStatements.tsx','trpc.delivery.listCompanies.useQuery','true','false'],
+    ]) {
+      const file = 'client/src/' + filename;
+      const altered = currentProtectedCalls(file).map(c => c.expression === expr ? {...c,argument:c.argument.replace(from,to)} : c);
+      expect(() => reverseEdits(file, altered, evidence[file].release)).toThrow(/missing or altered/);
+    }
   });
   it('accounts for the moved staff panel without permitting retained storage hints or changed mutation data', () => {
     const filename = 'client/src/pages/Admin.tsx';
@@ -328,14 +444,12 @@ describe('Workspace v8 protected contracts', () => {
     // Both absent IDs normalize to "": name/password edits keep updateData free
     // of employeeId. The wire mutation itself is still compared to the v7 fixture.
   });
-  it('permits only the exact partial-sale payload extension with all historical money fields intact', () => {
+  it('permits only exact partial-sale and saved-profile guard extensions with all historical money fields intact', () => {
     const filename = 'client/src/hooks/useSalesStore.ts';
-    const source = readFileSync(resolve(process.cwd(), filename), 'utf8');
-    const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-    const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'buildSalesCreatePayload') as ts.FunctionDeclaration;
+    const { source, file, declaration } = salesCreateDeclaration();
     const statement = declaration.body?.statements.find(ts.isReturnStatement) as ts.ReturnStatement;
     expect(statement?.expression).toBeDefined();
-    expect(structure(printer.printNode(ts.EmitHint.Unspecified, statement.expression!, file))).toBe(structure(APPROVED_PARTIAL_SALES_CREATE_PAYLOAD));
+    expect(structure(printer.printNode(ts.EmitHint.Unspecified, statement.expression!, file))).toBe(structure(APPROVED_WORKFLOW_SALES_CREATE_PAYLOAD));
     // Input amount is integer IQD; output names describe the original upfront
     // payment and net invoice debt charge (including linked return/exchange
     // adjustments), never an invented invoice-level balance after
@@ -346,6 +460,43 @@ describe('Workspace v8 protected contracts', () => {
     expect(source).toContain('paidNowDinar: sale.paidNowDinar ?? undefined');
     expect(source).toContain('remainingDinar: sale.remainingDinar ?? undefined');
     expect(structure(APPROVED_PARTIAL_SALES_CREATE_PAYLOAD.replace('data.saleType === "partial" ? data.paidNow', 'true ? data.paidNow'))).not.toBe(structure(APPROVED_PARTIAL_SALES_CREATE_PAYLOAD));
+  });
+  it.each([
+    ['cash', undefined, false, false], ['credit', undefined, true, false], ['partial', undefined, true, true],
+    ['installment', undefined, false, false], ['delivery', undefined, false, false],
+    ['cash', 'profile-a', false, false], ['credit', 'profile-a', false, false], ['partial', 'profile-a', false, true],
+    ['installment', 'profile-a', false, false], ['delivery', 'profile-a', false, false],
+  ] as const)('executes %s checkout (profile %s) without leaking stale debt links or changing historical money', (saleType, customerProfileId, linked, partiallyPaid) => {
+    const data = {
+      guest: !customerProfileId, requestId: 'synthetic-request', customerBalanceVersion: 'version-2',
+      sellerName: 'Operator', customerName: 'Synthetic customer', customerPhone: '07000000000', customerProfileId,
+      saleDate: '2026-12-18', warrantyPeriod: 'custom', warrantyDays: 30, warrantyNotes: 'Synthetic warranty',
+      subtotalDinar: 50000, discountType: 'fixed', discountValue: 1000, discountAmount: 1000,
+      paymentMethod: 'electronic', saleType, existingDebtId: 'legacy-debt', paidNow: 10000,
+      installmentMonths: 6, installmentDownPayment: 5000, deliveryCompanyId: 'company-a', deliveryFee: 2000, paymentReference: 'reference-a',
+      items: [{ inventoryId: 'stock-a', productType: 'accessory', name: 'Cable', model: 'Model', color: 'Blue', imei: 'Synthetic-imei', storage: '128', quantity: 2, expectedCatalogPriceDinar: 25000, priceDinar: 24500, priceUSD: 1.25 }],
+    };
+    const input = JSON.stringify(data);
+    expect(executableSalesPayload()(data)).toEqual({
+      guest: !customerProfileId, requestId: 'synthetic-request', customerBalanceVersion: 'version-2',
+      sellerName: 'Operator', customerName: 'Synthetic customer', customerPhone: '07000000000', customerProfileId,
+      saleDate: '2026-12-18', warrantyPeriod: 'custom', warrantyDays: 30, warrantyNotes: 'Synthetic warranty',
+      subtotalDinar: 50000, discountType: 'fixed', discountValue: 1000, discountAmount: 1000,
+      paymentMethod: 'electronic', saleType, existingDebtId: linked ? 'legacy-debt' : undefined, paidNow: partiallyPaid ? 10000 : undefined,
+      installmentMonths: 6, installmentDownPayment: 5000, deliveryCompanyId: 'company-a', deliveryFee: 2000, paymentReference: 'reference-a',
+      items: [{ inventoryId: 'stock-a', productType: 'accessory', name: 'Cable', model: 'Model', color: 'Blue', imei: 'Synthetic-imei', storage: '128', quantity: 2, expectedCatalogPriceDinar: 25000, priceDinar: 24500, priceUSD: 1.25 }],
+    });
+    expect(JSON.stringify(data)).toBe(input);
+  });
+  it('requires a replay key for catalog-price evidence, preserves zero evidence and retains all legacy item defaults', () => {
+    const build = executableSalesPayload();
+    const data = { items: [{ inventoryId: 'stock-a', name: '', model: 'Fallback model', color: '', imei: '', storage: '', quantity: 0, priceDinar: 0, priceUSD: 0, expectedCatalogPriceDinar: 0 }] };
+    const expectedItem = { inventoryId: 'stock-a', productType: 'phone', name: 'Fallback model', model: 'Fallback model', color: undefined, imei: undefined, storage: undefined, quantity: 1, priceDinar: 0, priceUSD: 0 };
+    expect(build(data).items).toEqual([expectedItem]);
+    expect(build({ ...data, requestId: 'retry-key' }).items).toEqual([{ ...expectedItem, expectedCatalogPriceDinar: 0 }]);
+    for (const absent of [undefined, null]) expect(build({ requestId: 'retry-key', items: [{ ...data.items[0], expectedCatalogPriceDinar: absent }] }).items).toEqual([expectedItem]);
+    expect(build({}).items).toEqual([]); expect(build({}).warrantyDays).toBe(0);
+    expect(build({}).saleType).toBe('cash'); expect(build({}).paymentMethod).toBe('cash');
   });
   it('accounts for exactly three approved payment fields without changing any frozen supplier contract', () => {
     const filename = 'client/src/pages/SupplierPurchases.tsx';

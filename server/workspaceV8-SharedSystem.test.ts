@@ -6,10 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import postcss from "postcss";
+import ts from "typescript";
 import { DirectionProvider, useDirection } from "@radix-ui/react-direction";
 import { ThemeProvider, useTheme } from "@/contexts/ThemeContext";
 import { PublicLocaleProvider, PUBLIC_LANGUAGE_KEY, usePublicLocale } from "@/components/public/PublicLocale";
-import { WorkspaceLocaleProvider, WORKSPACE_LOCALE_KEY } from "@/contexts/WorkspaceLocale";
+import { WorkspaceLocaleProvider, WORKSPACE_LOCALE_KEY, readWorkspaceLocale, readPresentationLocale } from "@/contexts/WorkspaceLocale";
+import { AppLayout } from "@/components/AppLayout";
+import { clearWorkspaceLeaveGuards, registerWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, useDialogComposition } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel } from "@/components/ui/alert-dialog";
 import { Table } from "@/components/ui/table";
@@ -26,6 +29,10 @@ const adminSession = vi.hoisted(() => ({
   logout: vi.fn().mockResolvedValue(undefined),
 }));
 const adminClient = { users: { me: { query: adminSession.query } } };
+const shellPermissions = vi.hoisted(() => ({ canView: () => true, isAdmin: true, isLoading: false, isError: false }));
+vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => shellPermissions }));
+vi.mock("@/lib/lazyRoute", () => ({ prefetchRoute: vi.fn(), prefetchRoutesWhenIdle: vi.fn(() => () => undefined) }));
+vi.mock("@/components/NotificationBell", () => ({ NotificationBell: () => null }));
 vi.mock("sonner", () => ({ Toaster: ({ theme, position }: { theme: string; position?: string }) => h("output", { "data-toaster-theme": theme, "data-position": position }) }));
 vi.mock("@/hooks/useSessionLogout", () => ({ useSessionLogout: () => ({ logout: adminSession.logout, isPending: false }) }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
@@ -47,6 +54,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Unexpected network request in shared-system tests"); }));
   adminSession.query.mockReset(); adminSession.logout.mockClear();
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clearWorkspaceLeaveGuards();
   sessionStorage.clear();
   localStorage.clear();
   originalLang = document.documentElement.getAttribute("lang");
@@ -56,6 +64,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove();
   queryClient.clear(); sessionStorage.clear();
+  clearWorkspaceLeaveGuards();
   document.documentElement.classList.remove("dark", "theme-transition", "milon-workspace-scale");
   if (originalLang === null) document.documentElement.removeAttribute("lang"); else document.documentElement.setAttribute("lang", originalLang);
   if (originalDir === null) document.documentElement.removeAttribute("dir"); else document.documentElement.setAttribute("dir", originalDir);
@@ -153,7 +162,7 @@ describe("SharedSystem v8 focused presentation contracts", () => {
 
   it("localizes admin shell and body Portal using the existing workspace preference and unchanged navigation", async () => {
     // On phones these controls live in the same language-aware portal, rather than the desktop masthead.
-    vi.stubGlobal("matchMedia", (query: string) => ({ media: query, matches: query === "(max-width: 730px)", addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
+    vi.stubGlobal("matchMedia", (query: string) => ({ media: query, matches: query === "(max-width: 900px)", addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
     localStorage.setItem(WORKSPACE_LOCALE_KEY, "en");
     await act(async () => root.render(h(ThemeProvider, { switchable: true }, h(SuperAdminLayout, null, h("p", null, "page")))));
     expect(container.querySelector('[data-milon-page="SharedSystem"]')?.getAttribute("dir")).toBe("ltr");
@@ -167,8 +176,30 @@ describe("SharedSystem v8 focused presentation contracts", () => {
     expect(menu.getAttribute("lang")).toBe("en");
     expect(menu.querySelector('nav[aria-label="Administration sections"] a')?.getAttribute("href")).toBe("/super-admin");
     expect(Array.from(menu.querySelectorAll("a"), a => a.getAttribute("href")).sort()).toEqual(adminNavItems.map(item => item.path).sort());
-    await click(menu.querySelector('button[aria-label="Switch to Arabic"]'));
+    const language = menu.querySelector<HTMLSelectElement>('select[aria-label="Workspace language"]')!;
+    expect(language).toBeInstanceOf(HTMLSelectElement);
+    expect(container.querySelector('header [data-language-choice]')).toBeNull();
+    expect([...language.options].map(option => [option.value, option.textContent])).toEqual([["ar", "العربية"], ["en", "English"], ["ckb", "کوردی (سۆرانی)"]]);
+    const hrefs = Array.from(menu.querySelectorAll("a"), a => a.getAttribute("href"));
+    const sessionBefore = { ...sessionStorage };
+    await act(async () => {
+      language.value = "ar";
+      language.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.body.querySelector('[role="dialog"].xm-admin-utilities')).toBe(menu);
+    expect(menu.querySelector('select[aria-label="لغة مساحة العمل"]')).toBe(language);
+    expect(language.value).toBe("ar");
+    expect(language.disabled).toBe(false);
     expect(menu.getAttribute("dir")).toBe("rtl");
+    expect(menu.getAttribute("lang")).toBe("ar");
+    expect(container.querySelector('[data-milon-page="SharedSystem"]')?.getAttribute("dir")).toBe("rtl");
+    expect(document.documentElement.lang).toBe("ar");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(Array.from(menu.querySelectorAll("a"), a => a.getAttribute("href"))).toEqual(hrefs);
+    expect(container.querySelector("main")?.textContent).toContain("page");
+    expect({ ...sessionStorage }).toEqual(sessionBefore);
+    expect(adminSession.logout).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
     expect(localStorage.getItem(WORKSPACE_LOCALE_KEY)).toBe("ar");
     expect(Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).sort()).toEqual(["milon-permission-language", WORKSPACE_LOCALE_KEY, "theme"].sort());
   });
@@ -235,6 +266,116 @@ describe("SharedSystem v8 focused presentation contracts", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("renders the actual PageLoader immediately in the route's locale without changing public/workspace preferences", async () => {
+    // Execute the exported source function without importing App's entire page
+    // graph. Route lists and function body are taken verbatim from its AST.
+    const file = ts.createSourceFile("App.tsx", source("App.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const loader = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "PageLoader");
+    expect(loader).toBeDefined();
+    const routeList = (name: string) => {
+      let initializer: ts.Expression | undefined;
+      file.statements.forEach(node => {
+        if (ts.isVariableStatement(node)) node.declarationList.declarations.forEach(declaration => {
+          if (declaration.name.getText(file) === name) initializer = declaration.initializer;
+        });
+      });
+      expect(initializer).toBeDefined();
+      return new Function(`return (${initializer!.getText(file)});`)();
+    };
+    const compiled = ts.transpileModule(loader!.getText(file).replace(/^export\s+/, "") + "\nreturn PageLoader;", { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const Loader = new Function("React", "useLocation", "readWorkspaceLocale", "readPresentationLocale", "PUBLIC_LANGUAGE_KEY", "STORE_ROUTES", "PUBLIC_UNDER_STORE_PREFIX", compiled)(React, useLocation, readWorkspaceLocale, readPresentationLocale, PUBLIC_LANGUAGE_KEY, routeList("STORE_ROUTES"), routeList("PUBLIC_UNDER_STORE_PREFIX"));
+    for (const [route, internal] of [["/sales", true], ["/super-admin/monitoring", true], ["/agent/dashboard", true], ["/landing", false], ["/attendance/enroll/synthetic", false]] as const) {
+      for (const locale of ["ar", "en", "ckb"] as const) {
+        localStorage.clear();
+        localStorage.setItem(internal ? WORKSPACE_LOCALE_KEY : PUBLIC_LANGUAGE_KEY, locale === "ckb" ? "ar" : locale);
+        if (locale === "ckb") localStorage.setItem("milon-shared-locale", "ckb");
+        const preferences = { ...localStorage };
+        const location = memoryLocation({ path: route });
+        const timeouts = vi.spyOn(window, "setTimeout");
+        await act(async () => root.render(h(Router, { hook: location.hook, key: `${route}-${locale}` }, h(Loader))));
+        const status = container.querySelector('[role="status"]')!;
+        expect(status).not.toBeNull();
+        expect(status.getAttribute("aria-busy")).toBe("true");
+        expect(status.getAttribute("aria-live")).toBe("polite");
+        expect(status.getAttribute("aria-label")).toBe(locale === "ckb" ? "Milon بار دەکرێت" : locale === "en" ? "Loading Milon" : "جاري تحميل Milon");
+        expect(status.getAttribute("lang")).toBe(locale);
+        expect(status.getAttribute("dir")).toBe(locale === "en" ? "ltr" : "rtl");
+        expect(status.querySelector('.xm-transit-spinner')?.getAttribute("aria-hidden")).toBe("true");
+        expect(timeouts).not.toHaveBeenCalled();
+        timeouts.mockRestore();
+        expect({ ...localStorage }).toEqual(preferences);
+      }
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(adminSession.logout).not.toHaveBeenCalled();
+  });
+
+  it("uses only a witnessed native predecessor for Back, protects drafts, and replaces a direct visit with dashboard", async () => {
+    const originalURL = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const originalState = window.history.state;
+    vi.stubGlobal("matchMedia", (query: string) => ({ media: query, matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const back = vi.spyOn(window.history, "back");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const renderShell = async () => { await act(async () => root.render(h(ThemeProvider, { switchable: true }, h(AppLayout, null, h("input", { "aria-label": "Retained business draft", defaultValue: "00123.45" }))))); };
+    try {
+      localStorage.setItem(WORKSPACE_LOCALE_KEY, "en");
+      // Old session strings and a prior browser entry are not route authority.
+      sessionStorage.setItem("milon-store-history", JSON.stringify(["/migrate", "/super-admin"]));
+      window.history.replaceState({ unrelated: "keep" }, "", "/sales?search=synthetic#invoice");
+      await renderShell();
+      const draft = container.querySelector<HTMLInputElement>('input[aria-label="Retained business draft"]')!;
+      expect(window.history.state.unrelated).toBe("keep");
+      const removeGuard = registerWorkspaceLeaveGuard("Keep synthetic draft?");
+      await click(container.querySelector('button[aria-label="Back to previous page"]'));
+      expect(confirm).toHaveBeenCalledWith("Keep synthetic draft?");
+      expect(window.location.pathname).toBe("/sales");
+      expect(window.location.search).toBe("?search=synthetic");
+      expect(back).not.toHaveBeenCalled();
+      expect(container.querySelector('input[aria-label="Retained business draft"]')).toBe(draft);
+      expect(draft.value).toBe("00123.45");
+      removeGuard();
+      // Remount resets the motion controller's repeat-click debounce.
+      await act(async () => root.render(null));
+      await renderShell();
+      const length = window.history.length;
+      await click(container.querySelector('button[aria-label="Back to previous page"]'));
+      expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe("/dashboard");
+      expect(window.history.length).toBe(length);
+      expect(back).not.toHaveBeenCalled();
+      expect(window.history.state.xmWorkspaceHistory).toMatchObject({ scope: expect.any(String), index: 0 });
+      expect(container.querySelector(".xm-page-return")).toBeNull();
+
+      // Track an actual accepted push, preserving its full query/hash URL.
+      await act(async () => window.history.pushState({ unrelated: "inventory" }, "", "/inventory?search=phone#item"));
+      await act(async () => window.history.pushState({ unrelated: "sales" }, "", "/sales?search=invoice#review"));
+      const nativeBack = container.querySelector('button[aria-label="Back to previous page"]');
+      expect(nativeBack).not.toBeNull();
+      await act(async () => {
+        const popped = new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("Native Back did not reach witnessed predecessor")), 1000);
+          window.addEventListener("popstate", () => { window.clearTimeout(timer); resolve(); }, { once: true });
+        });
+        nativeBack!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        // Two immediate activations, not a second action after an arbitrarily
+        // expensive React commit (which may exceed the real 250ms debounce).
+        nativeBack!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        expect(back).toHaveBeenCalledTimes(1);
+        await popped;
+      });
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe("/inventory?search=phone#item");
+      expect(window.history.state.unrelated).toBe("inventory");
+      await act(async () => window.history.pushState({}, "", "/new-sale"));
+      expect(container.querySelector(".xm-page-return")).toBeNull();
+      expect(container.querySelector('header')?.hasAttribute("inert")).toBe(true);
+      expect(adminSession.logout).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.render(null));
+      window.history.replaceState(originalState, "", originalURL);
+    }
+  });
+
   it("defines every CSS API/token only for screen and preserves protected App routing, loader and Back contracts", () => {
     const css = postcss.parse(source("styles/milon-unified-screen.css"));
     expect(css.nodes.filter(node => node.type !== "comment").every(node => node.type === "atrule" && node.name === "media" && node.params === "screen")).toBe(true);
@@ -247,7 +388,8 @@ describe("SharedSystem v8 focused presentation contracts", () => {
     expect(all).not.toMatch(/--color-(?:red|green|blue)-/); expect(all).not.toContain("@media print");
     const app = source("App.tsx");
     expect(app.match(/import "@\/styles\/milon-unified-screen.css"/g)).toHaveLength(1);
-    expect(app).toContain('window.setTimeout(() => setVisible(true), 250)');
+    expect(app).toContain('export function PageLoader()');
+    expect(app).toContain('role="status" aria-live="polite" aria-busy="true"');
     expect(app).toMatch(/<SuperAdminRoute>\s*<Suspense fallback={<PageLoader \/>}>\s*<SuperAdminLayout>\s*<SuperAdminRoutes\s*\/>\s*<\/SuperAdminLayout>\s*<\/Suspense>\s*<\/SuperAdminRoute>/);
     expect(app).toMatch(/<Route path="\/dashboard">\s*<ProtectedRoute>/);
     expect(app).toMatch(/<ProtectedRoute requiredPermission="sales">\s*<Suspense fallback={<RouteLoader \/>}><Sales \/>/);
@@ -257,13 +399,12 @@ describe("SharedSystem v8 focused presentation contracts", () => {
     expect(layout).not.toContain('restoreTheme');
     expect(layout).toContain('const showPageReturn = !isLauncher && location !== "/new-sale"');
     expect(layout).toContain('if (!showPageReturn) return;');
-    expect(layout).toContain('const currentIndex = history.lastIndexOf(location)');
-    expect(layout).toContain('const previous = currentIndex > 0 ? history[currentIndex - 1] : null');
-    expect(layout).toContain('const destination = previous && previous !== location ? previous : "/dashboard"');
-    expect(layout).toMatch(/backMotion\.leave\(\(\) => \{\s*if \(previous && previous !== location\) saveStoreHistory\(history\.slice\(0, currentIndex\)\);\s*setLocation\(destination\);\s*\}, destination\)/);
-    expect(layout).toContain('history.slice(0, currentIndex)');
-    expect(layout).toContain('hidden={!showPageReturn}');
-    expect(layout).toContain('value={!isLauncher && location !== "/new-sale" ? handleBack : null}');
+    expect(layout).toContain('const previous = historyRef.current?.previousHref() ?? null');
+    expect(layout).toContain('const destination = previous ?? "/dashboard"');
+    expect(layout).toMatch(/backMotion\.leave\(\(\) => \{\s*if \(!confirmWorkspaceLeave\(workspaceHref\(\), destination\)\) return;\s*if \(previous\) \{ approveNextWorkspacePop\(workspaceHref\(\), destination\); window\.history\.back\(\); \}\s*else setLocation\(destination, \{ replace: true \}\);\s*\}, destination\)/);
+    expect(layout).toContain('return () => { tracker.dispose(); historyRef.current = null; }');
+    expect(layout).toContain('{showPageReturn && <PageReturnContext.Provider value={handleBack}><PageReturnButton /></PageReturnContext.Provider>}');
+    expect(layout).not.toContain('history.lastIndexOf');
     expect(source("components/ui/sonner.tsx")).not.toContain("next-themes");
     expect(all).not.toMatch(/DEMO|overflow:\s*hidden/);
   });

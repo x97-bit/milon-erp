@@ -31,14 +31,30 @@ async function mount() {
   await act(async () => root.render(createElement(About)));
 }
 
-async function switchLanguage(label: string) {
-  const button = container.querySelector<HTMLButtonElement>(
-    `button[aria-label="${label}"]`
+async function switchLanguage(language: "ar" | "en") {
+  const select = container.querySelector<HTMLSelectElement>(
+    'header select[aria-label]'
   );
-  expect(button).not.toBeNull();
-  await act(async () =>
-    button!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+  expect(select).not.toBeNull();
+  expect(select!.getAttribute("aria-label")).toBe(
+    select!.value === "ar" ? "لغة الموقع" : "Site language"
   );
+  expect(Array.from(select!.options, option => [option.value, option.textContent])).toEqual([
+    ["ar", "العربية"], ["en", "English"], ["ckb", "کوردی (سۆرانی)"],
+  ]);
+  expect(select!.disabled).toBe(false);
+  select!.focus();
+  expect(document.activeElement).toBe(select);
+  await act(async () => {
+    select!.value = language;
+    select!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(select!.value).toBe(language);
+  expect(select!.lang).toBe(language);
+  expect(select!.dir).toBe(language === "ar" ? "rtl" : "ltr");
+  expect(document.documentElement.lang).toBe(language);
+  expect(document.documentElement.dir).toBe(language === "ar" ? "rtl" : "ltr");
+  expect(localStorage.getItem(PUBLIC_LANGUAGE_KEY)).toBe(language);
 }
 
 beforeEach(() => {
@@ -88,7 +104,7 @@ describe("Workspace v8 About presentation", () => {
     const originalArabic = main.textContent;
     const arabicArrow = main.querySelector("nav svg")?.innerHTML;
 
-    await switchLanguage("التبديل إلى الإنجليزية");
+    await switchLanguage("en");
     expect(main.lang).toBe("en");
     expect(main.dir).toBe("ltr");
     expect(main.querySelector("h1")?.textContent).toContain(
@@ -108,7 +124,7 @@ describe("Workspace v8 About presentation", () => {
     expect(localStorage.getItem(PUBLIC_LANGUAGE_KEY)).toBe("en");
     expect(localStorage.length).toBe(1);
 
-    await switchLanguage("Switch to Arabic");
+    await switchLanguage("ar");
     expect(main.lang).toBe("ar");
     expect(main.dir).toBe("rtl");
     expect(main.textContent).toBe(originalArabic);
@@ -184,7 +200,7 @@ describe("Workspace v8 About presentation", () => {
       "Arabic",
       "English",
     ]);
-    await switchLanguage("التبديل إلى الإنجليزية");
+    await switchLanguage("en");
     expect(document.title).toBe(title);
     expect(metadata.map(meta => meta.content)).toEqual(metadataBefore);
     expect(document.getElementById("about-jsonld")?.textContent).toBe(

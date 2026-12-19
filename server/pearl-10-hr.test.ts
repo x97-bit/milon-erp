@@ -6,10 +6,14 @@ import { describe, expect, it } from "vitest";
 import { HR_WORKSPACE_DESTINATIONS } from "../client/src/lib/hrWorkspaceNavigation";
 import { canManageStaffAccounts } from "../client/src/components/hr/workspace/hrStaffAccountsAccess";
 import { isHRPeopleAccountPrincipal } from "../client/src/components/hr/workspace/HRPeopleAccountAccess";
-import { reviewedHRServerCalls } from "./hrReviewedSourceContracts";
+import { reviewedLocalizedHRServerCalls as reviewedHRServerCalls } from "./fixtures/hr/reviewedPresentationContracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DisplayLocaleContext, useDisplayCopy } from "../client/src/lib/displayCopy";
 
 const source = resolve(import.meta.dirname, "..");
-// Frozen source-contract fingerprints from approved base 771b95bf. No live data.
+// Historical fingerprints are unchanged. Only literal/template toast display
+// wrappers are reviewed separately; server contracts retain their original pins.
 const baseServerCalls: Record<string, string> = {
   "client/src/components/hr/workspace/HRAttendanceWorkspace.tsx": "5836e32abb5e56081b70074d89a5a9d5264f453b5878c9277cd4cad522c1f7be",
   "client/src/components/hr/workspace/HRDailyDeductionReport.tsx": "96dcde89699efee0a327291205d81181a6bc47e673121de1b475535c474b28c2",
@@ -101,7 +105,7 @@ describe("Pearl HR source presentation contracts", () => {
     for (const changed of [
       content.replace("createEmployee.mutate(createEmployeePayload() as any)", "createEmployee.mutate({ name: 'wrong' } as any)"),
       content.replace("utils.hr.departments.invalidate()", "utils.hr.employees.invalidate()"),
-      content.replace('toast.success("تمت إضافة القسم")', 'toast.success("wrong success")'),
+      content.replace('toast.success(uiCopy("تمت إضافة القسم"))', 'toast.success(uiCopy("wrong success"))'),
     ]) {
       expect(changed).not.toBe(content);
       expect(digest(reviewedHRServerCalls(people, changed))).not.toBe(baseServerCalls[people]);
@@ -109,6 +113,43 @@ describe("Pearl HR source presentation contracts", () => {
     expect(() => reviewedHRServerCalls(people, content.replace('departmentBaseline.current = { name: "", description: "" };', 'departmentBaseline.current = { name: "unexpected", description: "" };'))).toThrow();
     const entitlement = `${workspace}/HREntitlementsWorkspace.tsx`;
     expect(() => reviewedHRServerCalls(entitlement, read(entitlement).replace('needsEmployeePicker && canView("hrEmployees")', 'needsEmployeePicker'))).toThrow();
+  });
+
+  it.each(["HREntitlementsWorkspace", "HRPayrollWorkspace", "HRPeopleWorkspace", "HRTimeOffWorkspace"])("still rejects endpoint, invalidation and translated callback changes in %s", (name) => {
+    const path = `${workspace}/${name}.tsx`;
+    const content = read(path);
+    for (const changed of [
+      content.replace(/trpc\.hr\./, "trpc.wrong."),
+      content.replace(/utils\.hr\./, "utils.wrong."),
+      content.replace(/uiCopy\("([^"]+)"\)/g, 'uiCopy("wrong message")'),
+    ]) {
+      expect(changed).not.toBe(content);
+      expect(digest(reviewedHRServerCalls(path, changed))).not.toBe(baseServerCalls[path]);
+    }
+    expect(() => reviewedHRServerCalls(path, content.replaceAll("const uiCopy = useDisplayCopy();", "const uiCopy = unsafeCopy();"))).toThrow("Expected uiCopy");
+  });
+
+  it("does not normalize display-copy expressions in payloads or changed template interpolations", () => {
+    const people = `${workspace}/HRPeopleWorkspace.tsx`;
+    const content = read(people);
+    const changed = content.replace("name: departmentDraft.name.trim(),", 'name: uiCopy("wrong department"),');
+    expect(changed).not.toBe(content);
+    expect(digest(reviewedHRServerCalls(people, changed))).not.toBe(baseServerCalls[people]);
+    const payroll = `${workspace}/HRPayrollWorkspace.tsx`;
+    const changedPayroll = read(payroll).replace('uiCopy`تم اعتماد ${data.count} كشفاً للصرف`', 'uiCopy`تم اعتماد ${data.wrongCount} كشفاً للصرف`');
+    expect(changedPayroll).not.toBe(read(payroll));
+    expect(digest(reviewedHRServerCalls(payroll, changedPayroll))).not.toBe(baseServerCalls[payroll]);
+  });
+
+  it.each(["ar", "en"] as const)("display-copy callbacks preserve exact literal and interpolated message content in %s", (locale) => {
+    const values: string[] = [];
+    const Message = () => {
+      const copy = useDisplayCopy();
+      values.push(copy("تمت إضافة القسم"), copy`تم اعتماد ${3} كشفاً للصرف`);
+      return null;
+    };
+    renderToStaticMarkup(createElement(DisplayLocaleContext.Provider, { value: locale }, createElement(Message)));
+    expect(values).toEqual(["تمت إضافة القسم", "تم اعتماد 3 كشفاً للصرف"]);
   });
 
   it.each(Object.entries(integrationCalls))("limits the reviewed account integration calls in %s", (path, allowedCalls) => {

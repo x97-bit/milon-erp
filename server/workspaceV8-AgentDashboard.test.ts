@@ -8,7 +8,6 @@ import path from "node:path";
 import { navigate } from "wouter/use-browser-location";
 
 const state = vi.hoisted(() => ({
-  language: "ar" as "ar" | "en",
   queries: {} as Record<string, any>,
   requests: {} as Record<string, ReturnType<typeof vi.fn>>,
   success: vi.fn(),
@@ -23,13 +22,6 @@ vi.mock("wouter", async importOriginal => ({
 }));
 vi.mock("sonner", () => ({
   toast: { success: state.success, error: state.error, info: state.info },
-}));
-vi.mock("@/contexts/WorkspaceLocale", () => ({
-  useWorkspaceLanguage: () => ({
-    language: state.language,
-    isRtl: state.language === "ar",
-    text: (ar: string, en: string) => (state.language === "ar" ? ar : en),
-  }),
 }));
 vi.mock("@/lib/trpc", async () => {
   const react = await import("react");
@@ -89,6 +81,10 @@ vi.mock("@/lib/trpc", async () => {
   };
 });
 import AgentDashboard from "@/pages/AgentDashboard";
+import {
+  WORKSPACE_LOCALE_KEY,
+  WorkspaceLocaleProvider,
+} from "@/contexts/WorkspaceLocale";
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 function deferred<T>() {
@@ -106,7 +102,9 @@ async function render() {
     document.body.appendChild(container);
     root = createRoot(container);
   }
-  await act(async () => root?.render(createElement(AgentDashboard)));
+  await act(async () => root?.render(
+    createElement(WorkspaceLocaleProvider, null, createElement(AgentDashboard))
+  ));
 }
 function button(text: string) {
   const result = Array.from(container!.querySelectorAll("button")).find(
@@ -133,7 +131,7 @@ beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  state.language = "ar";
+  localStorage.setItem(WORKSPACE_LOCALE_KEY, "ar");
   state.success.mockClear();
   state.error.mockClear();
   state.info.mockClear();
@@ -211,6 +209,14 @@ describe("workspace v8 AgentDashboard focused UI", () => {
       configurable: true,
     });
     await render();
+    const page = container!.querySelector('[data-milon-page="AgentDashboard"]');
+    expect(page?.getAttribute("lang")).toBe("ar");
+    expect(page?.getAttribute("dir")).toBe("rtl");
+    const language = container!.querySelector<HTMLSelectElement>(
+      'select[aria-label="لغة مساحة العمل"]'
+    );
+    expect(language?.value).toBe("ar");
+    expect(language?.getAttribute("dir")).toBe("rtl");
     await click("نسخ الرابط");
     expect(writeText).toHaveBeenCalledWith(
       `${window.location.origin}/ref/TEST`
@@ -426,7 +432,11 @@ describe("workspace v8 AgentDashboard focused UI", () => {
     ).not.toBeNull();
   });
   it("uses the existing locale for English text and direction without changing auth storage", async () => {
-    state.language = "en";
+    localStorage.setItem(WORKSPACE_LOCALE_KEY, "en");
+    localStorage.setItem("agent-token", "synthetic-agent-token");
+    localStorage.setItem("agent-info", JSON.stringify({ id: "synthetic-agent" }));
+    const authKeys = ["agent-logged-in", "agent-token", "agent-info"];
+    const authBefore = authKeys.map(key => localStorage.getItem(key));
     await render();
     expect(
       container!
@@ -441,6 +451,32 @@ describe("workspace v8 AgentDashboard focused UI", () => {
     expect(button("Commissions")).toBeTruthy();
     expect(container!.textContent).toContain("100 IQD");
     expect(localStorage.getItem("agent-logged-in")).toBe("true");
+    const language = container!.querySelector<HTMLSelectElement>(
+      'select[aria-label="Workspace language"]'
+    );
+    expect(language?.value).toBe("en");
+    expect(language?.getAttribute("dir")).toBe("ltr");
+    expect(Array.from(language!.options, option => option.value)).toEqual([
+      "ar", "en", "ckb",
+    ]);
+    await act(async () => {
+      language!.value = "ar";
+      language!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const page = container!.querySelector('[data-milon-page="AgentDashboard"]');
+    expect(page?.getAttribute("lang")).toBe("ar");
+    expect(page?.getAttribute("dir")).toBe("rtl");
+    expect(button("العمولات")).toBeTruthy();
+    expect(container!.textContent).toContain("100 د.ع");
+    expect(language!.value).toBe("ar");
+    expect(language!.getAttribute("dir")).toBe("rtl");
+    expect(language!.disabled).toBe(false);
+    expect(localStorage.getItem(WORKSPACE_LOCALE_KEY)).toBe("ar");
+    expect(authKeys.map(key => localStorage.getItem(key))).toEqual(authBefore);
+    expect(state.setLocation).not.toHaveBeenCalled();
+    for (const request of Object.values(state.requests)) {
+      expect(request).not.toHaveBeenCalled();
+    }
   });
   it("preserves the server pricing, auth keys, seven section identities and owner aggregation", () => {
     const source = fs.readFileSync(

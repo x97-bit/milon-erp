@@ -58,6 +58,7 @@ import { SalesRegisterSummary1218 } from "@/components/sales/SalesRegisterSummar
 import type { SalesRegisterSaleType1218, SalesRegisterSortField1218 } from "@shared/salesRegister1218";
 import type { SalesEntry, SalesFormData, SaleItem } from "@/types/sales";
 import { toast } from "sonner";
+import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
 
 const SALES_PAGE_LIMIT = 50;
 
@@ -447,6 +448,7 @@ export default function Home({ targetId }: { targetId?: string } = {}) {
       );
       return;
     }
+    if (sale.status === "voided" || !canReturnSaleItem(item)) return;
     if (sale.items && sale.items.length > 1) {
       setShowReturnExchangeInInvoice(true);
       setInvoiceEntry(sale);
@@ -1268,6 +1270,7 @@ export default function Home({ targetId }: { targetId?: string } = {}) {
                     );
                     return;
                   }
+                  if (sale.status === "voided" || !canReturnSaleItem(item)) return;
                   setReturnInvoiceContext(sale.items && sale.items.length > 1 ? sale : null);
                   setInvoiceEntry(null);
                   setReturnExchangeData({ sale, itemIndex, item });

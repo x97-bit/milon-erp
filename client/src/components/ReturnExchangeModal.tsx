@@ -36,6 +36,7 @@ import type { SalesEntry, SaleItem } from "@/types/sales";
 import { businessDate } from "@shared/businessDate";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { FinancialFormLayout } from "@/components/financial-forms/FinancialFormLayout";
+import { availableReturnQuantity, clampReturnQuantity } from "@/lib/saleReturnQuantity";
 
 interface ReturnExchangeModalProps {
   isOpen: boolean;
@@ -65,20 +66,32 @@ export function ReturnExchangeModal({
   const [refundDinar, setRefundDinar] = useState(0);
   const [refundUSD, setRefundUSD] = useState(0);
   const [selectedInventoryId, setSelectedInventoryId] = useState<string>("");
+  const [inventorySearch, setInventorySearch] = useState("");
+  const [inventoryPage, setInventoryPage] = useState(1);
   const [priceDiffDinar, setPriceDiffDinar] = useState(0);
   const [priceDiffUSD, setPriceDiffUSD] = useState(0);
   const [returnQuantity, setReturnQuantity] = useState(1);
+  const maxQuantity = availableReturnQuantity(item);
+  const isEligible = sale?.status !== "voided" && maxQuantity > 0;
+  const isReturnQuantityValid = Number.isSafeInteger(returnQuantity) && returnQuantity >= 1 && returnQuantity <= maxQuantity;
+
+  // A refreshed line can consume more units while this dialog remains open.
+  useEffect(() => {
+    setReturnQuantity(quantity => clampReturnQuantity(quantity, maxQuantity));
+  }, [maxQuantity]);
 
   // Reset form when item changes
   useEffect(() => {
     if (item) {
       setRefundDinar(0); // RET-01: 0 = automatic; the server refunds the net (post-discount) charge
       setRefundUSD(0); // RET-02: USD refunds are not supported; the server rejects non-zero USD
-      setReturnQuantity(1);
+      setReturnQuantity(clampReturnQuantity(1, availableReturnQuantity(item)));
       setReason("");
       setNotes("");
       setDate(businessDate());
       setSelectedInventoryId("");
+      setInventorySearch("");
+      setInventoryPage(1);
       setPriceDiffDinar(0);
       setPriceDiffUSD(0);
       setMode("return");
@@ -87,14 +100,20 @@ export function ReturnExchangeModal({
 
   const utils = trpc.useUtils();
 
-  const { data: inventoryData } = trpc.inventory.list.useQuery(undefined, { enabled: isOpen });
-  const availableInventory: any[] =
-    inventoryData && "items" in inventoryData
-      ? (inventoryData as any).items
-      : ((inventoryData || []) as any[]);
-  const availableItems = availableInventory.filter(
-    (inv: any) => inv.status === "in_stock"
+  const refundQuote = trpc.returns.refundQuote.useQuery(
+    { saleId: sale?.id || "", saleItemId: item?.id || "", quantity: mode === "return" ? returnQuantity : 1 },
+    { enabled: isOpen && !!sale?.id && !!item?.id && isEligible && (mode !== "return" || isReturnQuantityValid), staleTime: 0, retry: false }
   );
+  const refundMaximum = refundQuote.data?.maximumRefund;
+  const refundInvalid = refundMaximum === undefined || refundQuote.isError || refundQuote.isFetching ||
+    (mode === "return" ? !Number.isSafeInteger(refundDinar) || refundDinar < 0 || refundDinar > refundMaximum : !Number.isSafeInteger(priceDiffDinar) || priceDiffDinar < -refundMaximum);
+
+  const replacementQuery = trpc.inventory.listReplacements.useQuery(
+    { page: inventoryPage, limit: 25, search: inventorySearch.trim() || undefined },
+    { enabled: isOpen && mode === "exchange" }
+  );
+  const availableItems = replacementQuery.data?.items || [];
+  const inventoryPagination = replacementQuery.data?.pagination;
 
   const createReturn = trpc.returns.create.useMutation({
     onSuccess: () => {
@@ -110,6 +129,7 @@ export function ReturnExchangeModal({
       void utils.warranties?.invalidate?.();
       utils.returns.list.invalidate();
       utils.inventory.list.invalidate();
+      void utils.inventory.listReplacements.invalidate();
       onSuccess?.();
       onClose();
     },
@@ -136,11 +156,13 @@ export function ReturnExchangeModal({
       void utils.warranties?.invalidate?.();
       utils.exchanges.list.invalidate();
       utils.inventory.list.invalidate();
+      void utils.inventory.listReplacements.invalidate();
       onSuccess?.();
       onClose();
     },
     onError: error => {
       submittingRef.current = false;
+      void utils.inventory.listReplacements.invalidate();
       toast.error(
         text("فشل في تسجيل التبديل: ", "Failed to record exchange: ") +
           error.message
@@ -149,7 +171,9 @@ export function ReturnExchangeModal({
   });
 
   const handleSubmit = () => {
-    if (!sale || !item || submittingRef.current || createReturn.isPending || createExchange.isPending) return;
+    if (!sale || !item || !isEligible || submittingRef.current || createReturn.isPending || createExchange.isPending) return;
+    if (refundInvalid) return;
+    if (mode === "return" && !isReturnQuantityValid) return;
 
     // CRITICAL: Use the actual database ID from the item
     const saleItemId = item.id;
@@ -187,7 +211,7 @@ export function ReturnExchangeModal({
         toast.error(text("يرجى إدخال سبب التبديل", "Enter an exchange reason"));
         return;
       }
-      if (!selectedInventoryId || selectedInventoryId === "none") {
+      if (replacementQuery.isError || replacementQuery.isFetching || !availableItems.some(inv => inv.id === selectedInventoryId)) {
         toast.error(
           text(
             "اختر الصنف البديل من مخزون المتجر أولاً",
@@ -216,8 +240,7 @@ export function ReturnExchangeModal({
 
   if (!sale || !item) return null;
 
-  const isQuantityBased = (item.quantity || 1) > 1;
-  const maxQuantity = item.quantity || 1;
+  const isQuantityBased = (item.quantity ?? 1) > 1;
 
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open && !isLoading && !submittingRef.current) (onBackToItems || onClose)(); }}>
@@ -262,19 +285,29 @@ export function ReturnExchangeModal({
               id="sale-refund-iqd"
               dir="ltr"
               value={refundDinar || ""}
+              min={0}
+              max={refundMaximum}
+              step={1}
               placeholder={text("تلقائي: صافي المبلغ المدفوع", "Automatic: net amount paid")}
-              aria-describedby={!refundDinar ? "sale-refund-rule" : undefined}
+              aria-describedby="sale-refund-rule"
               onChange={e => setRefundDinar(Number(e.target.value))}
               className="h-12 text-base"
             />
-            {!refundDinar && <p id="sale-refund-rule" className="text-sm text-muted-foreground">
-              {text("تلقائي: صافي المبلغ المدفوع", "Automatic: net amount paid")} · <bdi dir="ltr">IQD</bdi>
-            </p>}
+            <p id="sale-refund-rule" className="text-sm text-muted-foreground">
+              {text("الحد الأقصى للتسوية بعد الخصم والعمليات السابقة", "Maximum adjustment after discounts and prior events")}: <bdi dir="ltr">{refundMaximum?.toLocaleString("en-US") ?? "—"} IQD</bdi>
+            </p>
+            <p className="text-sm text-muted-foreground" role="status">
+              {refundQuote.isError ? text("تعذر التحقق من المبلغ؛ أعد فتح النافذة", "Unable to verify eligibility; reopen this dialog") : text("الحد الأقصى للمبلغ المدفوع المسترد", "Maximum payout from collected funds")}: <bdi dir="ltr">{refundQuote.data?.maximumPayout.toLocaleString("en-US") ?? "—"} IQD</bdi>
+            </p>
           </div>
         ) : (
           <p className="text-base">
             {text("فرق السعر (موجب = العميل يدفع، سالب = نرجع للعميل)", "Price difference (positive = customer pays, negative = refund to customer)")}
             {" "}<bdi dir="ltr">{priceDiffDinar.toLocaleString("en-US")} IQD</bdi>
+            <span className="block text-sm text-muted-foreground" role="status">
+              {refundQuote.isError ? text("تعذر التحقق من المبلغ؛ أعد فتح النافذة", "Unable to verify eligibility; reopen this dialog") : text("الحد الأقصى لتخفيض الاستبدال", "Maximum exchange reduction")}: <bdi dir="ltr">{refundMaximum?.toLocaleString("en-US") ?? "—"} IQD</bdi>
+              {" · "}{text("الحد الأقصى للمبلغ المدفوع المسترد", "Maximum payout from collected funds")}: <bdi dir="ltr">{refundQuote.data?.maximumPayout.toLocaleString("en-US") ?? "—"} IQD</bdi>
+            </span>
           </p>
         )} actions={
           <>
@@ -289,7 +322,7 @@ export function ReturnExchangeModal({
               variant={mode === "return" ? "destructive" : "default"}
               className="font-medium"
               onClick={handleSubmit}
-              disabled={isLoading || !reason.trim()}
+              disabled={isLoading || refundInvalid || !reason.trim() || !isEligible || (mode === "return" && !isReturnQuantityValid) || (mode === "exchange" && (replacementQuery.isError || replacementQuery.isFetching || !availableItems.some(inv => inv.id === selectedInventoryId)))}
             >
               {isLoading ? text("جارٍ الحفظ…", "Saving…") : mode === "return" ? (
                 <><RotateCcw className="h-4 w-4 me-2" />{text("تأكيد الإرجاع", "Confirm return")}</>
@@ -352,7 +385,7 @@ export function ReturnExchangeModal({
                   {isQuantityBased && (
                     <span className="text-xs text-muted-foreground mt-1 block">
                       {text("الكمية المباعة:", "Sold quantity:")}{" "}
-                      <bdi dir="ltr">{maxQuantity}</bdi>
+                      <bdi dir="ltr">{item.quantity}</bdi>
                     </span>
                   )}
                 </div>
@@ -391,12 +424,11 @@ export function ReturnExchangeModal({
                   dir="ltr"
                   min={1}
                   max={maxQuantity}
+                  step={1}
+                  disabled={!isEligible || isLoading}
                   value={returnQuantity}
                   onChange={e => {
-                    const val = Math.min(
-                      Math.max(1, Number(e.target.value)),
-                      maxQuantity
-                    );
+                    const val = clampReturnQuantity(Number(e.target.value), maxQuantity);
                     setReturnQuantity(val);
                     // Sale-item pricing is stored per unit, so the safe default follows the selected quantity.
                     setRefundDinar(0);
@@ -524,9 +556,43 @@ export function ReturnExchangeModal({
                     "Replacement device from inventory"
                   )}
                 </Label>
+                <Label htmlFor="sale-exchange-search">{text("بحث", "Search")} · IMEI / {text("الباركود", "Barcode")}</Label>
+                <Input
+                  id="sale-exchange-search"
+                  dir="auto"
+                  value={inventorySearch}
+                  placeholder={text("الاسم أو الموديل أو IMEI أو الباركود", "Name, model, IMEI or barcode")}
+                  maxLength={200}
+                  onChange={event => {
+                    setInventorySearch(event.target.value);
+                    setInventoryPage(1);
+                    setSelectedInventoryId("");
+                  }}
+                  className="h-12"
+                />
+                {replacementQuery.isError ? (
+                  <div role="alert" className="text-sm text-destructive">
+                    {text("تعذر تحميل المخزون", "Could not load inventory")}
+                    <Button type="button" variant="outline" onClick={() => void replacementQuery.refetch()}>
+                      {text("إعادة المحاولة", "Retry")}
+                    </Button>
+                  </div>
+                ) : replacementQuery.isFetching ? (
+                  <p role="status" className="text-sm text-muted-foreground">{text("جارٍ التحميل…", "Loading…")}</p>
+                ) : availableItems.length === 0 ? (
+                  <p role="status" className="text-sm text-muted-foreground">{text("لا توجد نتائج", "No results")}</p>
+                ) : null}
                 <Select
                   value={selectedInventoryId}
-                  onValueChange={setSelectedInventoryId}
+                  onValueChange={value => {
+                    if (value === "none") {
+                      // Use the existing return flow, including its net-refund and quantity safeguards.
+                      setSelectedInventoryId("");
+                      setPriceDiffDinar(0);
+                      setPriceDiffUSD(0);
+                      setMode("return");
+                    } else setSelectedInventoryId(value);
+                  }}
                 >
                   <SelectTrigger id="sale-exchange-inventory" className="h-12">
                     <SelectValue
@@ -543,7 +609,7 @@ export function ReturnExchangeModal({
                         "No replacement device (return only)"
                       )}
                     </SelectItem>
-                    {availableItems.map((inv: any) => (
+                    {!replacementQuery.isError && !replacementQuery.isFetching && availableItems.map(inv => (
                       <SelectItem key={inv.id} value={inv.id}>
                         <div className="flex items-center gap-2">
                           <span>{inv.model || inv.name}</span>
@@ -562,6 +628,20 @@ export function ReturnExchangeModal({
                     ))}
                   </SelectContent>
                 </Select>
+                <div className="flex items-center justify-between gap-2">
+                  <Button type="button" variant="outline" disabled={!inventoryPagination?.hasPrev || replacementQuery.isFetching}
+                    onClick={() => { setInventoryPage(page => Math.max(1, page - 1)); setSelectedInventoryId(""); }}>
+                    {text("السابق", "Previous")}
+                  </Button>
+                  <span className="text-sm" aria-live="polite">
+                    {text("الصفحة", "Page")} <bdi dir="ltr">{inventoryPage}</bdi>
+                    {inventoryPagination && <> / <bdi dir="ltr">{Math.max(1, inventoryPagination.totalPages)}</bdi></>}
+                  </span>
+                  <Button type="button" variant="outline" disabled={!inventoryPagination?.hasNext || replacementQuery.isFetching || replacementQuery.isError}
+                    onClick={() => { setInventoryPage(page => page + 1); setSelectedInventoryId(""); }}>
+                    {text("التالي", "Next")}
+                  </Button>
+                </div>
               </div>
 
               {/* Price Difference */}

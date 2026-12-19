@@ -39,7 +39,9 @@ describe("cancelled invoice archive contracts", () => {
     expect(containsCode(routerSource, "like(schema.sales.invoiceNumber, pattern)"), "like(schema.sales.invoiceNumber, pattern)").toBe(true);
     expect(containsCode(routerSource, "like(schema.sales.customerName, pattern)"), "like(schema.sales.customerName, pattern)").toBe(true);
     expect(containsCode(routerSource, "like(schema.hrEmployees.name, pattern)"), "like(schema.hrEmployees.name, pattern)").toBe(true);
-    expect(containsCode(routerSource, "DATE(${schema.sales.voidedAt})"), "DATE(${schema.sales.voidedAt})").toBe(true);
+    expect(containsCode(routerSource, "gte(schema.sales.voidedAt, businessDayStartUtc(input.dateFrom))")).toBe(true);
+    expect(containsCode(routerSource, "lt(schema.sales.voidedAt, businessDayEndUtcExclusive(input.dateTo))")).toBe(true);
+    expect(containsCode(routerSource, "DATE(${schema.sales.voidedAt})"), "must not filter Baghdad days using the UTC calendar").toBe(false);
   });
 
   it("renders immutable audit details with responsive loading, error, empty, and pagination states", () => {

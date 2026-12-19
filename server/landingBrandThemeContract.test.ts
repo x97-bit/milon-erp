@@ -1,10 +1,17 @@
+/* @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { act, createElement } from "react";
 import { describe, expect, it } from "vitest";
+import { PublicLocaleProvider } from "@/components/public/PublicLocale";
+import { PublicHeader, PublicShell } from "@/components/public/PublicShell";
+import { loadSorani } from "@/lib/sorani";
+import { publicHarness } from "./fixtures/brand/publicHarness";
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 
 describe("Milon unified public landing contract", () => {
+  const ui = publicHarness();
   const landing = source("client/src/pages/Landing.tsx");
   const shell = source("client/src/components/public/PublicShell.tsx");
   const locale = source("client/src/components/public/PublicLocale.tsx");
@@ -22,7 +29,7 @@ describe("Milon unified public landing contract", () => {
     expect(brand).toContain('variant="full"');
     expect(brand).toContain('data-xm-brand="platform"');
     expect(brand).toContain('aria-label="X-Milon"');
-    expect(brand).toMatch(/<span[^>]*dir="rtl"[^>]*>\s*ميلون\s*<\/span>/);
+    expect(brand).toMatch(/<span[^>]*dir="rtl"[^>]*>\{uiCopy\("ميلون"\)\}<\/span>/);
     expect(brand).not.toMatch(/bg-white|rounded-full/);
   });
 
@@ -52,7 +59,73 @@ describe("Milon unified public landing contract", () => {
     expect(landing).toContain('id="trial"');
     expect(locale).toContain('PUBLIC_LANGUAGE_KEY = "milon-public-language"');
     expect(locale).not.toContain("milon-permission-language");
-    expect(locale).toContain('root.dir = language === "ar" ? "rtl" : "ltr"');
+    expect(locale).toContain('usePresentationLocale(PUBLIC_LANGUAGE_KEY, PUBLIC_LANGUAGE_EVENT)');
+    expect(locale).toContain('root.lang = locale');
+    expect(locale).toContain('root.dir = locale === "en" ? "ltr" : "rtl"');
+  });
+
+  it.each([
+    ["ar", "rtl", "ميلون", "تسجيل الدخول"],
+    ["en", "ltr", "ميلون", "Sign in"],
+    ["ckb", "rtl", "میلۆن", "چوونەژوورەوە"],
+  ] as const)("preserves accessible identity, RTL and native navigation in %s without loading images", async (language, direction, brandLine, signIn) => {
+    await loadSorani();
+    document.documentElement.lang = "fr";
+    document.documentElement.dir = "ltr";
+    localStorage.setItem("milon-public-language", language);
+    localStorage.setItem("milon-permission-language", "en");
+    await ui.render(createElement(PublicLocaleProvider, null,
+      createElement(PublicShell, { page: "landing" }, createElement(PublicHeader, { mode: "marketing" }))));
+    const header = ui.container.querySelector("header")!;
+    expect(header.querySelectorAll('[role="img"][aria-label="X-Milon"]')).toHaveLength(1);
+    const home = header.querySelector<HTMLAnchorElement>('a.public-brand')!;
+    expect(home.getAttribute("href")).toBe("/");
+    expect(home.getAttribute("aria-label")).toContain("X-Milon");
+    expect(home.textContent).toContain(brandLine);
+    const logo = home.querySelector("img")!;
+    expect(logo.alt).toBe("X-Milon");
+    logo.remove(); // Explicit proof that the accessible/text identity survives image failure.
+    expect(home.getAttribute("aria-label")).toContain("X-Milon");
+    expect(home.textContent).toContain(brandLine);
+    home.focus();
+    expect(document.activeElement).toBe(home);
+    const login = header.querySelector<HTMLAnchorElement>('a.public-header-login')!;
+    expect(login.getAttribute("href")).toBe("/login");
+    expect(login.getAttribute("aria-label")).toBe(signIn);
+    expect(ui.container.querySelector(".public-shell")?.getAttribute("dir")).toBe(direction);
+    expect(ui.container.querySelector(".public-shell")?.getAttribute("lang")).toBe(language);
+    expect(document.documentElement.lang).toBe(language);
+    expect(document.documentElement.dir).toBe(direction);
+    expect(localStorage.getItem("milon-permission-language")).toBe("en");
+    const menu = header.querySelector<HTMLButtonElement>(".public-menu-toggle")!;
+    await act(async () => menu.click());
+    expect(menu.getAttribute("aria-expanded")).toBe("true");
+    expect(header.querySelector('#landing-mobile-menu a[href="/register"]')).not.toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(header.querySelector("#landing-mobile-menu")).toBeNull();
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menu);
+    // The provider restores the pre-existing document attributes on departure.
+    await ui.unmountContents();
+    expect(document.documentElement.lang).toBe("fr");
+    expect(document.documentElement.dir).toBe("ltr");
+  });
+
+  it("changes public AR/EN using the native selector without overwriting the workspace or permission preference", async () => {
+    localStorage.setItem("milon-public-language", "ar");
+    localStorage.setItem("milon-workspace-locale", "ar");
+    localStorage.setItem("milon-permission-language", "ar");
+    await ui.render(createElement(PublicLocaleProvider, null, createElement(PublicHeader, { mode: "auth" })));
+    const select = ui.container.querySelector("select")!;
+    expect([...select.options].map(option => option.value)).toEqual(["ar", "en", "ckb"]);
+    await act(async () => { select.value = "en"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(select.value).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
+    expect(localStorage.getItem("milon-public-language")).toBe("en");
+    expect(localStorage.getItem("milon-workspace-locale")).toBe("ar");
+    expect(localStorage.getItem("milon-permission-language")).toBe("ar");
+    expect(ui.container.querySelector("a.public-back")?.textContent).toBe("Back to home");
   });
 
   it("preserves the registration and sign-in routes, touch targets, image priority, and reduced-motion treatment", () => {
