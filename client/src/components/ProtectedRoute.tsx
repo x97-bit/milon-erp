@@ -9,7 +9,7 @@ import { WorkspaceLocaleProvider, useWorkspaceLanguage, readWorkspaceLocale } fr
 import { clearTabSession } from "@/lib/sessionQueryCache";
 import { rememberStoreReturn } from "@/lib/sessionReturn";
 import { ACCOUNT_SWITCH_LOGIN, sessionChangeStamp, sessionFailureFromError, subscribeToSessionChanges } from "@/lib/sessionEvents";
-import { AccessSkeleton, ConnectionLost } from "./AccessPlaceholder";
+import { ConnectionLost } from "./AccessPlaceholder";
 import { warmProtectedRouteCode } from "@/lib/routeWarming";
 import { acquireStoreAccessGate, READ_CONNECTION_LOST } from "@/lib/storeAccessGate";
 import { RetainedStoreTree } from "./RetainedStoreTree";
@@ -45,7 +45,6 @@ function PendingAccess() {
   const label = language === "ckb" ? "شوێنی کارەکەت ئامادە دەکرێت" : language === "ar" ? "جاري تجهيز مساحة العمل" : "Preparing your workspace";
   return <div data-launcher-route-pending className="xm-access-surface flex min-h-[100dvh] items-center justify-center" lang={language} dir={language === "en" ? "ltr" : "rtl"} role="status" aria-live="polite" aria-label={label} aria-busy="true">
     <div className="flex w-full max-w-md flex-col items-center gap-3 p-5">
-      <AccessSkeleton />
       <Spinner className="xm-transit-spinner" size={80} aria-hidden="true" />
       <span className="xm-transit-caption text-sm font-semibold">{label}</span>
     </div>

@@ -1,8 +1,10 @@
+import { useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { ArrowLeft, ArrowRight, BarChart3, Check, CreditCard, FileText, Package, Shield, Truck, Users, Wrench } from "lucide-react";
 import { PublicLocaleProvider, usePublicLocale } from "@/components/public/PublicLocale";
 import { PublicFooter, PublicHeader, PublicShell, scrollToPublicSection } from "@/components/public/PublicShell";
 import { RosetteArc } from "@/components/public/RosetteArc";
+import "@/styles/landing-palette.css";
 
 const features = [
   { icon: BarChart3, title: ["المبيعات", "Sales"], description: ["تتبع كل عملية بيع مع فواتير احترافية وتقارير فورية", "Track each sale with professional invoices and clear reports."] },
@@ -18,11 +20,43 @@ const features = [
 
 function LandingContent() {
   const { language, locale, text } = usePublicLocale();
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const wrapper = stage.current;
+    const hero = wrapper?.querySelector<HTMLElement>(".landing-hero");
+    if (!wrapper || !hero || !window.matchMedia || !window.ResizeObserver) return;
+    if (location.hash || window.scrollY > window.innerHeight) return;
+    let active = true;
+    let dispose: (() => void) | undefined;
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = "/assets/XmCinema-2b7f849a.css";
+    const styled = new Promise<void>((resolve, reject) => {
+      stylesheet.onload = () => resolve();
+      stylesheet.onerror = () => reject(new Error("Tour stylesheet unavailable"));
+    });
+    document.head.append(stylesheet);
+    const entry = "/assets/XmTour-7711cd76.js";
+    Promise.all([import(/* @vite-ignore */ entry), styled]).then(([tour]) => {
+      if (active && wrapper.isConnected && !location.hash && window.scrollY < window.innerHeight) {
+        dispose = tour.mount(hero, wrapper);
+      }
+    }).catch(() => {
+      // Static marketing content, native anchors and account actions stay functional offline.
+      stylesheet.remove();
+    });
+    return () => {
+      active = false;
+      dispose?.();
+      stylesheet.remove();
+    };
+  }, []);
   const Forward = language === "ar" ? ArrowLeft : ArrowRight;
   return (
     <PublicShell page="landing" className="milon-landing milon-v8-page">
       <PublicHeader mode="marketing" />
       <main data-milon-page="Landing">
+        <div ref={stage}><div><div aria-hidden="true" />
         <section className="public-container public-hero landing-hero" aria-labelledby="public-hero-title">
           <div>
             <p className="public-eyebrow"><bdi data-xm-brand="platform" dir="ltr">X-Milon</bdi>{text(" ERP · إدارة أوضح، قرار أسرع", " ERP · Clarity for every working day")}</p>
@@ -62,6 +96,8 @@ function LandingContent() {
             <div className="public-product-caption flex-wrap"><span className="min-w-0">{text("أجهزتك متنوّعة. إدارتها موحّدة.", "Different devices. One connected workflow.")}</span><bdi data-xm-brand="platform" dir="ltr" className="shrink-0">X-Milon</bdi></div>
           </div>
         </section>
+
+        <div data-tour-host="" /></div></div>
 
         <section id="features" className="public-section" aria-labelledby="features-title">
           <div className="public-container">

@@ -4,6 +4,7 @@ import "@/styles/login-satin-fold.css";
 import { RosetteArc } from "@/components/public/RosetteArc";
 import "@/styles/login-rosette.css";
 import "@/styles/login-access-help.css";
+import "@/styles/login-palette.css";
 import { shouldSkipBackgroundPrefetch } from "@/lib/lazyRoute";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";

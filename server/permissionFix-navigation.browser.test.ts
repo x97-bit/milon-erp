@@ -123,6 +123,9 @@ describe("permission navigation fail-closed boundary", () => {
     await render({ requiredPermission: "sales" });
 
     expect(container?.querySelector('[role="status"]')).not.toBeNull();
+    const spinner = container!.querySelector('[role="status"][aria-busy="true"] svg.xm-transit-spinner');
+    expect(spinner).not.toBeNull();
+    expect(Array.from(spinner!.parentElement!.children, child => child.localName)).toEqual(["svg", "span"]);
     expect(container?.textContent).toContain("جاري تجهيز مساحة العمل");
     expect(container?.querySelector('[data-testid="protected-child"]')).toBeNull();
   });

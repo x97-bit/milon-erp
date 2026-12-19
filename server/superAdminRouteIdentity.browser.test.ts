@@ -190,6 +190,9 @@ describe("mounted SuperAdminRoute live identity boundary (synthetic backend only
   it("allows a genuine server admin without any cached authentication or role hint", async () => {
     await mount();
     expectNoProtectedChild();
+    const spinner = container!.querySelector('[role="status"][aria-busy="true"] svg.xm-transit-spinner');
+    expect(spinner).not.toBeNull();
+    expect(Array.from(spinner!.parentElement!.children, child => child.localName)).toEqual(["svg", "span"]);
     await succeed(admin);
     expect(protectedChild()).not.toBeNull();
     expect(mountedChildren).toBe(1);

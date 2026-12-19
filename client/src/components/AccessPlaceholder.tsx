@@ -1,14 +1,5 @@
 import { readWorkspaceLocale } from "@/contexts/WorkspaceLocale";
 
-export function AccessSkeleton() {
-  return <div aria-hidden="true" className="w-full space-y-3 rounded-xl border border-border p-4">
-    <div className="h-7 w-48 max-w-full rounded-md bg-muted" />
-    <div className="grid grid-cols-3 gap-3">
-      {[0, 1, 2].map(n => <div key={n} className="h-10 rounded-md bg-muted/60" />)}
-    </div>
-  </div>;
-}
-
 export function ConnectionLost({ retry }: { retry: () => void }) {
   const locale = readWorkspaceLocale();
   const [message, action] = locale === "en"

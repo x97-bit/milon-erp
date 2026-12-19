@@ -132,9 +132,10 @@ describe("login and startup performance contracts", () => {
         expect(tree.find(node => node.type === "Spinner")?.props).toMatchObject({ className: "xm-transit-spinner", size: 80, "aria-hidden": "true" });
       }
       const renderPending = evaluate<() => unknown>(namedFunction(parse(protectedRoute), "PendingAccess"), {
-        React: ReactTree, readWorkspaceLocale: () => language, AccessSkeleton: "AccessSkeleton", Spinner: "Spinner",
+        React: ReactTree, readWorkspaceLocale: () => language, Spinner: "Spinner",
       });
       const pending = elements(renderPending());
+      expect(pending.filter(node => node.type === "Spinner")).toHaveLength(1);
       expect(pending[0].props).toMatchObject({ role: "status", "aria-live": "polite", "aria-busy": "true", "aria-label": pendingLabels[language], lang: language, dir: language === "en" ? "ltr" : "rtl" });
       expect(pending.filter(node => node.type === "span").flatMap(node => node.children)).toEqual([pendingLabels[language]]);
     }
