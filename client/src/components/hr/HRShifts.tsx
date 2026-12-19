@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useHRWorkspaceLeaveGuard } from "./workspace/useHRWorkspaceLeaveGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -45,7 +46,6 @@ import {
   CheckCircle2,
   Clock3,
   Edit3,
-  Loader2,
   Plus,
   RefreshCw,
   Trash2,
@@ -605,7 +605,7 @@ export function HRShifts({
         className="counter-panel flex items-center gap-2 rounded-[3px] p-5 text-sm text-muted-foreground"
         aria-busy="true"
       >
-        <Loader2 className="h-4 w-4 animate-spin text-[#b65422]" />{uiCopy(" جاري تحميل الدوام والورديات...")}</section>
+        <Spinner className="h-4 w-4" />{uiCopy(" جاري تحميل الدوام والورديات...")}</section>
     );
   }
 
@@ -848,7 +848,7 @@ export function HRShifts({
                         disabled={loadingEditId === shift.id}
                       >
                         {loadingEditId === shift.id ? (
-                          <Loader2 className="ml-1.5 h-4 w-4 animate-spin" />
+                          <Spinner className="ml-1.5 h-4 w-4" />
                         ) : (
                           <Edit3 className="ml-1.5 h-4 w-4" />
                         )}{" "}{uiCopy("تعديل الأوقات")}</Button>
@@ -1085,7 +1085,7 @@ export function HRShifts({
               className="h-11 rounded-[3px] bg-[#112b4f] px-5 text-white hover:bg-[#0c213d] dark:bg-[#d9824b] dark:text-[#1b2038] dark:hover:bg-[#ee9a64]"
             >
               {formPending ? (
-                <Loader2 className="ml-1.5 h-4 w-4 animate-spin" />
+                <Spinner className="ml-1.5 h-4 w-4" />
               ) : (
                 <CheckCircle2 className="ml-1.5 h-4 w-4" />
               )}{" "}
@@ -1190,7 +1190,7 @@ export function HRShifts({
               className="h-11 rounded-[3px] bg-[#112b4f] text-white hover:bg-[#0c213d] dark:bg-[#d9824b] dark:text-[#1b2038] dark:hover:bg-[#ee9a64]"
             >
               {assignmentPending && (
-                <Loader2 className="ml-1.5 h-4 w-4 animate-spin" />
+                <Spinner className="ml-1.5 h-4 w-4" />
               )}{" "}{uiCopy("حفظ الربط (")}{selectedEmployees.length})
             </Button>
           </DialogFooter>
@@ -1227,7 +1227,7 @@ export function HRShifts({
               className="h-11 rounded-[3px] bg-red-600 text-white hover:bg-red-700"
             >
               {deleteMutation.isPending && (
-                <Loader2 className="ml-1.5 h-4 w-4 animate-spin" />
+                <Spinner className="ml-1.5 h-4 w-4" />
               )}{" "}{uiCopy("حذف الوردية")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

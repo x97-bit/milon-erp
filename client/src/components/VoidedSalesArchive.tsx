@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import {
   ArchiveX,
@@ -5,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileX2,
-  Loader2,
   SearchX,
   UserRoundX,
 } from "lucide-react";
@@ -109,8 +109,7 @@ export function VoidedSalesArchive({
         aria-live="polite"
       >
         <div className="text-center">
-          <Loader2
-            className="mx-auto h-7 w-7 animate-spin text-[var(--milon-action)]"
+          <Spinner className="mx-auto h-7 w-7"
             aria-hidden="true"
           />
           <p className="milon-v8-muted mt-3 text-base">

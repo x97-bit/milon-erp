@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useHRWorkspaceLeaveGuard } from "./useHRWorkspaceLeaveGuard";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,7 +13,6 @@ import {
   Fingerprint,
   Image as ImageIcon,
   Link2,
-  Loader2,
   MapPin,
   RefreshCw,
   Settings2,
@@ -282,8 +282,7 @@ function QueryState({
         {error ? (
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
         ) : (
-          <Loader2
-            className="h-5 w-5 shrink-0 animate-spin motion-reduce:animate-none"
+          <Spinner className="h-5 w-5 shrink-0"
             aria-hidden="true"
           />
         )}
@@ -1032,7 +1031,7 @@ export default function HRScheduleWorkspace({
             </DialogHeader>
             {referencePhoto.isLoading ? (
               <div className="flex h-60 items-center justify-center">
-                <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none" />
+                <Spinner className="h-6 w-6" />
               </div>
             ) : referencePhoto.error ? (
               <p className="text-sm text-[var(--counter-danger)]">
@@ -1107,7 +1106,7 @@ export default function HRScheduleWorkspace({
                 }}
               >
                 {deleteReference.isPending ? (
-                  <Loader2 className="ms-1.5 h-4 w-4 animate-spin motion-reduce:animate-none" />
+                  <Spinner className="ms-1.5 h-4 w-4" />
                 ) : null}{uiCopy("حذف الصورة المرجعية")}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -1618,7 +1617,7 @@ function SettingsDraftFooter({
           disabled={disabled}
         >
           {disabled ? (
-            <Loader2 className="ms-1.5 h-4 w-4 animate-spin motion-reduce:animate-none" />
+            <Spinner className="ms-1.5 h-4 w-4" />
           ) : (
             <CheckCircle2 className="ms-1.5 h-4 w-4" aria-hidden="true" />
           )}

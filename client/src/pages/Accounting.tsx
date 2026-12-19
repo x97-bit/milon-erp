@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useFinancialDay } from "@/hooks/useFinancialDay";
 import { merchandiseRows } from "@/lib/merchandiseRows";
 import { financialRange, financialReportLink, isFinancialPreset, validFinancialDate, type FinancialPreset } from "@shared/financialRange";
@@ -50,7 +51,6 @@ import {
   CheckCircle2,
   FileText,
   FileSpreadsheet,
-  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ReceivablesTab } from "@/components/accounting/ReceivablesTab";
@@ -531,7 +531,7 @@ export default function Accounting({
                   onClick={() => void handleConsolidatedExport("pdf")}
                 >
                   {exportingFormat === "pdf" ? (
-                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                    <Spinner className="me-2 h-4 w-4" />
                   ) : (
                     <FileText className="me-2 h-4 w-4" />
                   )}
@@ -546,7 +546,7 @@ export default function Accounting({
                   onClick={() => void handleConsolidatedExport("excel")}
                 >
                   {exportingFormat === "excel" ? (
-                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                    <Spinner className="me-2 h-4 w-4" />
                   ) : (
                     <FileSpreadsheet className="me-2 h-4 w-4" />
                   )}

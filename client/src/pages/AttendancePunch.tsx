@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Employee smart punch (/attendance) — flow ported from Dawam client/src/pages/app/Home.tsx (x97-bit/dawam @082ab22).
@@ -8,7 +9,7 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, CalendarDays, CheckCircle2, Clock3, Fingerprint, Loader2, LogIn, LogOut, MapPin, RefreshCw, ScanFace, ShieldCheck, XCircle,
+  AlertTriangle, CalendarDays, CheckCircle2, Clock3, Fingerprint, LogIn, LogOut, MapPin, RefreshCw, ScanFace, ShieldCheck, XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OperationalQueryState } from "@/components/OperationalQueryState";
@@ -414,7 +415,7 @@ export default function AttendancePunch() {
               <div>
                 <p className="counter-status milon-v8-status--success mx-auto mb-4 flex-wrap border border-[var(--counter-success)] bg-[var(--counter-success)]/10 text-[var(--counter-success)]"><MapPin className="size-4" aria-hidden="true" /> {text("داخل", "Inside")} <bdi>{storeName}</bdi> (<bdi>{distanceLabel(distance)}</bdi>)</p>
                 {livenessOn && !liveness ? (
-                  <div className="flex justify-center py-12" role="status"><Loader2 className="size-6 animate-spin motion-reduce:animate-none text-[var(--counter-orange)]" aria-hidden="true" /><span className="sr-only">{text("جارٍ التحضير", "Preparing")}</span></div>
+                  <div className="flex justify-center py-12" role="status"><Spinner className="size-6" aria-hidden="true" /><span className="sr-only">{text("جارٍ التحضير", "Preparing")}</span></div>
                 ) : (
                   <FaceCapture liveness={livenessOn ? liveness?.action ?? null : null} onCaptured={f => {
                     if (attempt.current !== renderedAttempt) return;
@@ -444,7 +445,7 @@ export default function AttendancePunch() {
               </div>
             ) : phase === "submitting" ? (
               <div className="flex flex-col items-center py-7">
-                <Loader2 className="size-12 animate-spin motion-reduce:animate-none text-[var(--counter-orange)]" aria-hidden="true" />
+                <Spinner className="size-12" aria-hidden="true" />
                 <p className="mt-4 text-lg font-extrabold">{text("جارٍ التسجيل…", "Recording attendance…")}</p>
                 {frames ? <p className="mt-1 text-base text-[var(--counter-muted)]">{text("نطابق وجهك مع صورتك المرجعية", "Matching your face against your reference photo")}</p> : null}
               </div>

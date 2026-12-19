@@ -11,6 +11,7 @@ import { DirectionProvider, useDirection } from "@radix-ui/react-direction";
 import { ThemeProvider, useTheme } from "@/contexts/ThemeContext";
 import { PublicLocaleProvider, PUBLIC_LANGUAGE_KEY, usePublicLocale } from "@/components/public/PublicLocale";
 import { WorkspaceLocaleProvider, WORKSPACE_LOCALE_KEY, readWorkspaceLocale, readPresentationLocale } from "@/contexts/WorkspaceLocale";
+import { Spinner } from "@/components/ui/spinner";
 import { AppLayout } from "@/components/AppLayout";
 import { clearWorkspaceLeaveGuards, registerWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, useDialogComposition } from "@/components/ui/dialog";
@@ -283,7 +284,7 @@ describe("SharedSystem v8 focused presentation contracts", () => {
       return new Function(`return (${initializer!.getText(file)});`)();
     };
     const compiled = ts.transpileModule(loader!.getText(file).replace(/^export\s+/, "") + "\nreturn PageLoader;", { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
-    const Loader = new Function("React", "useLocation", "readWorkspaceLocale", "readPresentationLocale", "PUBLIC_LANGUAGE_KEY", "STORE_ROUTES", "PUBLIC_UNDER_STORE_PREFIX", compiled)(React, useLocation, readWorkspaceLocale, readPresentationLocale, PUBLIC_LANGUAGE_KEY, routeList("STORE_ROUTES"), routeList("PUBLIC_UNDER_STORE_PREFIX"));
+    const Loader = new Function("React", "Spinner", "useLocation", "readWorkspaceLocale", "readPresentationLocale", "PUBLIC_LANGUAGE_KEY", "STORE_ROUTES", "PUBLIC_UNDER_STORE_PREFIX", compiled)(React, Spinner, useLocation, readWorkspaceLocale, readPresentationLocale, PUBLIC_LANGUAGE_KEY, routeList("STORE_ROUTES"), routeList("PUBLIC_UNDER_STORE_PREFIX"));
     for (const [route, internal] of [["/sales", true], ["/super-admin/monitoring", true], ["/agent/dashboard", true], ["/landing", false], ["/attendance/enroll/synthetic", false]] as const) {
       for (const locale of ["ar", "en", "ckb"] as const) {
         localStorage.clear();

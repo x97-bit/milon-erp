@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /*
  * DESIGN: Milon - Apple-Inspired Elegant Theme
@@ -3528,7 +3529,7 @@ export default function Inventory() {
                   >
                     {isImporting ? (
                       <span className="flex items-center gap-2">
-                        <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        <Spinner className="w-4 h-4" aria-hidden="true" />
                         {text("جاري الاستيراد...", "Importing…")}
                       </span>
                     ) : (

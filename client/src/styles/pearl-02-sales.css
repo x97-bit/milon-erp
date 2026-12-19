@@ -538,19 +538,6 @@
     margin: 0;
     font-size: 17px;
   }
-  .pearl-sales-spinner {
-    inline-size: 28px;
-    block-size: 28px;
-    border: 2px solid var(--sales-line);
-    border-block-start-color: var(--sales-ink);
-    border-radius: 50%;
-    animation: pearl-sales-spin 1s linear infinite;
-  }
-  @keyframes pearl-sales-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
   .pearl-sales-pagination {
     display: flex;
     flex-wrap: wrap;
@@ -1107,9 +1094,6 @@
     .pearl-sales-invoice-dialog * {
       transition-duration: 0s;
       animation-duration: 0s;
-    }
-    .pearl-sales-spinner {
-      animation: none;
     }
   }
 }

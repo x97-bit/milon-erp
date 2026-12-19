@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /*
  * Data Migration Page
@@ -8,7 +9,7 @@ import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
-import { Database, Upload, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
+import { Database, Upload, CheckCircle, AlertCircle } from "lucide-react";
 import { Link } from "wouter";
 import { businessDate } from "@shared/businessDate";
 import { CounterPage, CounterPageHeader, CounterPanel, CounterToolbar } from "@/components/counter/CounterPage";
@@ -213,7 +214,7 @@ export default function MigrateData() {
       case "done":
         return <CheckCircle className="h-5 w-5 shrink-0 text-[var(--milon-success)]" aria-hidden="true" />;
       case "migrating":
-        return <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[var(--milon-action)]" aria-hidden="true" />;
+        return <Spinner className="h-5 w-5 shrink-0" aria-hidden="true" />;
       case "error":
         return <AlertCircle className="h-5 w-5 shrink-0 text-[var(--milon-danger)]" aria-hidden="true" />;
       default:
@@ -262,7 +263,7 @@ export default function MigrateData() {
         <CounterPage page="migrate-data" className="milon-v8-page py-1">
           <CounterPanel className="milon-v8-panel mx-auto max-w-2xl">
             <div role="status" aria-live="polite" className="milon-v8-state flex min-h-44 flex-col items-center justify-center gap-3 text-center">
-              <Loader2 className="h-8 w-8 animate-spin text-[var(--milon-action)]" aria-hidden="true" />
+              <Spinner className="h-8 w-8" aria-hidden="true" />
               <p className="text-base font-bold text-[var(--counter-text)]">{text("جارِ التحقق من صلاحية الوصول", "Checking access")}</p>
             </div>
           </CounterPanel>
@@ -366,7 +367,7 @@ export default function MigrateData() {
             >
               {migrating ? (
                 <>
-                  <Loader2 className="ms-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                  <Spinner className="ms-2 h-4 w-4" aria-hidden="true" />
                   {text("جارٍ النقل…", "Transferring…")}
                 </>
               ) : migrationResult === "success" ? (

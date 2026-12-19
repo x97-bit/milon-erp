@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
  * Audit Log Viewer - Store Admin Panel
@@ -291,7 +292,7 @@ export default function AuditLogViewer() {
           )}
           {logsLoading && !logsData && (
             <div className="milon-v8-state flex min-h-48 flex-col items-center justify-center gap-3 px-4 py-8 text-center" role="status">
-              <RefreshCw className="h-6 w-6 animate-spin text-[var(--milon-action)] motion-reduce:animate-none" aria-hidden="true" />
+              <Spinner className="h-6 w-6" aria-hidden="true" />
               <p className="milon-v8-muted font-semibold">{text("جارٍ تحميل السجل…", "Loading log…")}</p>
             </div>
           )}

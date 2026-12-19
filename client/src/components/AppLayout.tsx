@@ -1,4 +1,5 @@
 /* Pearl Precision: new visual frame, existing permission and business contracts. */
+import { Spinner } from "@/components/ui/spinner";
 import "@/styles/workspace.css";
 import "@/styles/workspace-palette.css";
 import "@/styles/counter-system.css";
@@ -12,7 +13,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { WorkspaceBackMotion, useBackMotionController } from "@/contexts/WorkspaceBackMotion";
 import { LauncherEntryIntent, type WorkspaceMotionIntent } from "@/contexts/LauncherEntryIntent";
 import { Link, useLocation } from "wouter";
-import { House, Loader2, LogOut, Moon, Sun, X } from "lucide-react";
+import { House, LogOut, Moon, Sun, X } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { allNavItems } from "@/config/storeNavigation";
@@ -49,7 +50,7 @@ function LogoutFooter({ isLoggingOut, onLogout }: { isLoggingOut: boolean; onLog
   return <footer className="counter-logout-footer print:hidden" data-logout-placement="bottom">
     <button type="button" onClick={onLogout} disabled={isLoggingOut} className="counter-logout-button"
       aria-label={isLoggingOut ? text("جاري تسجيل الخروج", "Signing out") : text("تسجيل الخروج من X-Milon", "Sign out of X-Milon")}>
-      {isLoggingOut ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <LogOut className="h-5 w-5" aria-hidden="true" />}
+      {isLoggingOut ? <Spinner className="h-5 w-5" aria-hidden="true" /> : <LogOut className="h-5 w-5" aria-hidden="true" />}
       <span>{isLoggingOut ? text("جاري الخروج", "Signing out") : text("تسجيل الخروج", "Sign out")}</span>
     </button>
   </footer>;

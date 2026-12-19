@@ -1,9 +1,10 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
   AlertTriangle, Camera, CheckCircle2, Copy, Fingerprint, Image as ImageIcon,
-  Banknote, Clock, Link2, Loader2, MapPin, RefreshCw, Settings2, ShieldCheck, Smartphone, Trash2, XCircle,
+  Banknote, Clock, Link2, MapPin, RefreshCw, Settings2, ShieldCheck, Smartphone, Trash2, XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -266,7 +267,7 @@ export function HRSmartAttendance({ initialSchedule = false }: { initialSchedule
   if (overview.isLoading) {
     return (
       <div className="counter-panel flex items-center gap-2 rounded-[3px] p-5 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />{uiCopy(" جاري تحميل البصمة الذكية...")}</div>
+        <Spinner className="h-4 w-4" />{uiCopy(" جاري تحميل البصمة الذكية...")}</div>
     );
   }
   if (overview.error || !overview.data || !form) {
@@ -457,7 +458,7 @@ export function HRSmartAttendance({ initialSchedule = false }: { initialSchedule
               {canDeleteFaceReference && manage && (
                 <Button variant="outline" size="sm" data-reference-delete-employee={e.id} className="h-11 rounded-[3px] border-red-200 text-red-700 hover:bg-red-50 dark:border-red-900/40 dark:text-red-300" disabled={deleteReference.isPending}
                   onClick={() => setDeleteReferenceFor({ id: e.id, name: e.name })}>
-                  {deleteReference.isPending ? <Loader2 className="ml-1 h-4 w-4 animate-spin" /> : <Trash2 className="ml-1 h-4 w-4" />}{uiCopy(" حذف الصورة المرجعية")}</Button>
+                  {deleteReference.isPending ? <Spinner className="ml-1 h-4 w-4" /> : <Trash2 className="ml-1 h-4 w-4" />}{uiCopy(" حذف الصورة المرجعية")}</Button>
               )}
               {manage && (
                 <Button size="sm" className="h-10 rounded-[3px] bg-[#112b4f] text-white hover:bg-[#0c213d]" disabled={!e.hasAccount || createEnrollment.isPending} title={e.hasAccount ? undefined : uiCopy("أنشئ حساب دخول للموظف أولاً من حسابات الموظفين")}
@@ -599,7 +600,7 @@ export function HRSmartAttendance({ initialSchedule = false }: { initialSchedule
           <div className="flex flex-wrap justify-end gap-2 border-t border-gray-100 pt-4 dark:border-white/10">
             <Button variant="outline" onClick={() => { setForm(formFrom(s as Settings)); setShowSettings(false); }} className="h-11 rounded-[3px]">{uiCopy("إلغاء")}</Button>
             <Button id="smart-attendance-save" onClick={submitSettings} disabled={saveSettings.isPending} className="h-11 rounded-[3px] bg-[#b65422] px-6 text-white hover:bg-[#9c4519]">
-              {saveSettings.isPending ? <Loader2 className="ml-1.5 h-4 w-4 animate-spin" /> : <CheckCircle2 className="ml-1.5 h-4 w-4" />}{uiCopy(" حفظ إعدادات البصمة")}</Button>
+              {saveSettings.isPending ? <Spinner className="ml-1.5 h-4 w-4" /> : <CheckCircle2 className="ml-1.5 h-4 w-4" />}{uiCopy(" حفظ إعدادات البصمة")}</Button>
           </div>
         </div>
       )}
@@ -637,7 +638,7 @@ export function HRSmartAttendance({ initialSchedule = false }: { initialSchedule
             <DialogTitle>{photo?.title}</DialogTitle>
             <DialogDescription>{uiCopy("صورة خاصة لا تظهر إلا لمن لديه صلاحية الحضور. الرابط مؤقت.")}</DialogDescription>
           </DialogHeader>
-          {photoQuery.isLoading && <div className="flex h-60 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-gray-400" /></div>}
+          {photoQuery.isLoading && <div className="flex h-60 items-center justify-center"><Spinner className="h-6 w-6" /></div>}
           {photoQuery.error && <p className="text-sm text-red-600">{attendanceErrMsg(photoQuery.error, "تعذر تحميل الصورة")}</p>}
           {photoQuery.data?.url && <img src={photoQuery.data.url} alt={photo?.title ?? uiCopy("صورة")} className="mx-auto max-h-[60vh] rounded-[3px] object-contain" />}
         </DialogContent>
@@ -673,7 +674,7 @@ export function HRSmartAttendance({ initialSchedule = false }: { initialSchedule
             <AlertDialogCancel className="h-11" disabled={deleteReference.isPending}>{uiCopy("إلغاء")}</AlertDialogCancel>
             <AlertDialogAction className="h-11 bg-red-600 text-white hover:bg-red-700" disabled={deleteReference.isPending}
               onClick={(ev) => { ev.preventDefault(); void confirmDeleteReference(); }}>
-              {deleteReference.isPending && <Loader2 className="ml-1 h-4 w-4 animate-spin" />}{uiCopy(" حذف الصورة المرجعية")}</AlertDialogAction>
+              {deleteReference.isPending && <Spinner className="ml-1 h-4 w-4" />}{uiCopy(" حذف الصورة المرجعية")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

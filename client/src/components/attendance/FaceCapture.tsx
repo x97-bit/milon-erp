@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 // Ported from Dawam client/src/components/FaceCapture.tsx (x97-bit/dawam @082ab22).
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import {
   turnSatisfied,
   type LivenessAction,
 } from "@shared/attendance/engine/face";
-import { ArrowLeft, ArrowRight, Camera, Loader2, RefreshCw, ScanFace } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, RefreshCw, ScanFace } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type FaceFrames = { frontal: string; challenge: string | null };
@@ -237,7 +238,7 @@ export function FaceCapture({
         </svg>
         {stage === "starting" ? (
           <div className="absolute inset-0 flex items-center justify-center text-white/80">
-            <Loader2 className="size-6 animate-spin" />
+            <Spinner className="size-6" />
           </div>
         ) : null}
         {(stage === "turn" || stage === "manual_turn") && liveness ? (

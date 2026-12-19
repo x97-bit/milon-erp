@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { AccessSkeleton, ConnectionLost } from "./AccessPlaceholder";
 import { READ_CONNECTION_LOST } from "@/lib/storeAccessGate";
 import { useDisplayCopy } from "@/lib/displayCopy";
@@ -153,10 +154,10 @@ export function SuperAdminRoute({ children }: SuperAdminRouteProps) {
   if (access === "disconnected") return <ConnectionLost retry={() => retry.current()} />;
   if (access === "pending") {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center" role="status" aria-live="polite" aria-busy="true">
+      <div className="xm-access-surface min-h-screen flex items-center justify-center" role="status" aria-live="polite" aria-busy="true">
         <div className="flex w-full max-w-md flex-col items-center gap-4 p-5">
           <AccessSkeleton />
-          <div className="w-10 h-10 border-3 border-primary/30 border-t-primary rounded-full animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <Spinner className="xm-transit-spinner" size={80} aria-hidden="true" />
           <span className="text-muted-foreground text-sm">{uiCopy("جاري التحقق من الجلسة...")}</span>
         </div>
       </div>

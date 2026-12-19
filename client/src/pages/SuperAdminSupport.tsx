@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Super Admin Support Management Page
@@ -31,7 +32,6 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  Loader2,
   MessageSquare,
   Search,
   Store,
@@ -283,7 +283,7 @@ export default function SuperAdminSupport() {
             <CounterPageHeader eyebrow={text("دعم النظام", "System support")} title={text("تحميل التذكرة", "Loading ticket")} icon={LifeBuoy} actions={backButton} />
             <CounterPanel className="milon-v8-panel">
               <div className="milon-v8-state flex min-h-[260px] flex-col items-center justify-center gap-3 text-center" role="status" aria-live="polite" aria-busy="true">
-                <Loader2 className="h-7 w-7 animate-spin text-[var(--milon-action)]" aria-hidden="true" />
+                <Spinner className="h-7 w-7" aria-hidden="true" />
                 <p className="text-base font-semibold">{text("جارٍ تحميل تفاصيل التذكرة…", "Loading ticket details…")}</p>
               </div>
             </CounterPanel>
@@ -451,7 +451,7 @@ export default function SuperAdminSupport() {
                   className="min-h-[112px] min-w-0 flex-1 resize-y text-base"
                 />
                 <Button type="button" onClick={handleReply} disabled={replyMutation.isPending || !replyMessage.trim()} className="counter-action-primary min-h-12 shrink-0">
-                  {replyPendingHere ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Send className="h-5 w-5" aria-hidden="true" />}
+                  {replyPendingHere ? <Spinner className="h-5 w-5" aria-hidden="true" /> : <Send className="h-5 w-5" aria-hidden="true" />}
                   {replyPendingHere ? text("جارٍ إرسال الرد…", "Sending reply…") : text("إرسال الرد", "Send reply")}
                 </Button>
               </div>

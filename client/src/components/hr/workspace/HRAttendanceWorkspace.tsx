@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useMemo, useState } from "react";
 import {
@@ -9,7 +10,6 @@ import {
   CircleX,
   Clock3,
   Fingerprint,
-  Loader2,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
@@ -259,7 +259,7 @@ export default function HRAttendanceWorkspace({ initialTask: _initialTask }: { i
             disabled={results.isFetching}
             aria-busy={results.isFetching}
           >
-            {results.isFetching ? <Loader2 className="ms-1.5 animate-spin" /> : <RefreshCw className="ms-1.5" />}
+            {results.isFetching ? <Spinner className="ms-1.5" /> : <RefreshCw className="ms-1.5" />}
             {text("تحديث النتائج", "Refresh results")}
           </Button>
           <Button type="button" variant="outline" className="h-11 rounded-[8px]" asChild>
@@ -299,7 +299,7 @@ export default function HRAttendanceWorkspace({ initialTask: _initialTask }: { i
 
         {results.isPending ? (
           <div className="flex items-center justify-center gap-2 px-4 py-12 text-sm text-[var(--counter-muted)]" role="status">
-            <Loader2 className="animate-spin" /> {text("جارٍ تحميل نتائج الحضور…", "Loading attendance results…")}
+            <Spinner /> {text("جارٍ تحميل نتائج الحضور…", "Loading attendance results…")}
           </div>
         ) : results.isError ? (
           <div className="m-4 flex flex-col items-center gap-3 rounded-[8px] border border-[var(--counter-danger)] p-5 text-center text-sm text-[var(--counter-danger)]" role="alert">
@@ -411,7 +411,7 @@ export default function HRAttendanceWorkspace({ initialTask: _initialTask }: { i
             {text("البصمات المقبولة فقط تنشئ نتيجة حضور. المحاولات المرفوضة محفوظة للتدقيق ولا تنشئ حضوراً.", "Only accepted punches create attendance results. Rejected attempts remain audit evidence and do not create attendance.")}
           </p>
           {rawAudit.isPending ? (
-            <div className="mt-4 flex items-center gap-2 text-sm text-[var(--counter-muted)]" role="status"><Loader2 className="animate-spin" /> {text("جارٍ تحميل التدقيق…", "Loading audit…")}</div>
+            <div className="mt-4 flex items-center gap-2 text-sm text-[var(--counter-muted)]" role="status"><Spinner /> {text("جارٍ تحميل التدقيق…", "Loading audit…")}</div>
           ) : rawAudit.isError ? (
             <div className="mt-4 flex flex-wrap items-center gap-3 rounded-[8px] border border-[var(--counter-danger)] p-3 text-sm text-[var(--counter-danger)]" role="alert">
               <span>{text("تعذر تحميل تدقيق البصمات:", "Unable to load punch audit:")} {rawAudit.error.message}</span>

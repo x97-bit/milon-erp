@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import "@/styles/pearl-09-statements.css";
@@ -292,7 +293,7 @@ function JournalQueryState({
 }) {
   const { text } = useWorkspaceLanguage();
   const isError = kind === "error";
-  const Icon = isError ? AlertCircle : RefreshCw;
+  const Icon = isError ? AlertCircle : Spinner;
 
   return (
     <section
@@ -307,7 +308,7 @@ function JournalQueryState({
           className={`flex h-11 w-11 items-center justify-center rounded-lg ${isError ? "bg-[var(--milon-header)] text-[var(--milon-danger)]" : "bg-[var(--milon-header)] text-[var(--milon-ink)]"}`}
         >
           <Icon
-            className={`h-5 w-5 ${isError ? "" : "animate-spin motion-reduce:animate-none"}`}
+            className={isError ? "h-5 w-5" : "h-9 w-9"}
             aria-hidden="true"
           />
         </span>

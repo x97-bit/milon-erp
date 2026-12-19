@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /* Invoice settings presentation; routes, validation and persistence payloads stay unchanged. */
 import { useState, useRef, useEffect, type FormEvent } from "react";
@@ -12,7 +13,6 @@ import {
   RotateCcw,
   Languages,
   Hash,
-  Loader2,
   Lock,
   Eye,
   EyeOff,
@@ -524,8 +524,7 @@ export default function Settings() {
                     className="counter-action-secondary min-h-12"
                   >
                     {isUploadingLogo ? (
-                      <Loader2
-                        className="w-4 h-4 me-2 animate-spin motion-reduce:animate-none"
+                      <Spinner className="w-4 h-4 me-2"
                         aria-hidden="true"
                       />
                     ) : (
@@ -862,8 +861,7 @@ export default function Settings() {
                 className="counter-action-primary w-full min-h-12"
               >
                 {changePasswordMutation.isPending ? (
-                  <Loader2
-                    className="w-4 h-4 me-2 animate-spin motion-reduce:animate-none"
+                  <Spinner className="w-4 h-4 me-2"
                     aria-hidden="true"
                   />
                 ) : (

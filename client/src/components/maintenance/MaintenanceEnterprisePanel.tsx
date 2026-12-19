@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 import {
   Children,
@@ -18,7 +19,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
-  Loader2,
   PackageCheck,
   Plus,
   RefreshCw,
@@ -267,7 +267,7 @@ function StateMessage({
   const { text: localText } = useWorkspaceLanguage();
   const Icon =
     type === "loading"
-      ? Loader2
+      ? Spinner
       : type === "error"
         ? AlertCircle
         : ClipboardCheck;
@@ -277,7 +277,7 @@ function StateMessage({
       className="milon-v8-state flex min-h-36 flex-col items-center justify-center gap-3 border border-dashed border-[var(--counter-line)] bg-[var(--counter-bar)] p-6 text-center"
     >
       <Icon
-        className={`h-7 w-7 ${type === "loading" ? "animate-spin motion-reduce:animate-none text-[var(--milon-muted)]" : type === "error" ? "text-[var(--milon-danger)]" : "text-[var(--counter-muted)]"}`}
+        className={`h-7 w-7 ${type === "error" ? "text-[var(--milon-danger)]" : "text-[var(--counter-muted)]"}`}
       />
       <p className="text-sm font-bold text-[var(--counter-text)]">{text}</p>
       {retry && (
@@ -958,7 +958,7 @@ export function MaintenanceEnterprisePanel() {
                       }
                     >
                       {createAppointment.isPending && (
-                        <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                        <Spinner className="me-2 h-4 w-4" />
                       )}
                       {ui("حفظ الموعد")}
                     </Button>
@@ -1149,7 +1149,7 @@ export function MaintenanceEnterprisePanel() {
                   }
                 >
                   {convertAppointment.isPending && (
-                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                    <Spinner className="me-2 h-4 w-4" />
                   )}
                   {ui("إنشاء طلب الصيانة")}
                 </Button>

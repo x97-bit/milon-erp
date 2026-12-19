@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
  * Agent Login Page
@@ -218,7 +219,7 @@ function AgentLoginContent() {
               >
                 {isLoading ? (
                   <span className="flex items-center gap-2" role="status" aria-live="polite">
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white motion-reduce:animate-none" aria-hidden="true" />
+                    <Spinner className="h-4 w-4" aria-hidden="true" />
                     <span>{text("جاري الدخول...", "Signing in...")}</span>
                   </span>
                 ) : (

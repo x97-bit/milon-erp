@@ -1,6 +1,7 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -136,7 +137,7 @@ export function MissingCheckoutCorrectionDialog({ target, onClose, onCorrected }
         <DialogFooter className="gap-2 sm:justify-start">
           <Button type="button" variant="outline" onClick={onClose} disabled={correction.isPending}>{uiCopy("إلغاء")}</Button>
           <Button type="button" onClick={submit} disabled={correction.isPending || !target} aria-busy={correction.isPending} data-missing-checkout-submit>
-            {correction.isPending ? <Loader2 className="ml-1.5 h-4 w-4 animate-spin" /> : null}
+            {correction.isPending ? <Spinner className="ml-1.5 h-4 w-4" /> : null}
             {correction.isPending ? uiCopy("جارٍ الاعتماد...") : uiCopy("اعتماد التصحيح")}
           </Button>
         </DialogFooter>

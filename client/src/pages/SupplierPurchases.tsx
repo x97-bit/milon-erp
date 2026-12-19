@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
 /**
@@ -3729,7 +3730,7 @@ export default function SupplierPurchases() {
                       >
                         {purchaseBusy ? (
                           <span className="flex items-center gap-2">
-                            <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <Spinner className="w-4 h-4" aria-hidden="true" />
                             {text("جاري الإضافة...", "Adding…")}
                           </span>
                         ) : enhancedBulkMode ? (

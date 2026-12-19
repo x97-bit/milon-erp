@@ -1,5 +1,6 @@
+import { Spinner } from "@/components/ui/spinner";
 import type { LucideIcon } from "lucide-react";
-import { AlertCircle, Inbox, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, Inbox, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
@@ -102,7 +103,7 @@ export function MaintenanceListState({
 }) {
   const { text } = useWorkspaceLanguage();
   const Icon =
-    state === "loading" ? Loader2 : state === "error" ? AlertCircle : Inbox;
+    state === "loading" ? Spinner : state === "error" ? AlertCircle : Inbox;
   return (
     <div
       className="pearl-maintenance-list-state"
@@ -111,7 +112,7 @@ export function MaintenanceListState({
     >
       <div className="pearl-maintenance-state-icon">
         <Icon
-          className={`h-6 w-6 ${state === "loading" ? "animate-spin" : ""}`}
+          className="h-6 w-6"
           aria-hidden="true"
         />
       </div>

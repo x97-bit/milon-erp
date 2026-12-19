@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Public employee device enrollment (single-use link from the store owner).
@@ -9,7 +10,7 @@ import "@/styles/public-secondary.css";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "wouter";
 import { DirectionProvider } from "@radix-ui/react-direction";
-import { AlertTriangle, CheckCircle2, ExternalLink, Fingerprint, Loader2, MapPin, ScanFace, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Fingerprint, MapPin, ScanFace, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { MilonBrand } from "@/components/branding/MilonBrand";
@@ -224,7 +225,7 @@ function AttendanceEnrollContent() {
       <Shell>
         <CounterPanel className="milon-v8-panel milon-v8-state mt-8">
           <div className="flex flex-1 items-center justify-center gap-3 py-16" role="status" aria-live="polite" aria-busy="true">
-            <Loader2 className="size-7 animate-spin text-[var(--milon-action)] motion-reduce:animate-none" aria-hidden="true" />
+            <Spinner className="size-7" aria-hidden="true" />
             <span className="text-base font-semibold">{text("جارٍ التحقق من الرابط", "Checking enrollment link")}</span>
           </div>
         </CounterPanel>
@@ -310,7 +311,7 @@ function AttendanceEnrollContent() {
           <span className="mt-1 block">{text("التحقق الحيوي لا يعمل داخل نافذة مضمّنة. افتح هذا الرابط في Safari على iPhone أو Chrome على Android.", "Biometric verification does not work in an embedded window. Open this link in Safari on iPhone or Chrome on Android.")}</span>
         </Notice>
       ) : !support ? (
-        <p className="milon-v8-muted flex items-center gap-2 text-base" role="status"><Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />{text("جارٍ فحص دعم التحقق الحيوي…", "Checking biometric support…")}</p>
+        <p className="milon-v8-muted flex items-center gap-2 text-base" role="status"><Spinner className="size-5" aria-hidden="true" />{text("جارٍ فحص دعم التحقق الحيوي…", "Checking biometric support…")}</p>
       ) : !support.platform ? (
         <Notice>{text("هذا الجهاز أو المتصفح لا يدعم", "This device or browser does not support")} <bdi>{biometricLabel}</bdi>{text(" للمواقع. استخدم Safari على iPhone أو Chrome على Android وتأكد أن قفل الشاشة مفعّل.", " for websites. Use Safari on iPhone or Chrome on Android and make sure screen lock is enabled.")}</Notice>
       ) : null}
@@ -368,7 +369,7 @@ function AttendanceEnrollContent() {
               />
               <div className="mt-4 w-full">
                 {checkFace.isPending ? (
-                  <p role="status" className="milon-v8-muted flex items-center justify-center gap-2 text-base font-semibold"><Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />{text("جارٍ التحقق من الوجه…", "Verifying face…")}</p>
+                  <p role="status" className="milon-v8-muted flex items-center justify-center gap-2 text-base font-semibold"><Spinner className="size-5" aria-hidden="true" />{text("جارٍ التحقق من الوجه…", "Verifying face…")}</p>
                 ) : faceError ? (
                   <Notice tone="error"><span lang="ar" dir="auto">{faceError}</span></Notice>
                 ) : checkFace.isSuccess ? (
@@ -393,7 +394,7 @@ function AttendanceEnrollContent() {
                 <Button variant="outline" className="counter-action-secondary mt-4 min-h-11" onClick={retake}>{text("إعادة المحاولة", "Retry")}</Button>
               </div>
             ) : (
-              <div className="flex items-center justify-center gap-2 py-16" role="status"><Loader2 className="size-6 animate-spin text-[var(--milon-action)] motion-reduce:animate-none" aria-hidden="true" /><span>{text("جارٍ التحضير", "Preparing face verification")}</span></div>
+              <div className="flex items-center justify-center gap-2 py-16" role="status"><Spinner className="size-6" aria-hidden="true" /><span>{text("جارٍ التحضير", "Preparing face verification")}</span></div>
             )
           ) : (
             <div lang="ar" dir="rtl">
@@ -425,7 +426,7 @@ function AttendanceEnrollContent() {
               aria-describedby={`att-activation-state${error ? " att-activation-error" : ""}`}
               onClick={() => void activate()}
             >
-              {busy || preparing ? <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Fingerprint className="size-5" aria-hidden="true" />}{busy ? text("جارٍ التفعيل…", "Activating…") : preparing ? text("جارٍ التجهيز…", "Preparing…") : text("تفعيل الآن", "Activate now")}
+              {busy || preparing ? <Spinner className="size-5" aria-hidden="true" /> : <Fingerprint className="size-5" aria-hidden="true" />}{busy ? text("جارٍ التفعيل…", "Activating…") : preparing ? text("جارٍ التجهيز…", "Preparing…") : text("تفعيل الآن", "Activate now")}
             </Button>
             {faceRequired ? (
               <Button variant="ghost" className="counter-action-secondary mt-2 min-h-11 w-full whitespace-normal py-2 font-extrabold" disabled={busy || preparing} onClick={() => { setStep("photo"); retake(); }}>

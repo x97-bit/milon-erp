@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Owner-side store location picker for smart attendance.
@@ -13,7 +14,7 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  */
 import React, { useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
-import { Clipboard, Crosshair, ExternalLink, Loader2, LocateFixed, MapPin, RefreshCw, Search } from "lucide-react";
+import { Clipboard, Crosshair, ExternalLink, LocateFixed, MapPin, RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -240,7 +241,7 @@ export function StoreLocationPicker({ point, radiusM, onChange, onUseMyLocation,
           </div>
         </div>
         <Button type="button" variant="outline" onClick={() => void runSearch()} disabled={disabled || searching} className="h-11 shrink-0 rounded-xl">
-          {searching ? <Loader2 className="ml-1.5 h-4 w-4 animate-spin" /> : <Search className="ml-1.5 h-4 w-4" />}{uiCopy(" بحث")}</Button>
+          {searching ? <Spinner className="ml-1.5 h-4 w-4" /> : <Search className="ml-1.5 h-4 w-4" />}{uiCopy(" بحث")}</Button>
       </div>
       {searchNote && <p role="status" className="text-xs leading-5 text-gray-600 dark:text-gray-300">{searchNote}</p>}
       {hits.length > 1 && (
@@ -272,7 +273,7 @@ export function StoreLocationPicker({ point, radiusM, onChange, onUseMyLocation,
         />
         {state === "loading" && (
           <div className="absolute inset-0 z-[1000] flex items-center justify-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-            <Loader2 className="h-4 w-4 animate-spin" />{uiCopy(" جاري تحميل الخريطة...")}</div>
+            <Spinner className="h-4 w-4" />{uiCopy(" جاري تحميل الخريطة...")}</div>
         )}
         {state === "error" && (
           <div role="alert" className="flex min-h-[160px] flex-col items-center justify-center gap-3 p-5 text-center text-sm text-gray-700 dark:text-gray-200">
@@ -305,7 +306,7 @@ export function StoreLocationPicker({ point, radiusM, onChange, onUseMyLocation,
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" onClick={onUseMyLocation} disabled={disabled || locating} className="h-10 rounded-xl">
-          {locating ? <Loader2 className="ml-1.5 h-4 w-4 animate-spin" /> : <Crosshair className="ml-1.5 h-4 w-4" />}{uiCopy(" استخدم موقعي الحالي")}</Button>
+          {locating ? <Spinner className="ml-1.5 h-4 w-4" /> : <Crosshair className="ml-1.5 h-4 w-4" />}{uiCopy(" استخدم موقعي الحالي")}</Button>
         {point && (
           <a
             href={wazeLink(point.lat, point.lng)}

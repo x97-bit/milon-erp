@@ -1,7 +1,8 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import "@/styles/public-secondary.css";
 import { useEffect, useState } from "react";
-import { CheckCircle2, Clock3, FileCheck2, Loader2, ShieldCheck, Smartphone, Wrench, XCircle } from "lucide-react";
+import { CheckCircle2, Clock3, FileCheck2, ShieldCheck, Smartphone, Wrench, XCircle } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -125,7 +126,7 @@ function RepairTrackingContent() {
                 </div>
                 {verify.error && <p id="repair-verification-error" role="alert" className="milon-v8-state milon-v8-status--danger m-0 break-words text-base leading-7">{verify.error.message}</p>}
                 <Button type="submit" size="lg" disabled={verify.isPending || repairId.trim().length < 8 || phoneSuffix.length !== 4} className="counter-action-primary h-12 w-full sm:w-auto sm:min-w-52">
-                  {verify.isPending ? <Loader2 className="me-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ShieldCheck className="me-2 h-4 w-4" aria-hidden="true" />} {verify.isPending ? text("جارٍ التحقق…", "Verifying…") : text("عرض الحالة", "View status")}
+                  {verify.isPending ? <Spinner className="me-2 h-4 w-4" aria-hidden="true" /> : <ShieldCheck className="me-2 h-4 w-4" aria-hidden="true" />} {verify.isPending ? text("جارٍ التحقق…", "Verifying…") : text("عرض الحالة", "View status")}
                 </Button>
               </form>
             </CounterPanel>
@@ -133,7 +134,7 @@ function RepairTrackingContent() {
             <CounterPanel className="milon-v8-panel">
               <div className="milon-v8-state grid min-h-40 place-items-center text-center" role="status" aria-live="polite" aria-busy="true">
                 <div>
-                  <Loader2 className="mx-auto h-7 w-7 animate-spin text-[var(--milon-action)] motion-reduce:animate-none" aria-hidden="true" />
+                  <Spinner className="mx-auto h-7 w-7" aria-hidden="true" />
                   <p className="mt-3 text-base text-[var(--milon-muted)]">{text("جاري تحميل حالة الطلب…", "Loading your request status…")}</p>
                 </div>
               </div>

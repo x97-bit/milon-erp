@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -45,7 +46,7 @@ function PendingAccess() {
   return <div data-launcher-route-pending className="xm-access-surface flex min-h-[100dvh] items-center justify-center" lang={language} dir={language === "en" ? "ltr" : "rtl"} role="status" aria-live="polite" aria-label={label} aria-busy="true">
     <div className="flex w-full max-w-md flex-col items-center gap-3 p-5">
       <AccessSkeleton />
-      <div className="xm-transit-spinner" aria-hidden="true" />
+      <Spinner className="xm-transit-spinner" size={80} aria-hidden="true" />
       <span className="xm-transit-caption text-sm font-semibold">{label}</span>
     </div>
   </div>;

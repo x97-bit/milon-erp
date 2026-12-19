@@ -1,7 +1,7 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayLocale } from "@/lib/displayCopy";
 import { useEffect } from "react";
 import { useParams, useLocation } from "wouter";
-import { LoaderCircle } from "lucide-react";
 import { BrandLogo } from "@/components/branding/BrandLogo";
 import {
   CounterPage,
@@ -54,7 +54,7 @@ function ReferralContent() {
         <CounterPanel className="milon-v8-panel mt-4">
           <div className="milon-v8-state flex items-start gap-4" role="status" aria-live="polite" aria-atomic="true">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] text-[var(--milon-action)]">
-              <LoaderCircle className="h-6 w-6 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              <Spinner className="h-6 w-6" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <p className="m-0 text-lg font-extrabold leading-7 text-[var(--milon-ink)]">

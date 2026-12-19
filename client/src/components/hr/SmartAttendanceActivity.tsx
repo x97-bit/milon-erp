@@ -1,6 +1,7 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useMemo, useState } from "react";
-import { AlertTriangle, CalendarCheck, ChevronLeft, ChevronRight, Fingerprint, Loader2 } from "lucide-react";
+import { AlertTriangle, CalendarCheck, ChevronLeft, ChevronRight, Fingerprint } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -169,7 +170,7 @@ export function SmartAttendanceActivity({ today, selectedDate, onSelectDate, emp
 
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-sm text-gray-500" role="status">
-            <Loader2 className="h-4 w-4 animate-spin" />{uiCopy(" جارٍ تحميل السجل…")}</div>
+            <Spinner className="h-4 w-4" />{uiCopy(" جارٍ تحميل السجل…")}</div>
         ) : failure ? (
           <div className="flex flex-col items-center gap-3 rounded-[3px] border border-red-100 bg-red-50 p-6 text-center text-sm text-red-700 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-300" role="alert">{uiCopy("تعذر تحميل نتائج البصمة: ")}{failure}
             <Button variant="outline" size="sm" onClick={() => { onRefresh(); log.refetch(); }} className="rounded-[3px]">{uiCopy("إعادة المحاولة")}</Button>

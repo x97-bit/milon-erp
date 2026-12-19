@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /** Support tickets: presentation and ticket-local drafts; server contracts remain unchanged. */
 import { useState, useRef, useEffect, type ReactNode, type ElementType } from "react";
@@ -38,7 +39,6 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  Loader2,
   MessageSquare,
   Search,
   X,
@@ -266,7 +266,7 @@ export default function Support() {
   );
   const uploadStatus = uploading ? (
     <p role="status" className="milon-v8-muted flex items-center gap-2 text-sm">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      <Spinner className="h-4 w-4" aria-hidden="true" />
       {text(
         "جارٍ رفع الصور؛ انتظر اكتمال الرفع قبل الإرسال.",
         "Uploading images; wait for the upload to finish before sending."
@@ -557,8 +557,7 @@ export default function Support() {
                 className="counter-action-secondary min-h-11 gap-2"
               >
                 {uploading ? (
-                  <Loader2
-                    className="h-4 w-4 animate-spin"
+                  <Spinner className="h-4 w-4"
                     aria-hidden="true"
                   />
                 ) : (
@@ -589,8 +588,7 @@ export default function Support() {
                 className="counter-action-primary min-h-12 w-full gap-2 sm:w-auto sm:min-w-52"
               >
                 {createBusy ? (
-                  <Loader2
-                    className="h-4 w-4 animate-spin"
+                  <Spinner className="h-4 w-4"
                     aria-hidden="true"
                   />
                 ) : (
@@ -617,8 +615,7 @@ export default function Support() {
               className="flex min-h-56 items-center justify-center gap-3"
               role="status"
             >
-              <Loader2
-                className="h-7 w-7 animate-spin text-[var(--milon-action)]"
+              <Spinner className="h-7 w-7"
                 aria-hidden="true"
               />
               {text("جارٍ تحميل التذكرة", "Loading ticket")}
@@ -833,8 +830,7 @@ export default function Support() {
                 className="counter-action-secondary min-h-11 gap-2"
               >
                 {uploading ? (
-                  <Loader2
-                    className="h-4 w-4 animate-spin"
+                  <Spinner className="h-4 w-4"
                     aria-hidden="true"
                   />
                 ) : (
@@ -922,8 +918,7 @@ export default function Support() {
                   className="counter-action-primary min-h-12 gap-2"
                 >
                   {replyMutation.isPending ? (
-                    <Loader2
-                      className="h-4 w-4 animate-spin"
+                    <Spinner className="h-4 w-4"
                       aria-hidden="true"
                     />
                   ) : (
@@ -1057,8 +1052,7 @@ export default function Support() {
             className="flex min-h-64 items-center justify-center gap-3"
             role="status"
           >
-            <Loader2
-              className="h-7 w-7 animate-spin text-[var(--milon-action)]"
+            <Spinner className="h-7 w-7"
               aria-hidden="true"
             />
             {text("جارٍ تحميل التذاكر", "Loading tickets")}

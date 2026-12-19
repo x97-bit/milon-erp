@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import "@/styles/notification-center.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -417,7 +418,7 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
                   title={text("تحديد إشعارات كل الفئات كمقروءة", "Mark notifications in all categories as read")}
                   className="xm-notice-mark flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium"
                 >
-                  {markingAll ? <span className="xm-notice-spinner h-3.5 w-3.5 animate-spin rounded-full border-2 motion-reduce:animate-none" aria-hidden="true" /> : <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {markingAll ? <Spinner className="xm-notice-spinner h-3.5 w-3.5" aria-hidden="true" /> : <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />}
                   {markingAll ? text("جارٍ تحديد الكل كمقروء...", "Marking all as read...") : text("قراءة الكل", "Mark all as read")}
                 </button>
               )}
@@ -469,7 +470,7 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
               )}
               {isLoading && (
                 <div className="xm-notice-state px-4 py-8 text-center text-sm" role="status">
-                  <div className="xm-notice-spinner mx-auto mb-2 h-5 w-5 animate-spin rounded-full border-2 motion-reduce:animate-none" aria-hidden="true" />
+                  <Spinner className="xm-notice-spinner mx-auto mb-2 h-5 w-5" aria-hidden="true" />
                   {text("جارٍ التحميل...", "Loading...")}
                 </div>
               )}
