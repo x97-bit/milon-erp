@@ -11,6 +11,9 @@
 import { Request, Response, NextFunction } from "express";
 import { logAuditEvent } from "../auth";
 import { blockIP } from "./security";
+import { sendApiRejection } from "./apiErrorResponse";
+import { apiBudgetKey, getRequestPrincipal, isSignInRequest } from "./requestPrincipal";
+import { getTrustedClientIp } from "../clientAddress";
 
 // ==================== THREAT LEVELS ====================
 export enum ThreatLevel {
@@ -135,13 +138,44 @@ function trackDataTransfer(ip: string, responseSize: number): ThreatLevel {
 }
 
 // ==================== MAIN IDS MIDDLEWARE ====================
+/**
+ * Only API traffic is a meaningful abuse signal. The SPA shell, hashed JS/CSS
+ * chunks, images and /manus-storage redirects are fetched in bursts by a single
+ * ordinary page open (20+ files on a cold cache), and staff in one shop share a
+ * public IP, so counting them here used to trip the 100-requests/10s DDoS rule
+ * and block the whole store for two hours on normal browsing.
+ */
+export function isMonitoredRequest(path: string): boolean {
+  return path === "/api" || path.startsWith("/api/");
+}
+
 export function intrusionDetectionMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const ip = (req.headers["cf-connecting-ip"] as string) || req.socket.remoteAddress || "unknown";
+  if (!isMonitoredRequest(req.path)) {
+    next();
+    return;
+  }
+  const ip = getTrustedClientIp(req);
   const endpoint = req.path;
-  
+  // Signed-in traffic is counted per user. Staff of one shop (and unrelated
+  // customers on one mobile-carrier NAT address) share an IP, so their
+  // combined page opens must never add up to an IP-wide two-hour block. A
+  // single user's volume is already capped by the per-user API budget.
+  const principal = getRequestPrincipal(req);
+  const frequencyKey = principal ? apiBudgetKey(req) : ip;
+
   // 1. Check rapid-fire (DDoS)
-  const rapidFireLevel = checkRapidFire(ip);
-  if (rapidFireLevel === ThreatLevel.CRITICAL) {
+  const rapidFireLevel = checkRapidFire(frequencyKey);
+  if (rapidFireLevel === ThreatLevel.CRITICAL && principal) {
+    addSecurityEvent({
+      timestamp: Date.now(),
+      ip,
+      type: "rapid_fire",
+      threatLevel: ThreatLevel.HIGH,
+      details: `Signed-in user exceeded ${DDOS_THRESHOLD} requests in ${RAPID_FIRE_WINDOW / 1000}s (not IP-blocked)`,
+      userId: principal.userId,
+      blocked: false,
+    });
+  } else if (rapidFireLevel === ThreatLevel.CRITICAL) {
     blockIP(ip, "DDoS pattern detected", 2 * 60 * 60 * 1000); // 2 hour block
     addSecurityEvent({
       timestamp: Date.now(),
@@ -156,8 +190,17 @@ export function intrusionDetectionMiddleware(req: Request, res: Response, next: 
       details: { ip, endpoint },
       ipAddress: ip,
     }).catch(() => {});
-    res.status(429).json({ error: "تم حظر الوصول بسبب نشاط غير طبيعي" });
-    return;
+    // The IP is blocked for anonymous traffic, but staff sharing it can still
+    // sign in (sign-in has its own brute-force limiter and account lockout).
+    if (!isSignInRequest(req)) {
+      sendApiRejection(req, res, {
+        status: 429,
+        code: "TOO_MANY_REQUESTS",
+        message: "تم حظر الوصول بسبب نشاط غير طبيعي",
+        retryAfterSeconds: 2 * 60 * 60,
+      });
+      return;
+    }
   }
   
   if (rapidFireLevel === ThreatLevel.HIGH) {

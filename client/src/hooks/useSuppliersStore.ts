@@ -10,11 +10,8 @@ import { Supplier, NewSupplier } from "@/types/inventory";
 export function useSuppliersStore() {
   const utils = trpc.useUtils();
   
-  // Get current user from localStorage - use authOpenId for consistency
-  const currentUser = sessionStorage.getItem("authOpenId") || "admin-openid-001";
-  
   // Fetch suppliers from database
-  const { data: suppliersData, isLoading } = trpc.suppliers.list.useQuery();
+  const { data: suppliersData, isLoading, isFetching, isError, refetch } = trpc.suppliers.list.useQuery();
   
   // Transform database data to match frontend types
   const suppliers: Supplier[] = useMemo(() => {
@@ -45,18 +42,17 @@ export function useSuppliersStore() {
   });
 
   const addSupplier = useCallback((data: NewSupplier) => {
-    createMutation.mutate({
+    return createMutation.mutateAsync({
       name: data.name,
       phone: data.phone,
       email: data.email,
       address: data.address,
       notes: data.notes,
     });
-    return { id: "pending" } as Supplier;
-  }, [createMutation, currentUser]);
+  }, [createMutation]);
 
   const updateSupplier = useCallback((id: string, data: Partial<NewSupplier>) => {
-    updateMutation.mutate({
+    return updateMutation.mutateAsync({
       id,
       data: {
         name: data.name,
@@ -68,9 +64,8 @@ export function useSuppliersStore() {
     });
   }, [updateMutation]);
 
-  const deleteSupplier = useCallback((id: string) => {
-    deleteMutation.mutate(id);
-  }, [deleteMutation]);
+  // Resolves only after the server accepts the delete; a supplier with history or a balance is refused with the real reason.
+  const deleteSupplier = useCallback((id: string) => deleteMutation.mutateAsync(id), [deleteMutation]);
 
   const getSupplierById = useCallback(
     (id: string) => suppliers.find((s) => s.id === id),
@@ -80,6 +75,10 @@ export function useSuppliersStore() {
   return {
     suppliers,
     isLoading,
+    isFetching,
+    isError,
+    refetch,
+    isSaving: createMutation.isPending || updateMutation.isPending,
     addSupplier,
     updateSupplier,
     deleteSupplier,

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { trpc } from "@/lib/trpc";
+import { RESTRICTED_EMPLOYEE_PERMISSIONS } from "@shared/employeePermissions";
 
 export interface Permissions {
   salesView: boolean;
@@ -14,10 +15,20 @@ export interface Permissions {
   suppliersManage: boolean;
   maintenanceView: boolean;
   maintenanceManage: boolean;
+  maintenanceReceive: boolean;
+  maintenanceDiagnose: boolean;
+  maintenanceParts: boolean;
+  maintenancePrice: boolean;
+  maintenanceComplete: boolean;
+  maintenanceQa: boolean;
+  maintenanceFinancialDelivery: boolean;
+  maintenanceCancel: boolean;
   accessoriesView: boolean;
   accessoriesManage: boolean;
   accountingView: boolean;
   accountingManage: boolean;
+  journalView: boolean;
+  cashRegisterOperate: boolean;
   returnsView: boolean;
   returnsManage: boolean;
   debtsView: boolean;
@@ -55,59 +66,12 @@ export interface Permissions {
   hrHolidaysManage: boolean;
 }
 
-const defaultPermissions: Permissions = {
-  salesView: true,
-  salesAdd: true,
-  salesEdit: true,
-  salesDelete: false,
-  inventoryView: true,
-  inventoryManage: true,
-  purchasesView: true,
-  purchasesManage: true,
-  suppliersView: true,
-  suppliersManage: false,
-  maintenanceView: true,
-  maintenanceManage: true,
-  accessoriesView: true,
-  accessoriesManage: false,
-  accountingView: true,
-  accountingManage: false,
-  returnsView: true,
-  returnsManage: false,
-  debtsView: true,
-  debtsManage: false,
-  installmentsView: true,
-  installmentsManage: false,
-  loyaltyView: true,
-  loyaltyManage: false,
-  gamesView: true,
-  gamesManage: false,
-  usersView: false,
-  usersManage: false,
-  reportsView: true,
-  settingsAccess: true,
-  trashAccess: false,
-  backupAccess: false,
-  // HR defaults
-  hrView: true,
-  hrManage: false,
-  hrEmployeesView: true,
-  hrEmployeesManage: false,
-  hrAttendanceView: true,
-  hrAttendanceManage: false,
-  hrLeavesView: true,
-  hrLeavesManage: false,
-  hrAdvancesView: true,
-  hrAdvancesManage: false,
-  hrPayrollView: false,
-  hrPayrollManage: false,
-  hrShiftsView: true,
-  hrShiftsManage: false,
-  hrRewardsView: true,
-  hrRewardsManage: false,
-  hrHolidaysView: true,
-  hrHolidaysManage: false,
-};
+// A permission response is an authorization boundary, not a UI preference.
+// Missing fields must therefore remain denied instead of inheriting the
+// onboarding baseline (which deliberately enables sales for new accounts).
+const deniedPermissions: Permissions = Object.fromEntries(
+  Object.keys(RESTRICTED_EMPLOYEE_PERMISSIONS).map((key) => [key, false]),
+) as Record<keyof typeof RESTRICTED_EMPLOYEE_PERMISSIONS, boolean>;
 
 // Admin/store_admin has all permissions
 const adminPermissions: Permissions = {
@@ -123,10 +87,20 @@ const adminPermissions: Permissions = {
   suppliersManage: true,
   maintenanceView: true,
   maintenanceManage: true,
+  maintenanceReceive: true,
+  maintenanceDiagnose: true,
+  maintenanceParts: true,
+  maintenancePrice: true,
+  maintenanceComplete: true,
+  maintenanceQa: true,
+  maintenanceFinancialDelivery: true,
+  maintenanceCancel: true,
   accessoriesView: true,
   accessoriesManage: true,
   accountingView: true,
   accountingManage: true,
+  journalView: true,
+  cashRegisterOperate: true,
   returnsView: true,
   returnsManage: true,
   debtsView: true,
@@ -168,9 +142,9 @@ export function usePermissions() {
   const userId = sessionStorage.getItem("authOpenId") || "";
   const role = sessionStorage.getItem("authRole") || "user";
   
-  const isAdminRole = role === "admin" || role === "store_admin";
+  const isAdminRole = role === "admin" || role === "store_admin" || role === "root";
   
-  const { data: permsData, isLoading, refetch } = trpc.permissions.get.useQuery(
+  const { data: permsData, isLoading, isError, refetch } = trpc.permissions.get.useQuery(
     undefined,
     { enabled: !!userId && !isAdminRole }
   );
@@ -181,73 +155,25 @@ export function usePermissions() {
       return adminPermissions;
     }
     
-    // Return fetched permissions or defaults
+    // Only explicit true values from a completed response may enable access.
     if (permsData) {
-      return {
-        salesView: permsData.salesView ?? true,
-        salesAdd: permsData.salesAdd ?? true,
-        salesEdit: permsData.salesEdit ?? true,
-        salesDelete: permsData.salesDelete ?? false,
-        inventoryView: permsData.inventoryView ?? true,
-        inventoryManage: permsData.inventoryManage ?? true,
-        purchasesView: permsData.purchasesView ?? true,
-        purchasesManage: permsData.purchasesManage ?? true,
-        suppliersView: permsData.suppliersView ?? true,
-        suppliersManage: permsData.suppliersManage ?? false,
-        maintenanceView: permsData.maintenanceView ?? true,
-        maintenanceManage: permsData.maintenanceManage ?? true,
-        accessoriesView: permsData.accessoriesView ?? true,
-        accessoriesManage: permsData.accessoriesManage ?? false,
-        accountingView: permsData.accountingView ?? true,
-        accountingManage: permsData.accountingManage ?? false,
-        returnsView: permsData.returnsView ?? true,
-        returnsManage: permsData.returnsManage ?? false,
-        debtsView: permsData.debtsView ?? true,
-        debtsManage: permsData.debtsManage ?? false,
-        installmentsView: permsData.installmentsView ?? true,
-        installmentsManage: permsData.installmentsManage ?? false,
-        loyaltyView: permsData.loyaltyView ?? true,
-        loyaltyManage: permsData.loyaltyManage ?? false,
-        gamesView: permsData.gamesView ?? true,
-        gamesManage: permsData.gamesManage ?? false,
-        usersView: permsData.usersView ?? false,
-        usersManage: permsData.usersManage ?? false,
-        reportsView: permsData.reportsView ?? true,
-        settingsAccess: permsData.settingsAccess ?? true,
-        trashAccess: permsData.trashAccess ?? false,
-        backupAccess: permsData.backupAccess ?? false,
-        // Granular HR
-        hrView: permsData.hrView ?? true,
-        hrManage: permsData.hrManage ?? false,
-        hrEmployeesView: permsData.hrEmployeesView ?? true,
-        hrEmployeesManage: permsData.hrEmployeesManage ?? false,
-        hrAttendanceView: permsData.hrAttendanceView ?? true,
-        hrAttendanceManage: permsData.hrAttendanceManage ?? false,
-        hrLeavesView: permsData.hrLeavesView ?? true,
-        hrLeavesManage: permsData.hrLeavesManage ?? false,
-        hrAdvancesView: permsData.hrAdvancesView ?? true,
-        hrAdvancesManage: permsData.hrAdvancesManage ?? false,
-        hrPayrollView: permsData.hrPayrollView ?? false,
-        hrPayrollManage: permsData.hrPayrollManage ?? false,
-        hrShiftsView: permsData.hrShiftsView ?? true,
-        hrShiftsManage: permsData.hrShiftsManage ?? false,
-        hrRewardsView: permsData.hrRewardsView ?? true,
-        hrRewardsManage: permsData.hrRewardsManage ?? false,
-        hrHolidaysView: permsData.hrHolidaysView ?? true,
-        hrHolidaysManage: permsData.hrHolidaysManage ?? false,
-      } as Permissions;
+      const { userId: _userId, ...savedPermissions } = permsData;
+      return { ...deniedPermissions, ...savedPermissions } as Permissions;
     }
     
-    return defaultPermissions;
+    return deniedPermissions;
   }, [permsData, isAdminRole]);
 
   // Helper functions
   const canView = (page: string): boolean => {
     if (isAdminRole) return true;
+    if (!permsData) return false;
     
     switch (page) {
       case "sales":
         return permissions.salesView;
+      case "newSale":
+        return permissions.salesAdd;
       case "inventory":
         return permissions.inventoryView;
       case "purchases":
@@ -260,6 +186,11 @@ export function usePermissions() {
         return permissions.accessoriesView;
       case "accounting":
         return permissions.accountingView;
+      case "journal":
+        return permissions.journalView;
+      // The till page: accounting viewers, or a till operator (open/close only).
+      case "cashRegister":
+        return permissions.accountingView || permissions.cashRegisterOperate === true;
       case "returns":
         return permissions.returnsView;
       case "debts":
@@ -299,12 +230,13 @@ export function usePermissions() {
       case "hrHolidays":
         return permissions.hrHolidaysView;
       default:
-        return true;
+        return false;
     }
   };
 
   const canManage = (page: string): boolean => {
     if (isAdminRole) return true;
+    if (!permsData) return false;
     
     switch (page) {
       case "sales":
@@ -316,7 +248,9 @@ export function usePermissions() {
       case "suppliers":
         return permissions.suppliersManage;
       case "maintenance":
-        return permissions.maintenanceManage;
+        return permissions.maintenanceManage || permissions.maintenanceReceive || permissions.maintenanceDiagnose
+          || permissions.maintenanceParts || permissions.maintenancePrice || permissions.maintenanceComplete
+          || permissions.maintenanceQa || permissions.maintenanceFinancialDelivery || permissions.maintenanceCancel;
       case "accessories":
         return permissions.accessoriesManage;
       case "accounting":
@@ -361,6 +295,7 @@ export function usePermissions() {
   return {
     permissions,
     isLoading,
+    isError,
     refetch,
     canView,
     canManage,

@@ -1,0 +1,33 @@
+/* Bounded HR account surface. Specificity deliberately beats Counter/pearl table icon widths. */
+.hr-staff-accounts-panel.pearl-branch-admin { min-inline-size: 0; max-inline-size: 100%; text-align: start; }
+.hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-actions[data-table-actions] {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-inline-size: 0;
+}
+.hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-actions[data-table-actions] button[data-counter-button] {
+  flex: 0 0 auto; inline-size: 44px; min-inline-size: 44px; min-block-size: 44px;
+}
+.hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-actions[data-table-actions] button.hr-staff-permissions-action[data-counter-button] {
+  width: auto; inline-size: auto; min-width: 132px; min-inline-size: 132px; height: auto; block-size: auto;
+  padding: 8px 14px; white-space: normal; overflow-wrap: anywhere; flex: 0 1 auto; text-align: start;
+}
+.hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-profile .hr-staff-account-actions[data-table-actions] { justify-content: flex-start; }
+.hr-staff-accounts-panel .hr-staff-account-filter input { inline-size: 20px; block-size: 20px; min-block-size: 20px; }
+.hr-staff-accounts-panel .hr-staff-account-profile article { min-inline-size: 0; overflow-wrap: anywhere; }
+.hr-staff-account-dialog.pearl-branch-dialog .pearl-branch-dialog-footer button[data-counter-button] {
+  width: auto; inline-size: auto; min-inline-size: 44px; height: auto; white-space: normal; overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-header,
+  .hr-staff-accounts-panel.pearl-branch-admin .counter-panel-heading { flex-direction: column; align-items: stretch; }
+  .hr-staff-accounts-panel.pearl-branch-admin .hr-staff-own-actions { display: grid; grid-template-columns: minmax(0, 1fr); inline-size: 100%; }
+  .hr-staff-accounts-panel.pearl-branch-admin .hr-staff-own-actions button[data-counter-button],
+  .hr-staff-accounts-panel.pearl-branch-admin .counter-panel-actions button[data-counter-button] {
+    width: 100%; inline-size: 100%; height: auto; min-block-size: 44px; white-space: normal;
+  }
+  .hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-actions[data-table-actions] { max-inline-size: 240px; }
+  .hr-staff-accounts-panel.pearl-branch-admin .hr-staff-account-actions[data-table-actions] button.hr-staff-permissions-action[data-counter-button] {
+    flex-basis: 100%; width: 100%; inline-size: 100%; min-inline-size: 0;
+  }
+  .hr-staff-account-dialog.pearl-branch-dialog .pearl-branch-dialog-footer { flex-direction: column; align-items: stretch; }
+  .hr-staff-account-dialog.pearl-branch-dialog .pearl-branch-dialog-footer button[data-counter-button] { width: 100%; inline-size: 100%; }
+}

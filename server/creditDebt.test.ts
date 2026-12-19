@@ -1,3 +1,9 @@
+/**
+ * EXAMPLE-ONLY SUITE (TST-01): this file never imports the production module it is named after.
+ * It documents intended behaviour with test-local helpers/constants, so a regression in the real
+ * router, middleware or SQL would NOT fail it. Do not cite it as coverage for tenant isolation,
+ * returns, debts, delivery or subscriptions. Real coverage: *.caller.test.ts and *.mysql.test.ts.
+ */
 import { describe, it, expect } from "vitest";
 
 /**
@@ -6,7 +12,7 @@ import { describe, it, expect } from "vitest";
  * a debt record should be created with correct data.
  */
 
-describe("Credit Payment Auto-Debt Creation", () => {
+describe("[example-only] Credit Payment Auto-Debt Creation", () => {
   it("should create a debt record when paymentMethod is credit", () => {
     const input = { id: "device-1", paymentMethod: "credit" as const };
     const shouldCreateDebt = input.paymentMethod === "credit";
@@ -70,8 +76,8 @@ describe("Credit Payment Auto-Debt Creation", () => {
     const shouldCreateForZero = !!deviceWithZero.chargeAmount && deviceWithZero.chargeAmount !== "0";
     const shouldCreateForNull = !!deviceWithNull.chargeAmount;
 
-    // chargeAmount "0" is truthy as string but logically zero - our code uses if(device.chargeAmount)
-    // In the actual code, "0" is truthy but represents zero amount
+    // chargeAmount "0" is truthy as a string but is logically zero: both cases must create no debt.
+    expect(shouldCreateForZero).toBe(false);
     expect(shouldCreateForNull).toBe(false);
   });
 

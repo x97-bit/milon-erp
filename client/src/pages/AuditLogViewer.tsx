@@ -1,11 +1,13 @@
+import { Spinner } from "@/components/ui/spinner";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
  * Audit Log Viewer - Store Admin Panel
  * Comprehensive activity monitoring with advanced filtering
  * Accessible only by store_admin (root) users
  */
-import { useState, useMemo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { Fragment, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,8 +26,6 @@ import {
   ChevronRight,
   Activity,
   Clock,
-  User,
-  Globe,
   FileText,
   AlertTriangle,
   CheckCircle2,
@@ -39,47 +39,51 @@ import {
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
-import { toast } from "sonner";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
 
-// ==================== ACTION LABELS & ICONS ====================
-const ACTION_MAP: Record<string, { label: string; icon: any; color: string; bgColor: string }> = {
-  "sales.create": { label: "إنشاء فاتورة", icon: Plus, color: "text-primary", bgColor: "bg-primary/15" },
-  "sales.update": { label: "تعديل فاتورة", icon: Edit, color: "text-primary", bgColor: "bg-primary/15" },
-  "sales.delete": { label: "حذف فاتورة", icon: Trash2, color: "text-red-400", bgColor: "bg-red-500/15" },
-  "sales.bulkDelete": { label: "حذف مجمع", icon: Trash2, color: "text-red-500", bgColor: "bg-red-500/20" },
-  "saleItems.update": { label: "تعديل عنصر مبيعات", icon: Edit, color: "text-emerald-300", bgColor: "bg-primary/10" },
-  "saleItems.delete": { label: "حذف عنصر مبيعات", icon: Trash2, color: "text-red-300", bgColor: "bg-red-500/10" },
-  "inventory.create": { label: "إضافة للمخزون", icon: Plus, color: "text-primary", bgColor: "bg-primary/15" },
-  "inventory.update": { label: "تعديل المخزون", icon: Edit, color: "text-primary", bgColor: "bg-primary/15" },
-  "inventory.delete": { label: "حذف من المخزون", icon: Trash2, color: "text-red-400", bgColor: "bg-red-500/15" },
-  "supplierPurchases.create": { label: "إضافة مشتريات", icon: Plus, color: "text-teal-400", bgColor: "bg-primary/50/15" },
-  "supplierPurchases.delete": { label: "حذف مشتريات", icon: Trash2, color: "text-red-400", bgColor: "bg-red-500/15" },
-  "permissions.update": { label: "تغيير صلاحيات", icon: Key, color: "text-amber-400", bgColor: "bg-amber-500/15" },
-  "backup.export": { label: "تصدير نسخة احتياطية", icon: Download, color: "text-teal-400", bgColor: "bg-primary/50/15" },
-  "backup.import": { label: "استيراد نسخة احتياطية", icon: Upload, color: "text-amber-400", bgColor: "bg-amber-500/15" },
-  "login": { label: "تسجيل دخول", icon: CheckCircle2, color: "text-green-400", bgColor: "bg-green-500/15" },
-  "login_failed": { label: "فشل تسجيل الدخول", icon: AlertTriangle, color: "text-red-400", bgColor: "bg-red-500/15" },
-  "logout": { label: "تسجيل خروج", icon: Activity, color: "text-gray-400", bgColor: "bg-gray-500/15" },
-  "password_change": { label: "تغيير كلمة المرور", icon: Key, color: "text-yellow-400", bgColor: "bg-yellow-500/15" },
+// Display labels only: the action/resource keys and query values are unchanged.
+const ACTION_MAP: Record<string, { label: string; englishLabel: string; icon: typeof Activity; tone: string }> = {
+  "sales.create": { label: "إنشاء فاتورة", englishLabel: "Create invoice", icon: Plus, tone: "milon-v8-status--neutral" },
+  "sales.update": { label: "تعديل فاتورة", englishLabel: "Update invoice", icon: Edit, tone: "milon-v8-status--neutral" },
+  "sales.delete": { label: "حذف فاتورة", englishLabel: "Delete invoice", icon: Trash2, tone: "milon-v8-status--danger" },
+  "sales.bulkDelete": { label: "حذف مجمع", englishLabel: "Bulk delete", icon: Trash2, tone: "milon-v8-status--danger" },
+  "saleItems.update": { label: "تعديل عنصر مبيعات", englishLabel: "Update sales item", icon: Edit, tone: "milon-v8-status--success" },
+  "saleItems.delete": { label: "حذف عنصر مبيعات", englishLabel: "Delete sales item", icon: Trash2, tone: "milon-v8-status--danger" },
+  "inventory.create": { label: "إضافة للمخزون", englishLabel: "Add to inventory", icon: Plus, tone: "milon-v8-status--neutral" },
+  "inventory.update": { label: "تعديل المخزون", englishLabel: "Update inventory", icon: Edit, tone: "milon-v8-status--neutral" },
+  "inventory.delete": { label: "حذف من المخزون", englishLabel: "Delete from inventory", icon: Trash2, tone: "milon-v8-status--danger" },
+  "supplierPurchases.create": { label: "إضافة مشتريات", englishLabel: "Add purchase", icon: Plus, tone: "milon-v8-status--success" },
+  "supplierPurchases.delete": { label: "حذف مشتريات", englishLabel: "Delete purchase", icon: Trash2, tone: "milon-v8-status--danger" },
+  "permissions.update": { label: "تغيير صلاحيات", englishLabel: "Change permissions", icon: Key, tone: "milon-v8-status--warning" },
+  "backup.export": { label: "تصدير نسخة احتياطية", englishLabel: "Export backup", icon: Download, tone: "milon-v8-status--success" },
+  "backup.import": { label: "استيراد نسخة احتياطية", englishLabel: "Import backup", icon: Upload, tone: "milon-v8-status--warning" },
+  "login": { label: "تسجيل دخول", englishLabel: "Sign in", icon: CheckCircle2, tone: "milon-v8-status--success" },
+  "login_failed": { label: "فشل تسجيل الدخول", englishLabel: "Failed sign in", icon: AlertTriangle, tone: "milon-v8-status--danger" },
+  "logout": { label: "تسجيل خروج", englishLabel: "Sign out", icon: Activity, tone: "milon-v8-status--neutral" },
+  "password_change": { label: "تغيير كلمة المرور", englishLabel: "Change password", icon: Key, tone: "milon-v8-status--warning" },
 };
 
-const RESOURCE_LABELS: Record<string, string> = {
-  sales: "المبيعات",
-  saleItems: "عناصر المبيعات",
-  inventory: "المخزون",
-  supplierPurchases: "المشتريات",
-  permissions: "الصلاحيات",
-  backup: "النسخ الاحتياطي",
-  auth: "المصادقة",
+const RESOURCE_LABELS: Record<string, [string, string]> = {
+  sales: ["المبيعات", "Sales"],
+  saleItems: ["عناصر المبيعات", "Sales items"],
+  inventory: ["المخزون", "Inventory"],
+  supplierPurchases: ["المشتريات", "Purchases"],
+  permissions: ["الصلاحيات", "Permissions"],
+  backup: ["النسخ الاحتياطي", "Backup"],
+  auth: ["المصادقة", "Authentication"],
 };
 
 function getActionInfo(action: string) {
-  return ACTION_MAP[action] || { label: action, icon: Activity, color: "text-muted-foreground", bgColor: "bg-muted" };
+  return ACTION_MAP[action] || { label: action, englishLabel: action, icon: Activity, tone: "milon-v8-status--neutral" };
 }
 
-function formatDate(date: string | Date) {
-  const d = new Date(date);
-  return d.toLocaleDateString("ar-IQ", {
+function formatDate(date: string | Date, language: "ar" | "en" | "ckb") {
+  return new Date(date).toLocaleDateString(language === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en-GB", {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -89,23 +93,48 @@ function formatDate(date: string | Date) {
   });
 }
 
-function formatRelativeTime(date: string | Date) {
-  const now = new Date();
-  const d = new Date(date);
-  const diffMs = now.getTime() - d.getTime();
+function formatRelativeTime(date: string | Date, language: "ar" | "en" | "ckb") {
+  const diffMs = new Date().getTime() - new Date(date).getTime();
   const diffMin = Math.floor(diffMs / 60000);
   const diffHour = Math.floor(diffMin / 60);
   const diffDay = Math.floor(diffHour / 24);
+  const relative = new Intl.RelativeTimeFormat(language === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : language === "ar" ? "ar-IQ-u-nu-latn" : "en", { numeric: "auto" });
+  if (diffMin < 1) return language === "ckb" ? "ئێستا" : language === "ar" ? "الآن" : "Now";
+  if (diffMin < 60) return relative.format(-diffMin, "minute");
+  if (diffHour < 24) return relative.format(-diffHour, "hour");
+  if (diffDay < 7) return relative.format(-diffDay, "day");
+  return formatDate(date, language);
+}
 
-  if (diffMin < 1) return "الآن";
-  if (diffMin < 60) return `منذ ${diffMin} دقيقة`;
-  if (diffHour < 24) return `منذ ${diffHour} ساعة`;
-  if (diffDay < 7) return `منذ ${diffDay} يوم`;
-  return formatDate(date);
+function AuditMetric({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: typeof Activity;
+  label: string;
+  value: number | undefined;
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-3 px-1 py-1">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] text-[var(--milon-muted)]">
+        <Icon className="h-5 w-5" aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <p className="counter-num milon-v8-number text-[24px] font-extrabold leading-none text-[var(--milon-ink)]">
+          {value === undefined ? "—" : value.toLocaleString("en-US")}
+        </p>
+        <p className="milon-v8-muted mt-1 text-sm font-semibold">{label}</p>
+      </div>
+    </div>
+  );
 }
 
 // ==================== MAIN COMPONENT ====================
 export default function AuditLogViewer() {
+  const displayLocale = useDisplayLocale();
+  const uiCopy = useDisplayCopy();
+  const { language, isRtl, text } = useWorkspaceLanguage();
   const [actionFilter, setActionFilter] = useState<string>("");
   const [resourceFilter, setResourceFilter] = useState<string>("");
   const [userFilter, setUserFilter] = useState<string>("");
@@ -115,13 +144,13 @@ export default function AuditLogViewer() {
   const [page, setPage] = useState(1);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
-  // Queries
-  const { data: stats, isLoading: statsLoading } = trpc.auditLog.getStats.useQuery();
-  const { data: actions } = trpc.auditLog.getActions.useQuery();
-  const { data: resources } = trpc.auditLog.getResources.useQuery();
-  const { data: users } = trpc.auditLog.getUsers.useQuery();
+  // Query names, inputs, scope, and pagination are intentionally unchanged.
+  const { data: stats, isLoading: statsLoading, isFetching: statsFetching, isError: statsError, refetch: refetchStats } = trpc.auditLog.getStats.useQuery();
+  const { data: actions, isError: actionsError } = trpc.auditLog.getActions.useQuery();
+  const { data: resources, isError: resourcesError } = trpc.auditLog.getResources.useQuery();
+  const { data: users, isError: usersError } = trpc.auditLog.getUsers.useQuery();
 
-  const { data: logsData, isLoading: logsLoading, refetch } = trpc.auditLog.list.useQuery({
+  const { data: logsData, isLoading: logsLoading, isFetching: logsFetching, isError: logsError, refetch } = trpc.auditLog.list.useQuery({
     action: actionFilter || undefined,
     resource: resourceFilter || undefined,
     userId: userFilter || undefined,
@@ -133,6 +162,7 @@ export default function AuditLogViewer() {
   });
 
   const hasFilters = actionFilter || resourceFilter || userFilter || startDate || endDate || searchQuery;
+  const resourceLabel = (resource: string) => RESOURCE_LABELS[resource] ? text(...RESOURCE_LABELS[resource]) : resource;
 
   const clearFilters = () => {
     setActionFilter("");
@@ -145,386 +175,224 @@ export default function AuditLogViewer() {
   };
 
   const getUserName = (userId: string | null) => {
-    if (!userId) return "نظام";
+    if (!userId) return text("نظام", "System");
     const user = users?.find((u) => u.id.toString() === userId || u.username === userId);
     return user?.displayName || user?.username || userId;
   };
 
-  const parseDetails = (details: string | null) => {
+  const parseDetails = (details: string | null): { input?: unknown; resultId?: string | number } | null => {
     if (!details) return null;
     try {
-      return JSON.parse(details);
+      const parsed = JSON.parse(details);
+      return parsed && typeof parsed === "object" ? parsed : null;
     } catch {
       return null;
     }
   };
 
   return (
-    <>
-      <div className="min-h-screen bg-background p-4 md:p-6 lg:p-8" dir="rtl">
-        <div className="max-w-[1400px] mx-auto space-y-6">
-          {/* Header */}
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/20 flex items-center justify-center border border-primary/20">
-                <Shield className="w-6 h-6 text-violet-400" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-foreground">سجل المراجعة</h1>
-                <p className="text-sm text-muted-foreground">مراقبة جميع العمليات والأنشطة في النظام</p>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => refetch()}
-              className="rounded-xl border-border/50"
-            >
-              <RefreshCw className="w-4 h-4 ml-2" />
-              تحديث
+    <div dir={isRtl ? "rtl" : "ltr"} lang={displayLocale ?? language} data-milon-page="AuditLogViewer" className="milon-v8-page min-w-0">
+      <CounterPage page="audit-log" className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 md:px-6 md:py-6 lg:px-8">
+        <CounterPageHeader
+          className="milon-v8-title"
+          eyebrow={text("المتابعة والأمان", "Monitoring and security")}
+          title={text("سجل المتجر", "Store audit log")}
+          subtitle={text("مراقبة العمليات والأنشطة المسجلة في النظام", "Review operations and activities recorded in the system")}
+          icon={Shield}
+          actions={(
+            <Button variant="outline" onClick={() => refetch()} disabled={logsFetching} className="counter-action-secondary min-h-12" aria-busy={logsFetching}>
+              <RefreshCw className={`h-4 w-4 ${logsFetching ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" />
+              {logsFetching ? text("جارٍ تحديث السجل", "Refreshing log") : text("تحديث السجل", "Refresh log")}
             </Button>
-          </motion.div>
+          )}
+        />
 
-          {/* Stats Cards */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.05 }}
-            className="grid grid-cols-1 sm:grid-cols-3 gap-4"
-          >
-            <div className="bg-card/80 backdrop-blur-sm rounded-xl border border-border/50 p-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-primary/50/15 flex items-center justify-center">
-                  <Activity className="w-5 h-5 text-violet-400" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-foreground">{stats?.total?.toLocaleString() || 0}</p>
-                  <p className="text-xs text-muted-foreground">إجمالي الأحداث</p>
-                </div>
-              </div>
+        <CounterPanel className="milon-v8-panel" title={text("ملخص نشاط المتجر", "Store activity summary")}>
+          <p className="milon-v8-muted mb-3 text-sm">{text("هذا الملخص مستقل عن مرشحات السجل أدناه.", "This summary is independent of the log filters below.")}</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3" aria-busy={statsFetching}>
+            <AuditMetric icon={Activity} label={text("إجمالي الأحداث", "Total events")} value={stats?.total} />
+            <AuditMetric icon={Clock} label={text("أحداث اليوم", "Today's events")} value={stats?.today} />
+            <AuditMetric icon={TrendingUp} label={text("هذا الأسبوع", "This week")} value={stats?.thisWeek} />
+          </div>
+          {statsLoading && !stats && <p className="milon-v8-muted mt-3 text-sm" role="status">{text("جارٍ تحميل الملخص…", "Loading summary…")}</p>}
+          {statsFetching && stats && <p className="milon-v8-muted mt-3 text-sm" role="status">{text("جارٍ تحديث الملخص؛ الأرقام من آخر قراءة ناجحة.", "Refreshing summary; figures are from the last successful read.")}</p>}
+          {statsError && (
+            <div className="milon-v8-state milon-v8-status--danger mt-3 flex flex-wrap items-center gap-3" role="alert">
+              <p>{stats ? text("تعذر تحديث الملخص؛ الأرقام من آخر قراءة ناجحة.", "Could not refresh the summary; figures are from the last successful read.") : text("تعذر تحميل ملخص النشاط.", "Could not load the activity summary.")}</p>
+              <Button variant="outline" className="counter-action-secondary min-h-11" disabled={statsFetching} onClick={() => refetchStats()}>{text("إعادة تحميل الملخص", "Retry summary")}</Button>
             </div>
-            <div className="bg-card/80 backdrop-blur-sm rounded-xl border border-border/50 p-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-primary/50/15 flex items-center justify-center">
-                  <Clock className="w-5 h-5 text-teal-400" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-foreground">{stats?.today?.toLocaleString() || 0}</p>
-                  <p className="text-xs text-muted-foreground">أحداث اليوم</p>
-                </div>
-              </div>
-            </div>
-            <div className="bg-card/80 backdrop-blur-sm rounded-xl border border-border/50 p-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-primary/15 flex items-center justify-center">
-                  <TrendingUp className="w-5 h-5 text-primary" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-foreground">{stats?.thisWeek?.toLocaleString() || 0}</p>
-                  <p className="text-xs text-muted-foreground">هذا الأسبوع</p>
-                </div>
-              </div>
-            </div>
-          </motion.div>
+          )}
+        </CounterPanel>
 
-          {/* Filters */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="bg-card/80 backdrop-blur-sm rounded-xl border border-border/50 p-4"
-          >
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Search */}
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  type="text"
-                  placeholder="بحث في السجل..."
-                  value={searchQuery}
-                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
-                  className="pr-10 bg-background border-border/50 rounded-xl h-10"
-                />
-              </div>
+        <CounterPanel className="milon-v8-panel" title={text("بحث وتصفية السجل", "Search and filter log")}>
+          <CounterToolbar label={text("مرشحات سجل المتجر", "Store log filters")} className="milon-v8-toolbar items-end">
+            <div className="relative min-w-0 basis-full sm:min-w-[220px] sm:flex-1">
+              <label htmlFor="audit-log-search" className="milon-v8-muted mb-1 block text-sm font-bold">{text("بحث", "Search")}</label>
+              <Search className="pointer-events-none absolute start-3 bottom-3 h-4 w-4 text-[var(--milon-muted)]" aria-hidden="true" />
+              <Input id="audit-log-search" type="text" placeholder={text("بحث في السجل…", "Search the log…")} value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }} className="min-h-12 ps-10 text-base" />
+            </div>
 
-              {/* Action Filter */}
-              <Select value={actionFilter || "all_actions"} onValueChange={(v) => { setActionFilter(v === "all_actions" ? "" : v); setPage(1); }}>
-                <SelectTrigger className="w-44 bg-background border-border/50 rounded-xl h-10">
-                  <SelectValue placeholder="كل العمليات" />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border/50 max-h-60">
-                  <SelectItem value="all_actions">كل العمليات</SelectItem>
-                  {actions?.map((a) => (
-                    <SelectItem key={a} value={a}>
-                      {getActionInfo(a).label}
-                    </SelectItem>
-                  ))}
+            <div className="min-w-0 basis-full sm:min-w-[176px] sm:basis-auto">
+              <label htmlFor="audit-log-action" id="audit-log-action-label" className="milon-v8-muted mb-1 block text-sm font-bold">{text("العملية", "Action")}</label>
+              <Select dir={isRtl ? "rtl" : "ltr"} value={actionFilter || "all_actions"} onValueChange={(v) => { setActionFilter(v === "all_actions" ? "" : v); setPage(1); }}>
+                <SelectTrigger id="audit-log-action" aria-labelledby="audit-log-action-label" className="min-h-12 w-full text-base"><SelectValue placeholder={text("كل العمليات", "All actions")} /></SelectTrigger>
+                <SelectContent className="max-h-60 bg-[var(--milon-surface)]">
+                  <SelectItem value="all_actions">{text("كل العمليات", "All actions")}</SelectItem>
+                  {actions?.map((a) => <SelectItem key={a} value={a}>{text(getActionInfo(a).label, getActionInfo(a).englishLabel)}</SelectItem>)}
                 </SelectContent>
               </Select>
-
-              {/* Resource Filter */}
-              <Select value={resourceFilter || "all_resources"} onValueChange={(v) => { setResourceFilter(v === "all_resources" ? "" : v); setPage(1); }}>
-                <SelectTrigger className="w-40 bg-background border-border/50 rounded-xl h-10">
-                  <SelectValue placeholder="كل الموارد" />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border/50">
-                  <SelectItem value="all_resources">كل الموارد</SelectItem>
-                  {resources?.map((r) => (
-                    <SelectItem key={r} value={r!}>
-                      {RESOURCE_LABELS[r!] || r}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* User Filter */}
-              <Select value={userFilter || "all_users"} onValueChange={(v) => { setUserFilter(v === "all_users" ? "" : v); setPage(1); }}>
-                <SelectTrigger className="w-40 bg-background border-border/50 rounded-xl h-10">
-                  <SelectValue placeholder="كل المستخدمين" />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border/50">
-                  <SelectItem value="all_users">كل المستخدمين</SelectItem>
-                  {users?.map((u) => (
-                    <SelectItem key={u.id} value={u.id.toString()}>
-                      {u.displayName || u.username || `User #${u.id}`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Date Range */}
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-muted-foreground" />
-                <Input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
-                  className="bg-background border-border/50 rounded-xl h-10 w-36"
-                />
-                <span className="text-muted-foreground text-sm">-</span>
-                <Input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
-                  className="bg-background border-border/50 rounded-xl h-10 w-36"
-                />
-              </div>
-
-              {/* Clear Filters */}
-              {hasFilters && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={clearFilters}
-                  className="text-muted-foreground hover:text-foreground rounded-xl"
-                >
-                  <Filter className="w-4 h-4 ml-1" />
-                  مسح الفلاتر
-                </Button>
-              )}
-            </div>
-          </motion.div>
-
-          {/* Log Entries */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.15 }}
-            className="bg-card/80 backdrop-blur-sm rounded-xl border border-border/50 overflow-hidden"
-          >
-            {/* Table Header */}
-            <div className="grid grid-cols-[auto_1fr_auto_auto_auto] gap-4 px-4 py-3 bg-muted/50 border-b border-border/50 text-sm font-medium text-muted-foreground">
-              <span className="w-10"></span>
-              <span>العملية</span>
-              <span className="w-32 text-center">المستخدم</span>
-              <span className="w-32 text-center">IP</span>
-              <span className="w-40 text-center">الوقت</span>
             </div>
 
-            {/* Loading State */}
-            {logsLoading && (
-              <div className="p-8 text-center">
-                <RefreshCw className="w-6 h-6 text-muted-foreground animate-spin mx-auto mb-2" />
-                <p className="text-sm text-muted-foreground">جاري التحميل...</p>
+            <div className="min-w-0 basis-full sm:min-w-[160px] sm:basis-auto">
+              <label htmlFor="audit-log-resource" id="audit-log-resource-label" className="milon-v8-muted mb-1 block text-sm font-bold">{text("المورد", "Resource")}</label>
+              <Select dir={isRtl ? "rtl" : "ltr"} value={resourceFilter || "all_resources"} onValueChange={(v) => { setResourceFilter(v === "all_resources" ? "" : v); setPage(1); }}>
+                <SelectTrigger id="audit-log-resource" aria-labelledby="audit-log-resource-label" className="min-h-12 w-full text-base"><SelectValue placeholder={text("كل الموارد", "All resources")} /></SelectTrigger>
+                <SelectContent className="bg-[var(--milon-surface)]">
+                  <SelectItem value="all_resources">{text("كل الموارد", "All resources")}</SelectItem>
+                  {resources?.map((r) => <SelectItem key={r} value={r!}>{resourceLabel(r!)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="min-w-0 basis-full sm:min-w-[160px] sm:basis-auto">
+              <label htmlFor="audit-log-user" id="audit-log-user-label" className="milon-v8-muted mb-1 block text-sm font-bold">{text("المستخدم", "User")}</label>
+              <Select dir={isRtl ? "rtl" : "ltr"} value={userFilter || "all_users"} onValueChange={(v) => { setUserFilter(v === "all_users" ? "" : v); setPage(1); }}>
+                <SelectTrigger id="audit-log-user" aria-labelledby="audit-log-user-label" className="min-h-12 w-full text-base"><SelectValue placeholder={text("كل المستخدمين", "All users")} /></SelectTrigger>
+                <SelectContent className="bg-[var(--milon-surface)]">
+                  <SelectItem value="all_users">{text("كل المستخدمين", "All users")}</SelectItem>
+                  {users?.map((u) => <SelectItem key={u.id} value={u.id.toString()}><bdi>{u.displayName || u.username || text(uiCopy`مستخدم #${u.id}`, `User #${u.id}`)}</bdi></SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid min-w-0 basis-full grid-cols-1 gap-2 sm:basis-auto sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="audit-log-start-date" className="milon-v8-muted mb-1 flex items-center gap-1 text-sm font-bold"><Calendar className="h-3.5 w-3.5" aria-hidden="true" />{text("من تاريخ", "From date")}</label>
+                <Input id="audit-log-start-date" type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); setPage(1); }} className="min-h-12 w-full min-w-0 px-2 text-base" />
               </div>
-            )}
-
-            {/* Empty State */}
-            {!logsLoading && (!logsData?.logs || logsData.logs.length === 0) && (
-              <div className="p-12 text-center">
-                <Shield className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
-                <p className="text-muted-foreground font-medium">لا توجد أحداث مسجلة</p>
-                <p className="text-sm text-muted-foreground/70 mt-1">
-                  {hasFilters ? "جرب تغيير معايير البحث" : "ستظهر الأحداث هنا عند إجراء عمليات في النظام"}
-                </p>
+              <div className="min-w-0">
+                <label htmlFor="audit-log-end-date" className="milon-v8-muted mb-1 block text-sm font-bold">{text("إلى تاريخ", "To date")}</label>
+                <Input id="audit-log-end-date" type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setPage(1); }} className="min-h-12 w-full min-w-0 px-2 text-base" />
               </div>
-            )}
+            </div>
 
-            {/* Log Rows */}
-            <div className="divide-y divide-border/30">
-              <AnimatePresence mode="popLayout">
-                {logsData?.logs?.map((log, index) => {
-                  const actionInfo = getActionInfo(log.action);
-                  const ActionIcon = actionInfo.icon;
-                  const details = parseDetails(log.details);
-                  const isExpanded = expandedRow === log.id;
+            {hasFilters && <Button variant="ghost" onClick={clearFilters} className="counter-action-secondary min-h-11"><Filter className="h-4 w-4" aria-hidden="true" />{text("مسح الفلاتر", "Clear filters")}</Button>}
+          </CounterToolbar>
+          {(actionsError || resourcesError || usersError) && <p className="milon-v8-state milon-v8-status--warning mt-3" role="alert">{text("تعذر تحميل بعض خيارات التصفية أو أسماء المستخدمين. تبقى القيم المحددة محفوظة.", "Some filter options or user names could not be loaded. Selected values are retained.")}</p>}
+        </CounterPanel>
 
-                  return (
-                    <motion.div
-                      key={log.id}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: index * 0.02 }}
-                    >
-                      {/* Main Row */}
-                      <div
-                        className={`grid grid-cols-[auto_1fr_auto_auto_auto] gap-4 px-4 py-3 hover:bg-muted/30 cursor-pointer transition-colors ${isExpanded ? "bg-muted/20" : ""}`}
-                        onClick={() => setExpandedRow(isExpanded ? null : log.id)}
-                      >
-                        {/* Icon */}
-                        <div className={`w-10 h-10 rounded-lg ${actionInfo.bgColor} flex items-center justify-center`}>
-                          <ActionIcon className={`w-4 h-4 ${actionInfo.color}`} />
-                        </div>
+        <CounterPanel className="milon-v8-panel min-w-0" title={text("الأحداث المسجلة", "Recorded events")} actions={logsData ? <span className="milon-v8-muted text-sm">{text("النتائج", "Results")}: <bdi className="milon-v8-number">{logsData.total.toLocaleString("en-US")}</bdi>{hasFilters ? text(" — حسب المرشحات", " — filtered") : text(" — دون تصفية", " — unfiltered")}</span> : undefined}>
+          {logsFetching && logsData && <p className="milon-v8-state milon-v8-muted mb-3" role="status">{text("جارٍ تحديث السجل؛ النتائج من آخر قراءة ناجحة.", "Refreshing log; results are from the last successful read.")}</p>}
+          {logsError && (
+            <div className="milon-v8-state milon-v8-status--danger mb-3 flex flex-wrap items-center gap-3" role="alert">
+              <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <p>{logsData ? text("تعذر تحديث السجل؛ النتائج من آخر قراءة ناجحة.", "Could not refresh the log; results are from the last successful read.") : text("تعذر تحميل السجل. هذه ليست نتيجة بحث فارغة.", "Could not load the log. This is not an empty search result.")}</p>
+              <Button variant="outline" className="counter-action-secondary min-h-11" onClick={() => refetch()} disabled={logsFetching}>{text("إعادة تحميل السجل", "Retry log")}</Button>
+            </div>
+          )}
+          {logsLoading && !logsData && (
+            <div className="milon-v8-state flex min-h-48 flex-col items-center justify-center gap-3 px-4 py-8 text-center" role="status">
+              <Spinner className="h-6 w-6" aria-hidden="true" />
+              <p className="milon-v8-muted font-semibold">{text("جارٍ تحميل السجل…", "Loading log…")}</p>
+            </div>
+          )}
+          {!logsLoading && !logsError && logsData && logsData.logs.length === 0 && (
+            <div className="milon-v8-state flex min-h-48 flex-col items-center justify-center px-4 py-8 text-center" role="status">
+              <Shield className="mb-3 h-6 w-6 text-[var(--milon-muted)]" aria-hidden="true" />
+              <p className="font-extrabold text-[var(--milon-ink)]">{hasFilters ? text("لا توجد أحداث تطابق المرشحات", "No events match the filters") : text("لا توجد أحداث مسجلة", "No recorded events")}</p>
+              <p className="milon-v8-muted mt-1">{hasFilters ? text("جرّب تغيير معايير البحث", "Try changing the search criteria") : text("ستظهر الأحداث هنا عند إجراء عمليات في النظام", "Events will appear here when operations are recorded in the system")}</p>
+            </div>
+          )}
 
-                        {/* Action Description */}
-                        <div className="flex flex-col justify-center min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">
-                            {actionInfo.label}
-                          </p>
-                          {log.resourceId && (
-                            <p className="text-xs text-muted-foreground truncate">
-                              {RESOURCE_LABELS[log.resource || ""] || log.resource} #{log.resourceId.slice(0, 8)}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* User */}
-                        <div className="w-32 flex items-center justify-center">
-                          <span className="text-xs bg-muted px-2 py-1 rounded-md text-foreground truncate max-w-full">
-                            {getUserName(log.userId)}
-                          </span>
-                        </div>
-
-                        {/* IP */}
-                        <div className="w-32 flex items-center justify-center">
-                          <span className="text-xs text-muted-foreground font-mono">
-                            {log.ipAddress || "-"}
-                          </span>
-                        </div>
-
-                        {/* Time */}
-                        <div className="w-40 flex items-center justify-center">
-                          <span className="text-xs text-muted-foreground" title={formatDate(log.createdAt)}>
-                            {formatRelativeTime(log.createdAt)}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Expanded Details */}
-                      <AnimatePresence>
-                        {isExpanded && details && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: "auto", opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.15 }}
-                            className="overflow-hidden"
-                          >
-                            <div className="px-6 py-4 bg-muted/10 border-t border-border/20">
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                                {/* Input Data */}
-                                {details.input && (
-                                  <div>
-                                    <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1">
-                                      <FileText className="w-3 h-3" />
-                                      بيانات العملية
-                                    </p>
-                                    <pre className="bg-background/50 rounded-lg p-3 text-xs text-foreground overflow-auto max-h-40 border border-border/30" dir="ltr">
-                                      {JSON.stringify(details.input, null, 2)}
-                                    </pre>
-                                  </div>
-                                )}
-
-                                {/* Metadata */}
-                                <div className="space-y-2">
-                                  <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1">
-                                    <Eye className="w-3 h-3" />
-                                    تفاصيل إضافية
-                                  </p>
-                                  <div className="bg-background/50 rounded-lg p-3 border border-border/30 space-y-2">
-                                    <div className="flex justify-between text-xs">
-                                      <span className="text-muted-foreground">المعرّف:</span>
-                                      <span className="text-foreground font-mono" dir="ltr">{log.id}</span>
-                                    </div>
-                                    <div className="flex justify-between text-xs">
-                                      <span className="text-muted-foreground">التاريخ الكامل:</span>
-                                      <span className="text-foreground" dir="ltr">{formatDate(log.createdAt)}</span>
-                                    </div>
-                                    {log.userAgent && (
-                                      <div className="flex justify-between text-xs">
-                                        <span className="text-muted-foreground">المتصفح:</span>
-                                        <span className="text-foreground truncate max-w-[200px]" dir="ltr" title={log.userAgent}>
-                                          {log.userAgent.slice(0, 50)}...
-                                        </span>
-                                      </div>
-                                    )}
-                                    {details.resultId && (
-                                      <div className="flex justify-between text-xs">
-                                        <span className="text-muted-foreground">معرّف النتيجة:</span>
-                                        <span className="text-foreground font-mono" dir="ltr">{details.resultId}</span>
-                                      </div>
-                                    )}
-                                  </div>
+          {!!logsData?.logs.length && (
+            <>
+              <p id="audit-log-scroll-help" className="milon-v8-muted mb-2 text-sm">{text("استخدم زر عرض التفاصيل للتحقيق في الحدث. مرّر الجدول أفقيًا لرؤية بقية الأعمدة على الشاشة الضيقة.", "Use Show details to inspect an event. Scroll the table horizontally to see all columns on narrow screens.")}</p>
+              <div className="counter-table-wrap milon-v8-scroll max-w-full" role="region" tabIndex={0} aria-label={text("جدول أحداث المتجر", "Store events table")} aria-describedby="audit-log-scroll-help" aria-busy={logsFetching}>
+                <table className="w-full min-w-[940px] border-collapse text-base">
+                  <caption className="sr-only">{text("العملية والمستخدم وعنوان IP والتوقيت وتفاصيل كل حدث", "Action, user, IP address, timestamp and details for each event")}</caption>
+                  <thead className="bg-[var(--milon-header)] text-[var(--milon-ink)]">
+                    <tr className="border-b border-[var(--milon-line)] text-start text-sm">
+                      <th scope="col" className="w-64 px-4 py-3 text-start">{text("العملية", "Action")}</th>
+                      <th scope="col" className="w-44 px-4 py-3 text-start">{text("المستخدم", "User")}</th>
+                      <th scope="col" className="w-44 px-4 py-3 text-start">{text("عنوان IP", "IP address")}</th>
+                      <th scope="col" className="w-56 px-4 py-3 text-start">{text("الوقت", "Time")}</th>
+                      <th scope="col" className="px-4 py-3 text-start">{text("التفاصيل", "Details")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logsData.logs.map((log) => {
+                      const actionInfo = getActionInfo(log.action);
+                      const ActionIcon = actionInfo.icon;
+                      const details = parseDetails(log.details);
+                      const isExpanded = expandedRow === log.id;
+                      const detailId = `audit-log-details-${log.id}`;
+                      const triggerId = `audit-log-trigger-${log.id}`;
+                      const toggleDetails = () => setExpandedRow(isExpanded ? null : log.id);
+                      return (
+                        <Fragment key={log.id}>
+                          <tr className={`cursor-pointer border-b border-[var(--milon-line)] hover:bg-[var(--milon-hover)] ${isExpanded ? "bg-[var(--milon-selected)]" : "bg-[var(--milon-surface)]"}`} onClick={toggleDetails}>
+                            <td className="px-4 py-3 align-top">
+                              <div className="flex items-start gap-3">
+                                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--milon-line)] ${actionInfo.tone}`}><ActionIcon className="h-5 w-5" aria-hidden="true" /></span>
+                                <div className="min-w-0">
+                                  <p className="font-bold text-[var(--milon-ink)]"><bdi>{text(actionInfo.label, actionInfo.englishLabel)}</bdi></p>
+                                  {log.resourceId && <p className="milon-v8-muted mt-1 break-words text-sm">{resourceLabel(log.resource || "")} <bdi className="milon-v8-number">#{log.resourceId.slice(0, 8)}</bdi></p>}
                                 </div>
                               </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
-
-            {/* Pagination */}
-            {logsData && logsData.totalPages > 1 && (
-              <div className="flex items-center justify-between px-4 py-3 border-t border-border/50 bg-muted/30">
-                <p className="text-sm text-muted-foreground">
-                  عرض {((page - 1) * 30) + 1} - {Math.min(page * 30, logsData.total)} من {logsData.total}
-                </p>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page <= 1}
-                    onClick={() => setPage(p => p - 1)}
-                    className="rounded-lg border-border/50 h-8 w-8 p-0"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </Button>
-                  <span className="text-sm text-foreground font-medium px-2">
-                    {page} / {logsData.totalPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page >= logsData.totalPages}
-                    onClick={() => setPage(p => p + 1)}
-                    className="rounded-lg border-border/50 h-8 w-8 p-0"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </Button>
-                </div>
+                            </td>
+                            <td className="px-4 py-3 align-top text-[var(--milon-ink)]"><bdi className="break-words [overflow-wrap:anywhere]">{getUserName(log.userId)}</bdi></td>
+                            <td className="px-4 py-3 align-top"><bdi dir="ltr" className="milon-v8-number milon-v8-muted [overflow-wrap:anywhere]">{log.ipAddress || "—"}</bdi></td>
+                            <td className="px-4 py-3 align-top"><time dateTime={new Date(log.createdAt).toISOString()} className="block text-sm font-semibold text-[var(--milon-ink)]">{formatDate(log.createdAt, displayLocale ?? language)}</time><span className="milon-v8-muted mt-1 block text-sm">{formatRelativeTime(log.createdAt, displayLocale ?? language)}</span></td>
+                            <td className="px-4 py-3 align-top">
+                              <Button id={triggerId} variant="outline" className="counter-action-secondary min-h-11 whitespace-nowrap" aria-expanded={isExpanded} aria-controls={isExpanded ? detailId : undefined} aria-label={text(uiCopy`${isExpanded ? uiCopy("إخفاء") : uiCopy("عرض")} تفاصيل الحدث ${log.id}`, `${isExpanded ? "Hide" : "Show"} details for event ${log.id}`)} onClick={(event) => { event.stopPropagation(); toggleDetails(); }}><Eye className="h-4 w-4" aria-hidden="true" />{isExpanded ? text("إخفاء التفاصيل", "Hide details") : text("عرض التفاصيل", "Show details")}</Button>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr className="border-b border-[var(--milon-line)] bg-[var(--milon-header)]">
+                              <td colSpan={5} className="p-4">
+                                <div id={detailId} role="region" aria-labelledby={triggerId} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                                  <div className="min-w-0">
+                                    <h3 className="milon-v8-section-title mb-2 flex items-center gap-2 font-bold"><FileText className="h-4 w-4" aria-hidden="true" />{text("بيانات العملية", "Operation data")}</h3>
+                                    {details?.input ? <pre tabIndex={0} aria-label={text("بيانات العملية بصيغة JSON", "Operation data as JSON")} className="milon-v8-scroll max-h-60 overflow-auto rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-3 text-sm text-[var(--milon-ink)]" dir="ltr">{JSON.stringify(details.input, null, 2)}</pre> : <p className="milon-v8-muted">{log.details && !details ? text("تعذر قراءة بيانات العملية الإضافية. معلومات الحدث متاحة أدناه.", "Additional operation data could not be read. Event information is available below.") : text("لا تتوفر بيانات عملية إضافية لهذا الحدث.", "No additional operation data is available for this event.")}</p>}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <h3 className="milon-v8-section-title mb-2 flex items-center gap-2 font-bold"><Eye className="h-4 w-4" aria-hidden="true" />{text("معلومات الحدث", "Event information")}</h3>
+                                    <dl className="grid grid-cols-[minmax(100px,auto)_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] p-3 text-sm">
+                                      <dt className="milon-v8-muted font-semibold">{text("المعرّف", "Event ID")}</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><bdi dir="ltr" className="milon-v8-number">{log.id}</bdi></dd>
+                                      <dt className="milon-v8-muted font-semibold">{text("المستخدم", "User")}</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><bdi>{getUserName(log.userId)}</bdi></dd>
+                                      {log.resourceId && <><dt className="milon-v8-muted font-semibold">{text("معرّف المورد", "Resource ID")}</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><bdi dir="ltr" className="milon-v8-number">{log.resourceId}</bdi></dd></>}
+                                      <dt className="milon-v8-muted font-semibold">{text("التاريخ الكامل", "Full timestamp")}</dt><dd><time dateTime={new Date(log.createdAt).toISOString()}>{formatDate(log.createdAt, displayLocale ?? language)}</time></dd>
+                                      {log.userAgent && <><dt className="milon-v8-muted font-semibold">{text("المتصفح", "User agent")}</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><bdi dir="ltr">{log.userAgent}</bdi></dd></>}
+                                      {details?.resultId && <><dt className="milon-v8-muted font-semibold">{text("معرّف النتيجة", "Result ID")}</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><bdi dir="ltr" className="milon-v8-number">{details.resultId}</bdi></dd></>}
+                                    </dl>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            )}
-          </motion.div>
-        </div>
-      </div>
-    </>
+            </>
+          )}
+
+          {logsData && logsData.total > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--milon-line)] pt-3">
+              <p className="milon-v8-muted text-sm font-semibold">{text("عرض", "Showing")} <bdi className="milon-v8-number">{((page - 1) * 30) + 1} – {Math.min(page * 30, logsData.total)}</bdi> {text("من", "of")} <bdi className="milon-v8-number">{logsData.total}</bdi></p>
+              {logsData.totalPages > 1 && (
+                <nav className="flex items-center gap-2" aria-label={text("صفحات سجل التدقيق", "Audit log pages")}>
+                  <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)} className="counter-action-secondary min-h-11 min-w-11 px-2" aria-label={text("الصفحة السابقة", "Previous page")}>{isRtl ? <ChevronRight className="h-4 w-4" aria-hidden="true" /> : <ChevronLeft className="h-4 w-4" aria-hidden="true" />}</Button>
+                  <span className="milon-v8-number min-w-16 text-center text-sm font-extrabold text-[var(--milon-ink)]"><bdi>{page} / {logsData.totalPages}</bdi></span>
+                  <Button variant="outline" size="sm" disabled={page >= logsData.totalPages} onClick={() => setPage(p => p + 1)} className="counter-action-secondary min-h-11 min-w-11 px-2" aria-label={text("الصفحة التالية", "Next page")}>{isRtl ? <ChevronLeft className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}</Button>
+                </nav>
+              )}
+            </div>
+          )}
+        </CounterPanel>
+      </CounterPage>
+    </div>
   );
 }

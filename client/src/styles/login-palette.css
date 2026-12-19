@@ -1,0 +1,116 @@
+/* Match the public tour without changing the store theme or the auth flow. */
+@layer studio {
+  #root .milon-login {
+    --xm-base: #161618;
+    --xm-card: #202023;
+    --xm-line: #37373b;
+    --xm-ink: #f6f5f5;
+    --xm-secondary: #c2c0c4;
+    --xm-rose: #ff8196;
+    --xm-action: #cf2044;
+    --xm-action-hover: #b91c3c;
+    --milon-focus: var(--xm-rose) !important;
+    --milon-ink: var(--xm-ink) !important;
+    --milon-muted: var(--xm-secondary) !important;
+    --milon-ground: var(--xm-base) !important;
+    --milon-surface: var(--xm-card) !important;
+    --public-canvas: var(--xm-base) !important;
+    --public-surface: var(--xm-card) !important;
+    --public-ink: var(--xm-ink) !important;
+    --public-muted: var(--xm-secondary) !important;
+    color-scheme: dark !important;
+    background: var(--xm-base) !important;
+    color: var(--xm-ink) !important;
+  }
+  #root .milon-login :is(.public-shell, .public-header, .public-auth-footer) {
+    background: var(--xm-base) !important;
+    border-color: var(--xm-line) !important;
+    color: var(--xm-secondary) !important;
+  }
+  #root .milon-login :is(.login-main, .login-form-section, .login-illustration, .login-input-wrap) {
+    background: transparent !important;
+  }
+  #root .milon-login .public-shell::before {
+    top: 0 !important;
+    max-height: 100% !important;
+    opacity: .025 !important;
+  }
+  @media (max-width: 800px) {
+    #root .milon-login .public-shell::before { content: none !important; }
+  }
+  #root .milon-login :is(.public-back, .public-language, #login-title, .login-field label, .login-illustration-copy h2) {
+    color: var(--xm-ink) !important;
+  }
+  #root .milon-login :is(.login-intro p, .login-illustration-copy p, .login-remember label, .login-form-section nav p, .login-field-icon, .login-password-toggle, .public-auth-footer a) {
+    color: var(--xm-secondary) !important;
+  }
+  #root .milon-login :is(.public-accent, .public-eyebrow, .login-form-section nav a, .public-back:hover, .public-auth-footer a:hover, .login-password-toggle:is(:hover,[aria-pressed=true]), .login-input-wrap:focus-within .login-field-icon) {
+    color: var(--xm-rose) !important;
+  }
+  #root .milon-login .login-form-section nav a:hover { color: var(--xm-ink) !important; }
+  #root .milon-login .public-eyebrow::before { background: var(--xm-rose) !important; }
+  #root .milon-login .xm-login-rose {
+    background: radial-gradient(ellipse 65% 49% at 50% 58%, #7d21364d, transparent 100%) !important;
+  }
+  #root .milon-login .login-input {
+    background: var(--xm-card) !important;
+    border-color: #77747b !important;
+    color: var(--xm-ink) !important;
+    caret-color: var(--xm-rose) !important;
+    box-shadow: none !important;
+  }
+  #root .milon-login .login-input::placeholder { color: #aaa8b0 !important; opacity: 1 !important; }
+  #root .milon-login .login-input:focus {
+    border-color: var(--xm-rose) !important;
+    outline: 2px solid var(--xm-rose) !important;
+    outline-offset: 2px !important;
+  }
+  @media (forced-colors: none) {
+    #root .milon-login .login-input:is(:autofill, :-webkit-autofill) {
+      -webkit-text-fill-color: var(--xm-ink) !important;
+      box-shadow: inset 0 0 0 100px var(--xm-card) !important;
+    }
+    #root .milon-login #remember-me { border-color: #95939a !important; accent-color: var(--xm-action) !important; }
+    #root .milon-login #remember-me:checked { background-color: var(--xm-action) !important; border-color: var(--xm-action) !important; }
+  }
+  #root .milon-login .login-submit {
+    background: var(--xm-action) !important;
+    color: white !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    filter: none !important;
+  }
+  #root .milon-login .login-submit:enabled:hover { background: var(--xm-action-hover) !important; }
+  #root .milon-login .login-access-help {
+    background: var(--xm-card) !important;
+    border-color: var(--xm-line) !important;
+    color: var(--xm-ink) !important;
+    box-shadow: none !important;
+  }
+  #root .milon-login .login-access-help-summary {
+    background: transparent !important;
+    color: var(--xm-ink) !important;
+    padding-inline: 9px !important;
+    font-size: .875rem !important;
+    text-wrap: balance;
+    text-decoration: none !important;
+  }
+  #root .milon-login .login-access-help-summary::marker,
+  #root .milon-login .login-access-help-summary:hover { color: var(--xm-rose) !important; }
+  #root .milon-login .login-access-help-content {
+    background: transparent !important;
+    border-color: var(--xm-line) !important;
+    padding-inline: 14px !important;
+  }
+  #root .milon-login .login-access-help-content :is(p, ul, li, bdi) { color: var(--xm-secondary) !important; }
+  #root .milon-login #login-error[role=alert] {
+    background: #371c25 !important;
+    border-color: #854153 !important;
+    color: #ffadbb !important;
+  }
+  #root .milon-login .login-session-notice {
+    background: #352a1e !important;
+    border-color: #805a38 !important;
+    color: #ffdaab !important;
+  }
+}

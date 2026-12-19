@@ -1,0 +1,549 @@
+/* Approved v1 Trellis vocabulary, scoped to the admin shell and its own portal.
+ * No route tables/forms, merchant identity, RBAC, or global palette overrides. */
+.xm-admin-brand-shell,
+.xm-admin-utilities {
+  --admin-ground: #f8f7f4;
+  --admin-surface: #ffffff;
+  --admin-ink: #1d252d;
+  --admin-muted: #565e67;
+  --admin-line: #dedfdc;
+  --admin-line-soft: #ecece8;
+  --admin-wash: #f3f3f0;
+  --admin-action: #ae303a;
+  --admin-action-wash: #fae9e9;
+  --admin-shadow: 0 5px 20px rgb(33 43 55 / 3%);
+  color-scheme: light;
+  color: var(--admin-ink);
+  font-family: var(--milon-type-sans, "Cairo", "Segoe UI", Tahoma, sans-serif);
+}
+.dark .xm-admin-brand-shell,
+.dark .xm-admin-utilities {
+  --admin-ground: #171c23;
+  --admin-surface: #202730;
+  --admin-ink: #f2f2ef;
+  --admin-muted: #bec6cc;
+  --admin-line: #434c56;
+  --admin-line-soft: #303a44;
+  --admin-wash: #2a323b;
+  --admin-action: #ff9ca3;
+  --admin-action-wash: #462e36;
+  --admin-shadow: none;
+  color-scheme: dark;
+}
+.milon-admin-shell.xm-admin-brand-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--admin-ground);
+}
+.xm-admin-brand-shell .xm-admin-mast {
+  flex: none;
+  z-index: 30;
+  border-block-end: 1px solid var(--admin-line);
+  background: var(--admin-surface);
+  padding-block-start: env(safe-area-inset-top, 0px);
+}
+.xm-admin-mast-inner,
+.xm-admin-content {
+  width: 100%;
+  max-width: 1320px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 3.8vw, 56px);
+}
+.xm-admin-mast-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-height: 76px;
+}
+.xm-admin-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+  gap: 12px;
+  min-width: 0;
+  color: var(--admin-ink);
+  text-decoration: none;
+  border-radius: 8px;
+}
+.xm-admin-brand .xm-admin-logo {
+  display: block;
+  width: 144px;
+  height: auto;
+  max-height: 36px;
+  flex: none;
+  object-fit: contain;
+}
+.xm-admin-brand-divider {
+  width: 1px;
+  height: 23px;
+  background: var(--admin-line);
+  flex: none;
+}
+.xm-admin-brand-caption {
+  font-size: 13px;
+  font-weight: 720;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.xm-admin-brand-shell .xm-admin-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--admin-line-soft);
+  border-radius: 12px;
+  background: var(--admin-wash);
+}
+.xm-admin-brand-shell .xm-admin-tabs a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 68px;
+  min-height: 44px;
+  padding: 6px 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.6;
+  color: var(--admin-muted);
+  text-decoration: none;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+.xm-admin-brand-shell .xm-admin-tabs a[aria-current] {
+  color: var(--admin-ink);
+  background: var(--admin-surface);
+  border-color: var(--admin-line);
+  box-shadow: 0 1px 2px rgb(24 33 45 / 4%);
+}
+.xm-admin-brand-shell .xm-admin-tabs a:hover,
+.xm-admin-tool:hover,
+.xm-admin-back:hover {
+  background: var(--admin-wash);
+}
+.xm-admin-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  justify-self: end;
+}
+.xm-admin-tool,
+.xm-admin-back {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  gap: 7px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--admin-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 720;
+  line-height: 1.5;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 130ms ease;
+}
+.xm-admin-tool svg,
+.xm-admin-back svg,
+.xm-admin-utilities svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  stroke-width: 1.75;
+}
+.xm-admin-alerts {
+  padding: 6px;
+}
+.milon-admin-shell.xm-admin-brand-shell .xm-admin-mast .xm-admin-tool {
+  min-width: 44px;
+  min-height: 44px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  flex-shrink: 0;
+}
+.milon-admin-shell.xm-admin-brand-shell
+  .xm-admin-mast
+  .xm-admin-utilities-trigger,
+.milon-admin-shell.xm-admin-brand-shell .xm-admin-mast .xm-admin-alerts {
+  height: 44px;
+  block-size: 44px;
+}
+.xm-admin-unread {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20px;
+  border: 2px solid var(--admin-surface);
+  background: var(--admin-action);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.dark .xm-admin-unread {
+  color: #271c20;
+}
+.xm-admin-unread.xm-admin-unread-unknown {
+  background: var(--admin-wash);
+  color: var(--admin-muted);
+  border-color: var(--admin-line);
+}
+.xm-admin-brand-shell .xm-admin-scroller {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 16px;
+  scrollbar-gutter: stable;
+  background: var(--admin-ground);
+  outline: none;
+}
+.xm-admin-content {
+  padding-block: 24px max(32px, env(safe-area-inset-bottom, 0px));
+  min-width: 0;
+}
+.xm-admin-content :is(#admin-apps, #admin-metrics) {
+  scroll-margin-block-start: 16px;
+}
+.xm-admin-backline {
+  display: flex;
+  justify-content: flex-end;
+  direction: ltr;
+  margin-block: -8px 16px;
+}
+.xm-admin-back {
+  background: var(--admin-surface);
+  border-color: var(--admin-line);
+  padding-inline: 12px;
+}
+.xm-admin-back svg {
+  width: 17px;
+  height: 17px;
+}
+.xm-admin-skip {
+  position: fixed;
+  top: 4px;
+  inset-inline-start: 12px;
+  z-index: 300;
+  transform: translateY(-180%);
+  padding: 10px 14px;
+  min-height: 44px;
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+  font-size: 14px;
+}
+.xm-admin-skip:focus {
+  transform: none;
+}
+.xm-admin-brand-shell
+  :is(
+    .xm-admin-brand,
+    .xm-admin-tabs a,
+    .xm-admin-tool,
+    .xm-admin-back,
+    .xm-admin-skip
+  ):focus-visible,
+.xm-admin-utilities :is(a, button):focus-visible {
+  outline: 3px solid var(--admin-action);
+  outline-offset: 3px;
+}
+.xm-admin-utilities-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgb(15 20 27 / 40%);
+}
+.xm-admin-utilities {
+  position: fixed;
+  inset-inline-end: max(16px, env(safe-area-inset-right, 0px));
+  top: max(88px, calc(76px + env(safe-area-inset-top, 0px)));
+  z-index: 151;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(
+    100dvh - 108px - env(safe-area-inset-top, 0px) -
+      env(safe-area-inset-bottom, 0px)
+  );
+  min-height: 0;
+  border: 1px solid var(--admin-line);
+  border-radius: 16px;
+  background: var(--admin-surface);
+  box-shadow: 0 16px 64px rgb(15 20 27 / 16%);
+  overflow: hidden;
+}
+.xm-admin-utilities-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex: none;
+  padding: 14px 16px 12px;
+  border-block-end: 1px solid var(--admin-line-soft);
+}
+.xm-admin-utilities-heading h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 750;
+  line-height: 1.6;
+}
+.xm-admin-utilities-heading p {
+  margin: 2px 0 0;
+  color: var(--admin-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.xm-admin-secondary-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px 12px;
+  scrollbar-gutter: stable;
+}
+.xm-admin-secondary-nav h2 {
+  margin: 10px 10px 3px;
+  color: var(--admin-muted);
+  font-size: 12px;
+  font-weight: 730;
+  line-height: 1.7;
+}
+.xm-admin-secondary-nav a,
+.xm-admin-utilities-actions :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--admin-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.6;
+  text-decoration: none;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.xm-admin-secondary-nav a[aria-current] {
+  background: var(--admin-wash);
+  border-color: var(--admin-line);
+  font-weight: 750;
+}
+.xm-admin-secondary-nav a:hover,
+.xm-admin-utilities-actions :is(a, button):hover {
+  background: var(--admin-wash);
+}
+.xm-admin-secondary-count {
+  margin-inline-start: auto;
+  padding: 1px 7px;
+  border-radius: 20px;
+  background: var(--admin-action-wash);
+  color: var(--admin-action);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.xm-admin-utilities-actions {
+  flex: none;
+  padding: 8px 12px max(10px, env(safe-area-inset-bottom, 0px));
+  border-block-start: 1px solid var(--admin-line-soft);
+}
+.xm-admin-preferences {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.xm-admin-preferences button {
+  flex: 1 1 140px;
+}
+.xm-admin-utilities-actions .xm-admin-logout {
+  color: var(--admin-action);
+}
+.xm-admin-utilities-actions .xm-admin-logout:hover {
+  background: var(--admin-action-wash);
+}
+.xm-admin-utilities-actions button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.xm-admin-unread-status {
+  margin: 5px 10px;
+  color: var(--admin-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+@media (max-width: 1180px) {
+  .xm-admin-brand-caption,
+  .xm-admin-brand-divider {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .xm-admin-utilities-trigger > span {
+    display: none;
+  }
+}
+@media (max-width: 730px) {
+  .xm-admin-mast-inner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    min-height: 0;
+    padding-block-start: 5px;
+  }
+  .xm-admin-brand {
+    min-height: 50px;
+    gap: 8px;
+  }
+  .xm-admin-brand .xm-admin-logo {
+    width: 134px;
+    max-height: 32px;
+  }
+  .xm-admin-brand-shell .xm-admin-tabs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: stretch;
+    background: transparent;
+    border: 0;
+    border-block-start: 1px solid var(--admin-line-soft);
+    border-radius: 0;
+    gap: 4px;
+    padding: 4px 0;
+  }
+  .xm-admin-brand-shell .xm-admin-tabs a {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 8px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  .xm-admin-brand-shell .xm-admin-tabs a[aria-current] {
+    background: var(--admin-wash);
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .xm-admin-utilities-trigger > span {
+    display: none;
+  }
+  .xm-admin-tools {
+    gap: 4px;
+  }
+  .xm-admin-mast-inner,
+  .xm-admin-content {
+    padding-inline: 16px;
+  }
+  .xm-admin-content {
+    padding-block-start: 18px;
+  }
+  .xm-admin-backline {
+    margin-block: -4px 12px;
+  }
+  .xm-admin-utilities {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    inset-inline: 12px;
+    width: auto;
+    max-height: calc(
+      100dvh - 24px - env(safe-area-inset-top, 0px) -
+        env(safe-area-inset-bottom, 0px)
+    );
+  }
+}
+@media (max-width: 360px) {
+  .xm-admin-mast-inner,
+  .xm-admin-content {
+    padding-inline: 10px;
+  }
+  .xm-admin-brand .xm-admin-logo {
+    width: 124px;
+  }
+}
+@media (max-height: 500px) {
+  .xm-admin-utilities {
+    top: 8px;
+    bottom: 8px;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+  .xm-admin-secondary-nav {
+    flex: none;
+    overflow-y: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xm-admin-brand-shell *,
+  .xm-admin-utilities,
+  .xm-admin-utilities * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  .xm-admin-tabs a[aria-current],
+  .xm-admin-back,
+  .xm-admin-utilities,
+  .xm-admin-secondary-nav a[aria-current],
+  .xm-admin-unread {
+    border: 1px solid CanvasText;
+  }
+  .xm-admin-brand-shell :focus-visible,
+  .xm-admin-utilities :focus-visible {
+    outline-color: Highlight;
+  }
+}
+@media print {
+  .xm-admin-mast,
+  .xm-admin-backline,
+  .xm-admin-skip,
+  .xm-admin-utilities,
+  .xm-admin-utilities-overlay {
+    display: none !important;
+  }
+  .milon-admin-shell.xm-admin-brand-shell {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  .xm-admin-brand-shell .xm-admin-scroller {
+    overflow: visible;
+  }
+  .xm-admin-content {
+    max-width: none;
+    padding: 0;
+  }
+}

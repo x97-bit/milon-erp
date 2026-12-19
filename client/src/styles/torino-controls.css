@@ -1,0 +1,287 @@
+/* Torino shared controls · actual in-app categories, filters and section tabs.
+ * Parent imports this after identity/brand/TRELLIS. This named layer deliberately
+ * makes bounded !important paint win identity.css:3174–3221 and lazy Pearl CSS.
+ * TRELLIS owns keyboard focus; existing handlers/Radix own immediate selection.
+ * No cash, POS, payment, keypad, workflow steps, public/auth or print styling.
+ * The parent motion adornment may set --xm-torino-edge-x; it never owns state.
+ */
+@media screen {
+  @layer xm-torino-controls {
+    html
+      body.milon-unified-screen.milon-counter-active:is(
+        .milon-workspace-active,
+        .milon-admin-sizing
+      ) {
+      --xm-torino-control-surface: #f2f0ec;
+      --xm-torino-control-ink: #363638;
+      --xm-torino-control-line: #d8d4cd;
+      --xm-torino-control-hover: #e8e5df;
+      --xm-torino-control-active: #303134;
+      --xm-torino-control-on-active: #f4f0e8;
+      --xm-torino-control-active-line: #303134;
+      --xm-torino-control-edge: #c56b36;
+      --xm-torino-control-radius: 9px;
+
+      /* A finite allowlist, not every button, toolbar, [aria-pressed] or role.
+       * Wrap long category sets instead of shrinking Cairo labels/touch targets.
+       * Keep page layout, margins, result panels, scroll owners and DOM order.
+       * Multi-step diagnostic tabs and explicitly vertical lists stay independent.
+       */
+      &
+        :is(
+          [data-slot="tabs-list"],
+          .pearl-08-tabs,
+          .pearl-sales-register-switch,
+          .pearl-inventory-type-tabs,
+          .pearl-09-section-nav,
+          .reports-hub-tabs,
+          .reports-hub-periods,
+          .reports-hub-types,
+          .hr-workspace-navigation,
+          .xm-torino-control-group
+        ):not(
+          [data-orientation="vertical"],
+          [data-slot="tabs-list"]:has(> [data-step]),
+          .milon-pos *,
+          .milon-pos-dialog *,
+          .pearl-cash-dialog *,
+          .pearl-cash-count *,
+          .pearl-09-financial-dialog *,
+          .xm-statement-overlay *,
+          [data-slot="calendar"] *,
+          .milon-public *,
+          .public-shell *,
+          .milon-login *,
+          [data-torino-controls="preserve"],
+          [data-torino-controls="preserve"] *,
+          [data-print-document],
+          [data-print-document] *,
+          .print-document *,
+          .receipt-print *
+        ) {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        align-items: center;
+        gap: 6px !important;
+        block-size: auto !important;
+        height: auto !important;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        overflow: visible !important;
+        background: transparent !important;
+        border-block-end-color: transparent !important;
+        box-shadow: none !important;
+
+        /* TabsList is the shared segmented tray; other category toolbar padding
+         * and surfaces remain page-owned. Padding leaves room for focus outlines.
+         */
+        &[data-slot="tabs-list"] {
+          padding: 4px !important;
+          background: var(--xm-torino-control-surface) !important;
+          border-radius: calc(var(--xm-torino-control-radius) + 4px) !important;
+        }
+      }
+
+      &
+        :is(
+          [data-slot="tabs-list"]:not([data-orientation="vertical"])
+            > [data-slot="tabs-trigger"]:not([data-step]),
+          .pearl-08-tabs > button[aria-pressed],
+          .pearl-sales-register-switch
+            > .pearl-sales-register-tab[aria-pressed],
+          .pearl-inventory-type-tabs > button[aria-pressed],
+          .pearl-09-section-nav > button[aria-pressed],
+          .reports-hub-tabs > .reports-hub-tab[aria-pressed],
+          :is(.reports-hub-periods, .reports-hub-types)
+            > .reports-hub-period[aria-pressed],
+          .hr-workspace-navigation > .hr-workspace-navigation-link,
+          .xm-torino-control-group > button[aria-pressed]
+        ):not(
+          .milon-pos *,
+          .milon-pos-dialog *,
+          .pearl-cash-dialog *,
+          .pearl-cash-count *,
+          .pearl-09-financial-dialog *,
+          .xm-statement-overlay *,
+          [data-slot="calendar"] *,
+          .milon-public *,
+          .public-shell *,
+          .milon-login *,
+          [data-torino-controls="preserve"],
+          [data-torino-controls="preserve"] *,
+          [data-print-document] *,
+          .print-document *,
+          .receipt-print *,
+          [data-variant="destructive"],
+          [data-semantic="danger"],
+          [aria-invalid="true"],
+          .pearl-sales-danger-action,
+          .pearl05-danger-solid,
+          [class*="bg-destructive"],
+          [class*="text-destructive"],
+          [class*="bg-red-"],
+          [class*="text-red-"],
+          [class*="bg-rose-"],
+          [class*="text-rose-"],
+          [class*="milon-v8-status--danger"],
+          [data-icon],
+          [data-icon-font],
+          .icon,
+          .iconfont,
+          .material-icons,
+          .material-symbols-outlined,
+          .fa,
+          .fas,
+          .far,
+          .fab,
+          .font-mono,
+          [data-typography="preserve"]
+        ) {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-block-size: 44px !important;
+        min-height: 44px !important;
+        min-inline-size: 44px !important;
+        max-inline-size: 100%;
+        height: auto !important;
+        flex-shrink: 0;
+        padding-block: 8px;
+        padding-inline: 16px;
+        border: 1px solid var(--xm-torino-control-line) !important;
+        border-radius: var(--xm-torino-control-radius) !important;
+        background: var(--xm-torino-control-surface) !important;
+        background-image: none !important;
+        color: var(--xm-torino-control-ink) !important;
+        font-family: var(
+          --v3-system-font,
+          var(--milon-type-sans, "Milon Cairo", "Cairo", sans-serif)
+        ) !important;
+        font-size: 0.9375rem;
+        font-weight: 600 !important;
+        line-height: 1.6;
+        letter-spacing: normal;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        text-align: center;
+        text-decoration: none !important;
+        box-shadow: none !important;
+        /* Selection colors are immediate. Only short hover/press opacity feedback
+         * interpolates; never transition all, geometry, layout or result content.
+         */
+        transition-property: opacity !important;
+        transition-duration: 80ms !important;
+        transition-delay: 0ms !important;
+        transition-timing-function: ease-out !important;
+
+        /* These audited control elements have no icon pseudo-content. Erase the
+         * old underline/after decoration on the control, never on its children.
+         * Preserve real SVGs, count spans, financial values and semantic badges.
+         */
+        &::before,
+        &::after {
+          content: none !important;
+          background: none !important;
+          border: 0 !important;
+          box-shadow: none !important;
+          pointer-events: none;
+        }
+
+        &:hover:not(
+            :disabled,
+            [aria-disabled="true"],
+            [data-disabled],
+            [data-state="active"],
+            [aria-pressed="true"],
+            [aria-current="page"]
+          ) {
+          background: var(--xm-torino-control-hover) !important;
+          color: var(--xm-torino-control-ink) !important;
+        }
+
+        &:is(
+          [data-state="active"],
+          [aria-pressed="true"],
+          [aria-current="page"]
+        ) {
+          background: var(--xm-torino-control-active) !important;
+          color: var(--xm-torino-control-on-active) !important;
+          border-color: var(--xm-torino-control-active-line) !important;
+          box-shadow: none !important;
+          font-weight: 700 !important;
+
+          &::before {
+            content: "" !important;
+            position: absolute;
+            inset-inline-start: 0;
+            inset-block: 9px;
+            inline-size: 3px;
+            border-radius: 2px;
+            background: var(--xm-torino-control-edge) !important;
+            transform: translateX(var(--xm-torino-edge-x, 0px));
+            pointer-events: none;
+          }
+        }
+
+        &:active:not(:disabled, [aria-disabled="true"], [data-disabled]) {
+          opacity: 0.9;
+        }
+
+        &:is(:disabled, [aria-disabled="true"], [data-disabled]) {
+          opacity: 0.5 !important;
+          cursor: not-allowed;
+        }
+
+        /* TRELLIS/identity still paint the actual visible focus outline. Only the
+         * Tailwind duplicate shadow is removed; no outline:none or focus trapping.
+         */
+        &:focus-visible {
+          --tw-ring-shadow: 0 0 #0000 !important;
+          --tw-ring-offset-shadow: 0 0 #0000 !important;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          transition-duration: 0ms !important;
+        }
+
+        @media (forced-colors: active) {
+          border-color: ButtonText !important;
+          background: ButtonFace !important;
+          color: ButtonText !important;
+          &:is(
+            [data-state="active"],
+            [aria-pressed="true"],
+            [aria-current="page"]
+          ) {
+            background: Highlight !important;
+            color: HighlightText !important;
+            border-color: Highlight !important;
+            &::before {
+              background: HighlightText !important;
+            }
+          }
+        }
+      }
+    }
+
+    /* Respect the existing html.dark preference; no storage/theme/body rewrite.
+     * Graphite resting controls, warm ivory active fill and readable dark text.
+     */
+    html.dark
+      body.milon-unified-screen.milon-counter-active:is(
+        .milon-workspace-active,
+        .milon-admin-sizing
+      ) {
+      --xm-torino-control-surface: #292a2d;
+      --xm-torino-control-ink: #d8d4cd;
+      --xm-torino-control-line: #444449;
+      --xm-torino-control-hover: #343539;
+      --xm-torino-control-active: #f1ece2;
+      --xm-torino-control-on-active: #292a2d;
+      --xm-torino-control-active-line: #f1ece2;
+      --xm-torino-control-edge: #b65422;
+    }
+  }
+}

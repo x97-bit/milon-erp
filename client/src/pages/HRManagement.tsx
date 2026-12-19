@@ -1,435 +1,173 @@
-import { formatDate } from "@/lib/formatDate";
-import { useState, useMemo } from "react";
-import { motion } from "framer-motion";
-import { Users, CalendarCheck, CalendarOff, Banknote, HandCoins, Building2, ArrowLeft, Clock, Award, Calendar, TrendingUp, TrendingDown, BarChart3 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { trpc } from "@/lib/trpc";
-import { HREmployees } from "@/components/hr/HREmployees";
-import { HRAttendance } from "@/components/hr/HRAttendance";
-import { HRLeaves } from "@/components/hr/HRLeaves";
-import { HRAdvances } from "@/components/hr/HRAdvances";
-import { HRPayroll } from "@/components/hr/HRPayroll";
-import { HRDepartments } from "@/components/hr/HRDepartments";
-import { HRShifts } from "@/components/hr/HRShifts";
-import { HRRewardsPenalties } from "@/components/hr/HRRewardsPenalties";
-import { HRHolidays } from "@/components/hr/HRHolidays";
-import { Link, useLocation } from "wouter";
-import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, Legend } from "recharts";
+import { useDisplayCopy } from "@/lib/displayCopy";
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { Users, Fingerprint, Clock, CalendarOff, HandCoins, Banknote } from "lucide-react";
+import { useLocation, useSearch } from "wouter";
 import { usePermissions } from "@/hooks/usePermissions";
+import { CounterPage, CounterPageHeader } from "@/components/counter/CounterPage";
+import { CounterIcon } from "@/components/counter/CounterIcon";
+import { OperationalQueryState } from "@/components/OperationalQueryState";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { HR_WORKSPACE_DESTINATIONS, canOpenHRDestination, resolveHRWorkspaceRoute, type HRWorkspaceDestination } from "@/lib/hrWorkspaceNavigation";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { hrPeopleAccountEmployeeId } from "@/components/hr/workspace/HRPeopleAccountAccess";
+import { registerWorkspaceHistoryVeto } from "@/lib/navigationLeaveGuard";
+import "@/styles/hr-workspace.css";
+import "@/styles/pearl-10-hr.css";
 
+const HRPeopleWorkspace = lazy(() => import("@/components/hr/workspace/HRPeopleWorkspace"));
+const HRAttendanceWorkspace = lazy(() => import("@/components/hr/workspace/HRAttendanceWorkspace"));
+const HRScheduleWorkspace = lazy(() => import("@/components/hr/workspace/HRScheduleWorkspace"));
+const HRTimeOffWorkspace = lazy(() => import("@/components/hr/workspace/HRTimeOffWorkspace"));
+const HREntitlementsWorkspace = lazy(() => import("@/components/hr/workspace/HREntitlementsWorkspace"));
+const HRPayrollWorkspace = lazy(() => import("@/components/hr/workspace/HRPayrollWorkspace"));
+const DESTINATION_ICONS = { people: Users, attendance: Fingerprint, schedule: Clock, "time-off": CalendarOff, entitlements: HandCoins, payroll: Banknote };
+const BEFORE_NAVIGATION_EVENT = "milon:hr-before-navigation";
+const DESTINATION_ENGLISH = {
+  people: { title: "People & structure", description: "Employee records, structure and performance evidence. One active task at a time." },
+  attendance: { title: "Attendance follow-up", description: "Daily results, missing checkout and audited corrections. Employee punches remain independent." },
+  schedule: { title: "Shifts & policies", description: "Shifts, working days, deduction rules and punch setup in distinct tasks." },
+  "time-off": { title: "Leave & holidays", description: "Leave requests and holiday records, with their separate permissions preserved." },
+  entitlements: { title: "Entitlements", description: "Advances, instalments, rewards and penalties. Preserve audit trails and currencies." },
+  payroll: { title: "Payroll", description: "Review the period and stored payrolls. Refresh, calculation, payment and evidence remain separate." },
+} satisfies Record<HRWorkspaceDestination, { title: string; description: string }>;
+
+function normalizedSearch(search: string): string {
+  return new URLSearchParams(search).toString();
+}
+
+/** No business queries live here. A single selected, authorised workspace owns its data. */
 export default function HRManagement() {
-  const { canView } = usePermissions();
-  const [activeTab, setActiveTab] = useState("dashboard");
-  const { data: stats, isLoading: statsLoading } = trpc.hr.employees.stats.useQuery();
-
-  const statCards = [
-    { label: "الموظفين النشطين", value: stats?.totalActive || 0, icon: Users, color: "text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-950" },
-    { label: "الحاضرين اليوم", value: stats?.presentToday || 0, icon: CalendarCheck, color: "text-green-600 bg-green-50 dark:text-green-400 dark:bg-green-950" },
-    { label: "طلبات إجازة معلقة", value: stats?.pendingLeaves || 0, icon: CalendarOff, color: "text-amber-600 bg-amber-50 dark:text-amber-400 dark:bg-amber-950" },
-    { label: "سلف معلقة", value: stats?.pendingAdvances || 0, icon: HandCoins, color: "text-red-600 bg-red-50 dark:text-red-400 dark:bg-red-950" },
-  ];
-
-  return (
-    <div className="min-h-screen bg-[#f5f5f7] dark:bg-[#1a1a2e] transition-colors duration-500">
-      {/* Header */}
-      <motion.header
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="sticky top-0 z-40 bg-white/80 dark:bg-[#1e1e3a]/80 backdrop-blur-xl border-b border-gray-200/50 dark:border-white/10"
-      >
-        <div className="container mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Link href="/dashboard">
-                <motion.div
-                  whileHover={{ x: -4, scale: 1.1 }}
-                  whileTap={{ scale: 0.9 }}
-                  transition={{ type: "spring", stiffness: 400, damping: 17 }}
-                >
-                  <Button variant="ghost" size="icon" className="rounded-xl hover:bg-gray-100 dark:hover:bg-white/10 transition-colors duration-200">
-                    <ArrowLeft className="w-5 h-5" />
-                  </Button>
-                </motion.div>
-              </Link>
-              <div>
-                <h1 className="text-xl font-bold text-gray-900 dark:text-white">إدارة الموظفين</h1>
-                <p className="text-sm text-gray-500 dark:text-gray-400">إدارة شؤون الموظفين والرواتب والحضور</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </motion.header>
-
-      <main className="container mx-auto px-6 py-6">
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          {statCards.map((stat, i) => (
-            <motion.div
-              key={stat.label}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-              className="bg-white dark:bg-[#252547] rounded-2xl p-4 shadow-sm border border-gray-100 dark:border-white/5"
-            >
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${stat.color}`}>
-                  <stat.icon className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-gray-900 dark:text-white">
-                    {statsLoading ? "..." : stat.value}
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">{stat.label}</p>
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </div>
-
-        {/* Tabs */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="w-full justify-start bg-white dark:bg-[#252547] border border-gray-100 dark:border-white/5 rounded-xl p-1 mb-6 overflow-x-auto flex-nowrap">
-            <TabsTrigger value="dashboard" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-              <BarChart3 className="w-4 h-4" />
-              لوحة التحكم
-            </TabsTrigger>
-            {canView("hrEmployees") && (
-              <TabsTrigger value="employees" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <Users className="w-4 h-4" />
-                الموظفين
-              </TabsTrigger>
-            )}
-            {canView("hrEmployees") && (
-              <TabsTrigger value="departments" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <Building2 className="w-4 h-4" />
-                الأقسام
-              </TabsTrigger>
-            )}
-            {canView("hrShifts") && (
-              <TabsTrigger value="shifts" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <Clock className="w-4 h-4" />
-                الشفتات
-              </TabsTrigger>
-            )}
-            {canView("hrAttendance") && (
-              <TabsTrigger value="attendance" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <CalendarCheck className="w-4 h-4" />
-                الحضور
-              </TabsTrigger>
-            )}
-            {canView("hrLeaves") && (
-              <TabsTrigger value="leaves" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <CalendarOff className="w-4 h-4" />
-                الإجازات
-              </TabsTrigger>
-            )}
-            {canView("hrRewards") && (
-              <TabsTrigger value="rewards" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <Award className="w-4 h-4" />
-                المكافآت والعقوبات
-              </TabsTrigger>
-            )}
-            {canView("hrAdvances") && (
-              <TabsTrigger value="advances" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <HandCoins className="w-4 h-4" />
-                السلف
-              </TabsTrigger>
-            )}
-            {canView("hrPayroll") && (
-              <TabsTrigger value="payroll" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <Banknote className="w-4 h-4" />
-                الرواتب
-              </TabsTrigger>
-            )}
-            {canView("hrHolidays") && (
-              <TabsTrigger value="holidays" className="rounded-lg gap-1.5 text-sm whitespace-nowrap">
-                <Calendar className="w-4 h-4" />
-                العطلات
-              </TabsTrigger>
-            )}
-          </TabsList>
-
-          <TabsContent value="dashboard" className="mt-0">
-            <HRDashboard onNavigate={setActiveTab} />
-          </TabsContent>
-          {canView("hrEmployees") && (
-            <TabsContent value="employees" className="mt-0">
-              <HREmployees />
-            </TabsContent>
-          )}
-          {canView("hrEmployees") && (
-            <TabsContent value="departments" className="mt-0">
-              <HRDepartments />
-            </TabsContent>
-          )}
-          {canView("hrShifts") && (
-            <TabsContent value="shifts" className="mt-0">
-              <HRShifts />
-            </TabsContent>
-          )}
-          {canView("hrAttendance") && (
-            <TabsContent value="attendance" className="mt-0">
-              <HRAttendance />
-            </TabsContent>
-          )}
-          {canView("hrLeaves") && (
-            <TabsContent value="leaves" className="mt-0">
-              <HRLeaves />
-            </TabsContent>
-          )}
-          {canView("hrRewards") && (
-            <TabsContent value="rewards" className="mt-0">
-              <HRRewardsPenalties />
-            </TabsContent>
-          )}
-          {canView("hrAdvances") && (
-            <TabsContent value="advances" className="mt-0">
-              <HRAdvances />
-            </TabsContent>
-          )}
-          {canView("hrPayroll") && (
-            <TabsContent value="payroll" className="mt-0">
-              <HRPayroll />
-            </TabsContent>
-          )}
-          {canView("hrHolidays") && (
-            <TabsContent value="holidays" className="mt-0">
-              <HRHolidays />
-            </TabsContent>
-          )}
-        </Tabs>
-      </main>
-    </div>
+  const uiCopy = useDisplayCopy();
+  const { text } = useWorkspaceLanguage();
+  const { canView, canManage, isLoading, isError, refetch } = usePermissions();
+  const [, setLocation] = useLocation();
+  const observedSearch = useSearch();
+  const [acceptedSearch, setAcceptedSearch] = useState(observedSearch);
+  const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
+  const [entryIntent, setEntryIntent] = useState<{ destination: HRWorkspaceDestination; task: string; canonicalSearch: string } | null>(null);
+  const acceptedRef = useRef(acceptedSearch);
+  const resolution = resolveHRWorkspaceRoute(acceptedSearch, canView, canManage);
+  const current = HR_WORKSPACE_DESTINATIONS.find((item) => item.id === resolution.destination);
+  const currentCanonicalSearch = `?${normalizedSearch(acceptedSearch)}`;
+  const initialTask = resolution.initialTask ?? (entryIntent?.destination === resolution.destination && entryIntent.canonicalSearch === currentCanonicalSearch ? entryIntent.task : null);
+  // Account/profile deep links remain tasks inside people, never HR permissions.
+  // A selected ID must be unambiguous; an invalid ID never becomes store-wide.
+  const peopleParams = new URLSearchParams(acceptedSearch);
+  const requestedPeopleTask = peopleParams.get("task");
+  const scopedPeopleIntent = requestedPeopleTask === "accounts" || requestedPeopleTask === "profile";
+  const requestedEmployeeId = peopleParams.has("employeeId") ? peopleParams.get("employeeId") : null;
+  const invalidPeopleIntent = scopedPeopleIntent && (
+    resolution.destination !== "people"
+    || (peopleParams.has("tab") && peopleParams.get("tab") !== "people")
+    || peopleParams.getAll("task").length !== 1
+    || peopleParams.getAll("tab").length > 1
+    || peopleParams.getAll("employeeId").length > 1
+    || (peopleParams.has("employeeId") && !hrPeopleAccountEmployeeId(requestedEmployeeId))
+    || (requestedPeopleTask === "profile" && !hrPeopleAccountEmployeeId(requestedEmployeeId))
   );
-}
+  const visibleDestinations = HR_WORKSPACE_DESTINATIONS.filter((item) => canOpenHRDestination(item.id, canView, canManage));
 
-// ─── HR DASHBOARD COMPONENT ──────────────────────────────────────────
+  useEffect(() => { acceptedRef.current = acceptedSearch; }, [acceptedSearch]);
 
-function HRDashboard({ onNavigate }: { onNavigate: (tab: string) => void }) {
-  const currentMonth = new Date().toLocaleDateString("ar-IQ", { month: "long", year: "numeric" });
-  const { data: employees } = trpc.hr.employees.list.useQuery({ status: "active" });
-  const { data: holidays } = trpc.hr.holidays.list.useQuery();
-  const { data: attendanceOverview, isLoading: attendanceLoading, error: attendanceError } = trpc.hr.attendance.dashboardOverview.useQuery();
-  const { data: rewardsOverview, isLoading: rewardsLoading, error: rewardsError } = trpc.hr.rewardsPenalties.dashboardOverview.useQuery();
+  const permitNavigation = (href: string): { permitted: boolean; handled: boolean } => {
+    const event = new CustomEvent(BEFORE_NAVIGATION_EVENT, { cancelable: true, detail: { href, cause: "destination" } });
+    const permitted = window.dispatchEvent(event);
+    return { permitted, handled: Boolean((event.detail as { handled?: boolean }).handled) };
+  };
 
-  const attendanceChartData = useMemo(() => {
-    if (!attendanceOverview) return [];
-    return [
-      { name: "حاضر", value: attendanceOverview.present, color: "#ffffff" },
-      { name: "غائب", value: attendanceOverview.absent, color: "#ef4444" },
-      { name: "متأخر", value: attendanceOverview.late, color: "#f59e0b" },
-      { name: "نصف يوم", value: attendanceOverview.halfDay, color: "#8b5cf6" },
-      { name: "عطلة", value: attendanceOverview.holiday, color: "#06b6d4" },
-      { name: "يوم إجازة", value: attendanceOverview.dayOff, color: "#6b7280" },
-    ].filter(d => d.value > 0);
-  }, [attendanceOverview]);
+  const acceptNavigation = (href: string, replace = false) => {
+    const search = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
+    acceptedRef.current = search;
+    setAcceptedSearch(search);
+    setEntryIntent(null);
+    setLocation(href, { replace });
+  };
 
-  const rewardsChartData = useMemo(() => {
-    if (!rewardsOverview) return [];
-    return [
-      { name: "المكافآت", amount: rewardsOverview.totalRewards, count: rewardsOverview.rewardCount },
-      { name: "العقوبات", amount: rewardsOverview.totalPenalties, count: rewardsOverview.penaltyCount },
-    ];
-  }, [rewardsOverview]);
+  const requestNavigation = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    // Keep native open-in-new-tab and keyboard link behaviour, including safe hrefs.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (event.currentTarget.getAttribute("aria-current") === "page") return;
+    if (normalizedSearch(href.split("?")[1] ?? "") === normalizedSearch(acceptedRef.current)) return;
+    const result = permitNavigation(href);
+    if (!result.permitted) { if (!result.handled) setPendingNavigation(href); }
+    else acceptNavigation(href);
+  };
 
-  return (
-    <div className="space-y-6">
-      {/* Monthly Overview Title */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold text-gray-900 dark:text-white">نظرة عامة - {currentMonth}</h2>
+  useEffect(() => registerWorkspaceHistoryVeto((from: URL, to: URL) => {
+    if (from.origin !== to.origin || from.pathname !== "/hr" || to.pathname !== "/hr") return true;
+    const search = to.search.slice(1);
+    if (normalizedSearch(search) === normalizedSearch(acceptedRef.current)) return true;
+    const href = `${to.pathname}${to.search}${to.hash}`;
+    const event = new CustomEvent(BEFORE_NAVIGATION_EVENT, { cancelable: true, detail: { href, cause: "history" } });
+    if (!window.dispatchEvent(event)) {
+      if (!(event.detail as { handled?: boolean }).handled) setPendingNavigation(href);
+      // The shared capture interceptor restores the native pointer. Never replace
+      // the predecessor entry, or tell Wouter about the rejected destination.
+      return false;
+    }
+    acceptedRef.current = search;
+    setEntryIntent(null);
+    setAcceptedSearch(search);
+    return true;
+  }), []);
+
+  useEffect(() => {
+    if (normalizedSearch(observedSearch) === normalizedSearch(acceptedRef.current)) return;
+    const href = `/hr${observedSearch ? `?${normalizedSearch(observedSearch)}` : ""}`;
+    const event = new CustomEvent(BEFORE_NAVIGATION_EVENT, { cancelable: true, detail: { href, cause: "history" } });
+    if (!window.dispatchEvent(event)) {
+      if (!(event.detail as { handled?: boolean }).handled) setPendingNavigation(href);
+    } else {
+      acceptedRef.current = observedSearch;
+      setEntryIntent(null);
+      setAcceptedSearch(observedSearch);
+    }
+  }, [observedSearch]);
+
+  useEffect(() => {
+    if (isLoading || isError || invalidPeopleIntent || resolution.status !== "ready" || !resolution.canonicalSearch || !resolution.destination) return;
+    if (resolution.initialTask) setEntryIntent({ destination: resolution.destination, task: resolution.initialTask, canonicalSearch: resolution.canonicalSearch });
+    const next = resolution.canonicalSearch.slice(1);
+    acceptedRef.current = next;
+    setAcceptedSearch(next);
+    setLocation(`/hr${resolution.canonicalSearch}`, { replace: true });
+  }, [isLoading, isError, invalidPeopleIntent, resolution.status, resolution.canonicalSearch, resolution.destination, resolution.initialTask, setLocation]);
+
+  let content;
+  if (isLoading) content = <OperationalQueryState kind="loading" title={text("جارٍ التحقق من صلاحيات الموارد البشرية", "Checking HR permissions")} />;
+  else if (isError) content = <OperationalQueryState kind="error" title={text("تعذر التحقق من الصلاحيات", "Unable to verify permissions")} description={text("لم تُفتح بيانات أو أفعال غير مؤكدة الصلاحية.", "No data or actions with unverified permissions were opened.")} onRetry={() => { void refetch(); }} />;
+  else if (resolution.status === "denied") content = <OperationalQueryState kind="error" title={text(uiCopy`لا تملك صلاحية ${resolution.requestedTitle}`, `No permission for ${current ? DESTINATION_ENGLISH[current.id].title : "this destination"}`)} description={text("الرابط المطلوب لم يُحوّل إلى قسم آخر. اختر وجهة مسموحة من الشريط.", "This requested link has not been redirected to another section. Choose a permitted destination.")} />;
+  else if (resolution.status === "empty") content = <div className="hr-workspace-unavailable" role="status"><h2>{text("لا توجد وجهة HR مصرح بها لهذا الحساب", "No HR destination is permitted for this account")}</h2><p>{text("يحتاج الحساب صلاحية عرض وجهة محددة. لم تُعرض ملخصات أو أرقام عامة بدلاً عنها.", "The account needs permission to view a specific destination. No general totals or summaries were substituted.")}</p></div>;
+  else if (invalidPeopleIntent) content = <OperationalQueryState kind="error" title={text("رابط مهمة الموظف غير صالح", "Invalid employee task link")} description={text("لم تُفتح بيانات أو حسابات من نطاق غير مؤكد. اختر وجهة مسموحة من الشريط.", "No data or accounts were opened for an unverified scope. Choose a permitted destination.")} />;
+  else {
+    switch (resolution.destination) {
+      case "people": content = <HRPeopleWorkspace initialTask={scopedPeopleIntent ? requestedPeopleTask : initialTask} initialEmployeeId={scopedPeopleIntent ? requestedEmployeeId : null} />; break;
+      case "attendance": content = <HRAttendanceWorkspace initialTask={initialTask} />; break;
+      case "schedule": content = <HRScheduleWorkspace initialTask={initialTask} />; break;
+      case "time-off": content = <HRTimeOffWorkspace initialTask={initialTask} />; break;
+      case "entitlements": content = <HREntitlementsWorkspace initialTask={initialTask} />; break;
+      case "payroll": content = <HRPayrollWorkspace initialTask={initialTask} />; break;
+    }
+  }
+
+  return <CounterPage page="hr-management" className="hr-workspace pearl-hr milon-v8-page">
+    <main className="hr-workspace-main min-w-0" data-milon-page="HRManagement" data-launcher-page-pending={isLoading || undefined}>
+      <CounterPageHeader icon={current ? DESTINATION_ICONS[current.id] : Users} eyebrow={text("الموارد البشرية", "Human resources")} title={current ? text(current.title, DESTINATION_ENGLISH[current.id].title) : text("الموارد البشرية", "Human resources")} subtitle={current ? text(current.description, DESTINATION_ENGLISH[current.id].description) : text("اختر مهمة مصرحاً بها لهذا الحساب.", "Choose a task permitted for this account.")} />
+      {!isLoading && !isError && visibleDestinations.length > 0 && <nav className="hr-workspace-navigation" aria-label={text("وجهات الموارد البشرية", "Human resources destinations")} data-hr-support-navigation>
+        {visibleDestinations.map((item) => <a key={item.id} href={`/hr?tab=${item.id}`} aria-current={resolution.destination === item.id ? "page" : undefined} onClick={(event) => requestNavigation(event, `/hr?tab=${item.id}`)} className="hr-workspace-navigation-link">
+          <CounterIcon icon={DESTINATION_ICONS[item.id]} kind="navigation" aria-hidden="true" /><span>{text(item.title, DESTINATION_ENGLISH[item.id].title)}</span>
+        </a>)}
+      </nav>}
+      <div className="hr-workspace-content" data-hr-workspace-destination={resolution.status === "ready" && !isLoading && !isError ? resolution.destination : undefined}>
+        <Suspense fallback={<div className="contents" data-launcher-page-pending><OperationalQueryState kind="loading" title={text(uiCopy`جارٍ فتح ${current?.title ?? uiCopy("المهمة")}`, `Opening ${current ? DESTINATION_ENGLISH[current.id].title : "task"}`)} /></div>}>{content}</Suspense>
       </div>
-
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Attendance Pie Chart */}
-        <div className="bg-white dark:bg-[#252547] rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-white/5">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-            <CalendarCheck className="w-5 h-5 text-green-500" />
-            توزيع الحضور هذا الشهر
-          </h3>
-          {attendanceLoading ? (
-            <div className="h-[250px] flex items-center justify-center">
-              <div className="animate-pulse flex flex-col items-center gap-2">
-                <div className="w-[180px] h-[180px] rounded-full bg-gray-200 dark:bg-gray-700" />
-                <p className="text-xs text-gray-400">جاري التحميل...</p>
-              </div>
-            </div>
-          ) : attendanceError ? (
-            <p className="text-sm text-red-500 text-center py-12">حدث خطأ في تحميل بيانات الحضور</p>
-          ) : attendanceChartData.length > 0 ? (
-            <div className="h-[250px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={attendanceChartData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={90}
-                    paddingAngle={3}
-                    dataKey="value"
-                    label={({ name, value }) => `${name}: ${value}`}
-                    labelLine={false}
-                  >
-                    {attendanceChartData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip
-                    contentStyle={{ borderRadius: "12px", border: "none", boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}
-                  />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-12">لا توجد بيانات حضور لهذا الشهر</p>
-          )}
-        </div>
-
-        {/* Rewards vs Penalties Bar Chart */}
-        <div className="bg-white dark:bg-[#252547] rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-white/5">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-            <Award className="w-5 h-5 text-purple-500" />
-            المكافآت مقابل العقوبات
-          </h3>
-          {rewardsLoading ? (
-            <div className="h-[250px] flex items-center justify-center">
-              <div className="animate-pulse flex flex-col items-center gap-3">
-                <div className="w-full h-8 bg-gray-200 dark:bg-gray-700 rounded" />
-                <div className="w-3/4 h-8 bg-gray-200 dark:bg-gray-700 rounded" />
-                <p className="text-xs text-gray-400">جاري التحميل...</p>
-              </div>
-            </div>
-          ) : rewardsError ? (
-            <p className="text-sm text-red-500 text-center py-12">حدث خطأ في تحميل بيانات المكافآت</p>
-          ) : rewardsOverview && (rewardsOverview.totalRewards > 0 || rewardsOverview.totalPenalties > 0) ? (
-            <div className="h-[250px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={rewardsChartData} layout="vertical">
-                  <XAxis type="number" tick={{ fontSize: 12 }} />
-                  <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={70} />
-                  <RechartsTooltip
-                    contentStyle={{ borderRadius: "12px", border: "none", boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}
-                    formatter={(value: number) => [`${value.toLocaleString()} د.ع`, "المبلغ"]}
-                  />
-                  <Bar dataKey="amount" radius={[0, 8, 8, 0]}>
-                    <Cell fill="#ffffff" />
-                    <Cell fill="#ef4444" />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-12">لا توجد مكافآت أو عقوبات لهذا الشهر</p>
-          )}
-          {rewardsOverview && (
-            <div className="mt-4 flex items-center justify-center gap-6 text-sm">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-green-500" />
-                <span className="text-gray-600 dark:text-gray-300">{rewardsOverview.rewardCount} مكافأة</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <TrendingDown className="w-4 h-4 text-red-500" />
-                <span className="text-gray-600 dark:text-gray-300">{rewardsOverview.penaltyCount} عقوبة</span>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Employees Overview */}
-        <div className="bg-white dark:bg-[#252547] rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-white/5">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-            <Users className="w-5 h-5 text-blue-500" />
-            الموظفين النشطين
-          </h3>
-          {employees && employees.length > 0 ? (
-            <div className="space-y-2 max-h-[300px] overflow-y-auto">
-              {employees.slice(0, 10).map((emp: any) => (
-                <div key={emp.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-                      <span className="text-xs font-bold text-blue-600 dark:text-blue-400">{emp.name?.charAt(0)}</span>
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-gray-900 dark:text-white">{emp.name}</p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">{emp.jobTitle || emp.departmentName || "--"}</p>
-                    </div>
-                  </div>
-                  <span className="text-xs text-gray-500 dark:text-gray-400">{emp.baseSalary?.toLocaleString()} د.ع</span>
-                </div>
-              ))}
-              {employees.length > 10 && (
-                <p className="text-xs text-center text-gray-500 dark:text-gray-400 pt-2">و {employees.length - 10} موظف آخر...</p>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-8">لا يوجد موظفين مسجلين</p>
-          )}
-        </div>
-
-        {/* Upcoming Holidays */}
-        <div className="bg-white dark:bg-[#252547] rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-white/5">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-amber-500" />
-            العطلات الرسمية القادمة
-          </h3>
-          {holidays && holidays.length > 0 ? (
-            <div className="space-y-2 max-h-[300px] overflow-y-auto">
-              {holidays
-                .filter((h: any) => h.date >= new Date().toISOString().split("T")[0])
-                .slice(0, 8)
-                .map((h: any) => (
-                  <div key={h.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-full bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center">
-                        <Calendar className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-gray-900 dark:text-white">{h.name}</p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">{h.isRecurring ? "سنوي" : "مرة واحدة"}</p>
-                      </div>
-                    </div>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">{formatDate(h.date)}</span>
-                  </div>
-                ))}
-              {holidays.filter((h: any) => h.date >= new Date().toISOString().split("T")[0]).length === 0 && (
-                <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">لا توجد عطلات قادمة</p>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-8">لم يتم إضافة عطلات بعد</p>
-          )}
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="bg-white dark:bg-[#252547] rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-white/5">
-        <h3 className="text-base font-semibold text-gray-900 dark:text-white mb-4">إجراءات سريعة</h3>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <QuickActionButton icon={CalendarCheck} label="تسجيل حضور اليوم" onClick={() => onNavigate("attendance")} />
-          <QuickActionButton icon={Banknote} label="إنشاء كشف رواتب" onClick={() => onNavigate("payroll")} />
-          <QuickActionButton icon={Users} label="إضافة موظف جديد" onClick={() => onNavigate("employees")} />
-          <QuickActionButton icon={CalendarOff} label="إدارة الإجازات" onClick={() => onNavigate("leaves")} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function QuickActionButton({ icon: Icon, label, onClick }: { icon: any; label: string; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex flex-col items-center gap-2 p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors text-center group"
-    >
-      <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center group-hover:scale-110 transition-transform">
-        <Icon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-      </div>
-      <span className="text-xs font-medium text-gray-700 dark:text-gray-300">{label}</span>
-    </button>
-  );
+    </main>
+    <AlertDialog open={pendingNavigation !== null} onOpenChange={(open) => { if (!open) setPendingNavigation(null); }}>
+      <AlertDialogContent className="pearl-hr-dialog">
+        <AlertDialogHeader><AlertDialogTitle>{text("توجد تعديلات غير محفوظة", "Unsaved changes")}</AlertDialogTitle><AlertDialogDescription>{text("المغادرة تتجاهل مسودة المهمة الحالية، ولا تحفظها تلقائياً أو تغير أي سجل. هل تريد البقاء أم تجاهل المسودة والانتقال؟", "Leaving discards the current task draft. It does not save automatically or change a record. Stay, or discard and continue?")}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter className="milon-v8-dialog-footer"><AlertDialogCancel>{text("البقاء في المهمة", "Stay in this task")}</AlertDialogCancel><AlertDialogAction onClick={() => { const href = pendingNavigation; setPendingNavigation(null); if (href) acceptNavigation(href); }}>{text("تجاهل المسودة والانتقال", "Discard draft and continue")}</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </CounterPage>;
 }

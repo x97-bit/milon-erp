@@ -1,16 +1,25 @@
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
+import { useDirection } from "@radix-ui/react-direction";
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
+  const tableLabel = props["aria-label"];
+  const direction = useDirection(props.dir === "ltr" || props.dir === "rtl" ? props.dir : undefined);
+
   return (
     <div
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      data-counter-table-scroll=""
+      className="milon-v8-scroll relative w-full overflow-x-auto"
+      tabIndex={0}
+      role={tableLabel ? "region" : undefined}
+      aria-label={tableLabel ? `${direction === "rtl" ? "جدول قابل للتمرير" : "Scrollable table"}: ${tableLabel}` : undefined}
     >
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-sm", className)}
+        data-counter-table=""
+        className={cn("counter-table w-full caption-bottom text-sm", className)}
         {...props}
       />
     </div>
@@ -63,12 +72,17 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   );
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+function TableHead({
+  className,
+  scope,
+  ...props
+}: React.ComponentProps<"th">) {
   return (
     <th
       data-slot="table-head"
+      scope={scope ?? "col"}
       className={cn(
-        "text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "text-foreground h-10 px-2 text-start align-middle font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className
       )}
       {...props}

@@ -1,1157 +1,1760 @@
+import { useSyncExternalStore } from "react";
+import { sessionChangeStamp, subscribeToSessionChanges } from "@/lib/sessionEvents";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
- * DESIGN: Milon - Premium POS (Point of Sale) Interface
- * Full-screen professional POS with large product cards, premium visuals, and elegant cart
- * Supports all product types: phones, accessories, spare parts, other
+ * Milon Counter — cashier-style "new sale" screen (/new-sale).
+ *
+ * Layout inspired by desktop POS software: invoice header fields, a dense items
+ * table, a keypad with price/quantity/discount actions, a large net total with
+ * the amount in words, and function keys (F9 pay, F2 new, F4 find, Del, Esc).
+ *
+ * Sale rules are unchanged: today's till must be open, live stock is checked
+ * (reserved units excluded), employees sell on today's date only, transfers
+ * need a reference, below-cost lines need confirmation, and the cart is kept
+ * when the server refuses the sale.
  */
-
-import { useState, useMemo, useCallback } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Plus, X, Package, AlertCircle, Trash2, ShoppingCart, Check,
-  Store, ScanBarcode, Smartphone, Headphones, Wrench, Box,
-  Search, Minus, User, Calendar, Shield, Receipt, Percent, Tag,
-  ArrowRight, CreditCard, AlertTriangle, TrendingDown
-} from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import type { SalesFormData, SaleItem, WarrantyPeriod, ProductType } from "@/types/sales";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as React from "react";
+import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
-import { useBusinessSettings } from "@/hooks/useBusinessSettings";
-import { BarcodeScanInput } from "@/components/BarcodeScanInput";
-import { playSuccessSound, playErrorSound, playInfoSound } from "@/lib/scanSounds";
-import { toast } from "sonner";
-import { Link } from "wouter";
+import { cn } from "@/lib/utils";
+import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
+import type { SaleItem, SalesEntry, SalesFormData, WarrantyPeriod } from "@/types/sales";
+import { businessDate } from "@shared/businessDate";
+import { employeeSaleDateError, paymentReferenceError, saleNeedsPaymentReference, PAYMENT_REFERENCE_MAX_LENGTH } from "@shared/saleRules";
+import { SalesTillBar, useSalesTillGate } from "@/components/sales/SalesTillBar";
+import { SaleStockBalance, calculateSaleStockBalance } from "@/components/sales/SaleStockBalance";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { usePosPresentation } from "@/components/sales/pos/PosPresentation";
+import { playErrorSound, playInfoSound, playSuccessSound } from "@/lib/scanSounds";
+import { brandLogoSrc } from "@/components/branding/BrandLogo";
+import { PosDialog } from "@/components/sales/pos/PosDialog";
+import { PosIcon } from "@/components/sales/pos/posIcons";
+import { PosLineEditor, type PosLineDraft } from "@/components/sales/pos/PosLineEditor";
+import { PosProductPicker } from "@/components/sales/pos/PosProductPicker";
+import { PosThumb } from "@/components/sales/pos/PosThumb";
+import { PosCustomerPicker, PosCustomerProfileLabel } from "@/components/sales/pos/PosCustomerPicker";
+import { customerProfileMatchesDraft, useCustomerDirectoryAvailability, type PosCustomerProfile } from "@/components/sales/pos/customerDirectoryContract";
+import { PosDebtAccountPicker as ExistingDebtAccountPicker, formatRemaining as formatDebtAccountRemaining, type ExistingDebtAccount } from "@/components/sales/pos/PosDebtAccountPicker";
+import {
+  applyKeypadKey,
+  cashChange,
+  computeSaleTotals,
+  KEYPAD_MAX_DIGITS,
+  digitsOnly,
+  displayName,
+  findByExactCode,
+  formatIQD,
+  installmentMonthly,
+  maxSellable,
+  MAX_UNIT_PRICE_IQD,
+  unitCost,
+  type PosDiscountType,
+  type PosPaymentMethod,
+  type PosSaleType,
+} from "@/components/sales/pos/posLogic";
+import "@/styles/pearl-03-pos.css";
+import "./SalesForm.customer.css";
+import { CustomerCard } from "./sales/pos/CustomerCard";
+import { saleIntentFingerprint } from "@shared/saleCheckout";
 
-const productTypeLabels: Record<string, string> = {
-  phone: "هاتف",
-  accessory: "إكسسوار",
-  spare_part: "قطع غيار",
-  other: "أخرى",
-};
+const InvoiceModal = lazy(() => import("@/components/InvoiceModal").then((module) => ({ default: module.InvoiceModal })));
 
-const productTypeIcons: Record<string, any> = {
-  phone: Smartphone,
-  accessory: Headphones,
-  spare_part: Wrench,
-  other: Box,
-};
+/** What the page returns after saving: false/null keeps the cart; the created sale shows its invoice number. */
+export type SaleSubmitResult = void | boolean | null | { id: string; invoiceNumber?: string | null; loyaltyPointsEarned?: number | null; totalPriceDinar?: number | null; paidNowDinar?: number | null; remainingDinar?: number | null; linkedDebtId?: string | null };
 
 interface SalesFormProps {
-  onSubmit: (data: SalesFormData, inventoryIds: string[]) => void;
+  /** Return (or resolve) false when the sale was not recorded, so the cart is kept. */
+  onSubmit: (data: SalesFormData, inventoryIds: string[]) => SaleSubmitResult | Promise<SaleSubmitResult>;
   isOpen: boolean;
   onClose: () => void;
+  /** Read-only store identity from the page's existing business-settings adapter. */
+  storeNumber?: string;
 }
 
-const getTodayDate = () => new Date().toISOString().split("T")[0];
+type Tone = "ok" | "warn" | "err" | undefined;
+type FieldKey = "seller" | "customer" | "warDays" | "ref" | "dco" | "months" | "down" | "disc" | "recv" | "paidNow";
+type SuccessSummary = {
+  invoiceNumber: string | null;
+  customerName: string;
+  saleType: string;
+  saleTypeKey: PosSaleType;
+  paymentMethodKey: PosPaymentMethod;
+  lines: number;
+  units: number;
+  net: number;
+  change: number | null;
+  loyaltyPoints: number;
+  entry: SalesEntry;
+};
+type PosPrompt =
+  | { kind: "review"; lossConfirmed: boolean }
+  | { kind: "loss" }
+  | { kind: "clear" }
+  | { kind: "new" }
+  | { kind: "leave"; to: string | null }
+  | { kind: "success"; summary: SuccessSummary };
 
-export function SalesForm({ onSubmit, isOpen, onClose }: SalesFormProps) {
-  const { data: inStockItems = [] } = trpc.inventory.listAvailable.useQuery();
-  const { settings } = useBusinessSettings();
+const MAX_LINES = 200;
+const getTodayDate = () => businessDate();
+
+function sessionDisplayName(): string {
+  try {
+    return sessionStorage.getItem("authDisplayName") || localStorage.getItem("authDisplayName") || "";
+  } catch {
+    return "";
+  }
+}
+
+function useBaghdadClock(): string {
+  const read = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Baghdad", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
+  const [now, setNow] = useState(read);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(read()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+  return now;
+}
+
+const isTypingTarget = (target: EventTarget | null) => {
+  const node = target as HTMLElement | null;
+  return Boolean(node && (node.tagName === "INPUT" || node.tagName === "SELECT" || node.tagName === "TEXTAREA" || node.isContentEditable));
+};
+
+export function SalesForm(props: SalesFormProps) {
+  const sessionKey = useSyncExternalStore(subscribeToSessionChanges, sessionChangeStamp, sessionChangeStamp);
+  return <CashierSession key={sessionKey} {...props} />;
+}
+function CashierSession({ onSubmit, isOpen, onClose, storeNumber }: SalesFormProps) {
+  const uiCopy = useDisplayCopy();
+  const displayLocale = useDisplayLocale();
+  const stockQuery = trpc.inventory.listAvailable.useQuery();
+  const inStockItems = stockQuery.data ?? [];
+  const tillGate = useSalesTillGate();
+  const { isAdmin: canChooseSaleDate, canView, permissions, isLoading: permissionsLoading } = usePermissions();
+  const { text: workspaceText, isRtl, language } = useWorkspaceLanguage();
+  const messagePairs = useRef(new Map<string, readonly [string, string]>());
+  const text = useCallback((arabic: string, english: string) => {
+    messagePairs.current.set(arabic, [arabic, english]);
+    messagePairs.current.set(english, [arabic, english]);
+    return workspaceText(arabic, english);
+  }, [workspaceText]);
+  const { lineCount, unitCount, saleTypeLabel, detail, words, queryFailure, searchRows } = usePosPresentation();
+  const canAddSale = canChooseSaleDate || (!permissionsLoading && permissions.salesAdd);
+  const [, setLocation] = useLocation();
+  const clock = useBaghdadClock();
+  const directoryAvailability = useCustomerDirectoryAvailability();
+  const directoryEnabled = directoryAvailability.enabled;
+  const workflow = directoryAvailability.workflow;
+
+  // ── Invoice state ──────────────────────────────────────────────────────
   const [selectedItems, setSelectedItems] = useState<SaleItem[]>([]);
-  const [sellerName, setSellerName] = useState("");
+  const [selIndex, setSelIndex] = useState(-1);
+  const [entry, setEntry] = useState("");
+  const [sellerName, setSellerName] = useState(sessionDisplayName);
+  const [guestMode, setGuestMode] = useState(true);
+  const [customerSearchDirty, setCustomerSearchDirty] = useState(false);
+  const [customerOverlayOpen, setCustomerOverlayOpen] = useState(false);
+  const [refreshingCheckout, setRefreshingCheckout] = useState(false);
+  const checkoutRefreshRef = useRef(false);
+  const receiptAttempt = useRef<{ fingerprint: string; requestId: string } | null>(null);
+  const reviewBalance = useRef<string | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [customerCountAnchor, setCustomerCountAnchor] = useState<HTMLDivElement | null>(null);
+  const [customerProfile, setCustomerProfile] = useState<PosCustomerProfile | null>(null);
+  const [customerDraftGeneration, setCustomerDraftGeneration] = useState(0);
+  const previousDirectoryEnabled = useRef(`${directoryEnabled}:${workflow}`);
+  useEffect(() => {
+    if (previousDirectoryEnabled.current === `${directoryEnabled}:${workflow}`) return;
+    previousDirectoryEnabled.current = `${directoryEnabled}:${workflow}`;
+    // Never silently demote an already selected profile to legacy phone debt.
+    // A new operational mode requires the cashier to enter a deliberate identity.
+    if (customerProfile) {
+      setCustomerName("");
+      setCustomerPhone("");
+    }
+    setCustomerProfile(null);
+    setExistingDebtId("");
+    setExistingDebtSummary(null);
+    setExistingDebtSelectionValid(true);
+  }, [directoryEnabled, workflow]);
+  const trustedCustomerProfile = directoryEnabled && customerProfileMatchesDraft(customerProfile, customerName, customerPhone) ? customerProfile : null;
   const [saleDate, setSaleDate] = useState(getTodayDate());
   const [warrantyPeriod, setWarrantyPeriod] = useState<WarrantyPeriod>("none");
-  const [warrantyDays, setWarrantyDays] = useState<number>(0);
-  const [warrantyNotes, setWarrantyNotes] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | ProductType>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [discountType, setDiscountType] = useState<"percentage" | "fixed">("percentage");
-  const [discountValue, setDiscountValue] = useState<number>(0);
-  const [showDiscount, setShowDiscount] = useState(false);
-  const [showMobileCart, setShowMobileCart] = useState(false);
-  // Payment & Sale Type
-  const [paymentMethod, setPaymentMethod] = useState<"cash" | "electronic">("cash");
-  const [saleType, setSaleType] = useState<"cash" | "credit" | "installment" | "delivery">("cash");
-  const [installmentMonths, setInstallmentMonths] = useState<number>(3);
-  const [installmentDownPayment, setInstallmentDownPayment] = useState<number>(0);
+  const [warrantyDays, setWarrantyDays] = useState("");
+  const [discountType, setDiscountType] = useState<PosDiscountType>("fixed");
+  const [discountValue, setDiscountValue] = useState("");
+  const [received, setReceived] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>("cash");
+  const [saleType, setSaleType] = useState<PosSaleType>("cash");
+  const [paidNow, setPaidNow] = useState("");
+  const [existingDebtId, setExistingDebtId] = useState("");
+  const [existingDebtSelectionValid, setExistingDebtSelectionValid] = useState(true);
+  // Display-only snapshot from an explicit selection; never enters the sale payload.
+  const [existingDebtSummary, setExistingDebtSummary] = useState<ExistingDebtAccount | null>(null);
+  const [installmentMonths, setInstallmentMonths] = useState("3");
+  const [installmentDownPayment, setInstallmentDownPayment] = useState("");
   const [deliveryCompanyId, setDeliveryCompanyId] = useState("");
-  const [deliveryFee, setDeliveryFee] = useState<number>(0);
+  const [deliveryFee, setDeliveryFee] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [showQuickAddCompany, setShowQuickAddCompany] = useState(false);
   const [quickCompanyName, setQuickCompanyName] = useState("");
-  
-  // Fetch delivery companies
-  const { data: deliveryCompanies = [], refetch: refetchCompanies } = trpc.delivery.listCompanies.useQuery();
+
+  // ── Screen state ───────────────────────────────────────────────────────
+  const [query, setQuery] = useState("");
+  const [resultsOpen, setResultsOpen] = useState(false);
+  const [activeResult, setActiveResult] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [editKey, setEditKey] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<PosPrompt | null>(null);
+  const [invoiceEntry, setInvoiceEntry] = useState<SalesEntry | null>(null);
+  const [lastSale, setLastSale] = useState<SuccessSummary | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [approvedLeave, setApprovedLeave] = useState<{ to: string | null } | null>(null);
+  const [invalidField, setInvalidField] = useState<FieldKey | null>(null);
+  const [fieldError, setFieldError] = useState<{ field: FieldKey; text: string } | null>(null);
+  const [status, setStatus] = useState<{ text: string; tone: Tone }>({ text: text("جاهز · امسح الباركود أو ابحث عن صنف", "Ready \u00b7 Scan a barcode or search for an item"), tone: undefined });
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const safeButtonRef = useRef<HTMLButtonElement>(null);
+  const newSaleButtonRef = useRef<HTMLButtonElement>(null);
+  const fieldRefs = {
+    seller: useRef<HTMLInputElement>(null),
+    customer: useRef<HTMLInputElement>(null),
+    warDays: useRef<HTMLInputElement>(null),
+    ref: useRef<HTMLInputElement>(null),
+    dco: useRef<HTMLSelectElement>(null),
+    months: useRef<HTMLInputElement>(null),
+    down: useRef<HTMLInputElement>(null),
+    disc: useRef<HTMLInputElement>(null),
+    recv: useRef<HTMLInputElement>(null),
+    paidNow: useRef<HTMLInputElement>(null),
+  } satisfies Record<FieldKey, React.RefObject<HTMLElement | null>>;
+  const scanRef = useRef({ code: "", last: 0, entryBefore: "" });
+
+  const { data: deliveryCompanies = [], refetch: refetchCompanies } = trpc.delivery.listCompanies.useQuery(undefined, { enabled: saleType === "delivery" });
   const createCompanyMutation = trpc.delivery.createCompany.useMutation({
     onSuccess: (data) => {
-      refetchCompanies();
+      void refetchCompanies();
       setDeliveryCompanyId(data.id);
       setShowQuickAddCompany(false);
       setQuickCompanyName("");
+      say(text("أُضيفت شركة التوصيل واختيرت للفاتورة", "Delivery company added and selected for this invoice"), "ok");
     },
+    onError: (error) => say(text(uiCopy`تعذرت إضافة الشركة: ${error.message}`, queryFailure(error, "Could not add the delivery company. Review the error and retry.")), "err"),
   });
 
-  // Filter inventory items by type and search
-  const filteredInStockItems = useMemo(() => {
-    return inStockItems.filter((item) => {
-      const matchesType = typeFilter === "all" || item.productType === typeFilter;
-      const matchesSearch = !searchQuery ||
-        (item.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.model || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.imei || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.color || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.barcode || "").toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesType && matchesSearch;
+  const say = useCallback((text: string, tone?: Tone) => setStatus({ text, tone }), []);
+  useEffect(() => {
+    setStatus((current) => {
+      const pair = messagePairs.current.get(current.text);
+      return pair ? { ...current, text: workspaceText(pair[0], pair[1]) } : current;
     });
-  }, [inStockItems, typeFilter, searchQuery]);
+  }, [language, workspaceText]);
 
-  // Calculate totals
-  const totals = useMemo(() => {
-    return selectedItems.reduce(
-      (acc, item) => ({
-        dinar: acc.dinar + (item.priceDinar * (item.quantity || 1)),
-      }),
-      { dinar: 0 }
-    );
-  }, [selectedItems]);
+  // ── Stock helpers ──────────────────────────────────────────────────────
+  const stockById = useMemo(() => new Map(inStockItems.map((row) => [row.id, row])), [inStockItems]);
 
-  // Calculate discount
-  const discountAmount = useMemo(() => {
-    if (!discountValue || discountValue <= 0) return 0;
-    if (discountType === "percentage") {
-      return Math.round((totals.dinar * Math.min(discountValue, 100)) / 100);
-    }
-    return Math.min(discountValue, totals.dinar);
-  }, [discountType, discountValue, totals.dinar]);
+  /** Units of this product that may be sold now (reserved units for maintenance excluded). */
+  const availableFor = useCallback((inventoryId: string) => {
+    const inventoryItem = stockById.get(inventoryId);
+    if (!inventoryItem) return 0;
+    if ((inventoryItem.productType || "phone") === "phone") return maxSellable(inventoryItem);
+    return Math.max(0, (inventoryItem?.quantity ?? 0) - (inventoryItem?.reservedQuantity ?? 0));
+  }, [stockById]);
 
-  const finalTotal = totals.dinar - discountAmount;
+  const selectedQuantitiesByInventoryId = useMemo(
+    () => new Map(selectedItems.map((item) => [item.inventoryId, item.quantity || 1])),
+    [selectedItems],
+  );
 
-  // Add item to cart
-  const addToCart = useCallback((inventoryId: string) => {
-    setSelectedItems((prev) => {
-      const existing = prev.find((i) => i.inventoryId === inventoryId);
-      if (existing) {
-        const inventoryItem = inStockItems.find((i) => i.id === inventoryId);
-        const isPhone = (inventoryItem?.productType || "phone") === "phone";
-        if (!isPhone) {
-          const maxQty = inventoryItem?.quantity || 1;
-          const currentQty = existing.quantity || 1;
-          if (currentQty < maxQty) {
-            return prev.map((i) =>
-              i.inventoryId === inventoryId
-                ? { ...i, quantity: currentQty + 1 }
-                : i
-            );
-          }
-        }
-        return prev;
+  const stockConflictItem = useMemo(() => selectedItems.find((item) => {
+    const inventoryItem = stockById.get(item.inventoryId);
+    if (!inventoryItem) return true;
+    return calculateSaleStockBalance({
+      productType: inventoryItem.productType,
+      quantity: inventoryItem.quantity,
+      reservedQuantity: inventoryItem.reservedQuantity,
+      selectedQuantity: item.quantity || 1,
+    }).exceedsAvailable;
+  }), [stockById, selectedItems]);
+  const conflictStock = stockConflictItem ? stockById.get(stockConflictItem.inventoryId) : undefined;
+
+  // ── Money ──────────────────────────────────────────────────────────────
+  const discountNumber = Number(discountValue) || 0;
+  const totals = useMemo(() => computeSaleTotals(selectedItems, discountType, discountNumber), [selectedItems, discountType, discountNumber]);
+  const isCashCounter = saleType === "cash" && paymentMethod === "cash";
+  const receivedNumber = received === "" ? null : Number(received);
+  const change = isCashCounter ? cashChange(totals.net, receivedNumber) : { kind: "none" as const };
+  const downPaymentNumber = saleType === "installment" ? Number(installmentDownPayment) || 0 : 0;
+  const paidNowNumber = saleType === "partial" ? Number(paidNow) || 0 : 0;
+  const partialPaymentValid = Number.isSafeInteger(paidNowNumber) && paidNowNumber > 0 && paidNowNumber < totals.net;
+  const financedBalance = saleType === "partial" ? Math.max(0, totals.net - paidNowNumber) : 0;
+  const usesDebtAccount = saleType === "credit" || saleType === "partial";
+  const monthsNumber = Number(installmentMonths) || 0;
+  const monthly = saleType === "installment" ? installmentMonthly(totals.net, downPaymentNumber, monthsNumber) : null;
+  const needsReference = saleNeedsPaymentReference({ paymentMethod, saleType, downPayment: downPaymentNumber, paidNow: paidNowNumber });
+
+  const lossWarnings = useMemo(() => selectedItems.flatMap((item) => {
+    const inventoryItem = stockById.get(item.inventoryId);
+    if (!inventoryItem) return [];
+    const cost = unitCost(inventoryItem);
+    if (!(cost > 0) || item.priceDinar >= cost) return [];
+    const quantity = item.quantity || 1;
+    return [{ inventoryId: item.inventoryId, name: displayName(item), lossAmount: (cost - item.priceDinar) * quantity }];
+  }), [selectedItems, stockById]);
+  const totalLoss = lossWarnings.reduce((sum, warning) => sum + warning.lossAmount, 0);
+  const lossIds = useMemo(() => new Set(lossWarnings.map((warning) => warning.inventoryId)), [lossWarnings]);
+
+  const selectedLine = selIndex >= 0 ? selectedItems[selIndex] : undefined;
+  const anyDialogOpen = pickerOpen || editKey !== null || prompt !== null || invoiceEntry !== null || customerOverlayOpen;
+  const requiresProfile = workflow && (usesDebtAccount || saleType === "installment");
+  const customerBalance = trpc.customerView?.balance?.useQuery({ id: trustedCustomerProfile?.id || "" }, { enabled: workflow && !!trustedCustomerProfile && usesDebtAccount });
+  const draftDirty = selectedItems.length > 0 || customerSearchDirty || !!customerName || !!customerPhone || !!customerProfile || saleType !== "cash" || paymentMethod !== "cash" || !!paymentReference || !!paidNow || !!received || !!discountValue || !!deliveryCompanyId || !!deliveryFee || warrantyPeriod !== "none" || saleDate !== getTodayDate() || sellerName !== sessionDisplayName();
+  const changeCustomer = () => { setCustomerProfile(null); setCustomerName(""); setCustomerPhone(""); setGuestMode(false); reviewBalance.current = null; };
+  const chooseGuest = () => { changeCustomer(); setGuestMode(true); setCustomerSearchDirty(false); setCustomerDraftGeneration(value => value + 1); };
+  useEffect(() => {
+    const returned = () => {
+      if (!isOpen) return;
+      void stockQuery.refetch();
+      void customerBalance?.refetch();
+      reviewBalance.current = null;
+      say(text("حدّثت حالة المخزون والحساب؛ راجع الأسعار قبل الحفظ.", "Stock and account state refreshed; review prices before saving."), "warn");
+      searchRef.current?.focus();
+    };
+    window.addEventListener("xm:customer-return", returned);
+    return () => window.removeEventListener("xm:customer-return", returned);
+  }, [isOpen, stockQuery.refetch, customerBalance?.refetch, text]);
+
+  const markInvalid = (field: FieldKey, text: string) => {
+    setInvalidField(field);
+    setFieldError({ field, text });
+    say(text, "err");
+    playErrorSound();
+    fieldRefs[field].current?.focus();
+    // Keep the invalid control below the sticky checkout dock, including on phones.
+    fieldRefs[field].current?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  };
+  const clearInvalid = (field: FieldKey) => { if (invalidField === field) setInvalidField(null); };
+  const renderFieldError = (field: FieldKey) => {
+    if (invalidField !== field || fieldError?.field !== field) return null;
+    const pair = messagePairs.current.get(fieldError.text);
+    return <p id={`pos-error-${field}`} className="t-red col-span-full w-full text-base">{pair ? workspaceText(pair[0], pair[1]) : fieldError.text}</p>;
+  };
+
+  // ── Cart operations ────────────────────────────────────────────────────
+  const addToCart = useCallback((row: (typeof inStockItems)[number]): boolean => {
+    const name = displayName(row);
+    const available = availableFor(row.id);
+    const index = selectedItems.findIndex((item) => item.inventoryId === row.id);
+    if (index >= 0) {
+      const current = selectedItems[index].quantity || 1;
+      setSelIndex(index);
+      if (current + 1 > available) {
+        say((row.productType || "phone") === "phone" ? text(uiCopy`«${name}» في الفاتورة؛ الهاتف قطعة واحدة بـ IMEI خاص`, `“${name}” is already in the invoice; a phone is one IMEI unit`) : text(uiCopy`لا توجد كمية إضافية من «${name}»: المتاح للبيع ${available}`, `No additional stock for “${name}”: ${available} available`), "err");
+        playErrorSound();
+        return false;
       }
+      setSelectedItems((prev) => prev.map((item) => item.inventoryId === row.id ? { ...item, quantity: current + 1 } : item));
+      say(text(uiCopy`«${name}» الكمية ${current + 1} · يبقى في المخزون بعد البيع ${available - current - 1}`, `“${name}” quantity ${current + 1} · ${available - current - 1} remaining after sale`), "ok");
+      playSuccessSound();
+      return true;
+    }
+    if (available < 1) {
+      say(text(uiCopy`«${name}» غير متاح للبيع الآن (نفد أو محجوز للصيانة)`, `“${name}” is unavailable (out of stock or reserved for maintenance)`), "err");
+      playErrorSound();
+      return false;
+    }
+    if (selectedItems.length >= MAX_LINES) {
+      say(text(uiCopy`الفاتورة تتسع لـ ${MAX_LINES} صنف كحد أعلى`, `An invoice can contain at most ${MAX_LINES} items`), "err");
+      playErrorSound();
+      return false;
+    }
+    setSelectedItems((prev) => [...prev, {
+      inventoryId: row.id,
+      name: row.name || row.model || "",
+      productType: (row.productType || "phone") as SaleItem["productType"],
+      model: row.model || undefined,
+      color: row.color || undefined,
+      imei: row.imei || undefined,
+      storage: row.storage || undefined,
+      quantity: 1,
+      expectedCatalogPriceDinar: row.salePriceDinar || 0,
+      priceDinar: row.salePriceDinar || 0,
+      priceUSD: 0,
+    }]);
+    setSelIndex(selectedItems.length);
+    say(text(uiCopy`أُضيف «${name}» · يبقى في المخزون بعد البيع ${available - 1}`, `Added “${name}” · ${available - 1} remaining after sale`), "ok");
+    playSuccessSound();
+    return true;
+  }, [availableFor, say, selectedItems, text]);
 
-      const inventoryItem = inStockItems.find((i) => i.id === inventoryId);
-      if (inventoryItem) {
-        return [
-          ...prev,
-          {
-            inventoryId: inventoryItem.id,
-            name: inventoryItem.name || inventoryItem.model || "",
-            productType: (inventoryItem.productType || "phone") as import("@/types/sales").ProductType,
-            model: inventoryItem.model || undefined,
-            color: inventoryItem.color || undefined,
-            imei: inventoryItem.imei || undefined,
-            storage: inventoryItem.storage || undefined,
-            quantity: 1,
-            priceDinar: inventoryItem.salePriceDinar || 0,
-            priceUSD: 0,
-          },
-        ];
+  const updateLine = (inventoryId: string, patch: Partial<SaleItem>) => {
+    setSelectedItems((prev) => prev.map((item) => item.inventoryId === inventoryId ? { ...item, ...patch } : item));
+  };
+
+  const removeLine = (index: number) => {
+    const line = selectedItems[index];
+    if (!line) { say(text("اختر سطراً من الجدول أولاً", "Select an invoice line first"), "warn"); return; }
+    setSelectedItems((prev) => prev.filter((_, i) => i !== index));
+    const nextIndex = selectedItems.length > 1 ? Math.min(index, selectedItems.length - 2) : -1;
+    setSelIndex(nextIndex);
+    // Run after removal and dialog focus restoration; never return to a detached opener.
+    window.setTimeout(() => {
+      const next = document.querySelector<HTMLButtonElement>(`[data-pos-row="${nextIndex}"] .nmbtn`);
+      (next || searchRef.current)?.focus({ preventScroll: true });
+    }, 0);
+    say(text(uiCopy`حُذف «${displayName(line)}» من الفاتورة`, `Removed “${displayName(line)}” from the invoice`));
+    playInfoSound();
+  };
+
+  const changeQuantity = (delta: number, targetIndex = selIndex) => {
+    const line = selectedItems[targetIndex];
+    if (!line) { say(text("اختر سطراً من الجدول أولاً", "Select an invoice line first"), "warn"); return; }
+    const next = (line.quantity || 1) + delta;
+    const available = availableFor(line.inventoryId);
+    if (next < 1) { say(text("أقل كمية 1؛ استخدم «حذف السطر» لإزالة الصنف", "Minimum quantity is 1; use Remove line to remove the item"), "warn"); return; }
+    if (next > available) {
+      say(line.productType === "phone" ? text("الهاتف قطعة واحدة بـ IMEI خاص", "A phone is one unit with its own IMEI") : text(uiCopy`لا توجد كمية إضافية: المتاح للبيع ${available}`, `No additional quantity: ${available} available`), "warn");
+      playErrorSound();
+      return;
+    }
+    updateLine(line.inventoryId, { quantity: next });
+    say(text(uiCopy`الكمية ${next} · يبقى بعد البيع ${available - next}`, `Quantity ${next} · ${available - next} remaining after sale`));
+  };
+
+  const applyEntryAs = (what: "price" | "qty" | "discount") => {
+    if (what !== "discount" && !selectedLine) { say(text("اختر سطراً من الجدول أولاً", "Select an invoice line first"), "warn"); return; }
+    if (!entry) {
+      say(text(uiCopy`اكتب ${what === "price" ? uiCopy("السعر الجديد") : what === "qty" ? uiCopy("الكمية") : uiCopy("الخصم")} بلوحة الأرقام أولاً، ثم اضغط الزر`, `Enter ${what === "price" ? "the new price" : what === "qty" ? "the quantity" : "the discount"} on the keypad first, then apply it`), "warn");
+      return;
+    }
+    const value = Number(entry);
+    if (what === "price" && selectedLine) {
+      if (value > MAX_UNIT_PRICE_IQD) { say(text("السعر أكبر من الحد المسموح", "Price exceeds the permitted limit"), "err"); return; }
+      updateLine(selectedLine.inventoryId, { priceDinar: value });
+      const cost = unitCost(stockById.get(selectedLine.inventoryId));
+      if (value < cost) say(text(uiCopy`سعر «${displayName(selectedLine)}» صار أقل من التكلفة؛ سيُطلب تأكيد عند إتمام البيع`, `“${displayName(selectedLine)}” is below cost; confirmation is required before saving`), "warn");
+      else say(text(uiCopy`تغيّر سعر «${displayName(selectedLine)}» إلى ${formatIQD(value)} د.ع`, `“${displayName(selectedLine)}” price changed to ${formatIQD(value)} IQD`), "ok");
+    } else if (what === "qty" && selectedLine) {
+      const available = availableFor(selectedLine.inventoryId);
+      if (value < 1) { say(text("أقل كمية 1", "Minimum quantity is 1"), "err"); return; }
+      if (value > available) {
+        say(selectedLine.productType === "phone" ? text("الهاتف قطعة واحدة بـ IMEI خاص", "A phone is one unit with its own IMEI") : text(uiCopy`الكمية أكبر من المتاح للبيع (${available})`, `Quantity exceeds available stock (${available})`), "err");
+        playErrorSound();
+        return;
       }
-      return prev;
-    });
-  }, [inStockItems]);
+      updateLine(selectedLine.inventoryId, { quantity: value });
+      say(text(uiCopy`الكمية ${value} · يبقى بعد البيع ${available - value}`, `Quantity ${value} · ${available - value} remaining after sale`), "ok");
+    } else {
+      if (!selectedItems.length) { say(text("أضف صنفاً قبل الخصم", "Add an item before applying a discount"), "warn"); return; }
+      if (discountType === "percentage" && value > 100) { say(text("نسبة الخصم لا تتجاوز 100%", "Discount cannot exceed 100%"), "err"); return; }
+      if (discountType === "fixed" && value > totals.subtotal) { say(text("الخصم أكبر من إجمالي البيع", "Discount exceeds the subtotal"), "err"); return; }
+      setDiscountValue(String(value));
+      clearInvalid("disc");
+      say(text(uiCopy`طُبِّق خصم ${discountType === "percentage" ? `${value}%` : `${formatIQD(value)} د.ع`}`, `Applied discount ${discountType === "percentage" ? `${value}%` : `${formatIQD(value)} IQD`}`), "ok");
+    }
+    setEntry("");
+  };
 
-  // Update item price
-  const updateItemPrice = useCallback((inventoryId: string, value: number) => {
-    setSelectedItems((prev) =>
-      prev.map((item) =>
-        item.inventoryId === inventoryId ? { ...item, priceDinar: value } : item
-      )
-    );
-  }, []);
+  const pressKey = (key: string) => {
+    if (key === "plus") return changeQuantity(1);
+    if (key === "minus") return changeQuantity(-1);
+    if (key === "price" || key === "qty" || key === "discount") return applyEntryAs(key);
+    setEntry((value) => applyKeypadKey(value, key));
+  };
 
-  // Update item quantity
-  const updateItemQuantity = useCallback((inventoryId: string, quantity: number) => {
-    setSelectedItems((prev) =>
-      prev.map((item) =>
-        item.inventoryId === inventoryId ? { ...item, quantity: Math.max(1, quantity) } : item
-      )
-    );
-  }, []);
+  // ── Search ─────────────────────────────────────────────────────────────
+  const results = useMemo(() => (query.trim() ? searchRows(inStockItems, query, 8) : []), [inStockItems, query, language]);
+  const showResults = resultsOpen && query.trim().length > 0;
 
-  // Remove item from cart
-  const removeItem = useCallback((inventoryId: string) => {
-    setSelectedItems((prev) => prev.filter((i) => i.inventoryId !== inventoryId));
-  }, []);
-
-  // Check if item is in cart
-  const isItemInCart = useCallback((itemId: string) => {
-    return selectedItems.some((s) => s.inventoryId === itemId);
-  }, [selectedItems]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (selectedItems.length === 0) {
-      toast.error("يجب اختيار عنصر واحد على الأقل");
+  const commitCode = (raw: string) => {
+    const code = raw.trim();
+    if (!code) { say(text("اكتب اسم الصنف أو امسح الباركود", "Enter an item name or scan its barcode"), "warn"); searchRef.current?.focus(); return; }
+    if (stockQuery.isLoading) { say(text("جارٍ تحميل المخزون… أعد المحاولة بعد لحظة", "Loading stock\u2026 try again in a moment"), "warn"); return; }
+    const exact = findByExactCode(inStockItems, code);
+    const pick = exact || (query.trim() === code ? results[activeResult] : searchRows(inStockItems, code, 1)[0]);
+    if (!pick) {
+      say(text(uiCopy`لا يوجد صنف متاح بهذا الاسم أو الرمز: ${code}`, `No available item matches this name or code: ${code}`), "err");
+      playErrorSound();
       return;
     }
+    if (addToCart(pick)) {
+      setQuery("");
+      setResultsOpen(false);
+    }
+    searchRef.current?.focus();
+  };
 
-    if (!sellerName.trim() || !customerName.trim()) {
-      toast.error("يرجى ملء اسم البائع واسم الزبون");
+  // ── Reset / leave ──────────────────────────────────────────────────────
+  const resetInvoice = (message?: string) => {
+    setSelectedItems([]);
+    setGuestMode(true); setCustomerSearchDirty(false); setCustomerOverlayOpen(false);
+    receiptAttempt.current = null; reviewBalance.current = null;
+    setSelIndex(-1);
+    setEntry("");
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustomerProfile(null);
+    setCustomerDraftGeneration(previous => previous + 1);
+    setSaleDate(getTodayDate());
+    setWarrantyPeriod("none");
+    setWarrantyDays("");
+    setDiscountValue("");
+    setReceived("");
+    setPaymentMethod("cash");
+    setSaleType("cash");
+    setPaidNow("");
+    setExistingDebtId("");
+    setExistingDebtSelectionValid(true);
+    setExistingDebtSummary(null);
+    setInstallmentMonths("3");
+    setInstallmentDownPayment("");
+    setDeliveryCompanyId("");
+    setDeliveryFee("");
+    setPaymentReference("");
+    setShowQuickAddCompany(false);
+    setInvalidField(null);
+    setFieldError(null);
+    setQuery("");
+    say(message || text("فاتورة جديدة · امسح الباركود أو ابحث عن صنف", "New invoice \u00b7 Scan a barcode or search for an item"));
+  };
+
+  const requestNew = () => {
+    if (draftDirty) setPrompt({ kind: "new" });
+    else { resetInvoice(); searchRef.current?.focus(); }
+  };
+  const requestLeave = (to: string | null) => {
+    if (submittingRef.current) return;
+    if (draftDirty) { setPrompt({ kind: "leave", to }); return; }
+    if (to) setLocation(to);
+    else onClose();
+  };
+
+  // ── Checkout (same rules as before) ────────────────────────────────────
+  const submitSale = async (lossConfirmed: boolean, reviewConfirmed = false) => {
+    if (submittingRef.current || checkoutRefreshRef.current || customerOverlayOpen) return;
+    if (!canAddSale) {
+      say(text("لا تملك صلاحية تسجيل بيع جديد.", "You do not have permission to record a new sale."), "err");
+      playErrorSound();
       return;
     }
-
-    // Check for loss items - show confirmation dialog
-    if (hasLossItems && !showLossConfirm) {
-      setShowLossConfirm(true);
+    if (!tillGate.canSell) {
+      say(tillGate.message || text("القاصة مغلقة: لا يُسجَّل أي بيع قبل فتح قاصة اليوم", "Till closed: open today\u2019s till before recording a sale"), "err");
+      playErrorSound();
+      tillGate.refetch();
       return;
     }
-
-    // Reset loss confirmation state
-    setShowLossConfirm(false);
+    if (selectedItems.length === 0) { say(text("يجب اختيار عنصر واحد على الأقل", "Add at least one item"), "err"); playErrorSound(); searchRef.current?.focus(); return; }
+    if (!sellerName.trim()) return markInvalid("seller", text("اكتب اسم البائع", "Enter the seller\u2019s name"));
+    if ((!workflow || saleType === "delivery") && !customerName.trim()) return markInvalid("customer", text("اكتب اسم الزبون", "Enter the customer\u2019s name"));
+    if ((usesDebtAccount || (workflow && saleType === "installment")) && (directoryAvailability.state === "loading" || directoryAvailability.state === "error")) {
+      say(text("تعذر التأكد من توفر دليل الزبائن؛ أعد المحاولة قبل تسجيل بيع بالأجل أو جزئي.", "Customer-directory availability is unknown. Retry before recording a credit or partial sale."), "err");
+      void directoryAvailability.retry();
+      playErrorSound();
+      return;
+    }
+    if (workflow && !trustedCustomerProfile && (requiresProfile || !guestMode || customerSearchDirty)) return markInvalid("customer", text("اختر الزبون المحفوظ أو اختر وضع الضيف صراحةً؛ البحث وحده ليس اختياراً.", "Select a saved customer or deliberately choose Walk-in guest; typed search is not a selection."));
+    if (directoryEnabled && usesDebtAccount && !trustedCustomerProfile) return markInvalid("customer", text("اختر ملف زبون محفوظاً أو أنشئه صراحةً قبل البيع بالأجل أو الجزئي؛ الاسم والهاتف وحدهما لا يكفيان.", "Explicitly select or create a saved customer profile before a credit or partial sale; name and phone alone are not enough."));
+    if (!directoryEnabled && usesDebtAccount && existingDebtId && !existingDebtSelectionValid) {
+      say(text("تعذر التحقق من حساب الدين القديم المختار؛ اختر إنشاء حساب جديد أو أعد البحث قبل الحفظ.", "The selected debt account could not be verified. Clear the selection or search again before saving."), "err");
+      playErrorSound();
+      return;
+    }
+    if (workflow && (stockQuery.isError || stockQuery.isLoading)) { say(text("تعذر التحقق من المخزون؛ أعد التحديث قبل الحفظ.", "Stock could not be verified; refresh before saving."), "err"); void stockQuery.refetch(); return; }
+    if (stockConflictItem) {
+      say(text(uiCopy`الكمية المطلوبة للصنف ${stockConflictItem.name || stockConflictItem.model || uiCopy("المحدد")} لم تعد متوفرة؛ حدّث السلة`, `Requested stock for ${displayName(stockConflictItem)} is no longer available; update the cart`), "err");
+      playErrorSound();
+      return;
+    }
+    // Employees always sell on today's date (the date of the open till).
+    const effectiveSaleDate = canChooseSaleDate ? saleDate : businessDate();
+    const dateError = employeeSaleDateError(canChooseSaleDate ? "store_admin" : "user", effectiveSaleDate, businessDate());
+    if (dateError) { say(text(dateError, "Staff can record sales only on today’s business date; another date requires the store owner."), "err"); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveSaleDate)) { say(text("اختر تاريخ البيع", "Choose the sale date"), "err"); return; }
+    const warrantyDayCount = Number(warrantyDays) || 0;
+    if (warrantyPeriod === "custom" && warrantyDayCount < 1) return markInvalid("warDays", text("اكتب عدد أيام الضمان", "Enter the warranty duration in days"));
+    if (saleType === "partial" && !partialPaymentValid) return markInvalid("paidNow", text("المدفوع الآن يجب أن يكون ديناراً صحيحاً أكبر من صفر وأقل من صافي الفاتورة؛ استخدم نقدي للدفع الكامل أو بالأجل دون دفعة.", "Paid now must be a whole IQD amount greater than zero and less than the invoice net. Use Cash for full payment or Credit for no upfront payment."));
+    const referenceError = paymentReferenceError({ paymentMethod, saleType, downPayment: downPaymentNumber, paidNow: paidNowNumber, paymentReference });
+    if (referenceError) return markInvalid("ref", text(referenceError, paymentReference.trim().length > PAYMENT_REFERENCE_MAX_LENGTH ? "Payment reference exceeds 100 characters." : "Electronic payment needs a transfer reference of at least 3 characters to distinguish it from cash."));
+    if (saleType === "delivery" && !deliveryCompanyId) return markInvalid("dco", text("اختر شركة التوصيل حتى يُتابَع المبلغ عندها حتى التسوية", "Choose the delivery company so its outstanding amount can be tracked until settlement"));
+    if (saleType === "installment") {
+      if (monthsNumber < 1) return markInvalid("months", text("عدد أشهر التقسيط يجب أن يكون 1 أو أكثر", "Installment duration must be at least 1 month"));
+      if (downPaymentNumber >= totals.net) return markInvalid("down", text("الدفعة الأولى يجب أن تكون أقل من المبلغ الإجمالي؛ استخدم البيع النقدي للدفع الكامل", "The down payment must be less than the total amount; use a cash sale for full payment"));
+    }
+    if (discountType === "percentage" && discountNumber > 100) return markInvalid("disc", text("نسبة الخصم لا تتجاوز 100%", "Discount cannot exceed 100%"));
+    if (discountType === "fixed" && discountNumber > totals.subtotal) return markInvalid("disc", text("الخصم أكبر من إجمالي البيع", "Discount exceeds the subtotal"));
+    if (change.kind === "short") return markInvalid("recv", text(uiCopy`المستلم أقل من الصافي بـ ${formatIQD(change.amount)} د.ع`, `Received amount is ${formatIQD(change.amount)} IQD short of the net total`));
+    if (lossWarnings.length && !lossConfirmed) { setPrompt({ kind: "loss" }); return; }
+    if (workflow && trustedCustomerProfile && usesDebtAccount) {
+      checkoutRefreshRef.current = true; setRefreshingCheckout(true);
+      let fresh: Awaited<ReturnType<NonNullable<typeof customerBalance>["refetch"]>> | undefined;
+      try { fresh = await customerBalance?.refetch(); }
+      catch { fresh = undefined; }
+      finally { checkoutRefreshRef.current = false; setRefreshingCheckout(false); }
+      if (!fresh?.data || fresh.isError) { say(text("تعذر تحديث رصيد العميل؛ أعد المحاولة.", "Could not refresh the customer balance; retry."), "err"); return; }
+      const changed = reviewConfirmed && reviewBalance.current !== fresh.data.version;
+      reviewBalance.current = fresh.data.version;
+      if (changed) { say(text("تغير الرصيد؛ راجع القيم المحدثة ثم أكد مجدداً.", "Balance changed; review the updated amounts and confirm again."), "err"); return; }
+    }
+    if (!reviewConfirmed) { setPrompt({ kind: "review", lossConfirmed }); return; }
 
     // Keep original item prices - discount is stored separately
+    const discountAmount = totals.discount;
     const formData: SalesFormData = {
       sellerName: sellerName.trim(),
-      customerName: customerName.trim(),
+      customerName: workflow && guestMode && !customerName.trim() ? "Walk-in guest" : customerName.trim(),
+      guest: workflow ? !trustedCustomerProfile && guestMode : undefined,
+      customerBalanceVersion: workflow && usesDebtAccount ? reviewBalance.current || undefined : undefined,
       customerPhone: customerPhone.trim() || undefined,
+      customerProfileId: trustedCustomerProfile?.id,
       item: selectedItems.length === 1 ? (selectedItems[0].name || selectedItems[0].model || "") : `${selectedItems.length} عنصر`,
       color: selectedItems.length === 1 ? (selectedItems[0].color || "") : "",
       imei: selectedItems.length === 1 ? (selectedItems[0].imei || "") : "",
-      priceDinar: finalTotal,
+      priceDinar: totals.net,
       priceUSD: 0,
       items: selectedItems,
-      saleDate,
+      saleDate: effectiveSaleDate,
       warrantyPeriod,
-      warrantyDays: warrantyPeriod === "custom" ? warrantyDays : 0,
-      warrantyNotes: warrantyNotes.trim() || undefined,
-      // Discount info
-      subtotalDinar: discountAmount > 0 ? totals.dinar : undefined,
+      warrantyDays: warrantyPeriod === "custom" ? warrantyDayCount : 0,
+      warrantyNotes: undefined,
+      subtotalDinar: discountAmount > 0 ? totals.subtotal : undefined,
       discountType: discountAmount > 0 ? discountType : undefined,
-      discountValue: discountAmount > 0 ? discountValue : undefined,
+      discountValue: discountAmount > 0 ? discountNumber : undefined,
       discountAmount: discountAmount > 0 ? discountAmount : undefined,
-      // Payment & Sale Type
       paymentMethod,
       saleType,
-      installmentMonths: saleType === "installment" ? installmentMonths : undefined,
-      installmentDownPayment: saleType === "installment" ? installmentDownPayment : undefined,
+      paidNow: saleType === "partial" ? paidNowNumber : undefined,
+      existingDebtId: directoryAvailability.state === "disabled" && !customerProfile && usesDebtAccount && existingDebtId ? existingDebtId : undefined,
+      installmentMonths: saleType === "installment" ? monthsNumber : undefined,
+      installmentDownPayment: saleType === "installment" ? downPaymentNumber : undefined,
       deliveryCompanyId: saleType === "delivery" ? deliveryCompanyId : undefined,
-      deliveryFee: saleType === "delivery" ? deliveryFee : undefined,
-      paymentReference: paymentMethod === "electronic" ? paymentReference : undefined,
+      deliveryFee: saleType === "delivery" ? Number(deliveryFee) || 0 : undefined,
+      paymentReference: paymentMethod === "electronic" ? paymentReference.trim() || undefined : undefined,
     };
 
-    const inventoryIds = selectedItems.map((i) => i.inventoryId).filter((id): id is string => !!id);
-    onSubmit(formData, inventoryIds);
+    if (workflow) {
+      const { priceDinar: _total, priceUSD: _usd, item: _item, color: _color, imei: _imei, ...receiptIntent } = formData;
+      const fingerprint = saleIntentFingerprint(receiptIntent as unknown as Record<string, unknown>);
+      if (receiptAttempt.current?.fingerprint !== fingerprint) receiptAttempt.current = { fingerprint, requestId: crypto.randomUUID() };
+      formData.requestId = receiptAttempt.current.requestId;
+    }
+    const inventoryIds = selectedItems.map((item) => item.inventoryId).filter((id): id is string => !!id);
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    say(text("جارٍ تسجيل البيع…", "Recording sale\u2026"));
+    let result: SaleSubmitResult = undefined;
+    try {
+      result = await onSubmit(formData, inventoryIds);
+    } catch {
+      result = false;
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+    // The server refused the sale (closed till, stock, reference…): keep the
+    // cart so the seller fixes the reason instead of re-entering everything.
+    if (result === false || result === null) {
+      tillGate.refetch();
+      void stockQuery.refetch();
+      say(text("لم يتأكد تسجيل البيع؛ راجع رسالة الخطأ وسجل المبيعات قبل إعادة المحاولة عند انقطاع الاتصال. السلة محفوظة كما هي.", "Sale recording was not confirmed. Check the error and sales register before retrying after a connection failure; your cart is preserved."), "err");
+      return;
+    }
 
-    // Reset form
-    setSelectedItems([]);
-    setSellerName("");
-    setCustomerName("");
-    setCustomerPhone("");
-    setSaleDate(getTodayDate());
-    setWarrantyPeriod("none");
-    setWarrantyDays(0);
-    setWarrantyNotes("");
-    setSearchQuery("");
-    setTypeFilter("all");
-    setDiscountType("percentage");
-    setDiscountValue(0);
-    setShowDiscount(false);
-    setPaymentMethod("cash");
-    setSaleType("cash");
-    setInstallmentMonths(3);
-    setInstallmentDownPayment(0);
-    setDeliveryCompanyId("");
-    setDeliveryFee(0);
-    setPaymentReference("");
+    const created = typeof result === "object" ? result : null;
+    const invoiceNumber = created?.invoiceNumber || null;
+    const serverTotal = typeof created?.totalPriceDinar === "number" ? created.totalPriceDinar : totals.net;
+    const summary: SuccessSummary = {
+      invoiceNumber,
+      customerName: formData.customerName,
+      saleType: saleType === "cash" && paymentMethod === "electronic" ? text("نقدي · دفع إلكتروني", "Cash sale \u00b7 Electronic payment") : saleTypeLabel(saleType),
+      saleTypeKey: saleType,
+      paymentMethodKey: paymentMethod,
+      lines: selectedItems.length,
+      units: totals.units,
+      net: serverTotal,
+      change: change.kind === "change" ? change.amount : null,
+      loyaltyPoints: created?.loyaltyPointsEarned || 0,
+      entry: {
+        id: created?.id || "",
+        invoiceNumber: invoiceNumber || undefined,
+        sellerName: formData.sellerName,
+        customerName: formData.customerName,
+        customerPhone: formData.customerPhone,
+        customerProfileId: formData.customerProfileId,
+        guest: formData.guest,
+        saleDate: formData.saleDate,
+        item: selectedItems[0]?.name || "",
+        color: selectedItems[0]?.color || "",
+        imei: selectedItems[0]?.imei || "",
+        priceDinar: serverTotal,
+        priceUSD: 0,
+        warrantyPeriod: formData.warrantyPeriod,
+        warrantyDays: formData.warrantyDays,
+        items: selectedItems,
+        subtotalDinar: formData.subtotalDinar,
+        discountType: formData.discountType,
+        discountValue: formData.discountValue,
+        discountAmount: formData.discountAmount,
+        saleType: formData.saleType,
+        paymentMethod: formData.paymentMethod,
+        paymentReference: formData.paymentReference,
+        linkedDebtId: created?.linkedDebtId || formData.existingDebtId,
+        paidNowDinar: created?.paidNowDinar ?? (saleType === "partial" ? paidNowNumber : undefined),
+        remainingDinar: created?.remainingDinar ?? (saleType === "partial" ? Math.max(0, serverTotal - paidNowNumber) : undefined),
+        createdAt: new Date(),
+      },
+    };
+    setLastSale(summary);
+    resetInvoice(invoiceNumber ? text(uiCopy`تم تسجيل الفاتورة ${invoiceNumber} · فاتورة جديدة جاهزة`, `Invoice ${invoiceNumber} recorded · A new invoice is ready`) : text("تم تسجيل البيع · فاتورة جديدة جاهزة", "Sale recorded \u00b7 A new invoice is ready"));
+    setPrompt({ kind: "success", summary });
+    playSuccessSound();
+    tillGate.refetch();
+    void stockQuery.refetch();
   };
 
-  const handleClose = () => {
-    setSelectedItems([]);
-    setSellerName("");
-    setCustomerName("");
-    setCustomerPhone("");
-    setSaleDate(getTodayDate());
-    setSearchQuery("");
-    setTypeFilter("all");
-    setDiscountType("percentage");
-    setDiscountValue(0);
-    setShowDiscount(false);
-    onClose();
+  // ── Keyboard: function keys, keypad digits and barcode bursts ─────────
+  const keyHandler = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  keyHandler.current = (event: KeyboardEvent) => {
+    if (!isOpen || anyDialogOpen || isSubmitting || refreshingCheckout || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+    // A dialog (invoice preview, picker…) already handled this key, e.g. Esc that closed it.
+    if (event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+    const key = event.key;
+    if (workflow && directoryEnabled && (key === "F3" || key === "F6" || key === "F7")) {
+      if (key === "F7" && !trustedCustomerProfile) return;
+      event.preventDefault();
+      if (key === "F7") window.dispatchEvent(new CustomEvent("xm:customer-profile"));
+      else { changeCustomer(); window.setTimeout(() => { fieldRefs.customer.current?.focus(); window.dispatchEvent(new CustomEvent(key === "F3" ? "xm:customer-search" : "xm:customer-create")); }, 0); }
+      return;
+    }
+    if (key === "F9") { event.preventDefault(); void submitSale(false); return; }
+    if (key === "F2") { event.preventDefault(); requestNew(); return; }
+    if (key === "F4") { event.preventDefault(); setPickerOpen(true); return; }
+    if (key === "Escape") {
+      if (showResults) { setResultsOpen(false); return; }
+      if (!isTypingTarget(event.target)) requestLeave(null);
+      return;
+    }
+    if (isTypingTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+    const now = performance.now();
+    const scan = scanRef.current;
+    if (key === "Enter") {
+      if (scan.code.length >= 5 && now - scan.last < 120) {
+        event.preventDefault();
+        const code = scan.code;
+        setEntry(scan.entryBefore);
+        scan.code = "";
+        commitCode(code);
+      }
+      return;
+    }
+    if (key.length === 1 && /[0-9A-Za-z\-_.]/.test(key)) {
+      if (now - scan.last > 60) { scan.code = ""; scan.entryBefore = entry; }
+      scan.code += key;
+      scan.last = now;
+    }
+    if (/^\d$/.test(key)) { event.preventDefault(); pressKey(key); return; }
+    if (key.length === 1 && /[^\s+\-]/.test(key)) {
+      // Letters start a product search.
+      event.preventDefault();
+      setQuery((value) => value + key);
+      setResultsOpen(true);
+      searchRef.current?.focus();
+      return;
+    }
+    const rowTarget = event.target instanceof Element ? event.target.closest("[data-pos-row]") : null;
+    // A pointer selection can change without moving keyboard focus. Resolve the actual
+    // row identity at dispatch, not the last highlighted index. Keypad controls still use selection.
+    const commandIndex = rowTarget ? selectedItems.findIndex(line => line.inventoryId === rowTarget.getAttribute("data-pos-line")) : selIndex;
+    if (rowTarget && commandIndex < 0) return;
+    const lineCommandTarget = rowTarget || (event.target instanceof Element && event.target.closest(".pos-ctrl, .bb-del"));
+    if (key === "Backspace") { event.preventDefault(); pressKey("back"); }
+    else if (key === "Delete" && lineCommandTarget) { event.preventDefault(); removeLine(commandIndex); }
+    else if (key === "+" && lineCommandTarget) { event.preventDefault(); setSelIndex(commandIndex); changeQuantity(1, commandIndex); }
+    else if (key === "-" && lineCommandTarget) { event.preventDefault(); setSelIndex(commandIndex); changeQuantity(-1, commandIndex); }
+    else if (key === "ArrowDown" || key === "ArrowUp") {
+      if (!rowTarget || !selectedItems.length) return;
+      event.preventDefault();
+      const next = Math.max(0, Math.min(selectedItems.length - 1, commandIndex + (key === "ArrowDown" ? 1 : -1)));
+      setSelIndex(next);
+      document.querySelector<HTMLButtonElement>(`[data-pos-row="${next}"] .nmbtn`)?.focus({ preventScroll: true });
+    }
   };
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keyHandler.current(event);
+    document.addEventListener("keydown", listener);
+    return () => document.removeEventListener("keydown", listener);
+  }, []);
 
-  // Loss detection: compare sale price with total cost (purchase + maintenance)
-  const lossWarnings = useMemo(() => {
-    return selectedItems
-      .map((item) => {
-        const inventoryItem = inStockItems.find((i) => i.id === item.inventoryId);
-        if (!inventoryItem) return null;
-        const costPrice = inventoryItem.totalCostDinar || inventoryItem.purchasePriceDinar || 0;
-        const salePrice = item.priceDinar * (item.quantity || 1);
-        const totalCost = costPrice * (item.quantity || 1);
-        if (salePrice > 0 && salePrice < totalCost) {
-          return {
-            name: item.name || item.model || "-",
-            inventoryId: item.inventoryId,
-            salePrice,
-            costPrice: totalCost,
-            lossAmount: totalCost - salePrice,
-          };
-        }
-        return null;
-      })
-      .filter(Boolean) as { name: string; inventoryId: string; salePrice: number; costPrice: number; lossAmount: number }[];
-  }, [selectedItems, inStockItems]);
+  // Warn before a reload or tab close drops an unsaved invoice.
 
-  const totalLoss = useMemo(() => lossWarnings.reduce((sum, w) => sum + w.lossAmount, 0), [lossWarnings]);
-  const hasLossItems = lossWarnings.length > 0;
+  useWorkspaceLeaveGuard(isOpen && draftDirty, text("الفاتورة غير محفوظة. هل تريد الخروج وإلغاء المسودة؟", "This invoice is not saved. Leave and discard the draft?"), isOpen && (isSubmitting || refreshingCheckout));
+  // Local confirmation already approved disposal. Clear dirty state before routing
+  // so the workspace guard does not ask for the same decision a second time.
+  useEffect(() => {
+    if (!approvedLeave || draftDirty) return;
+    if (approvedLeave.to) setLocation(approvedLeave.to);
+    else onClose();
+    setApprovedLeave(null);
+  }, [approvedLeave, draftDirty, setLocation, onClose]);
 
-  // State for loss confirmation
-  const [showLossConfirm, setShowLossConfirm] = useState(false);
+  useEffect(() => { if (isOpen) searchRef.current?.focus({preventScroll:true}); }, [isOpen]);
+  useEffect(() => { setActiveResult(0); }, [query]);
+  useEffect(() => {
+    if (selIndex < 0) return;
+    const row = document.querySelector<HTMLElement>(`[data-pos-row="${selIndex}"]`);
+    if (row && typeof row.scrollIntoView === "function") row.parentElement?.parentElement?.parentElement?.scrollTo?.({ top: Math.max(0, row.offsetTop - row.clientHeight) });
+  }, [selIndex, selectedItems.length]);
 
-  const hasNoStock = inStockItems.length === 0;
+  if (!isOpen) return null;
+
+  // `/new-sale` remains reachable through the existing sales-view route guard.
+  // Hide the POS itself unless the same salesAdd key required by sales.create is
+  // granted; submitSale above remains the execution guard for keyboard paths.
+  if (!canAddSale) {
+    return (
+      <section data-milon-page="NewSale" className="milon-pos milon-v8-page flex min-h-screen items-center justify-center p-6" dir={isRtl ? "rtl" : "ltr"} lang={displayLocale ?? language}>
+        <div className="milon-v8-panel milon-v8-state w-full max-w-md rounded-2xl border border-border bg-card p-6 text-center shadow-sm" role="alert">
+          <h1 className="milon-v8-title text-xl font-bold text-foreground">{text("تسجيل بيع جديد غير متاح", "New sale is unavailable")}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{text("تحتاج إلى صلاحية إضافة المبيعات للمتابعة.", "You need the sales-add permission to continue.")}</p>
+          <button type="button" className="btn mt-5" onClick={() => setLocation("/sales")}>
+            {text("العودة إلى سجل المبيعات", "Back to sales register")}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  // ── Derived view values ────────────────────────────────────────────────
+  const editLine = editKey ? selectedItems.find((item) => item.inventoryId === editKey) : undefined;
+  const editStock = editKey ? stockById.get(editKey) : undefined;
+  const editDraft: PosLineDraft | null = editLine ? {
+    key: editLine.inventoryId,
+    name: displayName(editLine),
+    detail: editStock ? detail(editStock) : "",
+    isPhone: (editLine.productType || "phone") === "phone",
+    productType: editLine.productType || editStock?.productType || "phone",
+    imageUrl: editStock?.imageUrl ?? null,
+    quantity: editLine.quantity || 1,
+    priceDinar: editLine.priceDinar,
+    maxQuantity: Math.max(1, availableFor(editLine.inventoryId)),
+    unitCost: unitCost(editStock),
+  } : null;
+  const tillOpenOrLoading = tillGate.state === "open" || tillGate.state === "loading";
+  const changeLabel = isCashCounter ? text("الباقي للزبون", "Customer change")
+    : saleType === "cash" ? text("دفع إلكتروني", "Electronic payment")
+      : saleType === "credit" ? text("يُسجَّل ديناً", "Recorded as debt")
+        : saleType === "partial" ? text("المتبقي المضاف للحساب", "Financed balance")
+        : saleType === "installment" ? text("يُقسَّط", "Payable in installments") : text("عند التسوية", "At settlement");
+  const lossCount = lossWarnings.length;
+  const quickLinks = [
+    { to: "/sales", label: text("سجل المبيعات", "Sales register"), icon: "salesLog" as const, allowed: canView("sales") },
+    { to: "/inventory", label: text("المخزون", "Inventory"), icon: "stock" as const, allowed: canView("inventory") },
+    { to: "/cash-register", label: text("القاصة", "Till"), icon: "till" as const, allowed: canView("cashRegister") },
+    { to: "/debts", label: text("الديون", "Debts"), icon: "debts" as const, allowed: canView("debts") },
+  ].filter((link) => link.allowed);
+  const stockEmpty = !stockQuery.isLoading && !stockQuery.isError && inStockItems.length === 0;
+  const checkoutDisabled = !tillGate.canSell || isSubmitting || refreshingCheckout || selectedItems.length === 0 || Boolean(stockConflictItem);
+  const checkoutReason = !tillGate.canSell ? tillGate.message
+    : isSubmitting || refreshingCheckout ? text("انتظر تأكيد الخادم؛ لا تعِد الإرسال أو تغادر.", "Wait for server confirmation; do not resubmit or leave.")
+      : stockConflictItem ? text("صحّح تعارض المخزون قبل المراجعة.", "Resolve the stock conflict before review.")
+        : !selectedItems.length ? text("أضف صنفاً للمتابعة.", "Add an item to continue.")
+          : text("راجع المبالغ والربط قبل التأكيد. الرفض يحفظ السلة.", "Review amounts and account links before confirming. Rejection keeps your cart.");
+
+  const directoryUnverified = directoryAvailability.state === "loading" || directoryAvailability.state === "error";
+  const customerDirectoryNotice = directoryUnverified ? (
+    <div className="pos-customer-availability" data-testid="pos-customer-availability">
+      <p id="pos-customer-availability-help" className="hint" role="status">
+        {directoryAvailability.state === "loading"
+          ? text("جارٍ التحقق من دليل الزبائن…", "Checking customer-directory availability…")
+          : text("دليل الزبائن غير متاح.", "Customer directory unavailable.")}{" "}
+        {workflow
+          ? text("يمكنك البيع نقداً لضيف دون ملف محفوظ. يلزم التحقق واختيار ملف محفوظ قبل الآجل أو الجزئي أو الأقساط.", "You can make a cash sale to a guest without a saved profile. Credit, partial and installment sales require verification and a saved profile.")
+          : text("يمكنك البيع نقداً دون ملف زبون محفوظ؛ يبقى اسم الزبون في الفاتورة مطلوباً. يلزم التحقق قبل الآجل أو الجزئي.", "You can make a cash sale without a saved customer profile; the invoice customer name is still required. Credit and partial sales must wait for verification.")}
+      </p>
+      <button type="button" className="btn" onClick={() => void directoryAvailability.retry()}>{text("إعادة التحقق من الدليل", "Retry directory availability")}</button>
+    </div>
+  ) : null;
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
-          className="fixed inset-0 z-50 bg-background"
-        >
-          <div className="h-full flex flex-col">
-            {/* Premium Top Bar */}
-            <div className="flex items-center justify-between px-4 sm:px-6 lg:px-8 py-3 sm:py-4 border-b border-border bg-gradient-to-l from-card via-card to-card/80 shrink-0">
-              <div className="flex items-center gap-3 sm:gap-4">
-                <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-primary/90 to-primary rounded-xl sm:rounded-2xl flex items-center justify-center shadow-lg shadow-primary/20">
-                  <CreditCard className="w-5 h-5 sm:w-6 sm:h-6 text-primary-foreground" strokeWidth={1.75} />
-                </div>
-                <div>
-                  <h2 className="text-base sm:text-xl font-bold text-foreground tracking-tight">نقطة البيع</h2>
-                  <p className="text-xs sm:text-sm text-muted-foreground hidden sm:block">اختر المنتجات من المخزون وأضفها للسلة</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-4">
-                {settings.storeNumber && (
-                  <div className="hidden md:flex items-center gap-2 px-4 py-2 bg-background/80 rounded-xl border border-border/50">
-                    <Store className="w-4 h-4 text-primary" strokeWidth={1.75} />
-                    <span className="text-sm text-muted-foreground">المحل:</span>
-                    <span className="text-sm font-bold text-foreground" dir="ltr">{settings.storeNumber}</span>
-                  </div>
-                )}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleClose}
-                  className="h-11 w-11 rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-all"
-                >
-                  <X className="h-5 w-5" strokeWidth={2} />
-                </Button>
-              </div>
+    <div className="milon-pos milon-v8-page" data-milon-page="NewSale" dir={isRtl ? "rtl" : "ltr"} lang={displayLocale ?? language} data-testid="pos-screen" data-till-state={tillGate.state}>
+      {/* Title bar */}
+      <header className="pos-titlebar">
+        <img className="pos-mark on-light" src={brandLogoSrc("mark", "light")} alt="" width={28} height={28} />
+        <img className="pos-mark on-dark" src={brandLogoSrc("mark", "dark")} alt="" width={28} height={28} />
+        <h1 className="pos-title milon-v8-title">{text("بيع جديد ", "New sale ")}<span>{text("· نقطة البيع", "\u00b7 POS")}</span></h1>
+        {tillOpenOrLoading ? <SalesTillBar gate={tillGate} className="pos-till" /> : null}
+        <div className="pos-meta">
+          {sessionDisplayName() ? <span className="user">{text("المستخدم: ", "User: ")}<b>{sessionDisplayName()}</b></span> : null}
+          {storeNumber ? <span data-testid="pos-store-number">{text("رقم المحل: ", "Store number: ")}<bdi className="num">{storeNumber}</bdi></span> : null}
+          <span className="clock">{text("بغداد ", "Baghdad ")}<b className="num">{clock}</b></span>
+        </div>
+      </header>
+      {!tillOpenOrLoading ? <div className="pos-alert"><SalesTillBar gate={tillGate} /></div> : null}
+
+      {/* One checkout control in normal flow: sticky, never cloned or portalled. */}
+      <section className="pos-checkout-dock" data-testid="pos-checkout-dock" aria-label={text("مراجعة قبل الحفظ", "Review before saving")} inert={anyDialogOpen}>
+        <div className="pos-checkout-summary">
+          <div className="netrow">
+            <div className="netlabel">
+              <strong>{text("المبلغ الصافي", "Net total")}</strong>
+              <span>{totals.discount ? text(uiCopy`بعد خصم ${formatIQD(totals.discount)} د.ع`, `After ${formatIQD(totals.discount)} IQD discount`) : text("لا يوجد خصم", "No discount")}</span>
             </div>
-
-            {hasNoStock ? (
-              <div className="flex-1 flex items-center justify-center p-8">
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex flex-col items-center justify-center text-center max-w-md"
-                >
-                  <div className="w-24 h-24 rounded-3xl bg-destructive/10 flex items-center justify-center mb-6 shadow-lg">
-                    <AlertCircle className="w-12 h-12 text-destructive" strokeWidth={1.5} />
-                  </div>
-                  <h3 className="text-2xl font-bold text-foreground mb-3">لا يوجد مخزون متوفر</h3>
-                  <p className="text-base text-muted-foreground mb-8">
-                    يجب إضافة منتجات إلى المخزون قبل إجراء عملية بيع
-                  </p>
-                  <Link href="/inventory">
-                    <Button
-                      className="px-8 h-13 text-base font-semibold bg-gradient-to-b from-primary to-primary/90 text-primary-foreground rounded-2xl shadow-lg shadow-primary/25 hover:shadow-xl hover:shadow-primary/30 transition-all"
-                      onClick={handleClose}
-                    >
-                      <Package className="w-5 h-5 ml-2" strokeWidth={2} />
-                      الذهاب للمخزون
-                    </Button>
-                  </Link>
-                </motion.div>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmit} className="flex-1 flex flex-col-reverse md:flex-row overflow-hidden">
-                {/* Left: Products Grid */}
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {/* Search & Filters Bar */}
-                  <div className="px-3 sm:px-6 lg:px-8 py-3 sm:py-4 border-b border-border bg-card/30 shrink-0">
-                    {/* Search + Barcode Row */}
-                    <div className="flex items-center gap-4 mb-4">
-                      <div className="relative flex-1">
-                        <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" strokeWidth={1.75} />
-                        <Input
-                          type="text"
-                          placeholder="بحث بالاسم، الموديل، IMEI، الباركود..."
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          className="h-12 pr-12 pl-4 bg-background border border-border/50 rounded-2xl text-base text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all"
-                          dir="rtl"
-                        />
-                      </div>
-                      <div className="w-56 hidden lg:block">
-                        <BarcodeScanInput
-                          onScan={(barcode) => {
-                            const found = inStockItems.find(
-                              (item) => item.imei && (item.imei === barcode || item.imei.includes(barcode) || barcode.includes(item.imei))
-                            );
-                            if (found) {
-                              if (!isItemInCart(found.id)) {
-                                addToCart(found.id);
-                                playSuccessSound();
-                                toast.success(`تم إضافة: ${found.name || found.model}`);
-                              } else {
-                                playInfoSound();
-                                toast.info(`العنصر مضاف مسبقاً`);
-                              }
-                            } else {
-                              playErrorSound();
-                              toast.error(`لم يتم العثور على منتج بهذا الباركود`);
-                            }
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Type Filter Tabs - Larger */}
-                    <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-1">
-                      {(["all", "phone", "accessory", "spare_part", "other"] as const).map((type) => {
-                        const Icon = type === "all" ? Package : productTypeIcons[type];
-                        const label = type === "all" ? "الكل" : productTypeLabels[type];
-                        const count = type === "all" ? inStockItems.length : inStockItems.filter(i => i.productType === type).length;
-                        if (type !== "all" && count === 0) return null;
-                        return (
-                          <button
-                            key={type}
-                            type="button"
-                            onClick={() => setTypeFilter(type)}
-                            className={`flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 whitespace-nowrap shrink-0 ${
-                              typeFilter === type
-                                ? "bg-primary text-primary-foreground shadow-md shadow-primary/25 scale-[1.02]"
-                                : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground border border-border/50"
-                            }`}
-                          >
-                            <Icon className="w-4 h-4" strokeWidth={1.75} />
-                            {label}
-                            <span className={`text-xs px-1.5 py-0.5 rounded-md ${
-                              typeFilter === type ? "bg-primary-foreground/20" : "bg-muted"
-                            }`}>
-                              {count}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Products Grid - Larger Cards */}
-                  <div className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8">
-                    {filteredInStockItems.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-20 text-center">
-                        <div className="w-20 h-20 rounded-3xl bg-muted/50 flex items-center justify-center mb-4">
-                          <Package className="w-10 h-10 text-muted-foreground" strokeWidth={1.25} />
-                        </div>
-                        <p className="text-lg font-medium text-muted-foreground">لا توجد منتجات مطابقة</p>
-                        <p className="text-sm text-muted-foreground/70 mt-1">جرّب تغيير الفلتر أو كلمة البحث</p>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 lg:gap-5">
-                        {filteredInStockItems.map((item) => {
-                          const isInCart = isItemInCart(item.id);
-                          const isPhone = (item.productType || "phone") === "phone";
-                          const TypeIcon = productTypeIcons[item.productType || "phone"] || Package;
-
-                          return (
-                            <motion.div
-                              key={item.id}
-                              initial={{ opacity: 0, scale: 0.95 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              transition={{ duration: 0.2 }}
-                              onClick={() => addToCart(item.id)}
-                              className={`group relative cursor-pointer rounded-2xl border-2 overflow-hidden transition-all duration-200 hover:shadow-xl hover:-translate-y-1 active:scale-[0.97] ${
-                                isInCart
-                                  ? "border-primary bg-primary/5 ring-2 ring-primary/30 shadow-lg shadow-primary/10"
-                                  : "border-border/50 bg-card hover:border-primary/30 hover:shadow-primary/5"
-                              }`}
-                            >
-                              {/* Product Image - Larger */}
-                              <div className="aspect-[4/3] bg-gradient-to-br from-muted/20 to-muted/40 flex items-center justify-center overflow-hidden relative">
-                                {item.imageUrl ? (
-                                  <img
-                                    src={item.imageUrl}
-                                    alt={item.name}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                    loading="lazy"
-                                  />
-                                ) : (
-                                  <div className="flex flex-col items-center gap-2">
-                                    <TypeIcon className="w-14 h-14 text-muted-foreground/30" strokeWidth={1} />
-                                  </div>
-                                )}
-                                {/* Gradient overlay at bottom for readability */}
-                                <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/20 to-transparent" />
-                              </div>
-
-                              {/* Product Info - Larger */}
-                              <div className="p-4">
-                                <p className="text-sm font-bold text-foreground leading-tight line-clamp-2 mb-1.5" dir="rtl">
-                                  {item.name || item.model || "-"}
-                                </p>
-                                {item.color && (
-                                  <p className="text-xs text-muted-foreground mb-2">{item.color}</p>
-                                )}
-                                <div className="flex items-center justify-between mt-2">
-                                  <div className="flex items-baseline gap-1">
-                                    <p className="text-lg font-black text-foreground">
-                                      {(item.salePriceDinar || item.purchasePriceDinar || 0).toLocaleString()}
-                                    </p>
-                                    <span className="text-xs font-medium text-muted-foreground">IQD</span>
-                                  </div>
-                                </div>
-                                {!isPhone && item.quantity && (
-                                  <div className="mt-2 flex items-center gap-1.5">
-                                    <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                                    <p className="text-xs text-muted-foreground">
-                                      متوفر: <span className="font-semibold text-foreground">{item.quantity}</span>
-                                    </p>
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* In Cart Badge - Larger */}
-                              {isInCart && (
-                                <motion.div
-                                  initial={{ scale: 0 }}
-                                  animate={{ scale: 1 }}
-                                  className="absolute top-3 left-3 w-8 h-8 bg-primary rounded-xl flex items-center justify-center shadow-lg shadow-primary/30"
-                                >
-                                  <Check className="w-4.5 h-4.5 text-primary-foreground" strokeWidth={3} />
-                                </motion.div>
-                              )}
-
-                              {/* Type Badge - Larger */}
-                              <div className="absolute top-3 right-3">
-                                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-background/90 backdrop-blur-md text-muted-foreground border border-border/50 shadow-sm">
-                                  {productTypeLabels[item.productType || "phone"]}
-                                </span>
-                              </div>
-                            </motion.div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Mobile Floating Cart Button */}
-                {selectedItems.length > 0 && (
-                  <div className="md:hidden fixed bottom-4 left-4 right-4 z-50">
-                    <button
-                      type="button"
-                      onClick={() => setShowMobileCart(true)}
-                      className="w-full flex items-center justify-between px-5 py-3.5 bg-gradient-to-r from-primary to-primary/90 text-primary-foreground rounded-2xl shadow-xl shadow-primary/30"
-                    >
-                      <div className="flex items-center gap-2">
-                        <ShoppingCart className="w-5 h-5" />
-                        <span className="font-bold text-sm">السلة ({selectedItems.length})</span>
-                      </div>
-                      <span className="font-bold">{finalTotal.toLocaleString()} IQD</span>
-                    </button>
-                  </div>
-                )}
-
-                {/* Mobile Cart Sheet */}
-                <AnimatePresence>
-                  {showMobileCart && (
-                    <motion.div
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      className="md:hidden fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm"
-                      onClick={() => setShowMobileCart(false)}
-                    >
-                      <motion.div
-                        initial={{ y: "100%" }}
-                        animate={{ y: 0 }}
-                        exit={{ y: "100%" }}
-                        transition={{ type: "spring", damping: 25, stiffness: 300 }}
-                        className="absolute bottom-0 left-0 right-0 max-h-[85vh] bg-card rounded-t-3xl overflow-hidden flex flex-col"
-                        onClick={(e) => e.stopPropagation()}
-                        dir="rtl"
-                      >
-                        <div className="px-4 py-3 border-b border-border flex items-center justify-between shrink-0">
-                          <div className="flex items-center gap-2">
-                            <ShoppingCart className="w-4 h-4 text-primary" />
-                            <span className="font-bold text-foreground">السلة ({selectedItems.length})</span>
-                          </div>
-                          <Button variant="ghost" size="icon" onClick={() => setShowMobileCart(false)} className="rounded-xl">
-                            <X className="w-5 h-5" />
-                          </Button>
-                        </div>
-                        <div className="flex-1 overflow-y-auto p-4 space-y-2">
-                          {selectedItems.map((item, idx) => (
-                            <div key={idx} className="flex items-center justify-between p-3 bg-secondary rounded-xl">
-                              <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium text-foreground truncate">{item.name || item.model}</p>
-                                <p className="text-xs text-muted-foreground">{item.priceDinar?.toLocaleString()} IQD</p>
-                              </div>
-                              <Button variant="ghost" size="icon" onClick={() => removeItem(item.inventoryId || "")} className="shrink-0 text-red-500 h-8 w-8">
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="px-4 py-3 border-t border-border space-y-3 shrink-0">
-                          <div className="space-y-2">
-                            <div className="grid grid-cols-2 gap-2">
-                              <Input value={sellerName} onChange={(e) => setSellerName(e.target.value)} placeholder="البائع" className="h-10 text-sm bg-secondary rounded-xl" />
-                              <Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="الزبون" className="h-10 text-sm bg-secondary rounded-xl" />
-                            </div>
-                          </div>
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="text-muted-foreground">المجموع:</span>
-                            <span className="font-bold text-foreground text-lg">{finalTotal.toLocaleString()} IQD</span>
-                          </div>
-                          <Button
-                            type="submit"
-                            disabled={selectedItems.length === 0}
-                            onClick={() => setShowMobileCart(false)}
-                            className="w-full h-12 font-bold btn-primary rounded-lg shadow-lg"
-                          >
-                            <Receipt className="w-4 h-4 ml-1.5" />
-                            إتمام البيع ({finalTotal.toLocaleString()})
-                          </Button>
-                        </div>
-                      </motion.div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {/* Right: Cart Sidebar - Wider & More Premium */}
-                <div className="hidden md:flex w-[400px] lg:w-[440px] border-r border-border bg-card flex-col shrink-0 shadow-[-4px_0_24px_rgba(0,0,0,0.1)]">
-                  {/* Cart Header - Compact */}
-                  <div className="px-4 py-3 border-b border-border shrink-0">
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
-                        <ShoppingCart className="w-4 h-4 text-primary" strokeWidth={1.75} />
-                      </div>
-                      <span className="text-sm font-bold text-foreground">السلة</span>
-                      <span className="text-xs text-muted-foreground">({selectedItems.length})</span>
-                    </div>
-
-                    {/* Customer Info - Compact 2-row layout */}
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-2">
-                        <Input
-                          value={sellerName}
-                          onChange={(e) => setSellerName(e.target.value)}
-                          placeholder="البائع *"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs placeholder:text-muted-foreground"
-                          dir="rtl"
-                        />
-                        <Input
-                          value={customerName}
-                          onChange={(e) => setCustomerName(e.target.value)}
-                          placeholder="الزبون *"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs placeholder:text-muted-foreground"
-                          dir="rtl"
-                        />
-                      </div>
-                      <div className="grid grid-cols-3 gap-2">
-                        <Input
-                          value={customerPhone}
-                          onChange={(e) => setCustomerPhone(e.target.value)}
-                          placeholder="الهاتف"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs placeholder:text-muted-foreground"
-                          dir="ltr"
-                        />
-                        <Input
-                          type="date"
-                          value={saleDate}
-                          onChange={(e) => setSaleDate(e.target.value)}
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs"
-                        />
-                        <select
-                          value={warrantyPeriod}
-                          onChange={(e) => {
-                            const val = e.target.value as WarrantyPeriod;
-                            setWarrantyPeriod(val);
-                            if (val === "none") setWarrantyDays(0);
-                          }}
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs text-foreground px-2 outline-none"
-                        >
-                          <option value="none">بدون ضمان</option>
-                          <option value="custom">بضمان</option>
-                        </select>
-                        {warrantyPeriod === "custom" && (
-                          <Input
-                            type="number"
-                            min={1}
-                            placeholder="عدد أيام الضمان"
-                            value={warrantyDays || ""}
-                            onChange={(e) => setWarrantyDays(parseInt(e.target.value) || 0)}
-                            className="h-9 w-24 bg-background border border-border/50 rounded-lg text-xs text-center"
-                            dir="ltr"
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Cart Items */}
-                  {/* Payment Method & Sale Type */}
-                  <div className="px-4 py-2 border-t border-border/30">
-                    <div className="grid grid-cols-2 gap-2">
-                      <select
-                        value={paymentMethod}
-                        onChange={(e) => setPaymentMethod(e.target.value as any)}
-                        className="h-9 bg-background border border-border/50 rounded-lg text-xs text-foreground px-2 outline-none"
-                      >
-                        <option value="cash">نقد</option>
-                        <option value="electronic">إلكتروني</option>
-                      </select>
-                      <select
-                        value={saleType}
-                        onChange={(e) => setSaleType(e.target.value as any)}
-                        className="h-9 bg-background border border-border/50 rounded-lg text-xs text-foreground px-2 outline-none"
-                      >
-                        <option value="cash">نقدي</option>
-                        <option value="credit">بالأجل (دين)</option>
-                        <option value="installment">أقساط</option>
-                        <option value="delivery">توصيل</option>
-                      </select>
-                    </div>
-                    {/* Electronic payment reference */}
-                    {paymentMethod === "electronic" && (
-                      <div className="mt-2">
-                        <Input
-                          value={paymentReference}
-                          onChange={(e) => setPaymentReference(e.target.value)}
-                          placeholder="الرقم المرجعي للتحويل"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs"
-                          dir="ltr"
-                        />
-                      </div>
-                    )}
-                    {/* Installment fields */}
-                    {saleType === "installment" && (
-                      <div className="grid grid-cols-2 gap-2 mt-2">
-                        <Input
-                          type="number"
-                          min={1}
-                          value={installmentMonths}
-                          onChange={(e) => setInstallmentMonths(parseInt(e.target.value) || 3)}
-                          placeholder="عدد الأشهر"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs"
-                        />
-                        <Input
-                          type="number"
-                          min={0}
-                          value={installmentDownPayment || ""}
-                          onChange={(e) => setInstallmentDownPayment(parseInt(e.target.value) || 0)}
-                          placeholder="الدفعة الأولى"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs"
-                        />
-                      </div>
-                    )}
-                    {/* Delivery fields */}
-                    {saleType === "delivery" && (
-                      <div className="mt-2 space-y-2">
-                        <div className="grid grid-cols-[1fr_auto] gap-2">
-                          <select
-                            value={deliveryCompanyId}
-                            onChange={(e) => setDeliveryCompanyId(e.target.value)}
-                            className="h-9 bg-background border border-border/50 rounded-lg text-xs text-foreground px-2 outline-none"
-                          >
-                            <option value="">اختر شركة التوصيل</option>
-                            {deliveryCompanies.map((c: any) => (
-                              <option key={c.id} value={c.id}>{c.name}</option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => setShowQuickAddCompany(!showQuickAddCompany)}
-                            className="h-9 px-2.5 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-xs font-medium transition-colors"
-                          >
-                            + جديدة
-                          </button>
-                        </div>
-                        {showQuickAddCompany && (
-                          <div className="flex gap-2">
-                            <Input
-                              value={quickCompanyName}
-                              onChange={(e) => setQuickCompanyName(e.target.value)}
-                              placeholder="اسم الشركة الجديدة"
-                              className="h-9 bg-background border border-border/50 rounded-lg text-xs flex-1"
-                              dir="rtl"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (quickCompanyName.trim()) {
-                                  createCompanyMutation.mutate({ name: quickCompanyName.trim() });
-                                }
-                              }}
-                              disabled={!quickCompanyName.trim() || createCompanyMutation.isPending}
-                              className="h-9 px-3 bg-primary text-primary-foreground rounded-lg text-xs font-medium disabled:opacity-50"
-                            >
-                              {createCompanyMutation.isPending ? "..." : "إضافة"}
-                            </button>
-                          </div>
-                        )}
-                        <Input
-                          type="number"
-                          min={0}
-                          value={deliveryFee || ""}
-                          onChange={(e) => setDeliveryFee(parseInt(e.target.value) || 0)}
-                          placeholder="رسوم التوصيل"
-                          className="h-9 bg-background border border-border/50 rounded-lg text-xs"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto px-4 py-3">
-                    {selectedItems.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-10 text-center">
-                        <div className="w-14 h-14 rounded-2xl bg-muted/30 flex items-center justify-center mb-3">
-                          <ShoppingCart className="w-7 h-7 text-muted-foreground/25" strokeWidth={1.25} />
-                        </div>
-                        <p className="text-sm font-medium text-muted-foreground">السلة فارغة</p>
-                        <p className="text-xs text-muted-foreground/70 mt-1">اضغط على أي منتج لإضافته</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {selectedItems.map((item, index) => {
-                          const isPhone = (item.productType || "phone") === "phone";
-                          const inventoryItem = inStockItems.find(i => i.id === item.inventoryId);
-                          const maxQty = inventoryItem?.quantity || 1;
-
-                          return (
-                            <motion.div
-                              key={item.inventoryId}
-                              initial={{ opacity: 0, x: 20 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              transition={{ delay: index * 0.03 }}
-                              className="p-2.5 bg-background rounded-xl border border-border/50 hover:border-border transition-colors"
-                            >
-                              <div className="flex items-center gap-2.5">
-                                {/* Item image/icon */}
-                                <div className="w-10 h-10 rounded-lg bg-muted/30 flex items-center justify-center overflow-hidden shrink-0 border border-border/30">
-                                  {inventoryItem?.imageUrl ? (
-                                    <img src={inventoryItem.imageUrl} alt="" className="w-full h-full object-cover" />
-                                  ) : (
-                                    (() => {
-                                      const Icon = productTypeIcons[item.productType || "phone"] || Package;
-                                      return <Icon className="w-6 h-6 text-muted-foreground" />;
-                                    })()
-                                  )}
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-sm font-semibold text-foreground truncate" dir="rtl">
-                                    {item.name || item.model || "-"}
-                                  </p>
-                                  <p className="text-xs text-muted-foreground truncate mt-0.5">
-                                    {item.color || ""}{item.imei ? ` • ${item.imei.slice(-6)}` : ""}
-                                  </p>
-                                </div>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => removeItem(item.inventoryId || "")}
-                                  className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg shrink-0"
-                                >
-                                  <X className="w-4 h-4" strokeWidth={2} />
-                                </Button>
-                              </div>
-
-                              {/* Price + Quantity Controls */}
-                              <div className="flex items-center gap-2 mt-2">
-                                {!isPhone && (
-                                  <div className="flex items-center gap-0.5 bg-muted/30 rounded-lg p-0.5 border border-border/30">
-                                    <button
-                                      type="button"
-                                      onClick={() => updateItemQuantity(item.inventoryId || "", (item.quantity || 1) - 1)}
-                                      className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-background transition-colors"
-                                      disabled={(item.quantity || 1) <= 1}
-                                    >
-                                      <Minus className="w-3 h-3" />
-                                    </button>
-                                    <span className="text-xs font-bold w-6 text-center">{item.quantity || 1}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => updateItemQuantity(item.inventoryId || "", Math.min((item.quantity || 1) + 1, maxQty))}
-                                      className="w-7 h-7 rounded-md flex items-center justify-center hover:bg-background transition-colors"
-                                      disabled={(item.quantity || 1) >= maxQty}
-                                    >
-                                      <Plus className="w-3 h-3" />
-                                    </button>
-                                  </div>
-                                )}
-                                <div className="flex-1">
-                                  <Input
-                                    type="number"
-                                    placeholder="السعر"
-                                    value={item.priceDinar || ""}
-                                    onChange={(e) => updateItemPrice(item.inventoryId || "", Number(e.target.value))}
-                                    className={`h-8 bg-muted/30 border rounded-lg text-xs text-foreground placeholder:text-muted-foreground text-center font-semibold ${
-                                      (() => {
-                                        const inv = inStockItems.find(i => i.id === item.inventoryId);
-                                        const cost = (inv?.totalCostDinar || inv?.purchasePriceDinar || 0) * (item.quantity || 1);
-                                        const sale = item.priceDinar * (item.quantity || 1);
-                                        return sale > 0 && sale < cost ? "border-red-500 bg-red-50/50 dark:bg-red-950/20" : "border-border/30";
-                                      })()
-                                    }`}
-                                  />
-                                </div>
-                                <span className="text-[10px] font-medium text-muted-foreground shrink-0">IQD</span>
-                              </div>
-                              {/* Per-item loss warning */}
-                              {(() => {
-                                const inv = inStockItems.find(i => i.id === item.inventoryId);
-                                const cost = (inv?.totalCostDinar || inv?.purchasePriceDinar || 0) * (item.quantity || 1);
-                                const sale = item.priceDinar * (item.quantity || 1);
-                                if (sale > 0 && sale < cost) {
-                                  return (
-                                    <div className="flex items-center gap-1.5 mt-1.5 px-2 py-1.5 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg">
-                                      <AlertTriangle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                                      <span className="text-[10px] font-semibold text-red-600 dark:text-red-400" dir="rtl">
-                                        خسارة: التكلفة {cost.toLocaleString()} - البيع {sale.toLocaleString()} = -{(cost - sale).toLocaleString()} IQD
-                                      </span>
-                                    </div>
-                                  );
-                                }
-                                return null;
-                              })()}
-                            </motion.div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Cart Footer - Compact */}
-                  <div className="px-4 py-3 border-t border-border bg-gradient-to-t from-background to-card shrink-0">
-                    {selectedItems.length > 0 && (
-                      <div className="space-y-2 mb-3">
-                        {/* Subtotal + Discount Row */}
-                        <div className="flex items-center justify-between px-2 py-1.5 bg-muted/20 rounded-lg">
-                          <span className="text-xs text-muted-foreground">
-                            المجموع ({selectedItems.length})
-                          </span>
-                          <span className="text-xs font-bold text-foreground">
-                            {totals.dinar.toLocaleString()} IQD
-                          </span>
-                        </div>
-
-                        {/* Discount - Always visible inline */}
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowDiscount(!showDiscount)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg transition-all font-medium ${
-                              showDiscount || discountAmount > 0
-                                ? "bg-primary/10 text-primary border border-primary/20"
-                                : "text-muted-foreground hover:text-primary hover:bg-primary/5"
-                            }`}
-                          >
-                            <Tag className="w-3.5 h-3.5" />
-                            خصم
-                          </button>
-                          {showDiscount && (
-                            <>
-                              <div className="flex bg-background rounded-lg p-0.5 border border-border/50">
-                                <button
-                                  type="button"
-                                  onClick={() => setDiscountType("percentage")}
-                                  className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-all ${
-                                    discountType === "percentage"
-                                      ? "bg-primary text-primary-foreground shadow-sm"
-                                      : "text-muted-foreground hover:text-foreground"
-                                  }`}
-                                >
-                                  <Percent className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDiscountType("fixed")}
-                                  className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-all ${
-                                    discountType === "fixed"
-                                      ? "bg-primary text-primary-foreground shadow-sm"
-                                      : "text-muted-foreground hover:text-foreground"
-                                  }`}
-                                >
-                                  IQD
-                                </button>
-                              </div>
-                              <Input
-                                type="number"
-                                min={0}
-                                max={discountType === "percentage" ? 100 : totals.dinar}
-                                value={discountValue || ""}
-                                onChange={(e) => setDiscountValue(Number(e.target.value))}
-                                placeholder={discountType === "percentage" ? "%" : "IQD"}
-                                className="h-7 w-16 bg-background border border-border/50 rounded-lg text-xs text-center font-semibold placeholder:text-muted-foreground"
-                              />
-                              {discountType === "percentage" && (
-                                <div className="flex gap-1">
-                                  {[5, 10, 15, 20].map((pct) => (
-                                    <button
-                                      key={pct}
-                                      type="button"
-                                      onClick={() => setDiscountValue(pct)}
-                                      className={`px-1.5 py-1 rounded-md text-[10px] font-bold transition-all ${
-                                        discountValue === pct
-                                          ? "bg-primary/20 text-primary"
-                                          : "bg-muted/50 text-muted-foreground hover:text-foreground"
-                                      }`}
-                                    >
-                                      {pct}%
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => { setShowDiscount(false); setDiscountValue(0); }}
-                                className="text-muted-foreground hover:text-destructive p-1 rounded-md"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Discount Amount Display */}
-                        {discountAmount > 0 && (
-                          <div className="flex items-center justify-between px-2 py-1 bg-destructive/5 rounded-lg">
-                            <span className="text-[11px] font-semibold text-destructive">
-                              خصم: -{discountAmount.toLocaleString()} IQD
-                              {discountType === "percentage" && ` (${discountValue}%)`}
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Final Total */}
-                        <div className="flex items-center justify-between p-3 bg-gradient-to-l from-primary/10 to-primary/5 rounded-xl border border-primary/20">
-                          <span className="text-sm font-bold text-foreground">
-                            {discountAmount > 0 ? "بعد الخصم" : "الإجمالي"}
-                          </span>
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-xl font-black text-foreground">
-                              {finalTotal.toLocaleString()}
-                            </span>
-                            <span className="text-xs font-semibold text-muted-foreground">IQD</span>
-                          </div>
-                        </div>
-
-                        {/* Total Loss Warning Banner */}
-                        {hasLossItems && (
-                          <motion.div
-                            initial={{ opacity: 0, y: -5 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-700/50 rounded-xl"
-                          >
-                            <div className="flex items-center gap-2 mb-1.5">
-                              <TrendingDown className="w-4 h-4 text-red-500" />
-                              <span className="text-xs font-bold text-red-600 dark:text-red-400" dir="rtl">
-                                تحذير: بيع بخسارة!
-                              </span>
-                            </div>
-                            <div className="space-y-1">
-                              {lossWarnings.map((w) => (
-                                <div key={w.inventoryId} className="flex items-center justify-between text-[10px]" dir="rtl">
-                                  <span className="text-red-600 dark:text-red-400 font-medium truncate max-w-[120px]">{w.name}</span>
-                                  <span className="text-red-700 dark:text-red-300 font-bold">-{w.lossAmount.toLocaleString()} IQD</span>
-                                </div>
-                              ))}
-                            </div>
-                            <div className="flex items-center justify-between mt-2 pt-2 border-t border-red-200 dark:border-red-700/50">
-                              <span className="text-[11px] font-bold text-red-700 dark:text-red-300" dir="rtl">إجمالي الخسارة</span>
-                              <span className="text-sm font-black text-red-600 dark:text-red-400">-{totalLoss.toLocaleString()} IQD</span>
-                            </div>
-                          </motion.div>
-                        )}
-
-                        {/* Loss Confirmation Dialog */}
-                        {showLossConfirm && (
-                          <motion.div
-                            initial={{ opacity: 0, scale: 0.95 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            className="p-3 bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-400 dark:border-amber-600 rounded-xl"
-                          >
-                            <div className="flex items-center gap-2 mb-2">
-                              <AlertTriangle className="w-5 h-5 text-amber-500" />
-                              <span className="text-sm font-bold text-amber-700 dark:text-amber-300" dir="rtl">
-                                هل أنت متأكد؟
-                              </span>
-                            </div>
-                            <p className="text-xs text-amber-600 dark:text-amber-400 mb-3" dir="rtl">
-                              ستبيع {lossWarnings.length} منتج{lossWarnings.length > 1 ? "ات" : ""} بخسارة إجمالية {totalLoss.toLocaleString()} IQD. هل تريد المتابعة؟
-                            </p>
-                            <div className="flex gap-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setShowLossConfirm(false)}
-                                className="flex-1 h-8 text-xs font-semibold rounded-lg border-amber-300 hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/30"
-                              >
-                                إلغاء
-                              </Button>
-                              <Button
-                                type="submit"
-                                size="sm"
-                                className="flex-1 h-8 text-xs font-bold bg-red-500 hover:bg-red-600 text-white rounded-lg"
-                              >
-                                بيع بخسارة
-                              </Button>
-                            </div>
-                          </motion.div>
-                        )}
-                      </div>
-                    )}
-                    {!showLossConfirm && (
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={handleClose}
-                        className="flex-1 h-11 text-sm font-semibold rounded-xl border-border hover:bg-muted"
-                      >
-                        إلغاء
-                      </Button>
-                      <Button
-                        type="submit"
-                        disabled={selectedItems.length === 0}
-                        className="flex-[2] h-11 text-sm font-bold btn-primary rounded-lg shadow-lg transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
-                      >
-                        <Receipt className="w-4 h-4 ml-1.5" strokeWidth={2} />
-                        إتمام البيع
-                        {finalTotal > 0 && (
-                          <span className="mr-1.5 text-xs opacity-90">
-                            ({finalTotal.toLocaleString()})
-                          </span>
-                        )}
-                      </Button>
-                    </div>
-                    )}
-                  </div>
-                </div>
-              </form>
-            )}
+            <div className="netbox" role="status" aria-live="polite" aria-label={text(uiCopy`المبلغ الصافي ${formatIQD(totals.net)} دينار`, `Net total ${formatIQD(totals.net)} Iraqi dinars`)}>
+              <span className="v" data-testid="pos-net">{formatIQD(totals.net)}</span>
+              <span className="cur">{text("د.ع", "IQD")}</span>
+            </div>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+          <p className="pos-checkout-context" id="pos-checkout-context">
+            {lineCount(selectedItems.length)} · {unitCount(totals.units)} · {saleTypeLabel(saleType)}
+            {paymentMethod === "electronic" ? <> · {text("دفع إلكتروني", "Electronic payment")}</> : null}
+            {customerName.trim() ? <> · <bdi dir="auto">{customerName.trim()}</bdi></> : null}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn bb bb-pay"
+          data-testid="pos-pay"
+          aria-describedby="pos-checkout-context pos-checkout-reason"
+          aria-keyshortcuts="F9"
+          disabled={checkoutDisabled}
+          onClick={() => void submitSale(false)}
+        >
+          <PosIcon name="done" />{isSubmitting ? text("جارٍ التسجيل…", "Recording\u2026") : text("إتمام البيع", "Review before saving")} <span className="kbd">F9</span>
+        </button>
+        <p className="pos-checkout-reason" id="pos-checkout-reason">{checkoutReason}</p>
+      </section>
+
+      <div className="pos-main" inert={isSubmitting}>
+        <div className="pos-workspace">
+      {/* Invoice + customer fields */}
+      <section className={cn("pos-header milon-v8-panel", workflow && "pos-customer-workflow")} aria-label={text("بيانات الفاتورة", "Invoice & customer")}>
+        <h2 className="pos-section-title milon-v8-section-title">{text("١ · بيانات الفاتورة", "1 · Invoice & customer")}</h2>
+        <div className="frow pos-secondary-row">
+          <div className="f">
+            <label htmlFor="pos-inv">{text("رقم الفاتورة", "Invoice number")}</label>
+            <input id="pos-inv" className="w-inv" value={text("تلقائي", "Auto")} disabled title={text("يُعطى رقم الفاتورة عند الحفظ", "Invoice number is assigned on save")} />
+          </div>
+          <div className="f">
+            <label htmlFor="pos-date">{text("التاريخ", "Business date")}</label>
+            <input
+              id="pos-date"
+              type="date"
+              className="w-date num"
+              value={canChooseSaleDate ? saleDate : businessDate()}
+              max={canChooseSaleDate ? undefined : businessDate()}
+              onChange={(event) => setSaleDate(event.target.value)}
+              disabled={!canChooseSaleDate}
+              title={canChooseSaleDate ? text("تاريخ البيع", "Sale date") : text("يسجّل الموظف البيع بتاريخ اليوم فقط", "Staff record sales on today\u2019s business date only")}
+            />
+          </div>
+          <div className="f">
+            <label htmlFor="pos-seller">{text("البائع", "Seller")}<span className="req" aria-hidden="true">*</span></label>
+            <input
+              id="pos-seller" dir="auto"
+              ref={fieldRefs.seller}
+              className="w-seller"
+              autoComplete="off"
+              maxLength={120}
+              required
+              value={sellerName}
+              aria-invalid={invalidField === "seller" || undefined}
+              aria-describedby={invalidField === "seller" ? "pos-error-seller" : undefined}
+              onChange={(event) => { setSellerName(event.target.value); clearInvalid("seller"); }}
+            />
+            {renderFieldError("seller")}
+          </div>
+          <div className="f pair">
+            <label htmlFor="pos-war">{text("الضمان", "Warranty")}</label>
+            <select
+              id="pos-war"
+              className="w-war"
+              value={warrantyPeriod}
+              onChange={(event) => {
+                const value = event.target.value as WarrantyPeriod;
+                setWarrantyPeriod(value);
+                if (value === "none") setWarrantyDays("");
+                clearInvalid("warDays");
+              }}
+            >
+              <option value="none">{text("بدون ضمان", "No warranty")}</option>
+              <option value="custom">{text("بضمان", "With warranty")}</option>
+            </select>
+            <input
+              ref={fieldRefs.warDays}
+              className="w-days num"
+              inputMode="numeric"
+              placeholder={text("أيام", "Days")}
+              aria-label={text("عدد أيام الضمان", "Warranty duration in days")}
+              disabled={warrantyPeriod !== "custom"}
+              value={warrantyDays}
+              aria-invalid={invalidField === "warDays" || undefined}
+              aria-describedby={invalidField === "warDays" ? "pos-error-warDays" : undefined}
+              onChange={(event) => { setWarrantyDays(digitsOnly(event.target.value, 4, warrantyDays)); clearInvalid("warDays"); }}
+            />
+            {renderFieldError("warDays")}
+          </div>
+        </div>
+        <div className={cn("frow",workflow && "pos-primary-row")}>
+          {workflow ? <div className="f pos-customer-control">
+            {!directoryEnabled && <p className="pos-customer-label">{saleType === "cash" ? text("الزبون — اختياري للبيع النقدي", "Customer — optional for cash sales") : text("الزبون", "Customer")}{requiresProfile && <span className="req" aria-hidden="true">*</span>}</p>}
+            {customerDirectoryNotice}
+            {trustedCustomerProfile ? <CustomerCard profile={trustedCustomerProfile} disabled={isSubmitting || refreshingCheckout} onChange={changeCustomer} onSaved={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || ""); reviewBalance.current = null; }} onOpenChange={setCustomerOverlayOpen} /> : directoryEnabled ? <PosCustomerPicker key={customerDraftGeneration} name={guestMode && saleType === "delivery" ? "" : customerName} phone={guestMode && saleType === "delivery" ? "" : customerPhone} selected={null} inputRef={fieldRefs.customer} scope="sale" optionalForCash={saleType === "cash"} disabled={isSubmitting || refreshingCheckout} required={requiresProfile} onOpenChange={setCustomerOverlayOpen} onDirtyChange={setCustomerSearchDirty} onClear={changeCustomer} onSelect={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || ""); setGuestMode(false); setCustomerSearchDirty(false); setExistingDebtId(""); clearInvalid("customer"); reviewBalance.current = null; }} /> : !directoryUnverified ? <p role="status">{text("دليل الزبائن غير متاح؛ أعد التحقق.", "Customer directory unavailable; retry verification.")}</p> : null}
+            {!trustedCustomerProfile && !requiresProfile && (!guestMode || customerSearchDirty) ? <button type="button" className="btn pos-guest-button" aria-pressed={guestMode && !customerSearchDirty} disabled={requiresProfile || isSubmitting} onClick={chooseGuest}>{text("ضيف بدون ملف", "Walk-in guest")}</button> : null}
+            {renderFieldError("customer")}
+          </div> : <>          <div className="f pos-invoice-customer">
+            <label htmlFor="pos-cust">{text("اسم الزبون في الفاتورة", "Invoice customer name")}<span className="req" aria-hidden="true">*</span></label>
+            {customerDirectoryNotice}
+            <input
+              id="pos-cust" dir="auto"
+              ref={fieldRefs.customer}
+              className="w-cust"
+              placeholder={text("اسم الزبون", "Customer name")}
+              autoComplete="off"
+              maxLength={120}
+              required
+              value={customerName}
+              aria-invalid={invalidField === "customer" || undefined}
+              aria-describedby={[directoryUnverified ? "pos-customer-availability-help" : "", invalidField === "customer" ? "pos-error-customer" : "", directoryEnabled ? "pos-customer-count-live" : ""].filter(Boolean).join(" ") || undefined}
+              onKeyDown={event => {
+                if (directoryEnabled && event.key === "ArrowDown") {
+                  const first = document.querySelector<HTMLButtonElement>('[data-testid="pos-customer-result"]');
+                  if (first) { event.preventDefault(); first.focus(); }
+                }
+              }}
+              onChange={(event) => {
+                setCustomerName(event.target.value);
+                setCustomerProfile(null);
+                if (existingDebtId) setExistingDebtId("");
+                setExistingDebtSummary(null);
+                setExistingDebtSelectionValid(true);
+                clearInvalid("customer");
+              }}
+            />
+            {renderFieldError("customer")}
+            {directoryEnabled && <div ref={setCustomerCountAnchor} data-testid="pos-customer-name-feedback" className="space-y-1" />}
+          </div>
+          <div className="f">
+            <label htmlFor="pos-phone">{text("الهاتف", "Phone")}</label>
+            <input
+              id="pos-phone"
+              className="w-phone num"
+              inputMode="tel"
+              autoComplete="off"
+              maxLength={20}
+              placeholder="07XX XXX XXXX"
+              value={customerPhone}
+              onChange={(event) => {
+                setCustomerPhone(event.target.value);
+                setCustomerProfile(null);
+                if (existingDebtId) setExistingDebtId("");
+                setExistingDebtSummary(null);
+                setExistingDebtSelectionValid(true);
+              }}
+            />
+          </div>
+</>}
+          <div className="f">
+            <label htmlFor="pos-stype">{text("نوع البيع", "Sale type")}</label>
+            <select id="pos-stype" className="w-type" value={saleType} onChange={(event) => {
+              setSaleType(event.target.value as PosSaleType);
+              setPaidNow(""); setReceived(""); setPaymentReference(""); setInstallmentDownPayment(""); setDeliveryCompanyId(""); setDeliveryFee(""); reviewBalance.current = null;
+              setExistingDebtId("");
+              setExistingDebtSummary(null);
+              setExistingDebtSelectionValid(true);
+              setInvalidField(null);
+            }}>
+              <option value="cash">{text("نقدي", "Cash sale")}</option>
+              <option value="credit">{text("بالأجل (دين)", "Credit (debt)")}</option>
+              <option value="partial">{text("جزئي", "Partial")}</option>
+              <option value="installment">{text("أقساط", "Installment")}</option>
+              <option value="delivery">{text("توصيل", "Delivery")}</option>
+            </select>
+          </div>
+          <div className="f">
+            <label htmlFor="pos-pay">{text("الدفع", "Payment method")}</label>
+            <select id="pos-pay" className="w-pay" value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value as PosPaymentMethod); clearInvalid("ref"); }}>
+              <option value="cash">{text("نقد", "Cash")}</option>
+              <option value="electronic">{text("إلكتروني", "Electronic")}</option>
+            </select>
+          </div>
+          {(!workflow || needsReference) ? <div className="f">
+            <label htmlFor="pos-ref">{text("رقم الحوالة", "Payment reference")}{needsReference ? <span className="req" aria-hidden="true">*</span> : null}</label>
+            <input
+              id="pos-ref"
+              ref={fieldRefs.ref}
+              className="w-ref num"
+              autoComplete="off"
+              maxLength={PAYMENT_REFERENCE_MAX_LENGTH}
+              placeholder={paymentMethod === "electronic" ? text("رقم الحوالة أو المرجع", "Transfer number or reference") : text("للدفع الإلكتروني", "For electronic payment")}
+              disabled={paymentMethod !== "electronic"}
+              value={paymentMethod === "electronic" ? paymentReference : ""}
+              aria-invalid={invalidField === "ref" || undefined}
+              aria-describedby={invalidField === "ref" ? "pos-error-ref" : undefined}
+              onChange={(event) => { setPaymentReference(event.target.value); clearInvalid("ref"); }}
+            />
+            {renderFieldError("ref")}
+          </div> : null}
+        </div>
+        {saleType === "partial" ? (
+          <div className="frow extra">
+            <div className="f">
+              <label htmlFor="pos-paid-now">{text("المدفوع الآن", "Paid now")} <span className="req" aria-hidden="true">*</span> <small>IQD</small></label>
+              <input
+                id="pos-paid-now"
+                ref={fieldRefs.paidNow}
+                className="w-sm num"
+                inputMode="numeric"
+                autoComplete="off"
+                required
+                placeholder="0"
+                value={paidNow}
+                aria-invalid={invalidField === "paidNow" || undefined}
+                aria-describedby={invalidField === "paidNow" ? "pos-error-paidNow pos-partial-note" : "pos-partial-note"}
+                onChange={(event) => { setPaidNow(digitsOnly(event.target.value, 15, paidNow)); clearInvalid("paidNow"); clearInvalid("ref"); }}
+              />
+              {renderFieldError("paidNow")}
+            </div>
+            <div className="f">
+              <label htmlFor="pos-financed-balance">{text("المتبقي المضاف للحساب", "Financed balance")}</label>
+              <output id="pos-financed-balance" className="num" aria-live="polite" data-testid="pos-financed-balance">{formatIQD(financedBalance)} {text("د.ع", "IQD")}</output>
+            </div>
+            <p id="pos-partial-note" className="hint">{text("دفعة الآن والباقي على حساب دين مستحق لنا. أدخل مبلغاً أكبر من صفر وأقل من الصافي. هذا المتبقي هو المبلغ المضاف للحساب، وليس رصيد الحساب الحالي بعد التحصيل.", "Pay part now and finance the remainder on a receivable account. Enter more than zero and less than the net total. This is the amount added to the account, not its current balance after collections.")}</p>
+          </div>
+        ) : null}
+        {!workflow && directoryEnabled ? <div className="frow extra">
+          <PosCustomerPicker
+            key={customerDraftGeneration}
+            legacy={true}
+            countAnchor={customerCountAnchor}
+            name={customerName}
+            phone={customerPhone}
+            selected={trustedCustomerProfile}
+            disabled={isSubmitting}
+            required={usesDebtAccount}
+            onClear={() => { setCustomerProfile(null); setExistingDebtId(""); setExistingDebtSummary(null); }}
+            onSelect={profile => {
+              setCustomerProfile(profile);
+              setCustomerName(profile.name);
+              setCustomerPhone(profile.phone || "");
+              setExistingDebtId("");
+              setExistingDebtSummary(null);
+              setExistingDebtSelectionValid(true);
+              clearInvalid("customer");
+            }}
+          />
+        </div> : null}
+        {!workflow && !directoryEnabled && directoryAvailability.state === "disabled" && !customerProfile && usesDebtAccount ? (
+          <div className="frow extra">
+            <ExistingDebtAccountPicker
+              value={existingDebtId}
+              direction="receivable"
+              currency="IQD"
+              customerName={customerName}
+              customerPhone={customerPhone}
+              disabled={isSubmitting}
+              onValidityChange={setExistingDebtSelectionValid}
+              onChange={(id, account) => {
+                setExistingDebtId(id);
+                setExistingDebtSelectionValid(true);
+                setExistingDebtSummary(account ?? null);
+                if (!account) return;
+                // This is the one intentional identity copy: it happens only
+                // after an explicit account selection, never from a search.
+                setCustomerName(account.customerName);
+                setCustomerPhone(account.customerPhone || "");
+                clearInvalid("customer");
+              }}
+            />
+          </div>
+        ) : null}
+        {saleType === "installment" ? (
+          <div className="frow extra">
+            <div className="f">
+              <label htmlFor="pos-months">{text("عدد الأشهر", "Months")}</label>
+              <input
+                id="pos-months"
+                ref={fieldRefs.months}
+                className="w-sm num"
+                inputMode="numeric"
+                value={installmentMonths}
+                aria-invalid={invalidField === "months" || undefined}
+                aria-describedby={invalidField === "months" ? "pos-error-months" : undefined}
+                onChange={(event) => { setInstallmentMonths(digitsOnly(event.target.value, 3, installmentMonths)); clearInvalid("months"); }}
+              />
+              {renderFieldError("months")}
+            </div>
+            <div className="f">
+              <label htmlFor="pos-down">{text("الدفعة الأولى", "Down payment")}</label>
+              <input
+                id="pos-down"
+                ref={fieldRefs.down}
+                className="w-sm num"
+                inputMode="numeric"
+                placeholder="0"
+                value={installmentDownPayment}
+                aria-invalid={invalidField === "down" || undefined}
+                aria-describedby={invalidField === "down" ? "pos-error-down" : undefined}
+                onChange={(event) => { setInstallmentDownPayment(digitsOnly(event.target.value, KEYPAD_MAX_DIGITS, installmentDownPayment)); clearInvalid("down"); }}
+              />
+              {renderFieldError("down")}
+            </div>
+            <span className="hint">
+              {monthly !== null && totals.net > 0 ? <>{text("القسط الشهري ", "Monthly installment ")}<b className="num">{formatIQD(monthly)}</b> {text("د.ع", "IQD")} · </> : null}
+              {text("الباقي يُقسَّط على الأشهر ويظهر في الأقساط.", "The remainder is spread over the selected months and appears in installments.")}
+            </span>
+          </div>
+        ) : null}
+        {workflow && saleType === "delivery" && !trustedCustomerProfile ? <div className="frow extra">
+          <div className="f"><label htmlFor="pos-recipient">{text("اسم مستلم التوصيل", "Delivery recipient")} *</label><input id="pos-recipient" dir="auto" value={customerName} required onChange={event => setCustomerName(event.target.value)} /></div>
+          <div className="f"><label htmlFor="pos-recipient-phone">{text("هاتف المستلم", "Recipient phone")}</label><input id="pos-recipient-phone" dir="ltr" inputMode="tel" maxLength={20} value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} /></div>
+        </div> : null}
+        {saleType === "delivery" ? (
+          <div className="frow extra">
+            <div className="f pair">
+              <label htmlFor="pos-dco">{text("شركة التوصيل", "Delivery company")}<span className="req" aria-hidden="true">*</span></label>
+              <select
+                id="pos-dco"
+                ref={fieldRefs.dco}
+                className="w-co"
+                value={deliveryCompanyId}
+                aria-invalid={invalidField === "dco" || undefined}
+                aria-describedby={invalidField === "dco" ? "pos-error-dco" : undefined}
+                onChange={(event) => { setDeliveryCompanyId(event.target.value); clearInvalid("dco"); }}
+              >
+                <option value="">{text("اختر الشركة", "Select company")}</option>
+                {deliveryCompanies.map((company: { id: string; name: string }) => <option key={company.id} value={company.id}>{company.name}</option>)}
+              </select>
+              <button type="button" className="btn mini-btn" aria-expanded={showQuickAddCompany} onClick={() => setShowQuickAddCompany((value) => !value)}>{text("+ جديدة", "+ New")}</button>
+              {renderFieldError("dco")}
+            </div>
+            {showQuickAddCompany ? (
+              <div className="f">
+                <label htmlFor="pos-new-co">{text("اسم الشركة", "Company name")}</label>
+                <input id="pos-new-co" dir="auto" className="w-co" value={quickCompanyName} maxLength={120} onChange={(event) => setQuickCompanyName(event.target.value)} />
+                <button
+                  type="button"
+                  className="btn mini-btn t-green"
+                  disabled={!quickCompanyName.trim() || createCompanyMutation.isPending}
+                  onClick={() => createCompanyMutation.mutate({ name: quickCompanyName.trim() })}
+                >
+                  {createCompanyMutation.isPending ? text("جارٍ الإضافة…", "Adding\u2026") : text("إضافة", "Add")}
+                </button>
+              </div>
+            ) : null}
+            <div className="f">
+              <label htmlFor="pos-dfee">{text("رسوم التوصيل", "Delivery fee")}</label>
+              <input id="pos-dfee" className="w-sm num" inputMode="numeric" placeholder="0" value={deliveryFee} onChange={(event) => setDeliveryFee(digitsOnly(event.target.value, KEYPAD_MAX_DIGITS, deliveryFee))} />
+            </div>
+            <span className="hint">{text("المبلغ يبقى عند شركة التوصيل حتى التسوية، ولا يدخل القاصة الآن.", "The amount stays with the delivery company until settlement; it does not enter the till now.")}</span>
+          </div>
+        ) : null}
+      </section>
+
+        {/* Items */}
+        <section className="pos-items milon-v8-panel" aria-label={text("أصناف الفاتورة", "Invoice items")}>
+          <h2 className="pos-section-title milon-v8-section-title">{text("٢ · الأصناف", "2 · Items")}</h2>
+          <div className="searchrow">
+            <div className="search">
+              <PosIcon name="search" size={26} className="ico" />
+              <label htmlFor="pos-q" className="sr">{text("بحث أو باركود", "Search or barcode")}</label>
+              <input
+                id="pos-q" dir="auto"
+                ref={searchRef}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={text("امسح الباركود أو اكتب الاسم / الموديل / IMEI", "Scan barcode or search name / model / IMEI")}
+                role="combobox"
+                aria-expanded={showResults}
+                aria-controls="pos-results"
+                aria-autocomplete="list"
+                aria-activedescendant={showResults && results[activeResult] ? `pos-opt-${activeResult}` : undefined}
+                value={query}
+                onChange={(event) => { setQuery(event.target.value); setResultsOpen(true); }}
+                onFocus={() => setResultsOpen(true)}
+                onBlur={() => window.setTimeout(() => setResultsOpen(false), 120)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" && results.length) { event.preventDefault(); setActiveResult((value) => (value + 1) % results.length); }
+                  else if (event.key === "ArrowUp" && results.length) { event.preventDefault(); setActiveResult((value) => (value - 1 + results.length) % results.length); }
+                  else if (event.key === "Enter") { event.preventDefault(); commitCode(query); }
+                  else if (event.key === "Escape" && query) { event.stopPropagation(); event.nativeEvent.stopImmediatePropagation(); setQuery(""); setResultsOpen(false); }
+                }}
+              />
+              {showResults ? (
+                <ul className="results" id="pos-results" role="listbox" aria-label={text("نتائج البحث", "Search results")}>
+                  {results.length ? results.map((row, index) => {
+                    const left = availableFor(row.id) - (selectedQuantitiesByInventoryId.get(row.id) || 0);
+                    return (
+                      <li
+                        key={row.id}
+                        id={`pos-opt-${index}`}
+                        role="option"
+                        aria-selected={index === activeResult}
+                        className={left <= 0 ? "out" : undefined}
+                        onMouseDown={(event) => { event.preventDefault(); if (addToCart(row)) { setQuery(""); setResultsOpen(false); } }}
+                      >
+                        <PosThumb imageUrl={row.imageUrl} productType={row.productType} />
+                        <span className="txt"><span className="nm" dir="auto">{displayName(row)}</span><span className="sub">{detail(row)}</span></span>
+                        <span className="stk">{left > 0 ? text(uiCopy`المتاح ${left}`, `${left} available`) : text("غير متاح", "Unavailable")}</span>
+                        <span className="pr num">{formatIQD(row.salePriceDinar || 0)}</span>
+                      </li>
+                    );
+                  }) : <li className="empty">{text("لا يوجد صنف متاح بهذا الاسم أو الرمز", "No available item matches this name or code")}</li>}
+                </ul>
+              ) : null}
+            </div>
+            <button type="button" className="btn t-green" onClick={() => commitCode(query)}><PosIcon name="add" />{text("إضافة ", "Add ")}<span className="kbd">Enter</span></button>
+            <button type="button" className="btn btn-find" onClick={() => setPickerOpen(true)}><PosIcon name="search" />{text("بحث مادة ", "Find item ")}<span className="kbd">F4</span></button>
+          </div>
+
+          {Boolean(stockConflictItem) && conflictStock ? (
+            <div className="pos-conflict" role="alert" data-testid="pos-stock-conflict">
+              <PosIcon name="warning" size={28} />
+              <span>{text(uiCopy`كمية «${displayName(stockConflictItem)}» في الفاتورة أكبر من المتاح الآن؛ صحّح الكمية قبل إتمام البيع.`, `Invoice quantity for “${displayName(stockConflictItem)}” exceeds current stock. Correct it before saving.`)}</span>
+              <SaleStockBalance
+                compact
+                productType={conflictStock.productType}
+                quantity={conflictStock.quantity}
+                reservedQuantity={conflictStock.reservedQuantity}
+                selectedQuantity={stockConflictItem?.quantity || 1}
+              />
+            </div>
+          ) : null}
+          {Boolean(stockConflictItem) && !conflictStock && stockConflictItem ? (
+            <div className="pos-conflict" role="alert" data-testid="pos-stock-conflict">
+              <PosIcon name="warning" size={28} />
+              <span>{text(uiCopy`«${displayName(stockConflictItem)}» لم يعد في المخزون المتاح؛ احذفه من الفاتورة.`, `“${displayName(stockConflictItem)}” is no longer available. Remove it from the invoice.`)}</span>
+              <button type="button" className="btn t-red" onClick={() => removeLine(selectedItems.indexOf(stockConflictItem))}>{text("حذف السطر", "Remove line")}</button>
+            </div>
+          ) : null}
+
+          <div className="panel gridwrap milon-v8-scroll" role="region" aria-label={text("جدول أصناف الفاتورة؛ مرّر لعرض بقية الأعمدة", "Invoice items table; scroll to view more columns")} tabIndex={0}>
+            <table className="cart" aria-label={text("أصناف الفاتورة", "Invoice items")}>
+              <colgroup><col className="c-num" /><col /><col className="c-rem" /><col className="c-qty" /><col className="c-price" /><col className="c-total" /><col className="c-del" /></colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">{text("الصنف", "Item")}</th>
+                  <th scope="col" title={text("يبقى في المخزون بعد هذا البيع", "Stock remaining after this sale")}>{text("المتبقي", "Remaining")}</th>
+                  <th scope="col">{text("الكمية", "Qty")}</th>
+                  <th scope="col">{text("السعر", "Unit price")}</th>
+                  <th scope="col">{text("المجموع", "Line total")}</th>
+                  <th scope="col">{text("حذف", "Remove")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedItems.length === 0 ? (
+                  <tr className="empty-row">
+                    <td colSpan={7}>
+                      <PosIcon name="cart" size={44} />
+                      {stockQuery.isLoading ? <b>{text("جارٍ تحميل المخزون المتاح للبيع…", "Loading available stock\u2026")}</b>
+                        : stockQuery.isError ? (
+                          <>
+                            <b>{queryFailure(stockQuery.error, text("تعذر تحميل المخزون.", "Could not load stock."))}</b>
+                            <br />
+                            <button type="button" className="btn" onClick={() => void stockQuery.refetch()}><PosIcon name="refresh" />{text("إعادة المحاولة", "Retry")}</button>
+                          </>
+                        ) : stockEmpty ? (
+                          <>
+                            <b>{text("لا توجد أصناف متاحة للبيع في المخزون.", "No stock is currently available for sale.")}</b>
+                            {canView("inventory") ? <><br /><button type="button" className="btn" onClick={() => setLocation("/inventory")}><PosIcon name="stock" />{text("فتح المخزون", "Open inventory")}</button></> : null}
+                          </>
+                        ) : (
+                          <>
+                            <b>{text("السلة فارغة", "Your cart is empty")}</b>
+                            <br />{text("امسح الباركود أو اكتب اسم الصنف، أو اضغط «بحث مادة» ", "Scan a barcode, enter an item name, or choose Find item ")}<span className="kbd">F4</span>
+                          </>
+                        )}
+                    </td>
+                  </tr>
+                ) : selectedItems.map((item, index) => {
+                  const quantity = item.quantity || 1;
+                  const left = availableFor(item.inventoryId) - quantity;
+                  const stock = stockById.get(item.inventoryId);
+                  const isLoss = lossIds.has(item.inventoryId);
+                  const lossPerUnit = isLoss ? unitCost(stock) - item.priceDinar : 0;
+                  const sub = isLoss ? text(uiCopy`أقل من التكلفة بـ ${formatIQD(lossPerUnit)} د.ع للقطعة`, `Below cost by ${formatIQD(lossPerUnit)} IQD per unit`) : stock ? detail(stock) : "";
+                  return (
+                    <tr
+                      key={item.inventoryId}
+                      data-pos-row={index}
+                      data-pos-line={item.inventoryId}
+                      className={cn(index === selIndex && "sel", isLoss && "loss")}
+                      aria-selected={index === selIndex}
+                      onClick={() => setSelIndex(index)}
+                      onFocusCapture={() => setSelIndex(index)}
+                      onDoubleClick={() => setEditKey(item.inventoryId)}
+                    >
+                      <td className="num">{index + 1}</td>
+                      <td className="name">
+                        <button type="button" className="nmbtn" title={text("تعديل الكمية أو السعر", "Edit quantity or unit price")} onClick={(event) => { event.stopPropagation(); setSelIndex(index); setEditKey(item.inventoryId); }}>
+                          <PosThumb imageUrl={stock?.imageUrl} productType={item.productType || stock?.productType} />
+                          <span className="txt">
+                            <span className="nm" dir="auto">{displayName(item)}</span>
+                            {sub ? <span className="sub">{sub}</span> : null}
+                          </span>
+                        </button>
+                      </td>
+                      <td className={cn("rem num", left <= 0 && "zero")} title={text(uiCopy`المتاح للبيع ${availableFor(item.inventoryId)} · بعد البيع ${Math.max(0, left)}`, `${availableFor(item.inventoryId)} available · ${Math.max(0, left)} after sale`)}>{Math.max(0, left)}</td>
+                      <td className="qty num">{quantity}</td>
+                      <td className="price num before:!content-none" aria-label={text(uiCopy`سعر الوحدة ${formatIQD(item.priceDinar)} د.ع`, `Unit price ${formatIQD(item.priceDinar)} IQD`)}>
+                        <span className="block text-sm font-normal text-[var(--milon-muted)] min-[601px]:sr-only" dir={isRtl ? "rtl" : "ltr"}>{text("سعر الوحدة", "Unit price")}</span>
+                        <bdi dir="ltr">{formatIQD(item.priceDinar)} <span className="text-sm font-normal">{text("د.ع", "IQD")}</span></bdi>
+                      </td>
+                      <td className="total num" aria-label={text(uiCopy`مجموع السطر ${formatIQD(item.priceDinar * quantity)} د.ع`, `Line total ${formatIQD(item.priceDinar * quantity)} IQD`)}>
+                        <span className="block text-sm font-normal text-[var(--milon-muted)] min-[601px]:sr-only" dir={isRtl ? "rtl" : "ltr"}>{text("مجموع السطر", "Line total")}</span>
+                        <bdi dir="ltr">{formatIQD(item.priceDinar * quantity)} <span className="text-sm font-normal">{text("د.ع", "IQD")}</span></bdi>
+                      </td>
+                      <td className="del">
+                        <button type="button" aria-label={text(uiCopy`حذف ${displayName(item)}`, `Remove ${displayName(item)}`)} onClick={(event) => { event.stopPropagation(); removeLine(index); }}>
+                          <PosIcon name="close" size={22} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={3} className="lab">{text("المجموع", "Subtotal")} · {selectedItems.length ? lineCount(selectedItems.length) : text("لا أصناف", "No items")}</td>
+                  <td><span className="cell-box num">{formatIQD(totals.units)}</span></td>
+                  <td className="ph" />
+                  <td><span className="cell-box num">{formatIQD(totals.subtotal)}</span></td>
+                  <td className="ph" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+        </section>
+
+        </div>
+        {/* Keypad + totals */}
+        <aside className="pos-ctrl milon-v8-panel" aria-label={text("لوحة الأرقام والمبالغ", "Payment & numeric entry")}>
+          <h2 className="pos-section-title milon-v8-section-title">{text("٣ · الدفع والإدخال الرقمي", "3 · Payment & numeric entry")} <small>IQD</small></h2>
+          <div className="wordsrow">
+            <div className="words" aria-label={text("المبلغ بالحروف", "Amount in words")}>{words(totals.net)}</div>
+            <div className="change">
+              <span className="lbl">{change.kind === "short" ? text("ناقص", "Shortfall") : changeLabel}</span>
+              <output className={cn("num", change.kind === "short" && "short", change.kind === "change" && change.amount > 0 && "give")} data-testid="pos-change">
+                {saleType === "partial" ? formatIQD(financedBalance) : change.kind === "none" ? "—" : formatIQD(change.amount)}
+              </output>
+            </div>
+          </div>
+          <div className="entrywrap">
+            <div className="entry">
+              <span className="lab">
+                <span className="cap">{text("الإدخال", "Numeric entry")}</span>
+                <span className="target" title={selectedLine ? text(uiCopy`السطر ${selIndex + 1} · ${displayName(selectedLine)}`, `Line ${selIndex + 1} · ${displayName(selectedLine)}`) : undefined}>
+                  {selectedLine ? <>{text("للسطر ", "For line ")}<b>{selIndex + 1} · {displayName(selectedLine)}</b></> : text("اختر سطراً من الجدول", "Select an invoice line")}
+                </span>
+              </span>
+              <span className={cn("v", !entry && "ph")} aria-live="polite" data-testid="pos-entry">{entry ? formatIQD(Number(entry)) : "0"}</span>
+            </div>
+            <button type="button" className="btn key sm" aria-label={text("مسح رقم", "Delete last digit")} onClick={() => pressKey("back")}><PosIcon name="backspace" /></button>
+          </div>
+          <div className="keypad" role="group" aria-label={text("لوحة الأرقام", "Numeric keypad")}>
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit) => (
+              <button key={digit} type="button" className="btn key" onClick={() => pressKey(digit)}>{digit}</button>
+            ))}
+            <button type="button" className="btn key t-red" aria-label={text("مسح الإدخال", "Clear numeric entry")} onClick={() => pressKey("clear")}>C</button>
+            <button type="button" className="btn key" onClick={() => pressKey("0")}>0</button>
+            <button type="button" className="btn key sm" onClick={() => pressKey("000")}>000</button>
+            <button type="button" className="btn key t-red" aria-label={text("إنقاص الكمية", "Decrease quantity")} disabled={!selectedLine} onClick={() => pressKey("minus")}>−</button>
+            <button type="button" className="btn key sm t-navy" aria-label={text("تطبيق الكمية", "Apply quantity")} disabled={!selectedLine} onClick={() => pressKey("qty")}>×</button>
+            <button type="button" className="btn key t-green" aria-label={text("زيادة الكمية", "Increase quantity")} disabled={!selectedLine} onClick={() => pressKey("plus")}>+</button>
+          </div>
+          <div className="actions">
+            <button type="button" className="btn t-red" disabled={!selectedLine} onClick={() => pressKey("price")}>{text("تغيير السعر", "Change price")}</button>
+            <button type="button" className="btn t-navy" disabled={!selectedLine} onClick={() => pressKey("qty")}>{text("تغيير الكمية", "Change quantity")}</button>
+            <button type="button" className="btn t-navy" disabled={!selectedItems.length} onClick={() => pressKey("discount")}>{text("خصم", "Discount")}</button>
+          </div>
+          <div className="panel totals">
+            <label className="lbl" htmlFor="pos-sub">{text("إجمالي البيع", "Subtotal")}</label>
+            <input id="pos-sub" className="num" value={formatIQD(totals.subtotal)} disabled />
+            <span className="hint">{unitCount(totals.units || 0)}</span>
+            <label className="lbl" htmlFor="pos-disc">{text("الخصم", "Discount")}</label>
+            <input
+              id="pos-disc"
+              ref={fieldRefs.disc}
+              className="num"
+              inputMode="numeric"
+              placeholder="0"
+              value={discountValue}
+              aria-invalid={invalidField === "disc" || undefined}
+              aria-describedby={invalidField === "disc" ? "pos-error-disc" : undefined}
+              onChange={(event) => { setDiscountValue(digitsOnly(event.target.value, discountType === "percentage" ? 3 : 10, discountValue)); clearInvalid("disc"); }}
+            />
+            <span className="seg" role="group" aria-label={text("نوع الخصم", "Discount type")}>
+              <button type="button" aria-pressed={discountType === "fixed"} onClick={() => setDiscountType("fixed")}>{text("د.ع", "IQD")}</button>
+              <button type="button" aria-pressed={discountType === "percentage"} onClick={() => { setDiscountType("percentage"); if (Number(discountValue) > 100) setDiscountValue("100"); }}>%</button>
+            </span>
+            {renderFieldError("disc")}
+            <label className="lbl" htmlFor="pos-recv">{text("المستلم", "Received")}</label>
+            <input
+              id="pos-recv"
+              ref={fieldRefs.recv}
+              className="num"
+              inputMode="numeric"
+              placeholder={isCashCounter ? "0" : "—"}
+              disabled={!isCashCounter}
+              value={isCashCounter ? received : ""}
+              aria-invalid={invalidField === "recv" || undefined}
+              aria-describedby={invalidField === "recv" ? "pos-error-recv" : undefined}
+              onChange={(event) => { setReceived(digitsOnly(event.target.value, KEYPAD_MAX_DIGITS, received)); clearInvalid("recv"); }}
+            />
+            <button type="button" className="btn exact" disabled={!isCashCounter || !selectedItems.length} title={text("المستلم = الصافي", "Received equals net total")} onClick={() => { setReceived(String(totals.net)); clearInvalid("recv"); }}>{text("= الصافي", "Exact amount")}</button>
+            {renderFieldError("recv")}
+          </div>
+          {quickLinks.length ? (
+            <nav className="links" aria-label={text("انتقال سريع", "Quick navigation")}>
+              {quickLinks.map((link) => (
+                <button key={link.to} type="button" className="btn" onClick={() => requestLeave(link.to)}>
+                  <PosIcon name={link.icon} size={24} />{link.label}
+                </button>
+              ))}
+            </nav>
+          ) : null}
+        </aside>
+      </div>
+
+      <nav className="bottombar" aria-label={text("أوامر الفاتورة", "Invoice actions")}>
+        <button type="button" className="btn bb bb-new" disabled={isSubmitting} onClick={requestNew}><PosIcon name="add" />{text("جديد ", "New ")}<span className="kbd">F2</span></button>
+        <button type="button" className="btn bb bb-find" disabled={isSubmitting} onClick={() => setPickerOpen(true)}><PosIcon name="search" />{text("بحث مادة ", "Find item ")}<span className="kbd">F4</span></button>
+        <button type="button" className="btn bb bb-del" disabled={isSubmitting || !selectedLine} onClick={() => removeLine(selIndex)}><PosIcon name="close" />{text("حذف السطر", "Remove line")} <span className="kbd">Del</span></button>
+        <button type="button" className="btn bb bb-clear" disabled={isSubmitting || !selectedItems.length} onClick={() => setPrompt({ kind: "clear" })}><PosIcon name="trash" /><span className="lbl-long">{text("تفريغ السلة", "Clear cart")}</span><span className="lbl-short" aria-hidden="true">{text("تفريغ", "Clear")}</span></button>
+        <button type="button" className="btn bb bb-last" disabled={isSubmitting || !lastSale?.entry.id} onClick={() => lastSale && setInvoiceEntry(lastSale.entry)}><PosIcon name="print" />{text("آخر فاتورة", "Last invoice")}</button>
+        <button type="button" className="btn bb bb-exit" disabled={isSubmitting} onClick={() => requestLeave(null)}><PosIcon name="exit" />{text("خروج ", "Exit ")}<span className="kbd">Esc</span></button>
+      </nav>
+
+      <footer className="statusbar">
+        <span className={cn("msg", status.tone)} role="status" aria-live="polite" data-testid="pos-status">{status.text}</span>
+        <span>
+          {lineCount(selectedItems.length || 0)} · {unitCount(totals.units || 0)}
+          {lossCount ? text(` · ${lossCount === 1 ? "سطر بخسارة" : lossCount === 2 ? "سطران بخسارة" : `${lossCount} أسطر بخسارة`}`, ` · ${lossCount} below-cost ${lossCount === 1 ? "line" : "lines"}`) : ""}
+        </span>
+        {lastSale?.invoiceNumber ? <span>{text("آخر فاتورة", "Last invoice")} <b className="num">{lastSale.invoiceNumber}</b></span> : null}
+      </footer>
+
+      {/* ── Dialogs ── */}
+      <PosProductPicker
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        rows={inStockItems}
+        selectedQuantities={selectedQuantitiesByInventoryId}
+        isLoading={stockQuery.isLoading}
+        isRefreshing={stockQuery.isFetching && !stockQuery.isLoading}
+        isError={stockQuery.isError}
+        errorMessage={stockQuery.isError ? queryFailure(stockQuery.error, text("تعذر تحميل المخزون.", "Could not load stock.")) : undefined}
+        onRetry={() => void stockQuery.refetch()}
+        onAdd={addToCart}
+        returnFocusRef={searchRef}
+        renderStock={(row, selectedQuantity) => (
+          <SaleStockBalance
+            compact
+            productType={row.productType}
+            quantity={row.quantity}
+            reservedQuantity={row.reservedQuantity}
+            selectedQuantity={selectedQuantity}
+          />
+        )}
+      />
+
+      <PosLineEditor
+        line={editDraft}
+        returnFocusRef={searchRef}
+        onClose={() => setEditKey(null)}
+        onRemove={() => {
+          const index = selectedItems.findIndex((item) => item.inventoryId === editKey);
+          setEditKey(null);
+          removeLine(index);
+        }}
+        onSave={({ quantity, priceDinar }) => {
+          if (!editDraft) return;
+          updateLine(editDraft.key, { quantity, priceDinar });
+          setEditKey(null);
+          if (priceDinar < editDraft.unitCost) say(text(uiCopy`سعر «${editDraft.name}» أقل من التكلفة؛ سيُطلب تأكيد عند إتمام البيع`, `“${editDraft.name}” is below cost; confirmation is required before saving`), "warn");
+          else say(text(uiCopy`عُدّل «${editDraft.name}»: الكمية ${quantity} × ${formatIQD(priceDinar)} د.ع`, `Updated “${editDraft.name}”: quantity ${quantity} × ${formatIQD(priceDinar)} IQD`), "ok");
+        }}
+        renderStock={(quantity) => editStock ? (
+          <SaleStockBalance
+            compact
+            productType={editStock.productType}
+            quantity={editStock.quantity}
+            reservedQuantity={editStock.reservedQuantity}
+            selectedQuantity={quantity}
+          />
+        ) : null}
+      />
+
+      <PosDialog
+        open={prompt?.kind === "review"}
+        onOpenChange={(open) => { if (!open && !isSubmitting) setPrompt(null); }}
+        title={text("مراجعة قبل الحفظ", "Review before saving")}
+        initialFocusRef={safeButtonRef}
+        returnFocusRef={searchRef}
+        testId="pos-review-dialog"
+        footer={(
+          <>
+            <button ref={safeButtonRef} type="button" className="btn" disabled={isSubmitting} onClick={() => setPrompt(null)}>{text("رجوع للتعديل", "Return to edit")}</button>
+            <button type="button" className="btn pearl-primary" disabled={isSubmitting || refreshingCheckout || !tillGate.canSell || Boolean(stockConflictItem)} onClick={() => {
+              if (prompt?.kind !== "review") return;
+              void submitSale(prompt.lossConfirmed, true);
+            }}><PosIcon name="done" />{isSubmitting ? text("جارٍ التسجيل…", "Recording…") : text("تأكيد وحفظ البيع", "Confirm and save sale")}</button>
+          </>
+        )}
+      >
+        {status.tone === "err" ? <p role="alert" className="t-red">{status.text}</p> : null}
+        <p className="hint">{text("راجع مبالغ البيع والزبون والحساب المرتبط. لا يُسجّل البيع حتى يقبل الخادم؛ الرفض يبقي السلة.", "Review the sale amounts, customer and linked account. No sale is recorded until server acceptance; rejection preserves your cart.")}</p>
+        {workflow && trustedCustomerProfile && usesDebtAccount ? <div className="pos-balance-preview" aria-live="polite" data-testid="pos-customer-balance-preview">
+          <p>{text("الرصيد السابق المستحق لنا", "Previous receivable")} <bdi>{customerBalance?.data?.remaining == null || customerBalance?.isError ? text("غير متاح", "Unavailable") : `${formatIQD(customerBalance.data.remaining)} IQD`}</bdi></p>
+          <p>{text("المضاف لهذه الفاتورة", "Added by this invoice")} <bdi>{formatIQD(saleType === "partial" ? financedBalance : totals.net)} IQD</bdi></p>
+          <p>{text("الرصيد المتوقع", "Projected receivable")} <bdi>{customerBalance?.data?.remaining == null || customerBalance?.isError ? text("غير متاح", "Unavailable") : `${formatIQD(customerBalance.data.remaining + (saleType === "partial" ? financedBalance : totals.net))} IQD`}</bdi></p>
+        </div> : null}
+        <dl className="kv">
+          <dt>{text("الزبون", "Customer")}</dt><dd dir="auto">{customerName || (workflow && guestMode ? text("ضيف بدون ملف", "Walk-in guest") : "")}</dd>
+          {trustedCustomerProfile ? <><dt>{text("ملف الزبون", "Customer profile")}</dt><dd data-testid="pos-review-customer-profile"><PosCustomerProfileLabel profile={trustedCustomerProfile} /></dd></> : null}
+          <dt>{text("نوع البيع", "Sale type")}</dt><dd>{saleTypeLabel(saleType)}</dd>
+          <dt>{text("طريقة الدفع", "Payment method")}</dt><dd>{paymentMethod === "cash" ? text("نقد", "Cash") : text("إلكتروني", "Electronic")}</dd>
+          <dt>{text("الأصناف", "Items")}</dt><dd>{lineCount(selectedItems.length)} · {unitCount(totals.units)}</dd>
+          <dt>{text("إجمالي الأصناف", "Subtotal")}</dt><dd className="num">{formatIQD(totals.subtotal)} {text("د.ع", "IQD")}</dd>
+          <dt>{text("الخصم المنفصل", "Separate discount")}</dt><dd className="num">{formatIQD(totals.discount)} {text("د.ع", "IQD")}</dd>
+          <dt>{text("الصافي", "Net total")}</dt><dd className="num">{formatIQD(totals.net)} {text("د.ع", "IQD")}</dd>
+          {saleType === "partial" ? <><dt>{text("المدفوع الآن", "Paid now")}</dt><dd className="num" data-testid="pos-review-paid-now">{formatIQD(paidNowNumber)} {text("د.ع", "IQD")}</dd><dt>{text("المتبقي المضاف للحساب", "Financed balance")}</dt><dd className="num" data-testid="pos-review-financed-balance">{formatIQD(financedBalance)} {text("د.ع", "IQD")}</dd></> : null}
+          {isCashCounter ? <><dt>{text("المستلم", "Received")}</dt><dd className="num">{receivedNumber === null ? "—" : formatIQD(receivedNumber)} {text("د.ع", "IQD")}</dd><dt>{change.kind === "short" ? text("ناقص", "Shortfall") : text("الباقي", "Change")}</dt><dd className="num">{change.kind === "none" ? "—" : formatIQD(change.amount)} {text("د.ع", "IQD")}</dd></> : null}
+          {needsReference ? <><dt>{text("مرجع الدفع", "Payment reference")}</dt><dd className="num">{paymentReference}</dd></> : null}
+          {usesDebtAccount ? <><dt>{text("حساب الأجل", "Credit account")}</dt><dd data-testid="pos-review-debt-account">
+            {directoryEnabled ? trustedCustomerProfile ? <>
+              <PosCustomerProfileLabel profile={trustedCustomerProfile} />
+              <span className="block hint">{text("دين لنا · IQD · يحدد الخادم الحساب المملوك لهذا الملف فقط. لا يظهر رصيد من بحث الاسم أو الهاتف.", "Owed to us · IQD · The server resolves only this profile’s owned account. No balance is shown from a name or phone search.")}</span>
+            </> : text("لا يوجد ملف زبون محفوظ مختار", "No saved customer profile selected") : existingDebtId ? <>
+              {canView("debts") && existingDebtSelectionValid && existingDebtSummary?.id === existingDebtId ? <>
+                <span className="block" dir="auto">{existingDebtSummary.customerName}</span>
+                {existingDebtSummary.customerPhone ? <bdi className="block" dir="ltr">{existingDebtSummary.customerPhone}</bdi> : null}
+                <span className="block text-base font-normal">{text("الرصيد عند الاختيار:", "Balance at selection:")} <bdi dir="ltr">{formatDebtAccountRemaining(existingDebtSummary)} {existingDebtSummary.currency}</bdi></span>
+              </> : <span className="block t-red">{text("الحساب المختار غير متحقق حالياً", "Selected account is not currently verified")}</span>}
+              <span className="block text-sm font-normal">{text("معرّف الحساب:", "Account ID:")} <bdi dir="ltr">{existingDebtId}</bdi></span>
+            </> : text("يُحدد حسب الهاتف؛ وإلا حساب جديد", "Resolved by phone; otherwise a new account")}
+          </dd></> : null}
+          {saleType === "installment" ? <><dt>{text("عدد الأشهر", "Months")}</dt><dd className="num">{monthsNumber}</dd><dt>{text("الدفعة الأولى", "Down payment")}</dt><dd className="num">{formatIQD(downPaymentNumber)} {text("د.ع", "IQD")}</dd><dt>{text("القسط الشهري", "Monthly installment")}</dt><dd className="num">{monthly === null ? "—" : formatIQD(monthly)} {text("د.ع", "IQD")}</dd></> : null}
+          {saleType === "delivery" ? <><dt>{text("شركة التوصيل", "Delivery company")}</dt><dd dir="auto">{deliveryCompanies.find((company) => company.id === deliveryCompanyId)?.name || deliveryCompanyId}</dd><dt>{text("رسوم التوصيل", "Delivery fee")}</dt><dd className="num">{formatIQD(Number(deliveryFee) || 0)} {text("د.ع", "IQD")}</dd></> : null}
+        </dl>
+        {saleType !== "cash" ? <p className="hint pearl-settlement-note">{saleType === "delivery" ? text("المبلغ يبقى عند شركة التوصيل حتى التسوية ولا يدخل القاصة الآن.", "The amount stays with the delivery company until settlement and does not enter the till now.") : saleType === "credit" ? text("المبلغ يُسجّل أجلاً على الحساب؛ ليس نقداً مستلماً الآن.", "The amount is booked as account debt; it is not cash received now.") : saleType === "partial" ? text("يُحصّل المدفوع الآن فقط بالطريقة المختارة، ويُضاف الباقي لحساب الدين. التحصيل اللاحق على الحساب لا يغيّر قيمة الدفعة الأصلية أو المتبقي المضاف لهذه الفاتورة.", "Only Paid now is collected using the selected method; the rest is added to the debt account. Later account collections do not change this invoice’s original upfront payment or financed balance.") : text("تُسجّل الدفعة الأولى وحدها كدفعة حالية؛ الباقي أقساط.", "Only the down payment is received now; the remaining amount is payable in installments.")}</p> : null}
+      </PosDialog>
+
+      <PosDialog
+        open={prompt?.kind === "loss"}
+        onOpenChange={(open) => { if (!open) setPrompt(null); }}
+        title={text("تنبيه: بيع بأقل من التكلفة", "Warning: below-cost sale")}
+        initialFocusRef={safeButtonRef}
+        testId="pos-loss-dialog"
+        footer={(
+          <>
+            <button ref={safeButtonRef} type="button" className="btn" onClick={() => setPrompt(null)}>{text("رجوع للتعديل ", "Return to edit ")}<span className="kbd">Esc</span></button>
+            <button type="button" className="btn t-red" disabled={isSubmitting || refreshingCheckout || !tillGate.canSell} onClick={() => { setPrompt(null); void submitSale(true); }}>{text("بيع بخسارة", "Sell at a loss")}</button>
+          </>
+        )}
+      >
+        <div className="dlg-msg">
+          <PosIcon name="warning" size={40} />
+          <div>
+            <p>{text(lossWarnings.length === 1 ? "هذا الصنف سيُباع بأقل من سعر تكلفته:" : "هذه الأصناف ستُباع بأقل من سعر تكلفتها:", "The following items will be sold below their unit cost:")}</p>
+            <ul className="dlg-list">
+              {lossWarnings.map((warning) => (
+                <li key={warning.inventoryId}><span>{warning.name}</span><b className="num t-red">−{formatIQD(warning.lossAmount)}</b></li>
+              ))}
+            </ul>
+            <p style={{ marginTop: 10 }}>{text("مجموع الخسارة:", "Total loss:")} <b className="num t-red">{formatIQD(totalLoss)} {text("د.ع", "IQD")}</b>. {text("هل تريد متابعة البيع؟", "Continue with this sale?")}</p>
+          </div>
+        </div>
+      </PosDialog>
+
+      <PosDialog
+        open={prompt?.kind === "clear" || prompt?.kind === "new" || prompt?.kind === "leave"}
+        onOpenChange={(open) => { if (!open) setPrompt(null); }}
+        title={prompt?.kind === "clear" ? text("تفريغ السلة", "Clear cart") : prompt?.kind === "new" ? text("فاتورة جديدة", "New invoice") : text("الخروج من نقطة البيع", "Leave POS")}
+        initialFocusRef={safeButtonRef}
+        returnFocusRef={searchRef}
+        testId="pos-confirm-dialog"
+        footer={(
+          <>
+            <button ref={safeButtonRef} type="button" className="btn" onClick={() => setPrompt(null)}>{text("لا", "No")} <span className="kbd">Esc</span></button>
+            <button
+              type="button"
+              className="btn t-red"
+              onClick={() => {
+                const current = prompt;
+                setPrompt(null);
+                if (current?.kind === "clear") { setSelectedItems([]); setSelIndex(-1); say(text("أُفرغت السلة", "Cart cleared")); }
+                else if (current?.kind === "new") resetInvoice();
+                else if (current?.kind === "leave") { resetInvoice(); setSellerName(sessionDisplayName()); setApprovedLeave({ to: current.to }); }
+              }}
+            >
+              {prompt?.kind === "clear" ? text("نعم، تفريغ", "Yes, clear cart") : prompt?.kind === "new" ? text("نعم، فاتورة جديدة", "Yes, new invoice") : text("نعم، خروج", "Yes, leave")}
+            </button>
+          </>
+        )}
+      >
+        <div className="dlg-msg">
+          <PosIcon name={prompt?.kind === "clear" ? "trash" : "warning"} size={40} />
+          <p>
+            {prompt?.kind === "clear" ? text(uiCopy`حذف كل الأصناف (${lineCount(selectedItems.length)}) من هذه الفاتورة؟`, `Remove all items (${lineCount(selectedItems.length)}) from this invoice?`)
+              : prompt?.kind === "new" ? text(uiCopy`بدء فاتورة جديدة سيُفرغ الفاتورة الحالية (${lineCount(selectedItems.length)}). هل تريد المتابعة؟`, `Starting a new invoice clears the current invoice (${lineCount(selectedItems.length)}). Continue?`)
+                : text(uiCopy`الفاتورة الحالية (${lineCount(selectedItems.length)}) غير مسجّلة بعد وستُلغى عند الخروج. هل تريد الخروج؟`, `The current invoice (${lineCount(selectedItems.length)}) is not saved and will be discarded on exit. Leave?`)}
+          </p>
+        </div>
+      </PosDialog>
+
+      <PosDialog
+        open={prompt?.kind === "success"}
+        onOpenChange={(open) => { if (!open) setPrompt(null); }}
+        title={text("تم تسجيل البيع", "Sale recorded")}
+        initialFocusRef={newSaleButtonRef}
+        returnFocusRef={searchRef}
+        testId="pos-success-dialog"
+        footer={prompt?.kind === "success" ? (
+          <>
+            <button ref={newSaleButtonRef} type="button" className="btn t-green" onClick={() => setPrompt(null)}><PosIcon name="add" size={24} />{text("بيع جديد ", "New sale ")}<span className="kbd">Enter</span></button>
+            <button type="button" className="btn" disabled={!prompt.summary.entry.id} onClick={() => { const sale = prompt.summary.entry; setPrompt(null); setInvoiceEntry(sale); }}>
+              <PosIcon name="print" size={24} />{text("طباعة الفاتورة", "Print invoice")}
+            </button>
+          </>
+        ) : null}
+      >
+        {prompt?.kind === "success" ? (
+          <div className="dlg-msg">
+            <PosIcon name="done" size={40} />
+            <div>
+              <p><b>{prompt.summary.invoiceNumber ? <>{text("تم تسجيل الفاتورة", "Invoice recorded")} <span className="num">{prompt.summary.invoiceNumber}</span> {text("بنجاح.", "successfully.")}</> : text("تم تسجيل البيع بنجاح.", "Sale recorded successfully.")}</b></p>
+              <dl className="kv">
+                <dt>{text("الزبون", "Customer")}</dt><dd dir="auto">{prompt.summary.customerName}</dd>
+                <dt>{text("نوع البيع", "Sale type")}</dt><dd>{prompt.summary.saleTypeKey === "cash" && prompt.summary.paymentMethodKey === "electronic" ? text("نقدي · دفع إلكتروني", "Cash sale · Electronic payment") : saleTypeLabel(prompt.summary.saleTypeKey)}</dd>
+                <dt>{text("الأصناف", "Items")}</dt><dd>{lineCount(prompt.summary.lines)} · {unitCount(prompt.summary.units)}</dd>
+                <dt>{text("الصافي", "Net total")}</dt><dd className="num">{formatIQD(prompt.summary.net)} {text("د.ع", "IQD")}</dd>
+                {prompt.summary.saleTypeKey === "partial" ? <>
+                  <dt>{text("المدفوع عند البيع", "Original upfront payment")}</dt><dd className="num" data-testid="pos-success-paid-now">{formatIQD(prompt.summary.entry.paidNowDinar ?? 0)} {text("د.ع", "IQD")}</dd>
+                  <dt>{text("المتبقي المضاف للحساب", "Financed balance")}</dt><dd className="num" data-testid="pos-success-financed-balance">{formatIQD(prompt.summary.entry.remainingDinar ?? 0)} {text("د.ع", "IQD")}</dd>
+                  <dt>{text("طريقة الدفع", "Payment method")}</dt><dd>{prompt.summary.paymentMethodKey === "cash" ? text("نقد", "Cash") : text("إلكتروني", "Electronic")}</dd>
+                </> : null}
+                {prompt.summary.change !== null ? <><dt>{text("الباقي للزبون", "Customer change")}</dt><dd className="num t-green">{formatIQD(prompt.summary.change)} {text("د.ع", "IQD")}</dd></> : null}
+                {prompt.summary.loyaltyPoints > 0 ? <><dt>{text("نقاط الولاء", "Loyalty points")}</dt><dd className="num">+{prompt.summary.loyaltyPoints}</dd></> : null}
+              </dl>
+              {prompt.summary.saleTypeKey === "partial" ? <p className="hint">{text("المتبقي المضاف للحساب هو مبلغ التمويل الأصلي لهذه الفاتورة، لا رصيد الحساب الحالي. تابع التحصيل من حساب الدين.", "Financed balance is this invoice’s original amount added to the account, not its current unpaid balance. Track later collections on the debt account.")}</p> : null}
+            </div>
+          </div>
+        ) : null}
+      </PosDialog>
+
+      {invoiceEntry ? (
+        <Suspense fallback={null}>
+          <InvoiceModal entry={invoiceEntry} isOpen onClose={() => { setInvoiceEntry(null); window.setTimeout(() => searchRef.current?.focus(), 0); }} />
+        </Suspense>
+      ) : null}
+    </div>
   );
 }

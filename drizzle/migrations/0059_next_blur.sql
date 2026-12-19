@@ -1,0 +1,1 @@
+ALTER TABLE `loyalty_settings` ADD CONSTRAINT `loyalty_settings_store_user_unique` UNIQUE(`store_id`,`user_id`);

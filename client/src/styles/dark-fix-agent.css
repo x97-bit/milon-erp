@@ -1,0 +1,14 @@
+/* AgentDashboard-only contrast correction.
+ * Import from pages/AgentDashboard.tsx after public-secondary.css, never globally.
+ * The dark danger token is a pale-red text color; a white unread count on that
+ * same color as a badge background measured 2.12:1. Keep the background/geometry
+ * and use dark ink on this one 12px counter. Public, light and print are untouched.
+ */
+@media screen {
+  html.dark.milon-agent-scale
+    [data-milon-page="AgentDashboard"]
+    header button[aria-controls="agent-active-section"]
+    > span.bg-\[var\(--milon-danger\)\].text-white {
+    color: #17283b !important;
+  }
+}

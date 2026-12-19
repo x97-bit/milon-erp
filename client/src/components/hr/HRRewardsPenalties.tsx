@@ -1,3 +1,5 @@
+import { Spinner } from "@/components/ui/spinner";
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
 import { useState, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
@@ -8,8 +10,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Label } from "@/components/ui/label";
 import { Plus, Edit2, Trash2, Award, AlertTriangle, TrendingUp, TrendingDown } from "lucide-react";
 import { toast } from "sonner";
+import { businessDate } from "@shared/businessDate";
 
 export function HRRewardsPenalties() {
+  const uiCopy = useDisplayCopy();
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<"all" | "reward" | "penalty">("all");
@@ -18,7 +22,7 @@ export function HRRewardsPenalties() {
     type: "reward" as "reward" | "penalty",
     amount: 0,
     reason: "",
-    date: new Date().toISOString().split("T")[0],
+    date: businessDate(),
   });
 
   const utils = trpc.useUtils();
@@ -30,7 +34,7 @@ export function HRRewardsPenalties() {
       utils.hr.rewardsPenalties.list.invalidate();
       setShowForm(false);
       resetForm();
-      toast.success("تمت الإضافة بنجاح");
+      toast.success(uiCopy("تمت الإضافة بنجاح"));
     },
     onError: (err) => toast.error(err.message),
   });
@@ -41,7 +45,7 @@ export function HRRewardsPenalties() {
       setShowForm(false);
       setEditingId(null);
       resetForm();
-      toast.success("تم التحديث بنجاح");
+      toast.success(uiCopy("تم التحديث بنجاح"));
     },
     onError: (err) => toast.error(err.message),
   });
@@ -49,18 +53,18 @@ export function HRRewardsPenalties() {
   const deleteMutation = trpc.hr.rewardsPenalties.delete.useMutation({
     onSuccess: () => {
       utils.hr.rewardsPenalties.list.invalidate();
-      toast.success("تم الحذف");
+      toast.success(uiCopy("تم الحذف"));
     },
     onError: (err) => toast.error(err.message),
   });
 
   const resetForm = () => {
-    setForm({ employeeId: "", type: "reward", amount: 0, reason: "", date: new Date().toISOString().split("T")[0] });
+    setForm({ employeeId: "", type: "reward", amount: 0, reason: "", date: businessDate() });
   };
 
   const handleSubmit = () => {
-    if (!form.employeeId) { toast.error("يرجى اختيار الموظف"); return; }
-    if (form.amount <= 0) { toast.error("يرجى إدخال المبلغ"); return; }
+    if (!form.employeeId) { toast.error(uiCopy("يرجى اختيار الموظف")); return; }
+    if (form.amount <= 0) { toast.error(uiCopy("يرجى إدخال المبلغ")); return; }
     if (editingId) {
       updateMutation.mutate({ id: editingId, type: form.type, amount: form.amount, reason: form.reason, date: form.date });
     } else {
@@ -81,7 +85,7 @@ export function HRRewardsPenalties() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+        <Spinner size={32} aria-label={uiCopy("جاري التحميل...")} />
       </div>
     );
   }
@@ -89,50 +93,48 @@ export function HRRewardsPenalties() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="counter-toolbar justify-between">
         <div>
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white">المكافآت والعقوبات</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400">إدارة المكافآت والجزاءات المالية</p>
+          <h2 className="text-lg font-bold text-gray-900 dark:text-white">{uiCopy("المكافآت والعقوبات")}</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400">{uiCopy("إدارة المكافآت والجزاءات المالية")}</p>
         </div>
         <Button onClick={() => { setEditingId(null); resetForm(); setShowForm(true); }}
-          className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl gap-1.5">
-          <Plus className="w-4 h-4" />
-          إضافة
-        </Button>
+          className="counter-action-primary gap-1.5">
+          <Plus className="w-4 h-4" />{uiCopy("إضافة")}</Button>
       </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="bg-green-50 dark:bg-green-950/30 border-green-100 dark:border-green-900/30">
+        <Card className="counter-panel border-[#b9d6c4] bg-[#eef5f3]">
           <CardContent className="p-4 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-green-100 dark:bg-green-900/50 flex items-center justify-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[3px] bg-white">
               <TrendingUp className="w-5 h-5 text-green-600" />
             </div>
             <div>
-              <p className="text-sm text-green-600 dark:text-green-400">إجمالي المكافآت</p>
-              <p className="text-xl font-bold text-green-700 dark:text-green-300">{stats.rewards.toLocaleString()}</p>
+              <p className="text-sm text-green-600 dark:text-green-400">{uiCopy("إجمالي المكافآت")}</p>
+              <p className="counter-num text-xl font-bold text-green-700 dark:text-green-300">{stats.rewards.toLocaleString("en-US")}</p>
             </div>
           </CardContent>
         </Card>
-        <Card className="bg-red-50 dark:bg-red-950/30 border-red-100 dark:border-red-900/30">
+        <Card className="counter-panel border-[#ecc3bf] bg-[#f6ecea]">
           <CardContent className="p-4 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-100 dark:bg-red-900/50 flex items-center justify-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[3px] bg-white">
               <TrendingDown className="w-5 h-5 text-red-600" />
             </div>
             <div>
-              <p className="text-sm text-red-600 dark:text-red-400">إجمالي العقوبات</p>
-              <p className="text-xl font-bold text-red-700 dark:text-red-300">{stats.penalties.toLocaleString()}</p>
+              <p className="text-sm text-red-600 dark:text-red-400">{uiCopy("إجمالي العقوبات")}</p>
+              <p className="counter-num text-xl font-bold text-red-700 dark:text-red-300">{stats.penalties.toLocaleString("en-US")}</p>
             </div>
           </CardContent>
         </Card>
-        <Card className="bg-blue-50 dark:bg-blue-950/30 border-blue-100 dark:border-blue-900/30">
+        <Card className="counter-panel border-[#c9d3e0] bg-[#e3e9f1]">
           <CardContent className="p-4 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[3px] bg-white">
               <Award className="w-5 h-5 text-blue-600" />
             </div>
             <div>
-              <p className="text-sm text-blue-600 dark:text-blue-400">الصافي</p>
-              <p className="text-xl font-bold text-blue-700 dark:text-blue-300">{(stats.rewards - stats.penalties).toLocaleString()}</p>
+              <p className="text-sm text-blue-600 dark:text-blue-400">{uiCopy("الصافي")}</p>
+              <p className="counter-num text-xl font-bold text-blue-700 dark:text-blue-300">{(stats.rewards - stats.penalties).toLocaleString("en-US")}</p>
             </div>
           </CardContent>
         </Card>
@@ -141,12 +143,12 @@ export function HRRewardsPenalties() {
       {/* Filter Tabs */}
       <div className="flex gap-2">
         {[
-          { value: "all", label: "الكل" },
-          { value: "reward", label: "مكافآت" },
-          { value: "penalty", label: "عقوبات" },
+          { value: "all", label: uiCopy("الكل") },
+          { value: "reward", label: uiCopy("مكافآت") },
+          { value: "penalty", label: uiCopy("عقوبات") },
         ].map(f => (
           <Button key={f.value} variant={filterType === f.value ? "default" : "outline"} size="sm"
-            onClick={() => setFilterType(f.value as any)} className="rounded-lg">
+            onClick={() => setFilterType(f.value as any)} className="rounded-[3px]">
             {f.label}
           </Button>
         ))}
@@ -154,19 +156,19 @@ export function HRRewardsPenalties() {
 
       {/* List */}
       {!items || items.length === 0 ? (
-        <Card className="border-dashed">
+        <Card className="counter-panel border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
             <Award className="w-12 h-12 text-gray-300 dark:text-gray-600 mb-3" />
-            <p className="text-gray-500 dark:text-gray-400 font-medium">لا توجد سجلات</p>
+            <p className="text-gray-500 dark:text-gray-400 font-medium">{uiCopy("لا توجد سجلات")}</p>
           </CardContent>
         </Card>
       ) : (
         <div className="space-y-3">
           {items.map((item: any) => (
-            <Card key={item.id} className="bg-white dark:bg-[#252547] border-gray-100 dark:border-white/5">
+            <Card key={item.id} className="counter-panel">
               <CardContent className="p-4 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                  <div className={`flex h-10 w-10 items-center justify-center rounded-[3px] ${
                     item.type === "reward" ? "bg-green-100 dark:bg-green-900/50" : "bg-red-100 dark:bg-red-900/50"
                   }`}>
                     {item.type === "reward" ? (
@@ -176,27 +178,27 @@ export function HRRewardsPenalties() {
                     )}
                   </div>
                   <div>
-                    <p className="font-medium text-gray-900 dark:text-white">{getEmployeeName(item.employeeId)}</p>
-                    <p className="text-sm text-gray-500 dark:text-gray-400">{item.reason || (item.type === "reward" ? "مكافأة" : "عقوبة")}</p>
-                    <p className="text-xs text-gray-400">{formatDate(item.date)}</p>
+                    <p className="font-medium text-foreground">{getEmployeeName(item.employeeId)}</p>
+                    <p className="text-sm text-muted-foreground">{item.reason || (item.type === "reward" ? uiCopy("مكافأة") : uiCopy("عقوبة"))}</p>
+                    <p className="text-xs text-muted-foreground">{formatDate(item.date)}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className={`text-lg font-bold ${
+                  <span className={`counter-num text-lg font-bold ${
                     item.type === "reward" ? "text-green-600" : "text-red-600"
                   }`}>
-                    {item.type === "reward" ? "+" : "-"}{item.amount.toLocaleString()}
+                    {item.type === "reward" ? "+" : "-"}{item.amount.toLocaleString("en-US")}
                   </span>
                   <div className="flex gap-1">
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => {
+                    <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={uiCopy`تعديل سجل ${getEmployeeName(item.employeeId)}`} onClick={() => {
                       setEditingId(item.id);
                       setForm({ employeeId: item.employeeId, type: item.type, amount: item.amount, reason: item.reason || "", date: item.date });
                       setShowForm(true);
                     }}>
                       <Edit2 className="w-4 h-4 text-gray-400" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => {
-                      if (confirm("هل أنت متأكد من الحذف؟")) deleteMutation.mutate({ id: item.id });
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-[#c2362b]" aria-label={uiCopy`حذف سجل ${getEmployeeName(item.employeeId)}`} onClick={() => {
+                      if (confirm(uiCopy("هل أنت متأكد من الحذف؟"))) deleteMutation.mutate({ id: item.id });
                     }}>
                       <Trash2 className="w-4 h-4 text-red-400" />
                     </Button>
@@ -212,14 +214,14 @@ export function HRRewardsPenalties() {
       <Dialog open={showForm} onOpenChange={setShowForm}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>{editingId ? "تعديل" : "إضافة مكافأة/عقوبة"}</DialogTitle>
+            <DialogTitle>{editingId ? uiCopy("تعديل") : uiCopy("إضافة مكافأة/عقوبة")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label>الموظف *</Label>
+              <Label>{uiCopy("الموظف *")}</Label>
               <select value={form.employeeId} onChange={e => setForm(f => ({ ...f, employeeId: e.target.value }))}
-                className="w-full mt-1 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1e1e3a] p-2 text-sm">
-                <option value="">اختر الموظف</option>
+                className="mt-1 h-11 w-full rounded-[3px] border border-input bg-background px-3 text-sm">
+                <option value="">{uiCopy("اختر الموظف")}</option>
                 {employees?.map((emp: any) => (
                   <option key={emp.id} value={emp.id}>{emp.name}</option>
                 ))}
@@ -227,34 +229,34 @@ export function HRRewardsPenalties() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>النوع</Label>
+                <Label>{uiCopy("النوع")}</Label>
                 <select value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value as any }))}
-                  className="w-full mt-1 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1e1e3a] p-2 text-sm">
-                  <option value="reward">مكافأة</option>
-                  <option value="penalty">عقوبة</option>
+                  className="mt-1 h-11 w-full rounded-[3px] border border-input bg-background px-3 text-sm">
+                  <option value="reward">{uiCopy("مكافأة")}</option>
+                  <option value="penalty">{uiCopy("عقوبة")}</option>
                 </select>
               </div>
               <div>
-                <Label>المبلغ *</Label>
+                <Label>{uiCopy("المبلغ *")}</Label>
                 <Input type="number" min={1} value={form.amount || ""}
                   onChange={e => setForm(f => ({ ...f, amount: Number(e.target.value) }))} className="mt-1" />
               </div>
             </div>
             <div>
-              <Label>التاريخ</Label>
+              <Label>{uiCopy("التاريخ")}</Label>
               <Input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} className="mt-1" />
             </div>
             <div>
-              <Label>السبب</Label>
+              <Label>{uiCopy("السبب")}</Label>
               <Input value={form.reason} onChange={e => setForm(f => ({ ...f, reason: e.target.value }))}
-                placeholder="سبب المكافأة أو العقوبة..." className="mt-1" />
+                placeholder={uiCopy("سبب المكافأة أو العقوبة...")} className="mt-1" />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowForm(false)}>إلغاء</Button>
+            <Button variant="outline" onClick={() => setShowForm(false)}>{uiCopy("إلغاء")}</Button>
             <Button onClick={handleSubmit} disabled={createMutation.isPending || updateMutation.isPending}
-              className="bg-blue-600 hover:bg-blue-700 text-white">
-              {editingId ? "تحديث" : "إضافة"}
+              className="counter-action-primary">
+              {editingId ? uiCopy("تحديث") : uiCopy("إضافة")}
             </Button>
           </DialogFooter>
         </DialogContent>

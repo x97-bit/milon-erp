@@ -1,0 +1,20 @@
+/* B6 extension only: retain counter tokens; bound intrinsic grid/pre widths. */
+.xm-finance-dialog {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-x: hidden;
+}
+.xm-finance-dialog > *,
+.xm-finance-dialog section,
+.xm-finance-dialog section > *,
+.xm-finance-dialog .grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.xm-finance-dialog pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.xm-finance-dialog input {
+  width: 100%;
+  min-width: 0;
+}

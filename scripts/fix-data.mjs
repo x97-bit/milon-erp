@@ -3,15 +3,45 @@ import crypto from 'crypto';
 import 'dotenv/config';
 
 const uuidv4 = () => crypto.randomUUID();
+const APPLY = process.argv.includes('--apply');
+const CONFIRM_TEST_DATABASE = process.argv.includes('--confirm-test-database');
 
-// Database connection
-const connection = await mysql.createConnection({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  ssl: { rejectUnauthorized: false }
-});
+function requireExplicitTestDatabase() {
+  if (!CONFIRM_TEST_DATABASE) {
+    throw new Error('Refusing to modify data without --confirm-test-database');
+  }
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Refusing to modify data unless NODE_ENV=test');
+  }
+
+  const database = process.env.DB_NAME;
+  const host = process.env.DB_HOST || '';
+  if (!database || !/(^|_)test$/i.test(database)) {
+    throw new Error('Refusing to modify data unless DB_NAME names a *_test database');
+  }
+  if (/(^|[.-])(prod|production|live)([.-]|$)/i.test(host)) {
+    throw new Error('Refusing to modify a production-like DB_HOST');
+  }
+}
+
+if (!APPLY) {
+  console.log('Dry run only: no database connection was opened. Re-run with --apply --confirm-test-database and NODE_ENV=test for an isolated *_test database.');
+  process.exitCode = 0;
+} else {
+  requireExplicitTestDatabase();
+}
+
+let connection;
+
+async function openTestDatabaseConnection() {
+  return mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+    ssl: { rejectUnauthorized: false }
+  });
+}
 
 
 
@@ -156,4 +186,7 @@ async function fixData() {
   }
 }
 
-fixData();
+if (APPLY) {
+  connection = await openTestDatabaseConnection();
+  await fixData();
+}

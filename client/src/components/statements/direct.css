@@ -1,0 +1,552 @@
+.xd-root {
+  --xd-ink: #192b32;
+  --xd-muted: #627177;
+  --xd-line: #d9e3e5;
+  --xd-green: #126653;
+  --xd-paper: #fff;
+  --xd-soft: #f3f7f6;
+  color: var(--xd-ink);
+  background: var(--xd-paper);
+  border: 1px solid var(--xd-line);
+  border-radius: 20px;
+  padding: 28px;
+  min-width: 0;
+  font-family: inherit;
+  line-height: 1.65;
+  box-shadow: 0 8px 30px #14352e06;
+}
+.xd-root * {
+  box-sizing: border-box;
+}
+.xd-root h2,
+.xd-root h3,
+.xd-root p {
+  margin: 0;
+}
+.xd-root button,
+.xd-root input,
+.xd-root select {
+  font: inherit;
+}
+.xd-root button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  border: 1px solid var(--xd-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--xd-ink);
+  padding: 7px 12px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.xd-root button:hover:not(:disabled) {
+  background: var(--xd-soft);
+  border-color: #8aaea2;
+}
+.xd-root button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.xd-root :is(button, input, select):focus-visible,
+.xd-table-wrap:focus-visible {
+  outline: 3px solid #53bba9;
+  outline-offset: 3px;
+}
+.xd-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  padding-bottom: 23px;
+  border-bottom: 1px solid var(--xd-line);
+}
+.xd-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  font-weight: 750;
+  direction: ltr;
+  display: inline-block;
+  color: var(--xd-green);
+}
+.xd-header h2 {
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 750;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+.xd-header p {
+  font-size: 13px;
+  color: var(--xd-muted);
+  margin-top: 6px;
+}
+.xd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--xd-green);
+  background: #edf7f2;
+  padding: 6px 10px;
+  border: 1px solid #d6e9df;
+  border-radius: 30px;
+  font-size: 12px;
+}
+.xd-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 20px 0;
+}
+.xd-root label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--xd-muted);
+}
+.xd-root input,
+.xd-root select {
+  width: 100%;
+  min-height: 41px;
+  border: 1px solid var(--xd-line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: white;
+  color: var(--xd-ink);
+  font-size: 13px;
+  min-width: 0;
+}
+.xd-root input[type="date"] {
+  direction: ltr;
+  min-width: 150px;
+}
+.xd-filters small {
+  font-size: 11px;
+  color: var(--xd-muted);
+  margin-inline-start: auto;
+  align-self: center;
+  direction: ltr;
+}
+.xd-root .xd-primary {
+  color: white;
+  background: var(--xd-green);
+  border-color: var(--xd-green);
+}
+.xd-root .xd-primary:hover:not(:disabled) {
+  background: #0c5242;
+}
+.xd-period {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--xd-muted);
+  font-size: 12px;
+  margin-bottom: 14px !important;
+}
+.xd-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  background: var(--xd-soft);
+  border: 1px solid var(--xd-line);
+  border-radius: 10px;
+  font-size: 12px;
+  margin-bottom: 15px;
+}
+.xd-note > svg {
+  flex-shrink: 0;
+  color: var(--xd-green);
+  margin-top: 3px;
+}
+.xd-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  background: #fff8ed;
+  border: 1px solid #eddbb5;
+  border-radius: 10px;
+  font-size: 12px;
+  color: #725326;
+  margin: 12px 0;
+}
+.xd-alert > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.xd-alert ul {
+  margin: 7px 0;
+  padding-inline-start: 19px;
+}
+.xd-alert p {
+  margin: 7px 0;
+}
+.xd-alert strong {
+  font-size: 13px;
+}
+.xd-refine {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.65fr;
+  gap: 12px;
+  padding: 16px 0 8px;
+}
+.xd-scope {
+  font-size: 12px;
+  color: var(--xd-muted);
+  padding: 5px 0 14px;
+}
+.xd-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.xd-metrics article {
+  padding: 17px 16px;
+  border: 1px solid var(--xd-line);
+  border-radius: 12px;
+  min-width: 0;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.xd-metrics article[data-accent="true"] {
+  background: var(--xd-green);
+  border-color: var(--xd-green);
+  color: white;
+}
+.xd-metrics article[data-unavailable="true"] {
+  opacity: 0.65;
+}
+.xd-metrics article span {
+  font-size: 12px;
+  min-height: 20px;
+}
+.xd-metrics article strong {
+  font-size: clamp(18px, 1.9vw, 25px);
+  font-weight: 750;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.xd-metrics article small {
+  font-size: 11px;
+  color: var(--xd-muted);
+}
+.xd-metrics article[data-accent="true"] small {
+  color: #d4e9e1;
+}
+.xd-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  margin: 24px 0 12px;
+}
+.xd-detail-header h3 {
+  font-size: 17px;
+}
+.xd-exports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.xd-exports button {
+  font-size: 12px;
+}
+.xd-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--xd-line);
+  border-radius: 12px;
+  width: 100%;
+  scrollbar-width: thin;
+}
+.xd-root table {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 12px;
+}
+.xd-root th {
+  text-align: start;
+  font-weight: 650;
+  background: var(--xd-soft);
+  color: var(--xd-muted);
+  white-space: nowrap;
+  padding: 12px;
+}
+.xd-root td {
+  padding: 13px 12px;
+  border-top: 1px solid var(--xd-line);
+  vertical-align: top;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+.xd-root td strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+.xd-root td small {
+  display: block;
+  color: var(--xd-muted);
+  font-size: 10px;
+  margin-top: 3px;
+}
+.xd-root td bdi {
+  font-variant-numeric: tabular-nums;
+}
+.xd-root tbody tr:hover {
+  background: #fafcfb;
+}
+.xd-root .xd-separate {
+  color: #856725;
+}
+.xd-channel {
+  display: inline-flex;
+  border-radius: 5px;
+  background: var(--xd-soft);
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.xd-root td .xd-direction {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+}
+.xd-root td .xd-direction--in {
+  color: #126653;
+}
+.xd-root td .xd-direction--out {
+  color: #a13c3c;
+}
+.xd-amount {
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: end;
+}
+.xd-negative {
+  color: #a13c3c;
+}
+.xd-root .xd-empty {
+  text-align: center;
+  padding: 40px;
+  color: var(--xd-muted);
+}
+.xd-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  font-size: 12px;
+  color: var(--xd-muted);
+}
+.xd-pagination label {
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+}
+.xd-pagination select {
+  width: 75px;
+  min-height: 35px;
+  padding: 5px;
+}
+.xd-pagination > div {
+  display: flex;
+  gap: 7px;
+}
+.xd-pagination button {
+  min-height: 34px;
+  padding: 5px 9px;
+}
+.xd-analysis {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 8px;
+}
+.xd-analysis section {
+  padding: 19px;
+  border: 1px solid var(--xd-line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.xd-analysis h3 {
+  font-size: 15px;
+}
+.xd-analysis section > p {
+  font-size: 11px;
+  color: var(--xd-muted);
+  margin: 6px 0 13px;
+}
+.xd-analysis-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--xd-line);
+  overflow-wrap: anywhere;
+}
+.xd-analysis-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.xd-analysis-row > div {
+  text-align: end;
+}
+.xd-analysis-row bdi {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.xd-analysis-row small {
+  display: block;
+  font-size: 10px;
+  color: var(--xd-muted);
+  margin-top: 3px;
+}
+.xd-footer {
+  border-top: 1px solid var(--xd-line);
+  padding-top: 16px;
+  margin-top: 22px;
+  font-size: 11px;
+  color: var(--xd-muted);
+}
+.xd-state {
+  text-align: center;
+  background: var(--xd-soft);
+  padding: 20px;
+  border-radius: 10px;
+  font-size: 13px;
+  margin: 10px 0 !important;
+}
+@media (max-width: 1100px) {
+  .xd-root {
+    padding: 22px;
+  }
+  .xd-refine {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .xd-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .xd-analysis {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .xd-root {
+    padding: 16px;
+    border-radius: 14px;
+  }
+  .xd-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .xd-header h2 {
+    font-size: 24px;
+  }
+  .xd-filters {
+    gap: 9px;
+  }
+  .xd-filters label {
+    flex: 1;
+    min-width: 125px;
+  }
+  .xd-root input[type="date"] {
+    min-width: 0;
+  }
+  .xd-filters small {
+    width: 100%;
+    margin: 0;
+  }
+  .xd-refine {
+    gap: 9px;
+  }
+  .xd-search {
+    grid-column: 1/-1;
+  }
+  .xd-metrics {
+    gap: 8px;
+  }
+  .xd-metrics article {
+    padding: 12px;
+  }
+  .xd-metrics article strong {
+    font-size: 18px;
+  }
+  .xd-metrics article span {
+    font-size: 11px;
+  }
+  .xd-detail-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .xd-exports {
+    width: 100%;
+  }
+  .xd-exports button {
+    flex: 1;
+    font-size: 11px;
+    padding: 6px;
+  }
+  .xd-pagination {
+    flex-wrap: wrap;
+  }
+  .xd-pagination label {
+    font-size: 11px;
+  }
+  .xd-analysis section {
+    padding: 14px;
+  }
+  .xd-period span {
+    overflow-wrap: anywhere;
+  }
+  .xd-note,
+  .xd-alert {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xd-root button {
+    transition: none;
+  }
+}
+@media print {
+  .xd-root {
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .xd-filters,
+  .xd-refine,
+  .xd-exports,
+  .xd-pagination {
+    display: none;
+  }
+  .xd-table-wrap {
+    overflow: visible;
+  }
+  .xd-root table {
+    min-width: 0;
+  }
+  .xd-metrics {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .xd-root tr,
+  .xd-metrics article {
+    break-inside: avoid;
+  }
+}

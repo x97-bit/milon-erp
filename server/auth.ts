@@ -8,10 +8,14 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { nanoid } from "nanoid";
+import { createHmac, timingSafeEqual } from "crypto";
 import { Request, Response } from "express";
-import { db } from "./db";
+import { db, queryCache } from "./db";
+import { describeAttemptedIdentifier } from "./loginAudit";
+import { getTrustedClientIp } from "./clientAddress";
 import { users, stores, auditLog } from "../drizzle/schema";
 import { eq, and } from "drizzle-orm";
+import { isPinnedPlatformOwner } from "./platformIdentity";
 
 // Notification helper
 async function notifyOwner({ title, content }: { title: string; content: string }): Promise<boolean> {
@@ -42,6 +46,11 @@ const BCRYPT_ROUNDS = 12;
 const JWT_EXPIRY = "12h"; // Token expires in 12 hours (session cookie expires on browser close)
 const COOKIE_NAME = "milon_session";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days in ms
+const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+// The cache key outlives a JWT slightly. Redis-backed queryCache propagates
+// revocations between workers when Redis is available; the local fallback is
+// intentionally only process-local.
+const SESSION_REVOCATION_TTL_MS = SESSION_MAX_AGE_MS + 5 * 60 * 1000;
 
 // Rate limiting: 5 attempts per minute per IP, lockout for 5 minutes after exceeding
 const LOGIN_RATE_LIMIT = 10; // Allow 10 failed attempts before lockout
@@ -55,10 +64,8 @@ const loginAttempts: Map<string, { count: number; firstAttempt: number; lockedUn
  * In dev: use socket.remoteAddress
  */
 export function getRealClientIp(req: any): string {
-  const cfIp = req?.headers?.['cf-connecting-ip'] as string;
-  if (cfIp) return cfIp;
-  // Fallback for dev
-  return req?.ip || req?.socket?.remoteAddress || 'unknown';
+  // SEC-01: the header is believed only when the TCP peer is a trusted proxy (see clientAddress.ts).
+  return getTrustedClientIp(req);
 }
 
 // ==================== JWT SECRET ====================
@@ -85,10 +92,20 @@ export interface TokenPayload {
   storeId: string;
   role: string;
   name: string;
+  // New tokens carry a unique ID so logout can revoke one session without
+  // invalidating a subsequent login for the same principal.
+  sessionId?: string;
+  sessionIssuedAt?: number;
+  // HMAC fingerprint of the persisted credential, never the credential/hash.
+  credentialVersion?: string;
 }
 
 export function generateToken(payload: TokenPayload): string {
-  return jwt.sign(payload, getJwtSecret(), {
+  return jwt.sign({
+    ...payload,
+    sessionId: payload.sessionId || nanoid(),
+    sessionIssuedAt: payload.sessionIssuedAt || Date.now(),
+  }, getJwtSecret(), {
     expiresIn: JWT_EXPIRY,
     issuer: "milon-sales-tracker",
     audience: "milon-app",
@@ -106,6 +123,146 @@ export function verifyToken(token: string): TokenPayload | null {
   } catch {
     return null;
   }
+}
+
+export type SessionPrincipalType = "user" | "agent";
+
+function sessionKey(type: SessionPrincipalType, principalId: string): string {
+  return `session:not-before:${type}:${principalId}`;
+}
+
+function revokedSessionKey(type: SessionPrincipalType, sessionId: string): string {
+  return `session:revoked:${type}:${sessionId}`;
+}
+
+/**
+ * Produces a stable, non-reversible version marker for a stored bcrypt hash.
+ * It rejects a token after a password change without a schema migration and
+ * without placing password material in the JWT.
+ */
+export function credentialVersion(credential: string | null | undefined): string | undefined {
+  if (!credential) return undefined;
+  return createHmac("sha256", getJwtSecret())
+    .update(`milon-session-credential:${credential}`)
+    .digest("base64url");
+}
+
+export function credentialsMatch(expected: string | undefined, actual: string | undefined): boolean {
+  if (!expected || !actual) return false;
+  const expectedBuffer = Buffer.from(expected, "utf8");
+  const actualBuffer = Buffer.from(actual, "utf8");
+  return expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer);
+}
+
+// SEC-02: revocation records use the durable store (never FIFO-evicted, fail closed when the shared
+// store cannot be reached). Cache doubles without durable support fall back to the ordinary calls.
+async function writeRevocation(key: string, value: unknown): Promise<void> {
+  const store = queryCache as unknown as { setDurable?: (k: string, v: unknown, ttl: number) => Promise<void> };
+  if (typeof store.setDurable === "function") await store.setDurable(key, value, SESSION_REVOCATION_TTL_MS);
+  else await queryCache.set(key, value, SESSION_REVOCATION_TTL_MS);
+}
+
+async function readRevocation<T>(key: string): Promise<T | null> {
+  const store = queryCache as unknown as { getDurable?: <V>(k: string) => Promise<V | null> };
+  return typeof store.getDurable === "function" ? store.getDurable<T>(key) : queryCache.get<T>(key);
+}
+
+/** Revoke every existing token for a principal after a security-state change. */
+export async function revokePrincipalSessions(principalId: string, type: SessionPrincipalType = "user"): Promise<number> {
+  const revokedAt = Date.now();
+  await writeRevocation(sessionKey(type, principalId), revokedAt);
+  return revokedAt;
+}
+
+/** Revoke only the current session when a modern token logs out. */
+export async function revokeSession(payload: TokenPayload, type: SessionPrincipalType = "user"): Promise<void> {
+  if (!payload.sessionId) {
+    // Older tokens cannot be selectively revoked. Do not leave their logout as
+    // a cookie-only operation.
+    await revokePrincipalSessions(payload.userId, type);
+    return;
+  }
+  await writeRevocation(revokedSessionKey(type, payload.sessionId), true);
+}
+
+/**
+ * Check cache-backed revocation state before accepting a signed JWT. Tokens
+ * issued before this rollout remain usable until a principal-wide revocation,
+ * after which they fail closed because they carry no issuance timestamp.
+ */
+export async function isSessionActive(payload: TokenPayload, type: SessionPrincipalType = "user"): Promise<boolean> {
+  try {
+    // Independent durable reads: modern sessions need both answers, but not two
+    // serial Redis round trips. Never retain an accepted result across requests.
+    const [principal, session] = await Promise.allSettled([
+      readRevocation<number>(sessionKey(type, payload.userId)),
+      payload.sessionId
+        ? readRevocation<boolean>(revokedSessionKey(type, payload.sessionId))
+        : Promise.resolve(null),
+    ]);
+    // A known revocation overrides an unavailable sibling even during rollback.
+    if (session.status === "fulfilled" && session.value === true) return false;
+    if (principal.status === "rejected") throw principal.reason;
+    const notBefore = principal.value;
+    if (notBefore !== null) {
+      if (!Number.isFinite(payload.sessionIssuedAt) || (payload.sessionIssuedAt as number) <= notBefore) {
+        return false;
+      }
+    }
+
+    if (session.status === "rejected") throw session.reason;
+    return true;
+  } catch (err) {
+    // The revocation list could not be read. Accepting the token would let a logged-out or
+    // password-reset session back in, so refuse it. SESSION_REVOCATION_FAIL_OPEN=1 is the rollback.
+    if (process.env.SESSION_REVOCATION_FAIL_OPEN === "1") return true;
+    return false;
+  }
+}
+
+/**
+ * Resolve a signed user token against current account and store state for
+ * direct HTTP routes. tRPC has an equivalent middleware; this function keeps
+ * non-tRPC admin endpoints from trusting JWT claims alone.
+ */
+export async function resolveLiveUserPrincipal(token: TokenPayload): Promise<TokenPayload | null> {
+  if (!await isSessionActive(token)) return null;
+
+  const [record] = await db.select({
+    userId: users.openId,
+    storeId: users.storeId,
+    role: users.role,
+    name: users.displayName,
+    username: users.username,
+    password: users.password,
+    userActive: users.isActive,
+    storeActive: stores.isActive,
+  }).from(users)
+    .leftJoin(stores, eq(stores.id, users.storeId))
+    .where(eq(users.openId, token.userId))
+    .limit(1);
+
+  if (!record || record.userActive !== true || record.storeId !== token.storeId || record.role !== token.role) {
+    return null;
+  }
+  if (record.role !== "admin" && record.role !== "root" && !isPinnedPlatformOwner(record.userId) && record.storeActive !== true) {
+    return null;
+  }
+  // A user token must carry the password-hash binding; one without it is refused.
+  const liveCredentialVersion = credentialVersion(record.password);
+  if (!credentialsMatch(token.credentialVersion, liveCredentialVersion)) {
+    return null;
+  }
+
+  return {
+    userId: record.userId,
+    storeId: record.storeId,
+    role: isPinnedPlatformOwner(record.userId) ? "admin" : record.role,
+    name: record.name || record.username || token.name,
+    sessionId: token.sessionId,
+    sessionIssuedAt: token.sessionIssuedAt,
+    credentialVersion: liveCredentialVersion,
+  };
 }
 
 // ==================== COOKIE MANAGEMENT ====================
@@ -144,8 +301,9 @@ export function getSessionToken(req: Request): string | null {
 }
 
 // ==================== RATE LIMITING ====================
-export function checkLoginRateLimit(ip: string): { allowed: boolean; retryAfter?: number } {
+export function checkLoginRateLimit(ip: string, options?: { limit?: number }): { allowed: boolean; retryAfter?: number } {
   const now = Date.now();
+  const limit = options?.limit ?? LOGIN_RATE_LIMIT;
   const record = loginAttempts.get(ip);
 
   if (!record) {
@@ -172,7 +330,7 @@ export function checkLoginRateLimit(ip: string): { allowed: boolean; retryAfter?
   }
 
   // Check if limit exceeded - apply lockout
-  if (record.count >= LOGIN_RATE_LIMIT) {
+  if (record.count >= limit) {
     record.lockedUntil = now + LOGIN_LOCKOUT_DURATION;
     const retryAfter = Math.ceil(LOGIN_LOCKOUT_DURATION / 1000);
     return { allowed: false, retryAfter };
@@ -253,7 +411,7 @@ export async function authenticateUser(
   if (!user) {
     await logAuditEvent({
       action: "login_failed",
-      details: { username, reason: "user_not_found" },
+      details: { reason: "user_not_found", ...describeAttemptedIdentifier(username) },
       ipAddress: ip,
       userAgent,
     });
@@ -262,6 +420,7 @@ export async function authenticateUser(
 
   // Verify password
   const passwordField = (user as any).password || (user as any).passwordHash;
+  let verifiedCredential = passwordField;
   if (!passwordField) {
     // SECURITY: No password set - reject login (no plain-text fallback)
     await logAuditEvent({
@@ -291,12 +450,12 @@ export async function authenticateUser(
         return { success: false, error: "اسم المستخدم أو كلمة المرور غير صحيحة" };
       }
     } else {
-      // SECURITY: Legacy plain-text password - use timing-safe comparison then force migration
-      const crypto = await import("crypto");
+      // Keep the pre-existing one-time migration path until a reset campaign
+      // can identify legacy accounts. Removing it outright would unexpectedly
+      // lock real accounts, while no migration/data authority is in scope.
       const inputBuf = Buffer.from(password, "utf8");
       const storedBuf = Buffer.from(passwordField, "utf8");
-      // Timing-safe comparison (prevents timing attacks)
-      const isValid = inputBuf.length === storedBuf.length && crypto.timingSafeEqual(inputBuf, storedBuf);
+      const isValid = inputBuf.length === storedBuf.length && timingSafeEqual(inputBuf, storedBuf);
       if (!isValid) {
         await logAuditEvent({
           action: "login_failed",
@@ -308,13 +467,12 @@ export async function authenticateUser(
         });
         return { success: false, error: "اسم المستخدم أو كلمة المرور غير صحيحة" };
       }
-      // Force-migrate to bcrypt hash immediately
       const hashedPassword = await hashPassword(password);
       await db
         .update(users)
         .set({ password: hashedPassword } as any)
         .where(eq(users.openId, username));
-      // Log the migration event
+      verifiedCredential = hashedPassword;
       await logAuditEvent({
         action: "password_migrated",
         userId: user.openId,
@@ -349,6 +507,7 @@ export async function authenticateUser(
     storeId,
     role: user.role || "user",
     name: (user as any).name || username,
+    credentialVersion: credentialVersion(verifiedCredential),
   };
 
   const token = generateToken(payload);
@@ -430,6 +589,7 @@ export async function registerUser(params: {
     storeId,
     role: "store_admin",
     name: params.name,
+    credentialVersion: credentialVersion(hashedPassword),
   };
 
   const token = generateToken(payload);

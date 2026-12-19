@@ -1,0 +1,116 @@
+/* X-Milon 3.2 — platform-owned marks only. Load AFTER approved 3.1 identity.css.
+ * The three --milon-brand-* image variables are supplied by that stylesheet.
+ * Legacy selectors below were verified against the supplied read-only React tree.
+ * No src/alt/filename matching; uploaded merchant logos and hero photos are excluded.
+ * No new labels, workflow, animation, page-layout or print rules.
+ */
+@media screen {
+  /* Small official X slots: desktop + portalled admin drawer + phone header,
+     agent dashboard, referral transition and the existing Play shell mark. */
+  html body .milon-admin-shell > aside > div:first-child > img.h-11.w-11,
+  html body .milon-admin-drawer > div.relative.flex.items-center.gap-3 > img.h-11.w-11,
+  html body .milon-admin-shell .milon-admin-topbar > img.h-9.w-9,
+  html body .counter-page[data-counter-page="agent-dashboard"] > header > div > div:first-child > img.h-11.w-11,
+  html body [data-milon-page="Referral"] > [data-counter-header] .counter-eyebrow > span > img.h-10.w-10,
+  html body [data-milon-page="Play"] > .counter-page[data-counter-page="play"] > div:first-child > img.size-12,
+  html body img[data-xm-brand="platform"][data-xm-brand-variant="mark"] {
+    content: var(--milon-brand-mark) !important;
+    object-fit: contain !important;
+    object-position: center !important;
+    filter: none !important;
+    background: transparent !important;
+  }
+
+  /* Horizontal signature slots; ownership is established by their ancestors,
+     never an image URL. Preserve each page's existing dimensions. */
+  html body .counter-sidebar-brand > a.counter-brand-link > img.counter-sidebar-logo,
+  html body [data-milon-page="AgentLogin"] .counter-page[data-counter-page="agent-login"] > main[aria-labelledby="agent-login-heading"] > div:first-child > img,
+  html body .register-public [data-milon-page="Register"] > .register-status > img,
+  html body img[data-xm-brand="platform"][data-xm-brand-variant="full"] {
+    content: var(--milon-brand-signature-light) !important;
+    object-fit: contain !important;
+    object-position: center !important;
+    filter: none !important;
+    background: transparent !important;
+  }
+  html.dark body .counter-sidebar-brand > a.counter-brand-link > img.counter-sidebar-logo,
+  html.dark body [data-milon-page="AgentLogin"] .counter-page[data-counter-page="agent-login"] > main[aria-labelledby="agent-login-heading"] > div:first-child > img,
+  html body img[data-xm-brand="platform"][data-xm-brand-variant="full"][data-xm-brand-tone="dark"] {
+    content: var(--milon-brand-signature-dark) !important;
+  }
+
+  /* This 210 × 58 sidebar slot is the approved 3.1 composition, not a new size.
+     3.1 selected it by old URL; the exact platform class also covers new assets. */
+  html body.milon-unified-screen .counter-sidebar-brand > a.counter-brand-link > img.counter-sidebar-logo {
+    inline-size: 210px !important;
+    min-inline-size: 210px !important;
+    width: 210px !important;
+    block-size: 58px !important;
+    height: 58px !important;
+    aspect-ratio: auto !important;
+    max-inline-size: 100% !important;
+  }
+
+  /* Keep the 3.1 compact header backgrounds/geometry on current production DOM.
+     These are existing logo pseudo-elements, not new decorative labels. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public .public-header .public-brand::before,
+  html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand::before {
+    background-image: var(--milon-brand-signature-dark) !important;
+  }
+  html:not(.dark) body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand::before {
+    background-image: var(--milon-brand-signature-light) !important;
+  }
+
+  /* Explicit legacy shared-brand slots: public footer, public warranty service,
+     attendance enrollment and standalone recovery. Retain the Arabic subline. */
+  html body .counter-page.milon-public .public-footer .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before {
+    background-image: var(--milon-brand-signature-dark) !important;
+  }
+  html body .counter-page[data-counter-page="warranty-verify"] > main > div:first-child > .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before,
+  html body .counter-page[data-counter-page="attendance-enroll"] > header > .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before,
+  html body .counter-page[data-counter-page="not-found"] > header > .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before {
+    background-image: var(--milon-brand-signature-light) !important;
+  }
+  html.dark body .counter-page[data-counter-page="warranty-verify"] > main > div:first-child > .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before,
+  html.dark body .counter-page[data-counter-page="attendance-enroll"] > header > .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before,
+  html.dark body .counter-page[data-counter-page="not-found"] > header > .milon-brand:not([data-xm-brand]) > span:last-child > span:first-child::before {
+    background-image: var(--milon-brand-signature-dark) !important;
+  }
+
+  /* Source candidate only: use the real shared-component image instead of
+     painting a second signature over it. The approved 138 × 34 slot stays. */
+  html body .milon-brand[data-xm-brand="platform"] > span:last-child > .xm-platform-signature-slot::before {
+    content: none !important;
+    display: none !important;
+  }
+  html body .milon-brand[data-xm-brand="platform"] .xm-platform-signature {
+    inline-size: 100% !important;
+    block-size: 100% !important;
+  }
+  html.dark body .milon-brand[data-xm-brand="platform"] .xm-platform-signature,
+  html body .counter-page.milon-public .milon-brand[data-xm-brand="platform"] .xm-platform-signature {
+    content: var(--milon-brand-signature-dark) !important;
+  }
+
+  /* Workspace topbar: reveal the actual approved image in the unchanged 3.1
+     148px desktop / 105px narrow link instead of its old paint-only proxy. */
+  html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand[data-xm-brand="platform"]::before {
+    content: none !important;
+    display: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .pearl-topbar .pearl-brand[data-xm-brand="platform"] > img.xm-workspace-signature {
+    position: static !important;
+    inline-size: 100% !important;
+    block-size: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-inline-size: 0 !important;
+    clip-path: none !important;
+    overflow: visible !important;
+    opacity: 1 !important;
+    pointer-events: none !important;
+  }
+  html.dark body .pearl-topbar .pearl-brand[data-xm-brand="platform"] > img.xm-workspace-signature {
+    content: var(--milon-brand-signature-dark) !important;
+  }
+}

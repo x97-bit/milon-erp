@@ -10,8 +10,11 @@
 // Product type enum
 export type ProductType = "phone" | "accessory" | "spare_part" | "other";
 
+export type SaleType = "cash" | "credit" | "partial" | "installment" | "delivery";
+
 // Individual item in a sale (linked to inventory)
 export interface SaleItem {
+  expectedCatalogPriceDinar?: number; // Listed price at selection; negotiated price remains independent.
   id?: string; // Database ID for the sale item
   inventoryId: string; // Required - must sell from inventory
   productType?: ProductType; // Type of product
@@ -21,9 +24,12 @@ export interface SaleItem {
   imei?: string | null; // Only for phones
   storage?: string | null; // Only for phones
   quantity?: number; // Phones=1, others can be >1
+  returnedQuantity?: number; // Completed returns already consumed from this line
   priceDinar: number; // Total price for this line (unit * qty)
   priceUSD: number;
   status?: string | null; // "sold" | "returned" - tracks item return status
+  /** Historical original of a completed exchange; not an ordinary return. Display only. */
+  exchangedOut?: boolean;
 }
 
 // Warranty period options
@@ -38,6 +44,10 @@ export interface SalesEntry {
   sellerName: string;
   customerName: string;
   customerPhone?: string;
+  /** Trusted saved directory identity chosen explicitly at POS; never inferred from name/phone. */
+  customerProfileId?: string;
+  /** Explicit guest transaction; never a saved customer record. */
+  guest?: boolean;
   // Legacy single-item fields (for backward compatibility)
   item: string;
   color: string;
@@ -60,13 +70,32 @@ export interface SalesEntry {
   discountType?: "percentage" | "fixed";
   discountValue?: number;
   discountAmount?: number;
+  saleType?: SaleType;
+  paymentMethod?: "cash" | "electronic";
+  paymentReference?: string;
+  linkedDebtId?: string;
+  /** Original upfront payment on this invoice, not later account collections. */
+  paidNowDinar?: number;
+  /** Net charge posted by this invoice to debt, excluding later customer-account payments. */
+  remainingDinar?: number;
+  status?: "posted" | "voided" | string;
+  voidReason?: string | null;
+  voidedAt?: Date | string | null;
+  voidedBy?: string | null;
+  voidedByName?: string | null;
 }
 
 // Form data for creating/updating sales
 export interface SalesFormData {
+  requestId?: string;
+  customerBalanceVersion?: string;
   sellerName: string;
   customerName: string;
   customerPhone?: string;
+  /** Trusted saved directory identity chosen explicitly at POS; never inferred from name/phone. */
+  customerProfileId?: string;
+  /** Explicit guest transaction; never a saved customer record. */
+  guest?: boolean;
   item: string;
   color: string;
   imei: string;
@@ -85,7 +114,11 @@ export interface SalesFormData {
   discountAmount?: number; // Actual discount in Dinar
   // Payment & Sale Type
   paymentMethod?: "cash" | "electronic";
-  saleType?: "cash" | "credit" | "installment" | "delivery";
+  saleType?: SaleType;
+  /** Integer IQD upfront payment for a partial sale only: 0 < paidNow < net. */
+  paidNow?: number;
+  /** Explicitly chosen existing receivable account for a credit or partial sale. */
+  existingDebtId?: string;
   // Installment fields
   installmentMonths?: number;
   installmentDownPayment?: number;

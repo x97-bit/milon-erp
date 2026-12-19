@@ -1,0 +1,59 @@
+@media screen {
+  .frame {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .destinations {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .destinations > .apps {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 8px;
+    scrollbar-gutter: stable;
+  }
+
+  .hint {
+    flex: none;
+    margin: 0;
+    padding: 2px 12px 6px;
+    border-bottom: 1px solid var(--pearl-line, var(--counter-line));
+    color: var(--pearl-muted, var(--counter-muted));
+    font-size: 0.75rem;
+    line-height: 1.6;
+    text-align: center;
+  }
+
+  .hint[data-more="false"] { color: transparent; }
+
+  /* Normally all account actions are visible in their own reserved region.
+     At extreme zoom/short heights this region scrolls independently instead
+     of covering the application list or pushing Logout out of the dialog. */
+  .account {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 45%;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 8px;
+    scrollbar-gutter: stable;
+  }
+
+  .account > .utilities {
+    flex: none;
+    overflow: visible;
+    min-height: 0;
+  }
+}

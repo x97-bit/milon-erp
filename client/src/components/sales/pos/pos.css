@@ -1,0 +1,539 @@
+/*
+ * Milon Counter — cashier-style "new sale" screen (/new-sale).
+ * Flat desktop-POS reading of the Milon identity: hairline borders instead of
+ * cards, no shadows, no gradients. Sizes are in px on purpose: this is a fixed
+ * full-screen tool laid out for 1366×768 and up (like the invoice templates),
+ * so it must not grow with the workspace rem scale.
+ * Everything is scoped to .milon-pos (screen) and .milon-pos-dialog (portalled
+ * dialogs), so nothing leaks into the rest of the app.
+ */
+.milon-pos,
+.milon-pos-dialog {
+  --win: #f2efe9;
+  --bar: #fbfaf7;
+  --panel: #ffffff;
+  --field: #ffffff;
+  --line: #c9c3b8;
+  --grid: #e3ded5;
+  --alt: #f6f3ee;
+  --text: #17283b;
+  --text2: #6e675d;
+  --navy: #112b4f;
+  --orange: #b65422;
+  --red: #c2362b;
+  --green: #2b7a4b;
+  --sel: #e3e9f1;
+  --hover: #edf1f6;
+  --press: #dce3ec;
+  --dis-bg: #f2efe9;
+  --dis-text: #9a948a;
+  --danger-bg: #fbeae8;
+  --invalid-bg: #fff6f5;
+  --total-bg: #112b4f;
+  --total-text: #ffffff;
+  --words: #b65422;
+  --radius: 2px;
+  --row: 46px;
+  --field-h: 38px;
+  --btn: 46px;
+  --key: 52px;
+  --ctrl-w: 412px;
+  color: var(--text);
+  font-family: "Cairo", "Segoe UI", Tahoma, sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+}
+.dark .milon-pos,
+.dark .milon-pos-dialog {
+  --win: #16222e;
+  --bar: #1b2937;
+  --panel: #1f2d3b;
+  --field: #172431;
+  --line: #3d4c5a;
+  --grid: #2c3a47;
+  --alt: #223140;
+  --text: #ece9e2;
+  --text2: #aab2b9;
+  --navy: #a9c2e6;
+  --orange: #e39a62;
+  --red: #ff8f80;
+  --green: #74d39c;
+  --sel: #2a3d55;
+  --hover: #253648;
+  --press: #2e445b;
+  --dis-bg: #1b2733;
+  --dis-text: #6f7a85;
+  --danger-bg: #3a2427;
+  --invalid-bg: #33232a;
+  --total-bg: #0c1d36;
+  --total-text: #ffffff;
+  --words: #e39a62;
+}
+
+.milon-pos *, .milon-pos-dialog * { box-sizing: border-box; }
+.milon-pos :is(button, input, select), .milon-pos-dialog :is(button, input, select) { font: inherit; color: inherit; }
+.milon-pos img, .milon-pos-dialog img { display: block; }
+.milon-pos [hidden], .milon-pos-dialog [hidden] { display: none !important; }
+.milon-pos :focus-visible, .milon-pos-dialog :focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+.milon-pos .num, .milon-pos-dialog .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
+.milon-pos .t-navy, .milon-pos-dialog .t-navy { color: var(--navy); }
+.milon-pos .t-red, .milon-pos-dialog .t-red { color: var(--red); }
+.milon-pos .t-orange, .milon-pos-dialog .t-orange { color: var(--orange); }
+.milon-pos .t-green, .milon-pos-dialog .t-green { color: var(--green); }
+.milon-pos .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ── Frame ─────────────────────────────────────────────── */
+.milon-pos {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; flex-direction: column;
+  background: var(--win); overflow: hidden;
+}
+.milon-pos > * { flex: none; }
+
+/* ── Title bar ─────────────────────────────────────────── */
+.milon-pos .pos-titlebar { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.milon-pos .pos-mark { width: 28px; height: 28px; flex: none; object-fit: contain; }
+.milon-pos .pos-titlebar h1.pos-title { margin: 0; font-size: 17px; font-weight: 800; line-height: 1.2; letter-spacing: 0; white-space: nowrap; }
+.milon-pos .pos-titlebar h1.pos-title span { color: var(--text2); font-weight: 700; }
+.milon-pos .pos-till { flex: 0 1 auto; min-width: 0; border-radius: var(--radius); padding-block: 3px; font-size: 14px; }
+.milon-pos .pos-alert { padding: 6px 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.milon-pos .pos-alert [data-testid="sales-till-bar"] { border-radius: var(--radius); font-size: 15px; }
+.milon-pos .pos-alert [data-testid="sales-till-bar"] :is(a, button) { border-radius: var(--radius); font-size: 14px; min-height: 36px; }
+.milon-pos .pos-meta { margin-inline-start: auto; display: flex; gap: 18px; color: var(--text2); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.milon-pos .pos-meta b { color: var(--text); font-weight: 800; }
+
+/* ── Header fields ─────────────────────────────────────── */
+.milon-pos .pos-header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 7px 10px; display: grid; gap: 7px; }
+.milon-pos .frow { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 16px; }
+.milon-pos .f { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.milon-pos .f > label, .milon-pos .lbl, .milon-pos-dialog .lbl { font-weight: 800; font-size: 15px; white-space: nowrap; }
+.milon-pos .req { color: var(--red); margin-inline-start: 2px; }
+.milon-pos :is(input, select), .milon-pos-dialog :is(input, select) {
+  height: var(--field-h); min-width: 0; padding: 0 9px;
+  background: var(--field); border: 1px solid var(--line); border-radius: var(--radius);
+  font-size: 16px; font-weight: 700; color: var(--text);
+}
+.milon-pos input::placeholder, .milon-pos-dialog input::placeholder { color: var(--dis-text); font-weight: 600; }
+.milon-pos :is(input, select):hover:not(:disabled), .milon-pos-dialog :is(input, select):hover:not(:disabled) { border-color: var(--navy); }
+.milon-pos :is(input, select):disabled, .milon-pos-dialog :is(input, select):disabled { background: var(--dis-bg); color: var(--dis-text); cursor: not-allowed; }
+.milon-pos :is(input, select)[aria-invalid="true"], .milon-pos-dialog :is(input, select)[aria-invalid="true"] { border-color: var(--red); background: var(--invalid-bg); }
+.milon-pos select, .milon-pos-dialog select {
+  appearance: none; -webkit-appearance: none; cursor: pointer; padding-left: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%238A8378'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: left 10px center;
+}
+.milon-pos input[type="date"] { direction: ltr; text-align: right; }
+.dark .milon-pos input[type="date"] { color-scheme: dark; }
+.milon-pos .w-inv { width: 118px; } .milon-pos .w-date { width: 150px; } .milon-pos .w-seller { width: 170px; }
+.milon-pos .w-war { width: 132px; } .milon-pos .w-days { width: 84px; } .milon-pos .w-cust { width: 220px; }
+.milon-pos .w-phone { width: 156px; } .milon-pos .w-type { width: 150px; } .milon-pos .w-pay { width: 124px; }
+.milon-pos .w-ref { width: 176px; } .milon-pos .w-sm { width: 120px; } .milon-pos .w-co { width: 190px; }
+.milon-pos .hint, .milon-pos-dialog .hint { color: var(--text2); font-size: 14px; font-weight: 700; }
+.milon-pos .frow.extra { padding-top: 7px; border-top: 1px solid var(--grid); }
+.milon-pos .mini-btn { height: var(--field-h); padding: 0 10px; font-size: 15px; }
+
+/* ── Buttons ───────────────────────────────────────────── */
+.milon-pos .btn, .milon-pos-dialog .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: var(--btn); padding: 0 14px; cursor: pointer; white-space: nowrap;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  font-weight: 800; font-size: 17px; color: var(--text); text-decoration: none;
+}
+.milon-pos .btn:hover:not(:disabled), .milon-pos-dialog .btn:hover:not(:disabled) { background: var(--hover); border-color: var(--navy); }
+.milon-pos .btn:active:not(:disabled), .milon-pos-dialog .btn:active:not(:disabled) { background: var(--press); }
+.milon-pos .btn:disabled, .milon-pos-dialog .btn:disabled { background: var(--dis-bg); color: var(--dis-text); cursor: not-allowed; }
+.milon-pos .btn:disabled img, .milon-pos-dialog .btn:disabled img { filter: grayscale(1); opacity: .45; }
+.milon-pos .btn img, .milon-pos-dialog .btn img { width: 26px; height: 26px; flex: none; }
+.milon-pos .kbd, .milon-pos-dialog .kbd { color: var(--text2); font-weight: 700; font-size: 14px; direction: ltr; unicode-bidi: isolate; }
+.milon-pos .btn:disabled .kbd, .milon-pos-dialog .btn:disabled .kbd { color: var(--dis-text); }
+.milon-pos .btn.t-red, .milon-pos-dialog .btn.t-red { color: var(--red); }
+.milon-pos .btn.t-green, .milon-pos-dialog .btn.t-green { color: var(--green); }
+.milon-pos .btn.t-navy, .milon-pos-dialog .btn.t-navy { color: var(--navy); }
+.milon-pos .btn.t-orange, .milon-pos-dialog .btn.t-orange { color: var(--orange); }
+.milon-pos .btn:is(.t-red, .t-green, .t-navy, .t-orange):disabled, .milon-pos-dialog .btn:is(.t-red, .t-green, .t-navy, .t-orange):disabled { color: var(--dis-text); }
+
+/* ── Main split ────────────────────────────────────────── */
+.milon-pos .pos-main { flex: 1 1 auto; display: grid; grid-template-columns: var(--ctrl-w) minmax(0, 1fr); grid-template-areas: "ctrl items"; gap: 6px; padding: 6px; min-height: 0; }
+.milon-pos .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.milon-pos .pos-items { grid-area: items; display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
+.milon-pos .pos-items > * { flex: none; }
+.milon-pos .pos-items > .gridwrap { flex: 1 1 auto; }
+.milon-pos .pos-ctrl { grid-area: ctrl; display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: auto; }
+.milon-pos .pos-ctrl > * { flex: none; }
+
+/* search */
+.milon-pos .searchrow { display: flex; gap: 6px; }
+.milon-pos .search { position: relative; flex: 1; min-width: 0; }
+.milon-pos .search input { width: 100%; height: 54px; font-size: 18px; padding-inline-start: 46px; }
+.milon-pos .search .ico { position: absolute; top: 14px; inset-inline-start: 12px; width: 26px; height: 26px; pointer-events: none; }
+.milon-pos .searchrow .btn { height: 54px; }
+.milon-pos .btn-find { font-size: 21px; color: var(--navy); min-width: 176px; }
+.milon-pos .results { position: absolute; top: calc(100% + 2px); inset-inline: 0; z-index: 30; margin: 0; padding: 0; list-style: none; background: var(--panel); border: 1px solid var(--navy); max-height: 360px; overflow: auto; }
+.milon-pos .results li { display: grid; grid-template-columns: minmax(0, 1fr) 104px 124px; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--grid); cursor: pointer; }
+.milon-pos .results li:hover, .milon-pos .results li[aria-selected="true"] { background: var(--sel); }
+.milon-pos .results li.out { color: var(--dis-text); cursor: not-allowed; }
+.milon-pos .results .nm { font-weight: 800; }
+.milon-pos .results .sub { display: block; color: var(--text2); font-size: 13px; font-weight: 700; }
+.milon-pos .results .stk { color: var(--text2); font-size: 14px; font-weight: 800; }
+.milon-pos .results .pr { text-align: left; font-weight: 800; }
+.milon-pos .results .empty { display: block; color: var(--text2); cursor: default; }
+
+/* stock conflict strip */
+.milon-pos .pos-conflict { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 300px); gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--red); background: var(--invalid-bg); color: var(--red); font-weight: 800; }
+.milon-pos .pos-conflict img { width: 28px; height: 28px; }
+
+/* items table */
+.milon-pos .gridwrap { overflow: auto; min-height: 0; }
+.milon-pos table.cart { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.milon-pos .cart col.c-num { width: 56px; } .milon-pos .cart col.c-rem { width: 96px; } .milon-pos .cart col.c-qty { width: 96px; }
+.milon-pos .cart col.c-price { width: 140px; } .milon-pos .cart col.c-total { width: 156px; } .milon-pos .cart col.c-del { width: 64px; }
+.milon-pos .cart thead th {
+  position: sticky; top: 0; z-index: 2; height: 38px; padding: 0 8px;
+  background: var(--win); color: var(--text2); font-size: 14px; font-weight: 800;
+  border-bottom: 1px solid var(--line); border-inline-start: 1px solid var(--grid); text-align: center;
+}
+.milon-pos .cart thead th:first-child { border-inline-start: 0; }
+.milon-pos .cart tbody td {
+  height: var(--row); padding: 0 8px; text-align: center; font-size: 16px; font-weight: 700;
+  border-bottom: 1px solid var(--grid); border-inline-start: 1px solid var(--grid);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+  background: var(--panel);
+}
+.milon-pos .cart tbody td:first-child { border-inline-start: 0; color: var(--text2); }
+.milon-pos .cart tbody tr { cursor: default; }
+.milon-pos .cart tbody tr:nth-child(even) td { background: var(--alt); }
+.milon-pos .cart tbody tr.sel td { background: var(--sel); }
+.milon-pos .cart tbody tr.sel td:first-child { color: var(--navy); font-weight: 800; }
+.milon-pos .cart tbody tr.sel td:first-child::before { content: "◂ "; }
+.milon-pos .cart tbody tr.loss td { color: var(--red); }
+.milon-pos .cart td.name { text-align: right; white-space: normal; line-height: 1.25; padding-block: 4px; }
+.milon-pos .cart td.name .nmbtn { display: flex; flex-direction: column; justify-content: center; align-items: stretch; width: 100%; min-height: calc(var(--row) - 8px); padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: inherit; font: inherit; text-align: right; cursor: pointer; }
+.milon-pos .cart td.name .nm { display: block; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.milon-pos .cart td.name .nmbtn:hover .nm { text-decoration: underline; text-underline-offset: 3px; }
+.milon-pos .cart td.name .nmbtn:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+.milon-pos .cart td.name .sub { display: block; color: var(--text2); font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.milon-pos .cart tr.loss td.name .sub { color: var(--red); }
+.milon-pos .cart td.rem.zero { color: var(--orange); }
+.milon-pos .cart td.del button { width: 100%; height: calc(var(--row) - 8px); border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; border-radius: var(--radius); }
+.milon-pos .cart td.del button:hover { background: var(--danger-bg); }
+.milon-pos .cart td.del img { width: 22px; height: 22px; }
+.milon-pos .cart tbody tr.empty-row td { height: 220px; color: var(--text2); white-space: normal; background: var(--panel); }
+.milon-pos .empty-row img { width: 44px; height: 44px; margin: 0 auto 8px; opacity: .9; }
+.milon-pos .empty-row .btn { margin-top: 12px; }
+.milon-pos .cart tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--panel); border-top: 1px solid var(--line); height: 48px; padding: 4px 6px; font-weight: 800; text-align: center; }
+.milon-pos .cart tfoot .lab { text-align: right; color: var(--text2); font-size: 14px; padding-inline-start: 12px; }
+.milon-pos .cell-box { display: flex; align-items: center; justify-content: center; height: 38px; border: 1px solid var(--line); font-size: 17px; font-variant-numeric: tabular-nums; }
+
+/* net total */
+.milon-pos .netrow { display: flex; align-items: stretch; gap: 10px; }
+.milon-pos .netlabel { display: flex; flex-direction: column; justify-content: center; min-width: 150px; }
+.milon-pos .netlabel strong { font-size: 27px; font-weight: 800; line-height: 1.15; }
+.milon-pos .netlabel span { color: var(--text2); font-size: 14px; font-weight: 700; }
+.milon-pos .netbox { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 12px; height: 76px; background: var(--total-bg); color: var(--total-text); border-radius: var(--radius); }
+.milon-pos .netbox .v { font-size: 46px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.milon-pos .netbox .cur { font-size: 20px; font-weight: 800; opacity: .9; }
+.milon-pos .wordsrow { display: flex; gap: 6px; align-items: stretch; }
+.milon-pos .words { flex: 1; min-width: 0; display: flex; align-items: center; min-height: 40px; padding: 4px 12px; background: var(--panel); border: 1px solid var(--line); color: var(--words); font-size: 15px; font-weight: 800; }
+.milon-pos .change { display: flex; align-items: center; gap: 8px; }
+.milon-pos .change output { display: flex; align-items: center; justify-content: flex-end; width: 176px; height: 40px; padding: 0 10px; border: 1px solid var(--line); background: var(--panel); font-size: 18px; font-weight: 800; }
+.milon-pos .change output.short { color: var(--red); }
+.milon-pos .change output.give { color: var(--green); }
+
+/* ── Control panel ─────────────────────────────────────── */
+.milon-pos .entrywrap { display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 5px; }
+.milon-pos .entry { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px; background: var(--field); border: 1px solid var(--navy); border-radius: var(--radius); }
+.milon-pos .entry .lab { display: flex; flex-direction: column; min-width: 0; max-width: 64%; }
+.milon-pos .entry .cap { color: var(--text2); font-size: 13px; font-weight: 800; }
+.milon-pos .entry .v { font-size: 36px; font-weight: 800; direction: ltr; font-variant-numeric: tabular-nums; }
+.milon-pos .entry .v.ph { color: var(--dis-text); }
+.milon-pos .target { font-size: 14px; font-weight: 700; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.milon-pos .target b { color: var(--text); font-weight: 800; }
+.milon-pos .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; direction: ltr; }
+.milon-pos .key { height: var(--key); padding: 0; font-size: 34px; font-weight: 800; }
+.milon-pos .key.sm { font-size: 28px; }
+.milon-pos .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.milon-pos .actions .btn { height: 54px; font-size: 19px; padding: 0 6px; }
+.milon-pos .totals { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; padding: 8px; }
+.milon-pos .totals input { width: 100%; text-align: left; font-size: 18px; direction: ltr; }
+.milon-pos .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); }
+.milon-pos .seg button { height: calc(var(--field-h) - 2px); min-width: 44px; padding: 0 8px; border: 0; background: var(--panel); font-weight: 800; font-size: 15px; cursor: pointer; }
+.milon-pos .seg button + button { border-inline-start: 1px solid var(--line); }
+.milon-pos .seg button[aria-pressed="true"] { background: var(--sel); color: var(--navy); }
+.milon-pos .seg button:hover { background: var(--hover); }
+.milon-pos .exact { height: var(--field-h); padding: 0 10px; font-size: 15px; }
+.milon-pos .links { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.milon-pos .links .btn { flex-direction: column; justify-content: center; gap: 1px; height: 60px; padding: 0 4px; font-size: 14px; }
+.milon-pos .links .btn img { width: 24px; height: 24px; }
+
+/* ── Bottom tool bar + status bar ──────────────────────── */
+.milon-pos .bottombar { display: flex; gap: 5px; padding: 6px; background: var(--bar); border-top: 1px solid var(--line); overflow-x: auto; }
+.milon-pos .bb { height: 58px; min-width: 138px; font-size: 18px; flex: none; }
+.milon-pos .bb .kbd { margin-inline-start: 2px; }
+.milon-pos .bb-pay { min-width: 232px; color: var(--green); font-size: 20px; }
+.milon-pos .bb-exit { margin-inline-start: auto; }
+.milon-pos .statusbar { display: flex; align-items: center; gap: 18px; min-height: 30px; padding: 0 10px; background: var(--win); border-top: 1px solid var(--line); font-size: 14px; font-weight: 700; color: var(--text2); white-space: nowrap; overflow: hidden; }
+.milon-pos .statusbar .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.milon-pos .msg.ok { color: var(--green); } .milon-pos .msg.warn { color: var(--orange); } .milon-pos .msg.err { color: var(--red); }
+
+/* ── Dialogs (flat message boxes on the shared Radix dialog) ── */
+/* Two-class selectors beat the generic [role=dialog] phone/tablet caps in workspace.css. */
+.milon-pos-dialog.pos-dlg {
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 0; padding: 0; margin: 0;
+  width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px);
+  background: var(--panel); border: 1px solid var(--navy); border-radius: var(--radius); box-shadow: none; overflow: hidden;
+}
+.milon-pos-dialog.pos-dlg.wide { width: min(1040px, calc(100vw - 24px)); }
+.milon-pos-dialog.pos-dlg.mid { width: min(680px, calc(100vw - 24px)); }
+.milon-pos-dialog .dlg-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; padding-block: 0; padding-inline: 12px 4px; background: var(--win); border-bottom: 1px solid var(--line); }
+.milon-pos-dialog .dlg-title h2 { margin: 0; font-weight: 800; font-size: 16px; line-height: 1.3; }
+.milon-pos-dialog .dlg-x { width: 38px; height: 34px; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; border-radius: var(--radius); }
+.milon-pos-dialog .dlg-x:hover { background: var(--danger-bg); }
+.milon-pos-dialog .dlg-x img { width: 18px; height: 18px; }
+.milon-pos-dialog .dlg-body { padding: 14px; overflow: auto; min-height: 0; }
+.milon-pos-dialog .dlg-body p { margin: 0 0 8px; }
+.milon-pos-dialog .dlg-msg { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: start; }
+.milon-pos-dialog .dlg-msg > img { width: 40px; height: 40px; }
+.milon-pos-dialog .dlg-foot { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: var(--win); border-top: 1px solid var(--line); }
+.milon-pos-dialog .dlg-foot .btn { min-width: 128px; }
+.milon-pos-dialog .dlg-list { margin: 6px 0 0; padding: 0; list-style: none; border: 1px solid var(--grid); }
+.milon-pos-dialog .dlg-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-bottom: 1px solid var(--grid); }
+.milon-pos-dialog .dlg-list li:last-child { border-bottom: 0; }
+.milon-pos-dialog .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 4px 0 0; }
+.milon-pos-dialog .kv dt { color: var(--text2); font-weight: 800; }
+.milon-pos-dialog .kv dd { margin: 0; font-weight: 800; }
+
+/* line editor */
+.milon-pos-dialog .line-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 14px; align-items: center; margin: 12px 0; }
+.milon-pos-dialog .stepper { display: inline-flex; align-items: stretch; }
+.milon-pos-dialog .stepper .btn { width: 48px; height: 44px; padding: 0; font-size: 24px; }
+.milon-pos-dialog .stepper input { width: 88px; height: 44px; text-align: center; font-size: 18px; border-inline: 0; }
+.milon-pos-dialog .line-grid input.price { width: 100%; max-width: 220px; height: 44px; font-size: 18px; text-align: left; direction: ltr; }
+
+/* product picker */
+.milon-pos-dialog .pick-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.milon-pos-dialog .pick-tools input[type="search"] { width: 320px; height: 42px; font-size: 17px; }
+.milon-pos-dialog .radios { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.milon-pos-dialog .radios label { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; cursor: pointer; }
+.milon-pos-dialog .radios input { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--navy); }
+.milon-pos-dialog .radios .c { color: var(--text2); font-weight: 700; }
+.milon-pos-dialog .dlg-body.pick-body { padding: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.milon-pos-dialog .pick-scroll { overflow: auto; min-height: 120px; max-height: min(48vh, 440px); }
+.milon-pos-dialog table.pick { width: 100%; border-collapse: collapse; }
+.milon-pos-dialog .pick th { position: sticky; top: 0; z-index: 1; background: var(--win); color: var(--text2); font-size: 14px; font-weight: 800; height: 36px; border-bottom: 1px solid var(--line); text-align: center; padding: 0 8px; }
+.milon-pos-dialog .pick td { height: 44px; padding: 0 8px; border-bottom: 1px solid var(--grid); text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--panel); }
+.milon-pos-dialog .pick td.n { text-align: right; font-weight: 800; white-space: normal; }
+.milon-pos-dialog .pick tbody tr:nth-child(even) td { background: var(--alt); }
+.milon-pos-dialog .pick tbody tr { cursor: pointer; }
+.milon-pos-dialog .pick tbody tr[aria-selected="true"] td { background: var(--sel); }
+.milon-pos-dialog .pick tbody tr.out td { color: var(--dis-text); cursor: not-allowed; }
+.milon-pos-dialog .pick-preview { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bar); }
+.milon-pos-dialog .pick-preview .nm { font-weight: 800; }
+
+/* ── Responsive ────────────────────────────────────────── */
+@media (max-width: 1280px) {
+  .milon-pos { --ctrl-w: 372px; --key: 48px; }
+  .milon-pos .key { font-size: 31px; }
+  .milon-pos .actions .btn { font-size: 17px; }
+  .milon-pos .w-cust { width: 190px; } .milon-pos .w-seller { width: 150px; }
+}
+/* Small laptops / landscape tablets: narrower panel and cart columns, compact command bar. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .milon-pos { --ctrl-w: 336px; --key: 44px; }
+  .milon-pos .key { font-size: 28px; }
+  .milon-pos .actions .btn { font-size: 16px; }
+  .milon-pos .cart col.c-num { width: 40px; } .milon-pos .cart col.c-rem { width: 70px; } .milon-pos .cart col.c-qty { width: 64px; }
+  .milon-pos .cart col.c-price { width: 100px; } .milon-pos .cart col.c-total { width: 112px; } .milon-pos .cart col.c-del { width: 48px; }
+  .milon-pos .cart thead th, .milon-pos .cart tbody td { font-size: 15px; padding-inline: 5px; }
+  .milon-pos .bb { flex: 1 1 auto; min-width: 0; padding: 0 8px; gap: 5px; font-size: 15px; }
+  .milon-pos .bb img { width: 22px; height: 22px; }
+  .milon-pos .bb .kbd { display: none; }
+  .milon-pos .bb-pay { min-width: 168px; font-size: 17px; }
+  .milon-pos .bb-pay .kbd { display: inline; }
+  .milon-pos .bb-exit { margin-inline-start: 0; }
+}
+@media (max-height: 830px) and (min-width: 901px) {
+  .milon-pos { --key: 42px; --row: 42px; --field-h: 36px; }
+  .milon-pos .pos-titlebar { min-height: 40px; }
+  .milon-pos .entry { height: 56px; } .milon-pos .entry .v { font-size: 32px; }
+  .milon-pos .actions .btn { height: 48px; }
+  .milon-pos .key { font-size: 29px; }
+  .milon-pos .netbox { height: 64px; } .milon-pos .netbox .v { font-size: 40px; }
+  .milon-pos .bb { height: 52px; }
+}
+@media (max-height: 780px) and (min-width: 901px) {
+  .milon-pos { --key: 40px; }
+  .milon-pos .key { font-size: 27px; }
+  .milon-pos .links { display: none; }
+}
+@media (max-width: 900px) {
+  .milon-pos { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .milon-pos .pos-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "items" "ctrl"; }
+  .milon-pos .pos-ctrl { overflow: visible; }
+  .milon-pos .pos-meta .clock, .milon-pos .pos-meta .user { display: none; }
+  .milon-pos .frow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .milon-pos .f > label { width: 92px; flex: none; }
+  .milon-pos .f :is(input, select) { flex: 1; width: auto; }
+  .milon-pos .f.pair { display: grid; grid-template-columns: 92px minmax(0, 1fr) 84px; }
+  .milon-pos .f.pair :is(input, select) { width: 100%; }
+  .milon-pos .f.pair .mini-btn { width: 84px; }
+  .milon-pos .frow .hint { grid-column: 1 / -1; }
+  .milon-pos .bottombar { position: sticky; bottom: 0; z-index: 20; overflow: visible; }
+  .milon-pos .bb { flex: 1 1 0; min-width: 0; padding: 0 8px; gap: 6px; font-size: 16px; }
+  .milon-pos .bb .kbd, .milon-pos .bb-find, .milon-pos .bb-del { display: none; }
+  .milon-pos .bb-pay { flex-grow: 1.6; min-width: 0; font-size: 18px; }
+  .milon-pos .bb-exit { margin-inline-start: 0; }
+  .milon-pos .pos-conflict { grid-template-columns: auto minmax(0, 1fr); }
+  .milon-pos .pos-conflict > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .milon-pos { --key: 54px; --field-h: 44px; }
+  .milon-pos .pos-titlebar { flex-wrap: wrap; padding: 6px 10px; gap: 6px 10px; }
+  .milon-pos .pos-titlebar h1.pos-title span, .milon-pos .pos-meta { display: none; }
+  .milon-pos .pos-till { flex-basis: 100%; }
+  .milon-pos .frow { grid-template-columns: minmax(0, 1fr); }
+  .milon-pos .searchrow { flex-wrap: wrap; }
+  .milon-pos .search { flex-basis: 100%; }
+  .milon-pos .searchrow .btn { flex: 1; height: 48px; }
+  .milon-pos .btn-find { min-width: 0; font-size: 18px; }
+  .milon-pos .results li { grid-template-columns: minmax(0, 1fr) auto; }
+  .milon-pos .results .stk { display: none; }
+  /* cart rows become two-line records */
+  .milon-pos .cart, .milon-pos .cart tbody { display: block; }
+  .milon-pos .cart colgroup, .milon-pos .cart thead { display: none; }
+  .milon-pos .cart tbody tr { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto 48px; grid-template-areas: "num name name name del" "num qty price total del"; align-items: center; border-bottom: 1px solid var(--grid); padding: 6px 0; background: var(--panel); }
+  .milon-pos .cart tbody td { height: auto; border: 0 !important; padding: 2px 6px; background: transparent !important; }
+  .milon-pos .cart tbody tr:nth-child(even) { background: var(--alt); }
+  .milon-pos .cart tbody tr.sel { background: var(--sel); }
+  .milon-pos .cart tbody tr.sel td:first-child::before { content: ""; }
+  .milon-pos .cart td.num { grid-area: num; } .milon-pos .cart td.name { grid-area: name; }
+  .milon-pos .cart td.rem { display: none; }
+  .milon-pos .cart td.qty { grid-area: qty; text-align: right; }
+  .milon-pos .cart td.price { grid-area: price; }
+  .milon-pos .cart td.total { grid-area: total; text-align: left; font-weight: 800; }
+  .milon-pos .cart td.qty::before { content: "الكمية "; color: var(--text2); font-size: 13px; }
+  .milon-pos .cart td.price::before { content: "× "; color: var(--text2); }
+  .milon-pos .cart td.del { grid-area: del; }
+  .milon-pos .cart td.del button { height: 44px; }
+  .milon-pos .cart tbody tr.empty-row { display: block; }
+  .milon-pos .cart tbody tr.empty-row td { display: block; height: auto; padding: 36px 12px; }
+  .milon-pos .cart tfoot { display: block; }
+  .milon-pos .cart tfoot tr { display: flex; align-items: center; }
+  .milon-pos .cart tfoot td { position: static; border-top: 1px solid var(--line); flex: 1; }
+  .milon-pos .cart tfoot td.ph { display: none; }
+  .milon-pos .netrow { flex-direction: column; gap: 4px; }
+  .milon-pos .netlabel { flex-direction: row; align-items: baseline; gap: 10px; }
+  .milon-pos .netlabel strong { font-size: 22px; }
+  .milon-pos .netbox { height: 66px; } .milon-pos .netbox .v { font-size: 38px; }
+  .milon-pos .wordsrow { flex-direction: column; }
+  .milon-pos .change output { width: auto; flex: 1; }
+  /* Command bar: two fixed rows, no sideways scrolling. Product search and line
+     delete stay reachable from the search row and each line's ✕ button. */
+  .milon-pos .bottombar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); overflow: visible; }
+  .milon-pos .bb { min-width: 0; height: 46px; font-size: 15px; gap: 6px; padding: 0 6px; }
+  .milon-pos .bb img { width: 22px; height: 22px; }
+  .milon-pos .bb .kbd, .milon-pos .bb-find, .milon-pos .bb-del { display: none; }
+  .milon-pos .bb-pay { grid-column: span 2; min-width: 0; height: 50px; font-size: 18px; }
+  .milon-pos .bb-new { height: 50px; }
+  .milon-pos .bb-exit { margin-inline-start: 0; }
+  .milon-pos .links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .milon-pos .links .btn { flex-direction: row; height: 48px; gap: 8px; }
+  .milon-pos .statusbar { min-height: 44px; padding: 2px 10px; white-space: normal; }
+  .milon-pos-dialog .pick-tools input[type="search"] { width: 100%; }
+  .milon-pos-dialog :is(th, td).h-type, .milon-pos-dialog :is(th, td).h-code { display: none; }
+  .milon-pos-dialog .pick-preview { grid-template-columns: minmax(0, 1fr); }
+  /* Phones have no physical keyboard: drop the key hints so labels never clip. */
+  .milon-pos-dialog .dlg-foot .btn { flex: 1; min-width: 0; gap: 6px; padding-inline: 8px; white-space: normal; line-height: 1.2; }
+  .milon-pos-dialog .dlg-foot .kbd { display: none; }
+  .milon-pos-dialog.pos-dlg, .milon-pos-dialog.pos-dlg.wide, .milon-pos-dialog.pos-dlg.mid { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .milon-pos-dialog .pick-scroll { max-height: none; }
+}
+
+/* Logo mark: light artwork on ivory, lavender-lifted mark in night mode. */
+.milon-pos .pos-mark.on-dark { display: none; }
+.dark .milon-pos .pos-mark.on-light { display: none; }
+.dark .milon-pos .pos-mark.on-dark { display: block; }
+
+/* Short command labels on very narrow phones (the long label stays the accessible name). */
+.milon-pos .lbl-short { display: none; }
+.milon-pos .bb { position: relative; }
+@media (max-width: 360px) {
+  .milon-pos .bb .lbl-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .milon-pos .bb .lbl-short { display: inline; }
+  .milon-pos .bb { font-size: 14px; gap: 4px; }
+}
+
+/* When the closed-till banner takes a row on desktop, drop the quick links so the
+   totals and the command bar still fit without inner scrolling. */
+@media (min-width: 901px) {
+  .milon-pos:not([data-till-state="open"]):not([data-till-state="loading"]) .links { display: none; }
+}
+/* Very narrow phones: warranty choice gets the room, day count stays compact. */
+@media (max-width: 360px) {
+  .milon-pos .f.pair { grid-template-columns: 82px minmax(0, 1fr) 64px; }
+  .milon-pos .f > label { width: 82px; }
+  .milon-pos .f.pair .w-days { width: 64px; }
+}
+/* Portrait tablets: the cart keeps its table, with narrower number columns so the item name has room. */
+@media (min-width: 641px) and (max-width: 900px) {
+  .milon-pos .cart col.c-num { width: 44px; } .milon-pos .cart col.c-rem { width: 76px; } .milon-pos .cart col.c-qty { width: 72px; }
+  .milon-pos .cart col.c-price { width: 104px; } .milon-pos .cart col.c-total { width: 116px; } .milon-pos .cart col.c-del { width: 52px; }
+}
+
+/* ── Product photos ──────────────────────────────────────────────────────
+ * One quiet ivory tile for every product, fixed size so rows never shift.
+ * The whole item stays visible (contain, no crop); multiply blends the white
+ * studio background of most product shots into the ivory theme. No photo, or a
+ * broken link, shows the product-type icon in the same tile.
+ */
+.milon-pos .pos-thumb,
+.milon-pos-dialog .pos-thumb {
+  --thumb: 36px;
+  flex: none; display: inline-grid; place-items: center; overflow: hidden;
+  width: var(--thumb); height: var(--thumb);
+  background: #f6f3ee; border: 1px solid var(--grid); border-radius: 3px;
+}
+.milon-pos .pos-thumb img,
+.milon-pos-dialog .pos-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+.milon-pos .pos-thumb.has-photo img,
+.milon-pos-dialog .pos-thumb.has-photo img { padding: 2px; }
+.milon-pos .pos-thumb .type-ico,
+.milon-pos-dialog .pos-thumb .type-ico { width: 58%; height: 58%; mix-blend-mode: normal; opacity: .92; }
+.milon-pos-dialog .pos-thumb-md { --thumb: 76px; }
+.milon-pos-dialog .pos-thumb-lg { --thumb: 120px; }
+.dark .milon-pos .pos-thumb, .dark .milon-pos-dialog .pos-thumb { border-color: var(--line); }
+
+/* cart: photo + name/detail side by side inside the name button */
+.milon-pos .cart td.name .nmbtn { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
+.milon-pos .cart td.name .pos-thumb { --thumb: calc(var(--row) - 12px); }
+.milon-pos .cart td.name .txt { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1; }
+.milon-pos .cart tbody tr.sel td.name .pos-thumb { border-color: var(--navy); }
+
+/* quick search suggestions */
+.milon-pos .results li { grid-template-columns: auto minmax(0, 1fr) 104px 124px; }
+.milon-pos .results .txt { min-width: 0; }
+.milon-pos .results .txt .nm { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.milon-pos .results li.out .pos-thumb img { opacity: .45; }
+
+/* "بحث مادة" picker: thumbnail in the name cell, large photo in the preview */
+.milon-pos-dialog .pick .n-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.milon-pos-dialog .pick td.n .pos-thumb { --thumb: 34px; }
+.milon-pos-dialog .pick tbody tr.out .pos-thumb img { opacity: .45; }
+.milon-pos-dialog .pick-preview { grid-template-columns: auto minmax(0, 200px) minmax(0, 1fr); }
+.milon-pos-dialog .pick-preview .pos-thumb { background: #fbfaf7; }
+
+/* line editor heading */
+.milon-pos-dialog .line-head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.milon-pos-dialog .line-head .txt { min-width: 0; }
+.milon-pos-dialog .line-head .nm { margin: 0 0 2px; font-size: 18px; font-weight: 800; }
+.milon-pos-dialog .line-head .hint { margin: 0; }
+
+@media (max-width: 640px) {
+  .milon-pos .results li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .milon-pos .cart td.name .pos-thumb { --thumb: 44px; }
+  .milon-pos-dialog .pick-preview { grid-template-columns: auto minmax(0, 1fr); }
+  .milon-pos-dialog .pick-preview > :last-child { grid-column: 1 / -1; }
+  .milon-pos-dialog .pos-thumb-lg { --thumb: 88px; }
+  .milon-pos-dialog .pos-thumb-md { --thumb: 64px; }
+}

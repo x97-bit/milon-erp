@@ -1,0 +1,1 @@
+ALTER TABLE `maintenance_communications` ADD `retry_of_communication_id` varchar(64);

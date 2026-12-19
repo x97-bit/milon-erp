@@ -5,7 +5,6 @@
 # Build outputs
 dist/
 build/
-release/
 *.dist
 
 # Environment variables
@@ -119,9 +118,6 @@ test_results.md
 *_test.md
 pdf_debug*.md
 *.bak
-*.backup
+.design-lab/
 
-# Local database exports and backup output (not SQL migrations)
-backups/
-*.dump
-*.sql.gz
+mysql-suites.json

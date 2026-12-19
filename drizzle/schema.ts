@@ -1,4 +1,6 @@
-import { mysqlTable, varchar, int, decimal, text, timestamp, boolean, mysqlEnum, index } from "drizzle-orm/mysql-core";
+import { mysqlTable, varchar, int, decimal, text, timestamp, boolean, mysqlEnum, index, uniqueIndex, bigint, double, json } from "drizzle-orm/mysql-core";
+
+export { storeCustomers } from "./customerDirectorySchema";
 
 // Suppliers table
 export const suppliers = mysqlTable("suppliers", {
@@ -77,6 +79,8 @@ export const supplierPayments = mysqlTable("supplier_payments", {
   exchangeRateDifference: int("exchange_rate_difference").default(0),
   paymentMethod: varchar("payment_method", { length: 50 }),
   reference: varchar("reference", { length: 100 }),
+  cashTransactionId: varchar("cash_transaction_id", { length: 64 }),
+  journalEntryId: varchar("journal_entry_id", { length: 64 }),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ([
@@ -86,18 +90,36 @@ export const supplierPayments = mysqlTable("supplier_payments", {
 // Maintenance records - internal maintenance for purchased phones
 export const maintenance = mysqlTable("maintenance", {
   id: varchar("id", { length: 64 }).primaryKey(),
-  storeId: varchar("store_id", { length: 64 }).notNull().default("default"),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
   purchaseId: varchar("purchase_id", { length: 64 }).notNull(), // links to supplier_purchases (phone)
+  inventoryId: varchar("inventory_id", { length: 64 }), // populated when an existing inventory device is sent back to internal maintenance
+  activePurchaseId: varchar("active_purchase_id", { length: 64 }), // equals purchaseId while active; null after completion/cancellation
   maintenanceDate: varchar("maintenance_date", { length: 10 }).notNull(),
   description: text("description"),
   costDinar: int("cost_dinar").default(0).notNull(), // labor cost
   // Status: pending, in_progress, completed
   status: varchar("status", { length: 20 }).default("pending").notNull(),
   technicianName: varchar("technician_name", { length: 100 }),
+  assignedTechnicianEmployeeId: varchar("assigned_technician_employee_id", { length: 64 }),
+  assignedTechnicianNameSnapshot: varchar("assigned_technician_name_snapshot", { length: 255 }),
+  priority: varchar("priority", { length: 20 }).default("normal").notNull(), // low, normal, high, urgent
+  startedAt: timestamp("started_at"),
+  pausedAt: timestamp("paused_at"),
+  totalPausedMinutes: int("total_paused_minutes").default(0).notNull(),
+  laborMinutes: int("labor_minutes").default(0).notNull(),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  createdByEmployeeId: varchar("created_by_employee_id", { length: 64 }),
+  completedByUserId: varchar("completed_by_user_id", { length: 255 }),
+  completedByEmployeeId: varchar("completed_by_employee_id", { length: 64 }),
   notes: text("notes"),
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ([
+  uniqueIndex("maintenance_store_active_purchase_unique").on(table.storeId, table.activePurchaseId),
+  index("maintenance_store_status_idx").on(table.storeId, table.status),
+  index("maintenance_store_queue_idx").on(table.storeId, table.status, table.priority, table.assignedTechnicianEmployeeId),
+  index("maintenance_inventory_idx").on(table.inventoryId),
+]));
 
 // Maintenance Parts - spare parts consumed from inventory during maintenance
 export const maintenanceParts = mysqlTable("maintenance_parts", {
@@ -126,6 +148,7 @@ export const inventory = mysqlTable("inventory", {
   storage: varchar("storage", { length: 50 }), // only for phones
   // Quantity tracking - phones always 1, accessories/spare parts can be > 1
   quantity: int("quantity").default(1).notNull(),
+  reservedQuantity: int("reserved_quantity").default(0).notNull(),
   minQuantity: int("min_quantity").default(0), // alert threshold for low stock
   // Supplier info
   supplierId: varchar("supplier_id", { length: 64 }),
@@ -165,16 +188,21 @@ export const inventory = mysqlTable("inventory", {
   index("inventory_store_status_idx").on(table.storeId, table.status),
   index("inventory_store_type_idx").on(table.storeId, table.productType),
   index("inventory_store_item_status_idx").on(table.storeId, table.itemStatus),
+  // DBP-07: tenant inventory pages are ordered newest first.
+  index("inventory_store_created_idx").on(table.storeId, table.createdAt),
 ]));
 
 // Sales table - unified sales (phones + accessories + anything)
 export const sales = mysqlTable("sales", {
   id: varchar("id", { length: 64 }).primaryKey(),
   userId: varchar("userId", { length: 255 }).default("admin").notNull(),
+  performedByEmployeeId: varchar("performed_by_employee_id", { length: 64 }),
   storeId: varchar("store_id", { length: 64 }).notNull().default("default"),
   sellerName: text("sellerName").notNull(),
   customerName: text("customerName").notNull(),
   customerPhone: varchar("customerPhone", { length: 20 }),
+  // Nullable provenance only; never backfill from legacy name/phone.
+  customerProfileId: varchar("customer_profile_id", { length: 64 }),
   saleDate: varchar("saleDate", { length: 10 }).notNull(),
   invoiceNumber: varchar("invoiceNumber", { length: 20 }).notNull().unique(),
   warrantyDays: int("warrantyDays").default(0),
@@ -197,11 +225,23 @@ export const sales = mysqlTable("sales", {
   deliveryFee: int("delivery_fee").default(0),
   // Electronic payment reference
   paymentReference: varchar("payment_reference", { length: 100 }),
+  // Posted sales are immutable source events. Cancellation preserves the
+  // original values below and reverses operational/financial effects.
+  status: varchar("status", { length: 20 }).default("posted").notNull(), // posted, voided
+  voidedAt: timestamp("voided_at"),
+  voidedBy: varchar("voided_by", { length: 255 }),
+  voidReason: text("void_reason"),
+  voidedTotalDinar: int("voided_total_dinar"),
+  voidedTotalUSD: int("voided_total_usd"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().notNull(),
 }, (table) => ([
   index("sales_store_date_idx").on(table.storeId, table.saleDate),
   index("sales_store_invoice_idx").on(table.storeId, table.invoiceNumber),
+  index("sales_store_status_idx").on(table.storeId, table.status),
+  // DBP-07: tenant sales pages are ordered by (createdAt, id) newest first.
+  index("sales_store_created_idx").on(table.storeId, table.createdAt, table.id),
+  index("sales_store_profile_date_idx").on(table.storeId, table.customerProfileId, table.saleDate),
 ]));
 
 // Sale items table - supports all product types
@@ -221,6 +261,8 @@ export const saleItems = mysqlTable("sale_items", {
   storage: varchar("storage", { length: 50 }),
   // Quantity (phones = 1, accessories can be > 1)
   quantity: int("quantity").default(1).notNull(),
+  // Returned units remain traceable on the original sale item for partial-return reporting.
+  returnedQuantity: int("returned_quantity").default(0).notNull(),
   // Pricing per unit
   priceDinar: int("price_dinar").default(0),
   priceUSD: int("price_usd").default(0),
@@ -276,24 +318,81 @@ export const externalMaintenance = mysqlTable("external_maintenance", {
   storeId: varchar("store_id", { length: 64 }).notNull().default("default"),
   customerName: varchar("customer_name", { length: 255 }).notNull(),
   customerPhone: varchar("customer_phone", { length: 50 }),
+  // Explicit directory owner; NULL is an unassigned/legacy repair, never inferred.
+  customerProfileId: varchar("customer_profile_id", { length: 64 }),
+  appointmentId: varchar("appointment_id", { length: 64 }),
+  businessAccountId: varchar("business_account_id", { length: 64 }),
+  serviceAgreementId: varchar("service_agreement_id", { length: 64 }),
+  serviceAgreementSnapshot: text("service_agreement_snapshot"),
+  workflowTemplateId: varchar("workflow_template_id", { length: 64 }),
+  workflowTemplateVersion: int("workflow_template_version"),
+  workflowTemplateSnapshot: text("workflow_template_snapshot"),
   deviceModel: varchar("device_model", { length: 255 }).notNull(),
   deviceColor: varchar("device_color", { length: 100 }),
   deviceImei: varchar("device_imei", { length: 50 }),
   issueDescription: text("issue_description"),
+  intakeScreenCondition: varchar("intake_screen_condition", { length: 30 }), // good, scratched, cracked, unknown
+  intakeBodyCondition: varchar("intake_body_condition", { length: 30 }), // good, scratched, dented, damaged, unknown
+  intakePowersOn: boolean("intake_powers_on"),
+  intakeLiquidDamage: boolean("intake_liquid_damage").default(false).notNull(),
+  intakeAccessories: text("intake_accessories"), // JSON array of received physical accessories
+  intakeNotes: text("intake_notes"),
+  privacyAcknowledged: boolean("privacy_acknowledged").default(false).notNull(),
+  privacyAcknowledgedAt: timestamp("privacy_acknowledged_at"),
+  backupConfirmed: boolean("backup_confirmed").default(false).notNull(),
+  simRemovedConfirmed: boolean("sim_removed_confirmed").default(false).notNull(),
+  repairModeConfirmed: boolean("repair_mode_confirmed").default(false).notNull(),
+  deviceLockRemovedConfirmed: boolean("device_lock_removed_confirmed").default(false).notNull(),
   receivedDate: varchar("received_date", { length: 10 }).notNull(),
+  expectedCompletionDate: varchar("expected_completion_date", { length: 10 }),
   completedDate: varchar("completed_date", { length: 10 }),
   partsCost: int("parts_cost").default(0),
   laborCost: int("labor_cost").default(0),
   chargeAmount: int("charge_amount").default(0),
   status: varchar("status", { length: 20 }).default("received").notNull(),
+  qaStatus: varchar("qa_status", { length: 20 }).default("not_started").notNull(), // not_started, pending, passed, failed, overridden, legacy_passed
+  qaInspectionId: varchar("qa_inspection_id", { length: 64 }),
+  qaPassedAt: timestamp("qa_passed_at"),
+  qaPassedByUserId: varchar("qa_passed_by_user_id", { length: 255 }),
+  qaPassedByEmployeeId: varchar("qa_passed_by_employee_id", { length: 64 }),
   technicianName: varchar("technician_name", { length: 100 }),
+  assignedTechnicianEmployeeId: varchar("assigned_technician_employee_id", { length: 64 }),
+  assignedTechnicianNameSnapshot: varchar("assigned_technician_name_snapshot", { length: 255 }),
+  priority: varchar("priority", { length: 20 }).default("normal").notNull(), // low, normal, high, urgent
+  pausedAt: timestamp("paused_at"),
+  totalPausedMinutes: int("total_paused_minutes").default(0).notNull(),
+  laborMinutes: int("labor_minutes").default(0).notNull(),
+  receivedByUserId: varchar("received_by_user_id", { length: 255 }),
+  receivedByEmployeeId: varchar("received_by_employee_id", { length: 64 }),
+  startedByUserId: varchar("started_by_user_id", { length: 255 }),
+  startedByEmployeeId: varchar("started_by_employee_id", { length: 64 }),
+  startedAt: timestamp("started_at"),
+  completedByUserId: varchar("completed_by_user_id", { length: 255 }),
+  completedByEmployeeId: varchar("completed_by_employee_id", { length: 64 }),
   paymentMethod: varchar("payment_method", { length: 20 }), // cash, card, credit
+  // Operational effects created on delivery. The repair record remains the source event.
+  linkedDebtId: varchar("linked_debt_id", { length: 64 }),
+  cashTransactionId: varchar("cash_transaction_id", { length: 64 }),
+  journalEntryId: varchar("journal_entry_id", { length: 64 }),
+  deliveredAt: timestamp("delivered_at"),
+  deliveredBy: varchar("delivered_by", { length: 255 }),
+  deliveredByUserId: varchar("delivered_by_user_id", { length: 255 }),
+  deliveredByEmployeeId: varchar("delivered_by_employee_id", { length: 64 }),
+  cancellationReason: text("cancellation_reason"),
+  cancelledAt: timestamp("cancelled_at"),
+  cancelledByUserId: varchar("cancelled_by_user_id", { length: 255 }),
+  cancelledByEmployeeId: varchar("cancelled_by_employee_id", { length: 64 }),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ([
+  index("ext_maint_store_profile_created_idx").on(table.storeId, table.customerProfileId, table.createdAt, table.id),
   index("ext_maint_store_status_idx").on(table.storeId, table.status),
+  index("ext_maint_store_queue_idx").on(table.storeId, table.status, table.priority, table.assignedTechnicianEmployeeId),
   index("ext_maint_store_completed_idx").on(table.storeId, table.completedDate),
+  index("ext_maint_store_expected_completion_idx").on(table.storeId, table.expectedCompletionDate),
   index("ext_maint_store_phone_idx").on(table.storeId, table.customerPhone),
+  index("ext_maint_store_business_idx").on(table.storeId, table.businessAccountId, table.status),
+  index("ext_maint_store_appointment_idx").on(table.storeId, table.appointmentId),
 ]));
 
 // External Maintenance Parts - spare parts used from inventory for external repairs
@@ -306,6 +405,414 @@ export const externalMaintenanceParts = mysqlTable("external_maintenance_parts",
   costDinar: int("cost_dinar").default(0).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// Private evidence photos for customer-device repairs. Keys are never served by the public storage proxy.
+export const externalMaintenancePhotos = mysqlTable("external_maintenance_photos", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  category: varchar("category", { length: 20 }).notNull(), // intake, diagnosis, completion, qa
+  fileKey: varchar("file_key", { length: 500 }).notNull(),
+  contentType: varchar("content_type", { length: 100 }).notNull(),
+  sizeBytes: int("size_bytes").notNull(),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  createdByEmployeeId: varchar("created_by_employee_id", { length: 64 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("external_maintenance_photos_store_record_idx").on(table.storeId, table.externalMaintenanceId, table.createdAt),
+]));
+
+// Immutable operational history for internal and customer-device repairs.
+export const maintenanceEvents = mysqlTable("maintenance_events", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  maintenanceType: varchar("maintenance_type", { length: 20 }).notNull(), // internal, external
+  maintenanceId: varchar("maintenance_id", { length: 64 }).notNull(),
+  eventType: varchar("event_type", { length: 40 }).notNull(),
+  fromStatus: varchar("from_status", { length: 30 }),
+  toStatus: varchar("to_status", { length: 30 }),
+  reason: text("reason"),
+  metadata: text("metadata"),
+  performedByUserId: varchar("performed_by_user_id", { length: 255 }),
+  performedByEmployeeId: varchar("performed_by_employee_id", { length: 64 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("maintenance_events_store_record_idx").on(table.storeId, table.maintenanceType, table.maintenanceId, table.createdAt),
+  index("maintenance_events_store_type_idx").on(table.storeId, table.eventType, table.createdAt),
+]));
+
+// Immutable, versioned technical diagnoses for customer-device repairs.
+export const maintenanceDiagnoses = mysqlTable("maintenance_diagnoses", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  version: int("version").notNull(),
+  symptomSummary: text("symptom_summary").notNull(),
+  findings: text("findings").notNull(),
+  rootCause: text("root_cause"),
+  proposedWork: text("proposed_work").notNull(),
+  riskNotes: text("risk_notes"),
+  beforeChecks: text("before_checks").notNull(), // JSON checklist before repair
+  afterChecks: text("after_checks"), // JSON checklist after repair, completed before QA
+  diagnosedByUserId: varchar("diagnosed_by_user_id", { length: 255 }),
+  diagnosedByEmployeeId: varchar("diagnosed_by_employee_id", { length: 64 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_diagnoses_record_version_uq").on(table.storeId, table.externalMaintenanceId, table.version),
+  index("maintenance_diagnoses_record_idx").on(table.storeId, table.externalMaintenanceId, table.createdAt),
+]));
+
+// Versioned customer estimates. An approved version is immutable and any material change requires a new version.
+export const maintenanceEstimates = mysqlTable("maintenance_estimates", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  diagnosisId: varchar("diagnosis_id", { length: 64 }).notNull(),
+  version: int("version").notNull(),
+  status: varchar("status", { length: 20 }).default("draft").notNull(), // draft, sent, approved, rejected, superseded, expired
+  scopeSummary: text("scope_summary").notNull(),
+  partsTotal: int("parts_total").default(0).notNull(),
+  laborTotal: int("labor_total").default(0).notNull(),
+  otherTotal: int("other_total").default(0).notNull(),
+  discountAmount: int("discount_amount").default(0).notNull(),
+  totalAmount: int("total_amount").default(0).notNull(),
+  currency: varchar("currency", { length: 10 }).default("IQD").notNull(),
+  validUntil: varchar("valid_until", { length: 10 }).notNull(),
+  expectedDurationDays: int("expected_duration_days").notNull(),
+  sentAt: timestamp("sent_at"),
+  decidedAt: timestamp("decided_at"),
+  decisionCustomerName: varchar("decision_customer_name", { length: 255 }),
+  decisionEvidence: text("decision_evidence"),
+  rejectionReason: text("rejection_reason"),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  createdByEmployeeId: varchar("created_by_employee_id", { length: 64 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_estimates_record_version_uq").on(table.storeId, table.externalMaintenanceId, table.version),
+  index("maintenance_estimates_record_status_idx").on(table.storeId, table.externalMaintenanceId, table.status),
+]));
+
+export const maintenanceEstimateItems = mysqlTable("maintenance_estimate_items", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  estimateId: varchar("estimate_id", { length: 64 }).notNull(),
+  itemType: varchar("item_type", { length: 20 }).notNull(), // part, labor, other
+  inventoryId: varchar("inventory_id", { length: 64 }),
+  description: varchar("description", { length: 500 }).notNull(),
+  quantity: int("quantity").default(1).notNull(),
+  unitPrice: int("unit_price").default(0).notNull(),
+  lineTotal: int("line_total").default(0).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("maintenance_estimate_items_estimate_idx").on(table.storeId, table.estimateId),
+]));
+
+// Operational part requests created from approved estimates or explicit special orders.
+export const maintenancePartRequests = mysqlTable("maintenance_part_requests", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  estimateId: varchar("estimate_id", { length: 64 }),
+  estimateItemId: varchar("estimate_item_id", { length: 64 }),
+  inventoryId: varchar("inventory_id", { length: 64 }),
+  supplierId: varchar("supplier_id", { length: 64 }),
+  requestType: varchar("request_type", { length: 20 }).notNull(), // inventory, special_order
+  status: varchar("status", { length: 20 }).default("requested").notNull(), // requested, reserved, ordered, received, issued, cancelled, returned
+  description: varchar("description", { length: 500 }).notNull(),
+  quantity: int("quantity").default(1).notNull(),
+  expectedDate: varchar("expected_date", { length: 10 }),
+  supplierReference: varchar("supplier_reference", { length: 120 }),
+  actualUnitCost: int("actual_unit_cost").default(0).notNull(),
+  depositAmount: int("deposit_amount").default(0).notNull(),
+  depositPaymentMethod: varchar("deposit_payment_method", { length: 20 }), // cash, electronic
+  depositReference: varchar("deposit_reference", { length: 120 }),
+  depositCashTransactionId: varchar("deposit_cash_transaction_id", { length: 64 }),
+  depositJournalEntryId: varchar("deposit_journal_entry_id", { length: 64 }),
+  depositReceivedAt: timestamp("deposit_received_at"),
+  depositRefundAmount: int("deposit_refund_amount").default(0).notNull(),
+  depositRefundPaymentMethod: varchar("deposit_refund_payment_method", { length: 20 }),
+  depositRefundReference: varchar("deposit_refund_reference", { length: 120 }),
+  depositRefundCashTransactionId: varchar("deposit_refund_cash_transaction_id", { length: 64 }),
+  depositRefundJournalEntryId: varchar("deposit_refund_journal_entry_id", { length: 64 }),
+  depositRefundedAt: timestamp("deposit_refunded_at"),
+  depositRefundedByUserId: varchar("deposit_refunded_by_user_id", { length: 255 }),
+  depositRefundedByEmployeeId: varchar("deposit_refunded_by_employee_id", { length: 64 }),
+  requestedByUserId: varchar("requested_by_user_id", { length: 255 }),
+  requestedByEmployeeId: varchar("requested_by_employee_id", { length: 64 }),
+  orderedAt: timestamp("ordered_at"),
+  receivedAt: timestamp("received_at"),
+  issuedAt: timestamp("issued_at"),
+  cancelledAt: timestamp("cancelled_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_part_requests_estimate_item_uq").on(table.storeId, table.estimateItemId),
+  index("maintenance_part_requests_record_status_idx").on(table.storeId, table.externalMaintenanceId, table.status),
+  index("maintenance_part_requests_inventory_status_idx").on(table.storeId, table.inventoryId, table.status),
+]));
+
+// Immutable QA attempts. Failed attempts remain visible; the repair stores only the current accepted attempt.
+export const maintenanceQaInspections = mysqlTable("maintenance_qa_inspections", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  result: varchar("result", { length: 20 }).notNull(), // passed, failed, overridden
+  checklist: text("checklist").notNull(),
+  notes: text("notes"),
+  failureReason: text("failure_reason"),
+  inspectedByUserId: varchar("inspected_by_user_id", { length: 255 }),
+  inspectedByEmployeeId: varchar("inspected_by_employee_id", { length: 64 }),
+  overrideReason: text("override_reason"),
+  overriddenByUserId: varchar("overridden_by_user_id", { length: 255 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("maintenance_qa_record_created_idx").on(table.storeId, table.externalMaintenanceId, table.createdAt),
+]));
+
+// Short-lived opaque sessions used by the public repair tracker. Raw tokens are never persisted.
+export const maintenanceTrackingSessions = mysqlTable("maintenance_tracking_sessions", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+  createdIpHash: varchar("created_ip_hash", { length: 64 }).notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  revokedAt: timestamp("revoked_at"),
+  lastAccessedAt: timestamp("last_accessed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_tracking_sessions_token_uq").on(table.tokenHash),
+  index("maintenance_tracking_sessions_record_idx").on(table.storeId, table.externalMaintenanceId, table.expiresAt),
+]));
+
+// Immutable privacy/security trail for successful and failed public tracker access.
+export const maintenanceTrackingAccesses = mysqlTable("maintenance_tracking_accesses", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }),
+  sessionId: varchar("session_id", { length: 64 }),
+  repairLookupHash: varchar("repair_lookup_hash", { length: 64 }).notNull(),
+  ipHash: varchar("ip_hash", { length: 64 }).notNull(),
+  userAgentHash: varchar("user_agent_hash", { length: 64 }),
+  action: varchar("action", { length: 30 }).notNull(), // verify, view, estimate_approve, estimate_reject
+  outcome: varchar("outcome", { length: 30 }).notNull(), // success, denied, expired, rate_limited
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("maintenance_tracking_access_ip_idx").on(table.ipHash, table.createdAt),
+  index("maintenance_tracking_access_record_idx").on(table.storeId, table.externalMaintenanceId, table.createdAt),
+]));
+
+// Provider-neutral communication outbox/history. Provider credentials are intentionally not stored here.
+export const maintenanceCommunications = mysqlTable("maintenance_communications", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  estimateId: varchar("estimate_id", { length: 64 }),
+  eventType: varchar("event_type", { length: 30 }).notNull(), // estimate, status, parts, ready, reminder
+  channel: varchar("channel", { length: 20 }).notNull(), // whatsapp, sms, manual
+  provider: varchar("provider", { length: 50 }).default("manual").notNull(),
+  recipientMasked: varchar("recipient_masked", { length: 80 }).notNull(),
+  messageBody: text("message_body").notNull(),
+  status: varchar("status", { length: 20 }).default("prepared").notNull(), // prepared, sent, delivered, failed
+  attemptCount: int("attempt_count").default(1).notNull(),
+  providerMessageId: varchar("provider_message_id", { length: 160 }),
+  failureCode: varchar("failure_code", { length: 80 }),
+  failureMessage: text("failure_message"),
+  retryOfCommunicationId: varchar("retry_of_communication_id", { length: 64 }),
+  preparedByUserId: varchar("prepared_by_user_id", { length: 255 }),
+  preparedByEmployeeId: varchar("prepared_by_employee_id", { length: 64 }),
+  confirmedByUserId: varchar("confirmed_by_user_id", { length: 255 }),
+  confirmedByEmployeeId: varchar("confirmed_by_employee_id", { length: 64 }),
+  sentAt: timestamp("sent_at"),
+  failedAt: timestamp("failed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  index("maintenance_communications_record_idx").on(table.storeId, table.externalMaintenanceId, table.createdAt),
+  index("maintenance_communications_status_idx").on(table.storeId, table.status, table.createdAt),
+]));
+
+// Store-specific thresholds; hours are measured from the lifecycle event that starts each stage.
+export const maintenanceSlaPolicies = mysqlTable("maintenance_sla_policies", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  enabled: boolean("enabled").default(true).notNull(),
+  diagnosisHours: int("diagnosis_hours").default(24).notNull(),
+  approvalHours: int("approval_hours").default(48).notNull(),
+  partsHours: int("parts_hours").default(72).notNull(),
+  repairHours: int("repair_hours").default(72).notNull(),
+  qaHours: int("qa_hours").default(24).notNull(),
+  pickupHours: int("pickup_hours").default(72).notNull(),
+  expectedDateGraceHours: int("expected_date_grace_hours").default(24).notNull(),
+  updatedByUserId: varchar("updated_by_user_id", { length: 255 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_sla_policies_store_uq").on(table.storeId),
+]));
+
+export const maintenanceSlaAlerts = mysqlTable("maintenance_sla_alerts", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  alertKey: varchar("alert_key", { length: 64 }).notNull(),
+  ruleKey: varchar("rule_key", { length: 40 }).notNull(),
+  stageStatus: varchar("stage_status", { length: 30 }).notNull(),
+  thresholdHours: int("threshold_hours").notNull(),
+  elapsedHours: int("elapsed_hours").notNull(),
+  sourceStartedAt: timestamp("source_started_at").notNull(),
+  status: varchar("status", { length: 20 }).default("active").notNull(), // active, resolved
+  storeNotificationId: varchar("store_notification_id", { length: 64 }),
+  detectedAt: timestamp("detected_at").defaultNow().notNull(),
+  resolvedAt: timestamp("resolved_at"),
+  resolvedByUserId: varchar("resolved_by_user_id", { length: 255 }),
+}, (table) => ([
+  uniqueIndex("maintenance_sla_alerts_key_uq").on(table.alertKey),
+  index("maintenance_sla_alerts_store_status_idx").on(table.storeId, table.status, table.detectedAt),
+  index("maintenance_sla_alerts_record_idx").on(table.storeId, table.externalMaintenanceId, table.ruleKey),
+]));
+
+// Project-level deterministic Heartbeat ownership. Scheduled handlers resolve work by task UID only.
+export const maintenanceSlaSchedulers = mysqlTable("maintenance_sla_schedulers", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  scheduleCronTaskUid: varchar("schedule_cron_task_uid", { length: 65 }),
+  enabled: boolean("enabled").default(true).notNull(),
+  lastRunAt: timestamp("last_run_at"),
+  lastResult: text("last_result"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_sla_scheduler_task_uq").on(table.scheduleCronTaskUid),
+]));
+
+// Store-managed intake calendar. Times are persisted as UTC timestamps.
+export const maintenanceAppointments = mysqlTable("maintenance_appointments", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  appointmentNumber: varchar("appointment_number", { length: 30 }).notNull(),
+  customerName: varchar("customer_name", { length: 255 }).notNull(),
+  customerPhone: varchar("customer_phone", { length: 50 }).notNull(),
+  deviceModel: varchar("device_model", { length: 255 }).notNull(),
+  issueSummary: text("issue_summary").notNull(),
+  scheduledStartAt: timestamp("scheduled_start_at").notNull(),
+  durationMinutes: int("duration_minutes").default(30).notNull(),
+  status: varchar("status", { length: 20 }).default("scheduled").notNull(), // scheduled, confirmed, checked_in, converted, cancelled, no_show
+  assignedTechnicianEmployeeId: varchar("assigned_technician_employee_id", { length: 64 }),
+  businessAccountId: varchar("business_account_id", { length: 64 }),
+  serviceAgreementId: varchar("service_agreement_id", { length: 64 }),
+  workflowTemplateId: varchar("workflow_template_id", { length: 64 }),
+  convertedMaintenanceId: varchar("converted_maintenance_id", { length: 64 }),
+  notes: text("notes"),
+  cancellationReason: text("cancellation_reason"),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  createdByEmployeeId: varchar("created_by_employee_id", { length: 64 }),
+  updatedByUserId: varchar("updated_by_user_id", { length: 255 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_appointments_store_number_uq").on(table.storeId, table.appointmentNumber),
+  index("maintenance_appointments_store_time_idx").on(table.storeId, table.scheduledStartAt, table.status),
+  index("maintenance_appointments_store_phone_idx").on(table.storeId, table.customerPhone, table.scheduledStartAt),
+]));
+
+export const maintenanceBusinessAccounts = mysqlTable("maintenance_business_accounts", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  accountCode: varchar("account_code", { length: 40 }).notNull(),
+  legalName: varchar("legal_name", { length: 255 }).notNull(),
+  displayName: varchar("display_name", { length: 255 }).notNull(),
+  contactName: varchar("contact_name", { length: 255 }).notNull(),
+  contactPhone: varchar("contact_phone", { length: 50 }).notNull(),
+  contactEmail: varchar("contact_email", { length: 255 }),
+  billingAddress: text("billing_address"),
+  taxNumber: varchar("tax_number", { length: 100 }),
+  billingCycle: varchar("billing_cycle", { length: 20 }).default("per_repair").notNull(),
+  creditLimitDinar: int("credit_limit_dinar").default(0).notNull(),
+  active: boolean("active").default(true).notNull(),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  updatedByUserId: varchar("updated_by_user_id", { length: 255 }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_business_accounts_store_code_uq").on(table.storeId, table.accountCode),
+  index("maintenance_business_accounts_store_active_idx").on(table.storeId, table.active, table.displayName),
+]));
+
+export const maintenanceServiceAgreements = mysqlTable("maintenance_service_agreements", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  businessAccountId: varchar("business_account_id", { length: 64 }).notNull(),
+  version: int("version").notNull(),
+  status: varchar("status", { length: 20 }).default("draft").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  effectiveFrom: varchar("effective_from", { length: 10 }).notNull(),
+  effectiveUntil: varchar("effective_until", { length: 10 }),
+  responseHours: int("response_hours").notNull(),
+  diagnosisHours: int("diagnosis_hours").notNull(),
+  repairHours: int("repair_hours").notNull(),
+  pickupHours: int("pickup_hours").notNull(),
+  defaultPriority: varchar("default_priority", { length: 20 }).default("high").notNull(),
+  laborDiscountBps: int("labor_discount_bps").default(0).notNull(),
+  partsDiscountBps: int("parts_discount_bps").default(0).notNull(),
+  billingTermsDays: int("billing_terms_days").default(0).notNull(),
+  terms: text("terms"),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  approvedByUserId: varchar("approved_by_user_id", { length: 255 }),
+  approvedAt: timestamp("approved_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_service_agreements_version_uq").on(table.storeId, table.businessAccountId, table.version),
+  index("maintenance_service_agreements_active_idx").on(table.storeId, table.businessAccountId, table.status, table.effectiveFrom),
+]));
+
+export const maintenanceWorkflowTemplates = mysqlTable("maintenance_workflow_templates", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  seriesId: varchar("series_id", { length: 64 }).notNull(),
+  version: int("version").notNull(),
+  status: varchar("status", { length: 20 }).default("draft").notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  deviceCategory: varchar("device_category", { length: 80 }).default("any").notNull(),
+  faultCategory: varchar("fault_category", { length: 80 }).default("any").notNull(),
+  intakeChecklist: text("intake_checklist").notNull(),
+  diagnosisChecklist: text("diagnosis_checklist").notNull(),
+  repairChecklist: text("repair_checklist").notNull(),
+  qaChecklist: text("qa_checklist").notNull(),
+  expectedLaborMinutes: int("expected_labor_minutes").default(60).notNull(),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  activatedByUserId: varchar("activated_by_user_id", { length: 255 }),
+  activatedAt: timestamp("activated_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_workflow_templates_version_uq").on(table.storeId, table.seriesId, table.version),
+  index("maintenance_workflow_templates_active_idx").on(table.storeId, table.status, table.deviceCategory, table.faultCategory),
+]));
+
+// Source-store-only custody package. It documents readiness but never writes into the destination store.
+export const maintenanceBranchTransferPackages = mysqlTable("maintenance_branch_transfer_packages", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }).notNull(),
+  destinationStoreId: varchar("destination_store_id", { length: 64 }).notNull(),
+  destinationStoreNameSnapshot: varchar("destination_store_name_snapshot", { length: 255 }).notNull(),
+  status: varchar("status", { length: 20 }).default("ready").notNull(),
+  readinessSnapshot: text("readiness_snapshot").notNull(),
+  manifestHash: varchar("manifest_hash", { length: 64 }).notNull(),
+  custodyReference: varchar("custody_reference", { length: 120 }),
+  acknowledgementReference: varchar("acknowledgement_reference", { length: 120 }),
+  cancellationReason: text("cancellation_reason"),
+  createdByUserId: varchar("created_by_user_id", { length: 255 }),
+  dispatchedByUserId: varchar("dispatched_by_user_id", { length: 255 }),
+  acknowledgedByUserId: varchar("acknowledged_by_user_id", { length: 255 }),
+  dispatchedAt: timestamp("dispatched_at"),
+  acknowledgedAt: timestamp("acknowledged_at"),
+  cancelledAt: timestamp("cancelled_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  index("maintenance_branch_transfer_record_idx").on(table.storeId, table.externalMaintenanceId, table.createdAt),
+  index("maintenance_branch_transfer_destination_idx").on(table.storeId, table.destinationStoreId, table.status),
+]));
 
 // Exchange Rate History - track exchange rates over time (legacy, kept for data)
 export const exchangeRateHistory = mysqlTable("exchange_rate_history", {
@@ -321,6 +828,8 @@ export const users = mysqlTable("users", {
   id: int("id").primaryKey().autoincrement(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   storeId: varchar("store_id", { length: 64 }).notNull().default("default"),
+  // Optional one-to-one link to the HR record. System/owner accounts may remain unlinked.
+  employeeId: varchar("employee_id", { length: 64 }),
   name: text("name"),
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
@@ -335,7 +844,11 @@ export const users = mysqlTable("users", {
   lastLogin: timestamp("last_login"),
   storeName: varchar("store_name", { length: 255 }),
   logoUrl: varchar("logoUrl", { length: 500 }),
-});
+}, (table) => ([
+  uniqueIndex("users_username_unique_idx").on(table.username),
+  uniqueIndex("users_employee_unique_idx").on(table.employeeId),
+  index("users_store_employee_idx").on(table.storeId, table.employeeId),
+]));
 
 // Settings table
 export const settings = mysqlTable("settings", {
@@ -376,9 +889,23 @@ export const userPermissions = mysqlTable("user_permissions", {
   suppliersManage: boolean("suppliers_manage").default(false),
   maintenanceView: boolean("maintenance_view").default(true),
   maintenanceManage: boolean("maintenance_manage").default(true),
+  maintenanceReceive: boolean("maintenance_receive").default(false),
+  maintenanceDiagnose: boolean("maintenance_diagnose").default(false),
+  maintenanceParts: boolean("maintenance_parts").default(false),
+  maintenancePrice: boolean("maintenance_price").default(false),
+  maintenanceComplete: boolean("maintenance_complete").default(false),
+  maintenanceQa: boolean("maintenance_qa").default(false),
+  maintenanceFinancialDelivery: boolean("maintenance_financial_delivery").default(false),
+  maintenanceCancel: boolean("maintenance_cancel").default(false),
   reportsView: boolean("reports_view").default(true),
   accountingView: boolean("accounting_view").default(true),
   accountingManage: boolean("accounting_manage").default(false),
+  // Separate ledger visibility so a branch manager can run daily accounting
+  // operations without seeing the sequential general journal.
+  journalView: boolean("journal_view").default(false),
+  // Open/close today's till by counting cash, without accounting access
+  // (no balances, movements, deposits or withdrawals). Owner-granted only.
+  cashRegisterOperate: boolean("cash_register_operate").default(false),
   accessoriesView: boolean("accessories_view").default(true),
   accessoriesManage: boolean("accessories_manage").default(false),
   returnsView: boolean("returns_view").default(true),
@@ -485,12 +1012,20 @@ export const debts = mysqlTable("debts", {
   userId: varchar("user_id", { length: 255 }).default("admin").notNull(),
   customerName: varchar("customer_name", { length: 255 }).notNull(),
   customerPhone: varchar("customer_phone", { length: 50 }),
+  // Legacy ownership stays null; only new explicitly profiled accounts.
+  customerProfileId: varchar("customer_profile_id", { length: 64 }),
   description: text("description"),
+  // Who owes whom: "receivable" = the party owes the store (لنا),
+  // "payable" = the store owes the party (علينا). Existing rows are receivables.
+  direction: varchar("direction", { length: 12 }).default("receivable").notNull(),
   // Multi-currency support
   currency: varchar("currency", { length: 10 }).default("IQD").notNull(), // IQD or USD
   totalAmount: decimal("total_amount", { precision: 14, scale: 2 }).default("0").notNull(),
   paidAmount: decimal("paid_amount", { precision: 14, scale: 2 }).default("0").notNull(),
   remainingAmount: decimal("remaining_amount", { precision: 14, scale: 2 }).default("0").notNull(),
+  // Captured once when a pre-ledger account receives its first evidenced
+  // increase. It is an undated opening seed, never a fabricated transaction.
+  legacyOpeningTotalAmount: decimal("legacy_opening_total_amount", { precision: 14, scale: 2 }),
   dueDate: varchar("due_date", { length: 10 }), // optional due date
   // Status: active, paid, overdue
   status: varchar("status", { length: 20 }).default("active").notNull(),
@@ -500,6 +1035,20 @@ export const debts = mysqlTable("debts", {
 }, (table) => ([
   index("debts_store_status_idx").on(table.storeId, table.status),
   index("debts_store_customer_idx").on(table.storeId, table.customerPhone),
+  index("debts_store_direction_status_idx").on(table.storeId, table.direction, table.status),
+  index("debts_store_profile_account_idx").on(table.storeId, table.customerProfileId, table.direction, table.currency, table.status),
+]));
+
+// Serializes external-maintenance receivable updates per store/customer key.
+// The key is a server-generated hash; no customer name or phone is stored here.
+export const maintenanceReceivableLocks = mysqlTable("maintenance_receivable_locks", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  customerKey: varchar("customer_key", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("maintenance_receivable_locks_store_customer_unique_idx").on(table.storeId, table.customerKey),
 ]));
 
 // Debt Payments - individual payments made against a debt
@@ -511,7 +1060,10 @@ export const debtPayments = mysqlTable("debt_payments", {
   paymentMethod: varchar("payment_method", { length: 50 }).default("cash"),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ([
+  // DBP-07: payments are always read per debt (statements, corrections, daily money).
+  index("debt_payments_debt_idx").on(table.debtId),
+]));
 
 // Debt Transactions - track each purchase/addition to a debt (history of how debt grew)
 export const debtTransactions = mysqlTable("debt_transactions", {
@@ -522,6 +1074,7 @@ export const debtTransactions = mysqlTable("debt_transactions", {
   description: text("description"),
   transactionDate: varchar("transaction_date", { length: 10 }).notNull(),
   saleId: varchar("sale_id", { length: 64 }), // linked sale if from credit sale
+  externalMaintenanceId: varchar("external_maintenance_id", { length: 64 }),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ([
@@ -567,6 +1120,22 @@ export const installmentPayments = mysqlTable("installment_payments", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// Installment Transactions - non-payment adjustments that keep contract history auditable.
+export const installmentTransactions = mysqlTable("installment_transactions", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  installmentId: varchar("installment_id", { length: 64 }).notNull(),
+  type: varchar("type", { length: 30 }).notNull(), // adjustment, return, exchange
+  amount: decimal("amount", { precision: 14, scale: 2 }).notNull(), // signed effect on contract total
+  transactionDate: varchar("transaction_date", { length: 10 }).notNull(),
+  saleId: varchar("sale_id", { length: 64 }),
+  returnId: varchar("return_id", { length: 64 }),
+  exchangeId: varchar("exchange_id", { length: 64 }),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("installment_transactions_installment_idx").on(table.installmentId),
+]));
 
 // ==================== LEGACY TABLES (kept for data migration) ====================
 // These tables are deprecated - data should be migrated to unified inventory
@@ -657,6 +1226,66 @@ export const subscriptions = mysqlTable("subscriptions", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// Subscription plan catalog - the sole approved source for agent-resold subscriptions.
+// Agents can quote and sell only active approved plans; super-admin changes are versioned below.
+export const subscriptionPlans = mysqlTable("subscription_plans", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  planKey: varchar("plan_key", { length: 50 }).notNull().unique(),
+  name: varchar("name", { length: 100 }).notNull(),
+  status: varchar("status", { length: 20 }).default("draft").notNull(), // draft, approved, retired
+  annualAmountIQD: int("annual_amount_iqd").notNull(),
+  maxUsers: int("max_users").notNull(),
+  maxProducts: int("max_products").notNull(),
+  maxMonthlySales: int("max_monthly_sales").notNull(),
+  storageQuotaMB: int("storage_quota_mb").notNull(),
+  effectiveFrom: timestamp("effective_from").defaultNow().notNull(),
+  effectiveUntil: timestamp("effective_until"),
+  approvedBy: varchar("approved_by", { length: 64 }),
+  approvedAt: timestamp("approved_at"),
+  createdBy: varchar("created_by", { length: 64 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  index("subscription_plans_status_window_idx").on(table.status, table.effectiveFrom, table.effectiveUntil),
+]));
+
+// Immutable business audit of each subscription-plan lifecycle action.
+export const subscriptionPlanRevisions = mysqlTable("subscription_plan_revisions", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  planId: varchar("plan_id", { length: 64 }).notNull(),
+  action: varchar("action", { length: 20 }).notNull(), // created, updated, approved, retired
+  snapshot: text("snapshot").notNull(),
+  reason: text("reason"),
+  changedBy: varchar("changed_by", { length: 64 }).notNull(),
+  processedBy: varchar("processed_by", { length: 64 }),
+  processedAt: timestamp("processed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  index("subscription_plan_revisions_plan_idx").on(table.planId, table.createdAt),
+]));
+
+// Backup manifest: operational metadata only; encrypted snapshot bytes remain in object storage.
+export const backupRuns = mysqlTable("backup_runs", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  backupKey: varchar("backup_key", { length: 500 }).notNull().unique(),
+  status: varchar("status", { length: 20 }).default("succeeded").notNull(), // succeeded, failed, expired
+  encryption: varchar("encryption", { length: 30 }).notNull(),
+  tableCount: int("table_count").notNull(),
+  totalRows: int("total_rows").notNull(),
+  sizeBytes: int("size_bytes").notNull(),
+  retentionUntil: timestamp("retention_until").notNull(),
+  integrityCheckedAt: timestamp("integrity_checked_at"),
+  restoreDrillStatus: varchar("restore_drill_status", { length: 30 }).default("pending").notNull(), // pending, passed, failed, not_configured
+  restoreDrillAt: timestamp("restore_drill_at"),
+  restoreDrillSummary: text("restore_drill_summary"),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  index("backup_runs_retention_idx").on(table.status, table.retentionUntil),
+  index("backup_runs_restore_idx").on(table.restoreDrillStatus, table.createdAt),
+]));
+
 // Stores table - each mobile shop is a store
 export const stores = mysqlTable("stores", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -728,6 +1357,8 @@ export const deliveryTransactions = mysqlTable("delivery_transactions", {
   deliveryFee: int("delivery_fee").default(0),
   transactionDate: varchar("transaction_date", { length: 10 }).notNull(),
   reference: varchar("reference", { length: 100 }), // settlement reference number
+  cashTransactionId: varchar("cash_transaction_id", { length: 64 }),
+  journalEntryId: varchar("journal_entry_id", { length: 64 }),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ([
@@ -756,10 +1387,15 @@ export const inventoryMovements = mysqlTable("inventory_movements", {
   referenceId: varchar("reference_id", { length: 64 }),
   // Who performed the action
   performedBy: varchar("performed_by", { length: 255 }),
+  performedByUserId: varchar("performed_by_user_id", { length: 255 }),
+  performedByEmployeeId: varchar("performed_by_employee_id", { length: 64 }),
   notes: text("notes"),
   movementDate: varchar("movement_date", { length: 10 }).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ([
+  // DBP-07: stock-count history filters store + type + date range, ordered by date then time.
+  index("inv_mov_store_type_date_idx").on(table.storeId, table.movementType, table.movementDate, table.createdAt),
+]));
 
 // ==================== TYPE EXPORTS ====================
 
@@ -865,7 +1501,9 @@ export type NewInventoryMovement = typeof inventoryMovements.$inferInsert;
 
 // ===== LOYALTY & REWARDS SYSTEM =====
 
-// Loyalty Settings - system configuration (single row, id=1)
+// Loyalty Settings - one configuration per store/account. Keep the historical
+// id=1 column unchanged: production does not support changing it to AUTO_INCREMENT.
+// The server supplies a collision-retried ID for new rows.
 export const loyaltySettings = mysqlTable("loyalty_settings", {
   id: int("id").primaryKey().default(1),
   userId: varchar("user_id", { length: 255 }).default("admin").notNull(),
@@ -893,13 +1531,17 @@ export const loyaltySettings = mysqlTable("loyalty_settings", {
   // Unique game token - changes when game is regenerated/stopped
   gameToken: varchar("game_token", { length: 64 }),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, (table) => ([
+  uniqueIndex("loyalty_settings_store_user_unique").on(table.storeId, table.userId),
+]));
 
 // Loyalty Customers - customer loyalty profiles
 export const loyaltyCustomers = mysqlTable("loyalty_customers", {
   id: int("id").autoincrement().primaryKey(),
   userId: varchar("user_id", { length: 255 }).default("admin").notNull(),
   storeId: varchar("store_id", { length: 64 }).notNull().default("default"),
+  // Null is a historical phone bucket, never automatically claimed by a profile.
+  customerProfileId: varchar("customer_profile_id", { length: 64 }),
   phone: varchar("phone", { length: 50 }).notNull(),
   name: varchar("name", { length: 255 }),
   totalPoints: int("total_points").default(0).notNull(),
@@ -909,6 +1551,7 @@ export const loyaltyCustomers = mysqlTable("loyalty_customers", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ([
   index("loyalty_store_phone_idx").on(table.storeId, table.phone),
+  uniqueIndex("loyalty_store_profile_unique").on(table.storeId, table.customerProfileId),
 ]));
 
 // Points Transactions - audit log of all point changes
@@ -916,6 +1559,7 @@ export const pointsTransactions = mysqlTable("points_transactions", {
   id: int("id").autoincrement().primaryKey(),
   userId: varchar("user_id", { length: 255 }).default("admin").notNull(),
   storeId: varchar("store_id", { length: 64 }).notNull().default("default"),
+  customerProfileId: varchar("customer_profile_id", { length: 64 }),
   customerPhone: varchar("customer_phone", { length: 50 }).notNull(),
   invoiceId: varchar("invoice_id", { length: 64 }),
   pointsAdded: int("points_added").default(0).notNull(),
@@ -923,7 +1567,9 @@ export const pointsTransactions = mysqlTable("points_transactions", {
   reason: varchar("reason", { length: 50 }).notNull(), // purchase, spin_reward, discount_used, manual_add, manual_deduct, referral
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ([
+  index("points_store_profile_idx").on(table.storeId, table.customerProfileId),
+]));
 
 // Spin Log - record of all wheel spins
 export const spinLog = mysqlTable("spin_log", {
@@ -1085,7 +1731,16 @@ export const warrantyClaims = mysqlTable("warranty_claims", {
   decisionReason: text("decision_reason"),
   resolution: varchar("resolution", { length: 30 }),
   resolutionNotes: text("resolution_notes"),
+  resolutionEvidence: text("resolution_evidence"),
   costDinar: int("cost_dinar").default(0),
+  resolutionInventoryId: varchar("resolution_inventory_id", { length: 64 }),
+  refundAmount: int("refund_amount").default(0),
+  refundPaymentMethod: varchar("refund_payment_method", { length: 20 }),
+  refundReference: varchar("refund_reference", { length: 255 }),
+  cashTransactionId: varchar("cash_transaction_id", { length: 64 }),
+  journalEntryId: varchar("journal_entry_id", { length: 64 }),
+  resolvedByUserId: varchar("resolved_by_user_id", { length: 64 }),
+  resolvedByEmployeeId: varchar("resolved_by_employee_id", { length: 64 }),
   technicianName: varchar("technician_name", { length: 100 }),
   claimDate: varchar("claim_date", { length: 10 }).notNull(),
   resolvedDate: varchar("resolved_date", { length: 10 }),
@@ -1094,7 +1749,10 @@ export const warrantyClaims = mysqlTable("warranty_claims", {
   maintenanceId: varchar("maintenance_id", { length: 64 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, (table) => ([
+  index("warranty_claims_store_status_idx").on(table.storeId, table.status),
+  index("warranty_claims_store_maintenance_idx").on(table.storeId, table.maintenanceId),
+]));
 
 // Type exports for warranties
 export type Warranty = typeof warranties.$inferSelect;
@@ -1270,11 +1928,17 @@ export const hrAttendance = mysqlTable("hr_attendance", {
   overtimeHours: decimal("overtime_hours", { precision: 4, scale: 1 }).default("0"),
   notes: text("notes"),
   markedBy: varchar("marked_by", { length: 64 }), // who recorded this
+  /** Live rows are punch-engine projections. "manual" is retained only for pre-tracking archive compatibility; no manual-entry API exists. */
+  source: varchar("source", { length: 10 }).default("manual").notNull(),
+  /** Exact minutes from the punch engine; legacy pre-tracking archive rows may have null. */
+  lateMinutes: int("late_minutes"),
+  earlyLeaveMinutes: int("early_leave_minutes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ([
   index("hr_attendance_store_date_idx").on(table.storeId, table.date),
   index("hr_attendance_employee_date_idx").on(table.employeeId, table.date),
+  uniqueIndex("hr_attendance_employee_day_unique_idx").on(table.storeId, table.employeeId, table.date),
 ]));
 
 // Leave Types - configurable leave types per store
@@ -1381,10 +2045,28 @@ export const hrPayroll = mysqlTable("hr_payroll", {
   paidAt: timestamp("paid_at"),
   paidBy: varchar("paid_by", { length: 64 }),
   paymentMethod: varchar("payment_method", { length: 30 }), // cash, bank_transfer
+  paymentReference: varchar("payment_reference", { length: 120 }), // transfer or bank reference
+  cashTransactionId: varchar("cash_transaction_id", { length: 64 }),
+  journalEntryId: varchar("journal_entry_id", { length: 64 }),
   // Notes
   bonusNotes: text("bonus_notes"),
   deductionNotes: text("deduction_notes"),
   notes: text("notes"),
+  // Versioned automatic-calculation baseline. Human notes remain independent
+  // so a manager note cannot silently disable safe attendance refresh.
+  calculationSnapshot: json("calculation_snapshot").$type<{
+    version: 1;
+    baseSalary: number;
+    overtimePay: number;
+    bonuses: number;
+    deductions: number;
+    advancesDeducted: number;
+    netSalary: number;
+    currency: string;
+    bonusNotes: string | null;
+    deductionNotes: string | null;
+    preserveHumanCalculationNotes: boolean;
+  }>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ([
@@ -1637,7 +2319,11 @@ export const cashRegisterSessions = mysqlTable("cash_register_sessions", {
   id: varchar("id", { length: 64 }).primaryKey(),
   storeId: varchar("store_id", { length: 64 }).notNull(),
   openedBy: varchar("opened_by", { length: 255 }).notNull(),
+  openedByUserId: varchar("opened_by_user_id", { length: 255 }),
+  openedByEmployeeId: varchar("opened_by_employee_id", { length: 64 }),
   closedBy: varchar("closed_by", { length: 255 }),
+  closedByUserId: varchar("closed_by_user_id", { length: 255 }),
+  closedByEmployeeId: varchar("closed_by_employee_id", { length: 64 }),
   sessionDate: varchar("session_date", { length: 10 }).notNull(),
   status: varchar("status", { length: 20 }).notNull().default("open"), // open, closed
   // Opening balances
@@ -1665,6 +2351,7 @@ export const cashRegisterTransactions = mysqlTable("cash_register_transactions",
   storeId: varchar("store_id", { length: 64 }).notNull(),
   sessionId: varchar("session_id", { length: 64 }).notNull(),
   userId: varchar("user_id", { length: 255 }).notNull(),
+  employeeId: varchar("employee_id", { length: 64 }),
   // Transaction details
   transactionType: varchar("transaction_type", { length: 30 }).notNull(), // sale, expense, supplier_payment, debt_collection, installment_collection, delivery_settlement, deposit, withdrawal
   direction: varchar("direction", { length: 10 }).notNull(), // in, out
@@ -1681,6 +2368,8 @@ export const cashRegisterTransactions = mysqlTable("cash_register_transactions",
   index("cash_txn_store_idx").on(table.storeId),
   index("cash_txn_session_idx").on(table.sessionId),
   index("cash_txn_type_idx").on(table.transactionType),
+  // DBP-07: source lookups (sale/exchange/payment -> its till rows).
+  index("cash_txn_store_ref_idx").on(table.storeId, table.referenceType, table.referenceId),
 ]));
 
 // ============ JOURNAL (دفتر اليومية) ============
@@ -1688,6 +2377,7 @@ export const journalEntries = mysqlTable("journal_entries", {
   id: varchar("id", { length: 64 }).primaryKey(),
   storeId: varchar("store_id", { length: 64 }).notNull(),
   userId: varchar("user_id", { length: 255 }).notNull(),
+  employeeId: varchar("employee_id", { length: 64 }),
   sequenceNumber: int("sequence_number").notNull(),
   entryDate: varchar("entry_date", { length: 10 }).notNull(),
   entryType: varchar("entry_type", { length: 50 }).notNull(), // sale, purchase, expense, debt, installment, delivery, supplier_payment, salary, return, exchange, maintenance, deposit, withdrawal
@@ -1704,7 +2394,61 @@ export const journalEntries = mysqlTable("journal_entries", {
   index("journal_store_idx").on(table.storeId),
   index("journal_date_idx").on(table.entryDate),
   index("journal_type_idx").on(table.entryType),
-  index("journal_seq_idx").on(table.storeId, table.sequenceNumber),
+  // DBP-07: correlated source lookups (sale -> its down-payment journal rows).
+  index("journal_store_ref_idx").on(table.storeId, table.referenceType, table.referenceId),
+  // One sequence number per store. Numbers are issued by journal_sequences
+  // (row-locked counter); this constraint is the final guard.
+  uniqueIndex("journal_store_seq_unique").on(table.storeId, table.sequenceNumber),
+]));
+// Per-store journal numbering counter. addJournalEntry increments the row
+// inside the posting transaction, so concurrent postings serialise on the
+// store's row and can never receive the same sequence number.
+export const journalSequences = mysqlTable("journal_sequences", {
+  storeId: varchar("store_id", { length: 64 }).primaryKey(),
+  lastSequence: int("last_sequence").notNull().default(0),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Financial reversals preserve approved source events and record their exact
+// reversing effects. A source event may be reversed once per store/type pair.
+export const financialReversals = mysqlTable("financial_reversals", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  sourceType: varchar("source_type", { length: 50 }).notNull(), // supplier_payment, cash_transaction, payroll_payment, delivery_settlement
+  sourceId: varchar("source_id", { length: 64 }).notNull(),
+  reversalDate: varchar("reversal_date", { length: 10 }).notNull(),
+  reason: text("reason").notNull(),
+  amountIQD: int("amount_iqd").default(0).notNull(),
+  amountUSD: decimal("amount_usd", { precision: 12, scale: 2 }).default("0").notNull(),
+  sourceCashTransactionId: varchar("source_cash_transaction_id", { length: 64 }),
+  sourceJournalEntryId: varchar("source_journal_entry_id", { length: 64 }),
+  reversalCashTransactionId: varchar("reversal_cash_transaction_id", { length: 64 }),
+  reversalJournalEntryId: varchar("reversal_journal_entry_id", { length: 64 }),
+  reversedBy: varchar("reversed_by", { length: 255 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("financial_reversals_source_unique_idx").on(table.storeId, table.sourceType, table.sourceId),
+  index("financial_reversals_store_date_idx").on(table.storeId, table.reversalDate),
+]));
+
+// Accounting periods provide an auditable lock boundary for finalized dates.
+export const accountingPeriods = mysqlTable("accounting_periods", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  periodStart: varchar("period_start", { length: 10 }).notNull(),
+  periodEnd: varchar("period_end", { length: 10 }).notNull(),
+  status: varchar("status", { length: 20 }).default("open").notNull(), // open, closed
+  closingNotes: text("closing_notes"),
+  closedAt: timestamp("closed_at"),
+  closedBy: varchar("closed_by", { length: 255 }),
+  reopenedAt: timestamp("reopened_at"),
+  reopenedBy: varchar("reopened_by", { length: 255 }),
+  reopenReason: text("reopen_reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ([
+  uniqueIndex("accounting_periods_store_range_unique_idx").on(table.storeId, table.periodStart, table.periodEnd),
+  index("accounting_periods_store_status_idx").on(table.storeId, table.status),
 ]));
 
 // Type exports for cash register and journal
@@ -1714,3 +2458,151 @@ export type CashRegisterTransaction = typeof cashRegisterTransactions.$inferSele
 export type NewCashRegisterTransaction = typeof cashRegisterTransactions.$inferInsert;
 export type JournalEntry = typeof journalEntries.$inferSelect;
 export type NewJournalEntry = typeof journalEntries.$inferInsert;
+
+// ==================== SMART ATTENDANCE (engine ported from Dawam) ====================
+// Epoch-millisecond columns are BIGINT; every row is scoped by store_id.
+
+/** One row per store: the single work location (fence) and the punch rules. */
+export const attendanceSettings = mysqlTable("attendance_settings", {
+  storeId: varchar("store_id", { length: 64 }).primaryKey(),
+  enabled: boolean("enabled").default(false).notNull(),
+  locationName: varchar("location_name", { length: 160 }),
+  lat: double("lat"),
+  lng: double("lng"),
+  radiusM: int("radius_m").default(100).notNull(),
+  maxAccuracyM: int("max_accuracy_m").default(50).notNull(),
+  faceMatchEnabled: boolean("face_match_enabled").default(true).notNull(),
+  faceMatchThreshold: double("face_match_threshold").default(0.5).notNull(),
+  faceLiveness: boolean("face_liveness").default(true).notNull(),
+  graceMinutes: int("grace_minutes").default(10).notNull(),
+  lateCountMode: varchar("late_count_mode", { length: 12 }).default("after_grace").notNull(),
+  halfDayLateMinutes: int("half_day_late_minutes").default(240).notNull(),
+  earlyLeaveGraceMinutes: int("early_leave_grace_minutes").default(5).notNull(),
+  overtimeMinMinutes: int("overtime_min_minutes").default(30).notNull(),
+  missingOutAfterHours: int("missing_out_after_hours").default(4).notNull(),
+  weekendDays: json("weekend_days").$type<number[]>(),
+  /** First Baghdad business day the punch engine may mark absences (YYYY-MM-DD). */
+  trackingStartDate: varchar("tracking_start_date", { length: 10 }),
+  updatedBy: varchar("updated_by", { length: 64 }),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+});
+
+/** Single-use enrollment links (only the SHA-256 hash of the token is stored). */
+export const attendanceEnrollments = mysqlTable("attendance_enrollments", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  employeeId: varchar("employee_id", { length: 64 }).notNull(),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+  usedAt: bigint("used_at", { mode: "number" }),
+  revokedAt: bigint("revoked_at", { mode: "number" }),
+  createdBy: varchar("created_by", { length: 64 }).notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+}, (table) => ([
+  uniqueIndex("attendance_enrollments_token_unique_idx").on(table.tokenHash),
+  index("attendance_enrollments_store_employee_idx").on(table.storeId, table.employeeId),
+]));
+
+/** WebAuthn passkeys (Face ID / fingerprint) bound to one employee's phone. */
+export const attendanceDevices = mysqlTable("attendance_devices", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  employeeId: varchar("employee_id", { length: 64 }).notNull(),
+  credentialId: varchar("credential_id", { length: 512 }).notNull(),
+  publicKey: text("public_key").notNull(),
+  counter: bigint("counter", { mode: "number" }).default(0).notNull(),
+  transports: json("transports").$type<string[] | null>(),
+  deviceType: varchar("device_type", { length: 32 }),
+  backedUp: boolean("backed_up").default(false).notNull(),
+  label: varchar("label", { length: 160 }),
+  rpId: varchar("rp_id", { length: 255 }).notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  lastUsedAt: bigint("last_used_at", { mode: "number" }),
+  revokedAt: bigint("revoked_at", { mode: "number" }),
+}, (table) => ([
+  uniqueIndex("attendance_devices_credential_unique_idx").on(table.credentialId),
+  index("attendance_devices_store_employee_idx").on(table.storeId, table.employeeId),
+]));
+
+/** Single-use WebAuthn challenges (2 minutes). */
+export const attendanceChallenges = mysqlTable("attendance_challenges", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  challenge: varchar("challenge", { length: 255 }).notNull(),
+  purpose: varchar("purpose", { length: 20 }).notNull(), // register | punch
+  subjectId: varchar("subject_id", { length: 64 }).notNull(), // hr employee id
+  rpId: varchar("rp_id", { length: 255 }).notNull(),
+  origin: varchar("origin", { length: 255 }).notNull(),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+  consumedAt: bigint("consumed_at", { mode: "number" }),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+}, (table) => ([
+  uniqueIndex("attendance_challenges_challenge_unique_idx").on(table.challenge),
+  index("attendance_challenges_expires_idx").on(table.expiresAt),
+]));
+
+/** Per-employee biometric reference. The face template is AES-256-GCM encrypted and never sent to a client. */
+export const attendanceProfiles = mysqlTable("attendance_profiles", {
+  employeeId: varchar("employee_id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  referencePhotoKey: varchar("reference_photo_key", { length: 255 }),
+  faceTemplate: text("face_template"),
+  faceEnrolledAt: bigint("face_enrolled_at", { mode: "number" }),
+  biometricConsentAt: bigint("biometric_consent_at", { mode: "number" }),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, (table) => ([
+  index("attendance_profiles_store_idx").on(table.storeId),
+]));
+
+/** Every punch attempt: accepted punches count; rejected attempts are kept (without images) for the owner. */
+export const attendancePunches = mysqlTable("attendance_punches", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  storeId: varchar("store_id", { length: 64 }).notNull(),
+  employeeId: varchar("employee_id", { length: 64 }).notNull(),
+  kind: varchar("kind", { length: 3 }).notNull(), // in | out
+  status: varchar("status", { length: 10 }).notNull(), // accepted | rejected
+  rejectReason: varchar("reject_reason", { length: 40 }),
+  serverTime: bigint("server_time", { mode: "number" }).notNull(),
+  workDate: varchar("work_date", { length: 10 }).notNull(),
+  lat: double("lat"),
+  lng: double("lng"),
+  accuracyM: double("accuracy_m"),
+  distanceM: double("distance_m"),
+  withinFence: boolean("within_fence").default(false).notNull(),
+  selfieKey: varchar("selfie_key", { length: 255 }),
+  challengeKey: varchar("challenge_key", { length: 255 }),
+  faceResult: varchar("face_result", { length: 16 }),
+  faceDistance: double("face_distance"),
+  livenessOk: boolean("liveness_ok"),
+  flags: json("flags").$type<string[]>(),
+  ip: varchar("ip", { length: 64 }),
+  userAgent: varchar("user_agent", { length: 255 }),
+  deviceId: varchar("device_id", { length: 64 }),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+}, (table) => ([
+  index("attendance_punches_store_employee_time_idx").on(table.storeId, table.employeeId, table.serverTime),
+  index("attendance_punches_store_date_idx").on(table.storeId, table.workDate),
+]));
+
+export type AttendanceSettingsRow = typeof attendanceSettings.$inferSelect;
+export type AttendanceDevice = typeof attendanceDevices.$inferSelect;
+export type AttendanceProfile = typeof attendanceProfiles.$inferSelect;
+export type AttendancePunch = typeof attendancePunches.$inferSelect;
+// Audited administrative overlay; this table is not a biometric punch source.
+export { attendanceCheckoutCorrections } from "./attendanceCorrectionsSchema";
+
+// Immutable administrative day/late-waiver decisions, never biometric punches.
+export { attendanceFullDayApprovals } from "./attendanceFullDayApprovalsSchema";
+export { customerPurchases } from "./customerPurchasesSchema";
+export { purchasePaymentTerms } from "./purchasePaymentTermsSchema";
+export { inventoryManualBatches, inventoryManualEntries, inventoryManualAudit, inventoryImeiLocks } from "./existingStockSchema";
+
+// Batch 2 source-only request ledger; no migration is applied by this export.
+export { renewalRequests, renewalRequestEvents } from "./renewalRequestsSchema";
+
+// Batch 6 source-only financial ledger; owner approval precedes schema activation.
+export { platformFinanceAgentState, platformSettlements, platformSettlementAllocations, platformPlanVersions, platformPlanProposals, platformPlanDecisions } from "./platformFinanceSchema";
+
+// B5 optional platform delegation schema; source only, no automatic migration.
+export { platformDelegationGrants, platformDelegationAudit, platformSubscriptionProposals } from "./platformDelegationSchema";

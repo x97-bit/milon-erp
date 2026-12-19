@@ -1,5 +1,5 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { useState, useMemo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
   Plus,
@@ -10,7 +10,6 @@ import {
   Edit2,
   Trash2,
   PackagePlus,
-  Filter,
   BarChart3,
   Smartphone,
   Zap,
@@ -21,25 +20,20 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { PageSkeleton } from "@/components/TableSkeleton";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import { useLocation } from "wouter";
+import { usePermissions } from "@/hooks/usePermissions";
+import { businessDate } from "@shared/businessDate";
+import { CounterPage, CounterPageHeader, CounterPanel, CounterToolbar } from "@/components/counter/CounterPage";
 
 // Icon mapping for categories
 const categoryIcons: Record<string, React.ElementType> = {
@@ -59,6 +53,13 @@ function getCategoryIcon(iconName: string | null) {
 }
 
 export default function Accessories() {
+  const uiCopy = useDisplayCopy();
+  const [, setLocation] = useLocation();
+  const { permissions } = usePermissions();
+  // Mirrors accessories.inventory and accessories.sales mutation middleware.
+  const canManageAccessories = permissions.accessoriesManage;
+  // The unified-sale route creates through the sales API, which requires salesAdd.
+  const canAddSales = permissions.salesAdd;
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -78,23 +79,23 @@ export default function Accessories() {
 
   // Mutations
   const createItem = trpc.accessories.inventory.create.useMutation({
-    onSuccess: () => { refetchInventory(); toast.success("تمت إضافة العنصر بنجاح"); setShowAddForm(false); },
+    onSuccess: () => { refetchInventory(); toast.success(uiCopy("تمت إضافة العنصر بنجاح")); setShowAddForm(false); },
     onError: (e) => toast.error(e.message),
   });
   const updateItem = trpc.accessories.inventory.update.useMutation({
-    onSuccess: () => { refetchInventory(); toast.success("تم تحديث العنصر"); setEditingItem(null); },
+    onSuccess: () => { refetchInventory(); toast.success(uiCopy("تم تحديث العنصر")); setEditingItem(null); },
     onError: (e) => toast.error(e.message),
   });
   const deleteItem = trpc.accessories.inventory.delete.useMutation({
-    onSuccess: () => { refetchInventory(); toast.success("تم حذف العنصر"); },
+    onSuccess: () => { refetchInventory(); toast.success(uiCopy("تم حذف العنصر")); },
     onError: (e) => toast.error(e.message),
   });
   const addStock = trpc.accessories.inventory.addStock.useMutation({
-    onSuccess: () => { refetchInventory(); toast.success("تمت إضافة الكمية"); setShowAddStockForm(false); setAddingStockItem(null); },
+    onSuccess: () => { refetchInventory(); toast.success(uiCopy("تمت إضافة الكمية")); setShowAddStockForm(false); setAddingStockItem(null); },
     onError: (e) => toast.error(e.message),
   });
   const sellItem = trpc.accessories.sales.create.useMutation({
-    onSuccess: (data) => { refetchInventory(); toast.success(`تم البيع - المبلغ: ${data.totalPrice?.toLocaleString()} د.ع`); setShowSellForm(false); setSellingItem(null); },
+    onSuccess: () => { refetchInventory(); setShowSellForm(false); setSellingItem(null); },
     onError: (e) => toast.error(e.message),
   });
 
@@ -113,294 +114,117 @@ export default function Accessories() {
 
   return (
     <>
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <StatsCard
-            title="إجمالي العناصر"
-            value={stats?.totalItems || 0}
-            icon={Package}
-            color="text-violet-400"
-            bgColor="bg-primary/50/10"
-          />
-          <StatsCard
-            title="قيمة المخزون"
-            value={`${(stats?.totalValue || 0).toLocaleString()} د.ع`}
-            icon={BarChart3}
-            color="text-primary"
-            bgColor="bg-primary/10"
-            isText
-          />
-          <StatsCard
-            title="مخزون منخفض"
-            value={stats?.lowStockCount || 0}
-            icon={AlertTriangle}
-            color="text-amber-400"
-            bgColor="bg-amber-500/10"
-            alert={!!stats?.lowStockCount}
-          />
-          <StatsCard
-            title="نفد من المخزون"
-            value={stats?.outOfStockCount || 0}
-            icon={Package}
-            color="text-red-400"
-            bgColor="bg-red-500/10"
-            alert={!!stats?.outOfStockCount}
-          />
-        </div>
+      <CounterPage page="inventory-accessories">
+        <CounterPageHeader
+          icon={Headphones}
+          eyebrow="المخزون › الإكسسوارات"
+          title={uiCopy("مخزون الإكسسوارات")}
+          subtitle={uiCopy("سجل تشغيلي للفئات والكميات وأسعار الشراء والبيع")}
+          actions={canManageAccessories ? (
+            <Button onClick={() => { if (canManageAccessories) setShowAddForm(true); }} className="counter-action-primary gap-2 px-4">
+              <Plus className="h-4 w-4" aria-hidden="true" />{uiCopy("إضافة عنصر")}</Button>
+          ) : undefined}
+        />
 
-        {/* Search & Filter Bar */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-6">
+        <section className="counter-summary grid grid-cols-2 gap-0 !p-0 lg:grid-cols-4" aria-label={uiCopy("ملخص مخزون الإكسسوارات")}>
+          <div className="border-b border-l border-[#e3ded5] bg-white px-4 py-3 lg:border-b-0"><div className="flex items-center gap-2 text-sm font-bold text-[#6e675d]"><Package className="h-4 w-4 text-[#112b4f]" aria-hidden="true" />{uiCopy("إجمالي العناصر")}</div><p className="counter-num mt-1 text-2xl font-extrabold text-[#17283b]">{stats?.totalItems || 0}</p></div>
+          <div className="border-b border-[#e3ded5] bg-white px-4 py-3 lg:border-b-0 lg:border-l"><div className="flex items-center gap-2 text-sm font-bold text-[#6e675d]"><BarChart3 className="h-4 w-4 text-[#112b4f]" aria-hidden="true" />{uiCopy("قيمة المخزون")}</div><p className="counter-num mt-1 text-xl font-extrabold text-[#17283b]">{(stats?.totalValue || 0).toLocaleString("en-US")}{uiCopy(" د.ع")}</p></div>
+          <div className="border-l border-[#e3ded5] bg-white px-4 py-3 lg:border-l"><div className="flex items-center gap-2 text-sm font-bold text-[#6e675d]"><AlertTriangle className="h-4 w-4 text-[#b65422]" aria-hidden="true" />{uiCopy("مخزون منخفض")}</div><p className="counter-num mt-1 text-2xl font-extrabold text-[#b65422]">{stats?.lowStockCount || 0}</p></div>
+          <div className="bg-white px-4 py-3"><div className="flex items-center gap-2 text-sm font-bold text-[#6e675d]"><Package className="h-4 w-4 text-[#c2362b]" aria-hidden="true" />{uiCopy("نفد من المخزون")}</div><p className="counter-num mt-1 text-2xl font-extrabold text-[#c2362b]">{stats?.outOfStockCount || 0}</p></div>
+        </section>
+
+        <CounterToolbar label={uiCopy("البحث وتصفية الإكسسوارات")} className="flex-col sm:flex-row">
           <div className="relative flex-1">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              type="text"
-              placeholder="بحث عن إكسسوار..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pr-10 bg-card border-border text-foreground placeholder:text-muted-foreground rounded-xl h-11"
-            />
+            <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6e675d]" aria-hidden="true" />
+            <Input type="text" placeholder={uiCopy("بحث عن إكسسوار...")} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="h-11 border-[#c9c3b8] bg-white pr-10 text-[#17283b] placeholder:text-[#6e675d]" />
           </div>
           <SearchableSelect
-            options={[
-              { value: "all", label: "كل الفئات" },
-              ...categories.map(cat => ({ value: cat.id, label: cat.nameAr || cat.name }))
-            ]}
+            options={[{ value: "all", label: uiCopy("كل الفئات") }, ...categories.map(cat => ({ value: cat.id, label: cat.nameAr || cat.name }))]}
             value={selectedCategory}
             onValueChange={setSelectedCategory}
-            placeholder="كل الفئات"
-            searchPlaceholder="بحث عن فئة..."
+            placeholder={uiCopy("كل الفئات")}
+            searchPlaceholder={uiCopy("بحث عن فئة...")}
             emptyMessage="لا توجد فئات"
-            className="w-full sm:w-[200px] h-11 rounded-xl"
+            className="h-11 w-full sm:w-[220px]"
           />
-          <Button
-            onClick={() => setShowAddForm(true)}
-            className="bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-white rounded-xl h-11 px-6 font-semibold shadow-lg shadow-amber-500/20"
-          >
-            <Plus className="w-4 h-4 ml-2" />
-            إضافة عنصر
-          </Button>
-        </div>
+        </CounterToolbar>
 
-        {/* Category Tabs */}
-        <div className="flex gap-2 overflow-x-auto pb-3 mb-6 scrollbar-hide">
-          <button
-            onClick={() => setSelectedCategory("all")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ${
-              selectedCategory === "all"
-                ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                : "bg-card text-muted-foreground border border-white/5 hover:border-border"
-            }`}
-          >
-            <Package className="w-4 h-4" />
-            الكل
-          </button>
+        <CounterToolbar label={uiCopy("فئات الإكسسوارات")} className="xm-torino-control-group justify-start overflow-x-auto">
+          <button type="button" onClick={() => setSelectedCategory("all")} aria-pressed={selectedCategory === "all"} className={`flex min-h-11 shrink-0 items-center gap-2 border px-4 py-2 text-sm font-bold whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b65422] ${selectedCategory === "all" ? "border-[#112b4f] bg-[#112b4f] text-white" : "border-[#c9c3b8] bg-white text-[#6e675d] hover:bg-[#edf1f6]"}`}><Package className="h-4 w-4" aria-hidden="true" />{uiCopy("الكل")}</button>
           {categories.map((cat) => {
             const Icon = getCategoryIcon(cat.icon);
-            return (
-              <button
-                key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ${
-                  selectedCategory === cat.id
-                    ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                    : "bg-card text-muted-foreground border border-white/5 hover:border-border"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {cat.nameAr || cat.name}
-              </button>
-            );
+            return <button key={cat.id} type="button" onClick={() => setSelectedCategory(cat.id)} aria-pressed={selectedCategory === cat.id} className={`flex min-h-11 shrink-0 items-center gap-2 border px-4 py-2 text-sm font-bold whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b65422] ${selectedCategory === cat.id ? "border-[#112b4f] bg-[#112b4f] text-white" : "border-[#c9c3b8] bg-white text-[#6e675d] hover:bg-[#edf1f6]"}`}><Icon className="h-4 w-4" aria-hidden="true" />{cat.nameAr || cat.name}</button>;
           })}
-        </div>
+        </CounterToolbar>
 
-        {/* Low Stock Alert */}
         {lowStockItems.length > 0 && (
-          <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl">
-            <div className="flex items-center gap-2 mb-2">
-              <AlertTriangle className="w-5 h-5 text-amber-400" />
-              <span className="text-amber-400 font-semibold text-sm">تنبيه: مخزون منخفض ({lowStockItems.length} عنصر)</span>
-            </div>
+          <CounterPanel title={<span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-[#b65422]" aria-hidden="true" />{uiCopy("تنبيه مخزون منخفض (")}{lowStockItems.length}{uiCopy(" عنصر)")}</span>} className="border-[#b65422]">
             <div className="flex flex-wrap gap-2">
-              {lowStockItems.slice(0, 5).map((item) => (
-                <Badge key={item.id} variant="outline" className="border-amber-500/30 text-amber-300 text-xs">
-                  {item.name} ({item.quantity} متبقي)
-                </Badge>
-              ))}
-              {lowStockItems.length > 5 && (
-                <Badge variant="outline" className="border-amber-500/30 text-amber-300 text-xs">
-                  +{lowStockItems.length - 5} أخرى
-                </Badge>
-              )}
+              {lowStockItems.slice(0, 5).map((item) => <span key={item.id} className="counter-status bg-[#fbf0e9] text-[#b65422]">{item.name} <span className="counter-num">({item.quantity}{uiCopy(" متبقي)")}</span></span>)}
+              {lowStockItems.length > 5 && <span className="counter-status bg-[#f2efe9] text-[#6e675d]">+{lowStockItems.length - 5}{uiCopy(" أخرى")}</span>}
             </div>
-          </div>
+          </CounterPanel>
         )}
 
-        {/* Inventory Grid */}
-        {filteredInventory.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <Headphones className="w-16 h-16 text-foreground/80 mb-4" />
-            <h3 className="text-lg font-semibold text-muted-foreground mb-2">لا توجد إكسسوارات</h3>
-            <p className="text-muted-foreground text-sm mb-4">أضف أول عنصر إلى مخزون الإكسسوارات</p>
-            <Button onClick={() => setShowAddForm(true)} className="bg-amber-500 hover:bg-orange-600 text-white rounded-xl">
-              <Plus className="w-4 h-4 ml-2" />
-              إضافة عنصر
-            </Button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredInventory.map((item: any) => {
-              const category = categories.find(c => c.id === item.categoryId);
-              const Icon = getCategoryIcon(category?.icon || null);
-              const isLowStock = item.quantity <= (item.minQuantity || 5);
-              const isOutOfStock = item.quantity === 0;
-
-              return (
-                <div
-                  key={item.id}
-                  className="group"
-                >
-                  <Card className={`bg-card border-white/5 hover:border-border transition-all duration-200 overflow-hidden ${
-                    isOutOfStock ? "border-red-500/20" : isLowStock ? "border-amber-500/20" : ""
-                  }`}>
-                    <CardContent className="p-4">
-                      {/* Header */}
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                            isOutOfStock ? "bg-red-500/10" : "bg-amber-500/10"
-                          }`}>
-                            <Icon className={`w-5 h-5 ${isOutOfStock ? "text-red-400" : "text-amber-400"}`} />
-                          </div>
-                          <div>
-                            <h3 className="text-foreground font-semibold text-sm leading-tight">{item.name}</h3>
-                            {item.brand && <p className="text-muted-foreground text-xs">{item.brand}</p>}
-                          </div>
-                        </div>
-                        {isOutOfStock && <Badge className="bg-red-500/20 text-red-400 text-[10px]">نفد</Badge>}
-                        {isLowStock && !isOutOfStock && <Badge className="bg-amber-500/20 text-amber-400 text-[10px]">منخفض</Badge>}
-                      </div>
-
-                      {/* Details */}
-                      <div className="space-y-2 mb-3">
-                        {item.model && (
-                          <div className="flex justify-between text-xs">
-                            <span className="text-muted-foreground">الموديل</span>
-                            <span className="text-muted-foreground">{item.model}</span>
-                          </div>
-                        )}
-                        {item.color && (
-                          <div className="flex justify-between text-xs">
-                            <span className="text-muted-foreground">اللون</span>
-                            <span className="text-muted-foreground">{item.color}</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">الكمية</span>
-                          <span className={`font-bold ${isOutOfStock ? "text-red-400" : isLowStock ? "text-amber-400" : "text-primary"}`}>
-                            {item.quantity}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">سعر الشراء</span>
-                          <span className="text-muted-foreground">{item.purchasePriceDinar?.toLocaleString()} د.ع</span>
-                        </div>
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">سعر البيع</span>
-                          <span className="text-primary font-semibold">{item.salePriceDinar?.toLocaleString()} د.ع</span>
-                        </div>
-                      </div>
-
-                      {/* Category Badge */}
-                      <div className="mb-3">
-                        <Badge variant="outline" className="border-border text-muted-foreground text-[10px]">
-                          {category?.nameAr || category?.name || "غير مصنف"}
-                        </Badge>
-                      </div>
-
-                      {/* Actions */}
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => { setSellingItem(item); setShowSellForm(true); }}
-                          disabled={isOutOfStock}
-                          className="flex-1 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-lg h-8 text-xs"
-                        >
-                          <ShoppingCart className="w-3 h-3 ml-1" />
-                          بيع
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => { setAddingStockItem(item); setShowAddStockForm(true); }}
-                          className="bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-lg h-8 w-8 p-0"
-                        >
-                          <PackagePlus className="w-3 h-3" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => setEditingItem(item)}
-                          className="bg-muted hover:bg-accent text-muted-foreground border border-border rounded-lg h-8 w-8 p-0"
-                        >
-                          <Edit2 className="w-3 h-3" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            if (confirm("هل أنت متأكد من حذف هذا العنصر؟")) {
-                              deleteItem.mutate({ id: item.id });
-                            }
-                          }}
-                          className="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg h-8 w-8 p-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <CounterPanel title={uiCopy("سجل الإكسسوارات")} actions={<span className="text-sm font-semibold text-[#6e675d]">{filteredInventory.length}{uiCopy(" عنصر")}</span>} className="overflow-hidden">
+          {filteredInventory.length === 0 ? (
+            <div className="py-16 text-center"><div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center border border-[#c9c3b8] bg-[#fbfaf7]"><Headphones className="h-8 w-8 text-[#6e675d]" aria-hidden="true" /></div><h3 className="mb-2 text-lg font-extrabold text-[#17283b]">{uiCopy("لا توجد إكسسوارات")}</h3><p className="mb-4 text-sm text-[#6e675d]">{uiCopy("أضف أول عنصر إلى مخزون الإكسسوارات")}</p>{canManageAccessories && <Button onClick={() => { if (canManageAccessories) setShowAddForm(true); }} className="counter-action-primary gap-2"><Plus className="h-4 w-4" aria-hidden="true" />{uiCopy("إضافة عنصر")}</Button>}</div>
+          ) : (
+            <>
+              <div className="space-y-2 border-t border-[#e3ded5] p-3 md:hidden">
+                {filteredInventory.map((item: any) => {
+                  const category = categories.find(c => c.id === item.categoryId);
+                  const Icon = getCategoryIcon(category?.icon || null);
+                  const isLowStock = item.quantity <= (item.minQuantity || 5);
+                  const isOutOfStock = item.quantity === 0;
+                  return <article key={item.id} className="border border-[#c9c3b8] bg-white p-3"><div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><div className={`flex h-9 w-9 shrink-0 items-center justify-center border ${isOutOfStock ? "border-[#c2362b] bg-[#fbe9e7]" : isLowStock ? "border-[#b65422] bg-[#fbf0e9]" : "border-[#c9c3b8] bg-[#fbfaf7]"}`}><Icon className={`h-4 w-4 ${isOutOfStock ? "text-[#c2362b]" : isLowStock ? "text-[#b65422]" : "text-[#6e675d]"}`} aria-hidden="true" /></div><div className="min-w-0"><h3 className="truncate text-sm font-extrabold text-[#17283b]">{item.name}</h3><p className="truncate text-xs text-[#6e675d]">{category?.nameAr || category?.name || uiCopy("غير مصنف")}{item.brand ? ` · ${item.brand}` : ""}</p></div></div>{isOutOfStock ? <span className="counter-status bg-[#fbe9e7] text-[#c2362b]">{uiCopy("نفد")}</span> : isLowStock ? <span className="counter-status bg-[#fbf0e9] text-[#b65422]">{uiCopy("منخفض")}</span> : null}</div><dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-[#e3ded5] pt-3 text-xs"><div><dt className="text-[#6e675d]">{uiCopy("الكمية")}</dt><dd className={`counter-num mt-0.5 font-extrabold ${isOutOfStock ? "text-[#c2362b]" : isLowStock ? "text-[#b65422]" : "text-[#112b4f]"}`}>{item.quantity}</dd></div><div><dt className="text-[#6e675d]">{uiCopy("سعر البيع")}</dt><dd className="counter-num mt-0.5 font-bold text-[#17283b]">{item.salePriceDinar?.toLocaleString("en-US")}{uiCopy(" د.ع")}</dd></div></dl>{(canManageAccessories || canAddSales) && <div className="mt-3 flex flex-wrap gap-2 border-t border-[#e3ded5] pt-3">{canAddSales && <Button size="sm" onClick={() => { if (canAddSales) setLocation("/new-sale"); }} disabled={isOutOfStock} className="counter-action-primary h-10 flex-1 text-xs"><ShoppingCart className="ml-1 h-3 w-3" aria-hidden="true" />{uiCopy("بيع موحّد")}</Button>}{canManageAccessories && <><Button size="sm" onClick={() => { if (!canManageAccessories) return; setAddingStockItem(item); setShowAddStockForm(true); }} aria-label={uiCopy`إضافة كمية إلى ${item.name}`} className="counter-action-secondary h-10 w-10 p-0"><PackagePlus className="h-3.5 w-3.5" aria-hidden="true" /></Button><Button size="sm" onClick={() => { if (canManageAccessories) setEditingItem(item); }} aria-label={uiCopy`تعديل ${item.name}`} className="counter-action-secondary h-10 w-10 p-0"><Edit2 className="h-3.5 w-3.5" aria-hidden="true" /></Button><Button size="sm" onClick={() => { if (canManageAccessories && confirm(uiCopy("هل أنت متأكد من حذف هذا العنصر؟"))) { deleteItem.mutate({ id: item.id }); } }} aria-label={uiCopy`حذف ${item.name}`} className="h-10 w-10 border border-[#c2362b] bg-[#fbe9e7] p-0 text-[#c2362b] hover:bg-[#f6d9d5]"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></Button></>}</div>}</article>;
+                })}
+              </div>
+              <div className="counter-table-wrap hidden border-0 border-t border-[#e3ded5] md:block"><table className="w-full"><thead className="bg-[#fbfaf7]"><tr className="border-b border-[#c9c3b8]"><th className="px-4 py-3 text-right text-sm font-extrabold text-[#17283b]">{uiCopy("العنصر")}</th><th className="px-4 py-3 text-right text-sm font-extrabold text-[#17283b]">{uiCopy("الفئة")}</th><th className="px-4 py-3 text-center text-sm font-extrabold text-[#17283b]">{uiCopy("الكمية")}</th><th className="px-4 py-3 text-right text-sm font-extrabold text-[#17283b]">{uiCopy("سعر الشراء")}</th><th className="px-4 py-3 text-right text-sm font-extrabold text-[#17283b]">{uiCopy("سعر البيع")}</th><th className="px-4 py-3 text-center text-sm font-extrabold text-[#17283b]">{uiCopy("الإجراءات")}</th></tr></thead><tbody>{filteredInventory.map((item: any) => { const category = categories.find(c => c.id === item.categoryId); const Icon = getCategoryIcon(category?.icon || null); const isLowStock = item.quantity <= (item.minQuantity || 5); const isOutOfStock = item.quantity === 0; return <tr key={item.id} className="border-b border-[#e3ded5] last:border-0 hover:bg-[#edf1f6]"><td className="px-4 py-3"><div className="flex items-center gap-3"><div className={`flex h-9 w-9 items-center justify-center border ${isOutOfStock ? "border-[#c2362b] bg-[#fbe9e7]" : isLowStock ? "border-[#b65422] bg-[#fbf0e9]" : "border-[#c9c3b8] bg-white"}`}><Icon className={`h-4 w-4 ${isOutOfStock ? "text-[#c2362b]" : isLowStock ? "text-[#b65422]" : "text-[#6e675d]"}`} aria-hidden="true" /></div><div><p className="font-bold text-[#17283b]">{item.name}</p>{item.brand && <p className="text-xs text-[#6e675d]">{item.brand}</p>}</div></div></td><td className="px-4 py-3"><span className="counter-status bg-[#f2efe9] text-[#6e675d]">{category?.nameAr || category?.name || uiCopy("غير مصنف")}</span></td><td className="px-4 py-3 text-center"><span className={`counter-num font-extrabold ${isOutOfStock ? "text-[#c2362b]" : isLowStock ? "text-[#b65422]" : "text-[#112b4f]"}`}>{item.quantity}</span>{isOutOfStock ? <span className="mr-2 counter-status bg-[#fbe9e7] text-[#c2362b]">{uiCopy("نفد")}</span> : isLowStock ? <span className="mr-2 counter-status bg-[#fbf0e9] text-[#b65422]">{uiCopy("منخفض")}</span> : null}</td><td className="counter-num px-4 py-3 text-[#6e675d]">{item.purchasePriceDinar?.toLocaleString("en-US")}{uiCopy(" د.ع")}</td><td className="counter-num px-4 py-3 font-bold text-[#17283b]">{item.salePriceDinar?.toLocaleString("en-US")}{uiCopy(" د.ع")}</td><td className="px-4 py-3"><div className="flex items-center justify-center gap-2">{canAddSales && <Button size="sm" onClick={() => { if (canAddSales) setLocation("/new-sale"); }} disabled={isOutOfStock} className="counter-action-primary h-10 text-xs"><ShoppingCart className="ml-1 h-3 w-3" aria-hidden="true" />{uiCopy("بيع موحّد")}</Button>}{canManageAccessories && <><Button size="sm" onClick={() => { if (!canManageAccessories) return; setAddingStockItem(item); setShowAddStockForm(true); }} aria-label={uiCopy`إضافة كمية إلى ${item.name}`} className="counter-action-secondary h-10 w-10 p-0"><PackagePlus className="h-3.5 w-3.5" aria-hidden="true" /></Button><Button size="sm" onClick={() => { if (canManageAccessories) setEditingItem(item); }} aria-label={uiCopy`تعديل ${item.name}`} className="counter-action-secondary h-10 w-10 p-0"><Edit2 className="h-3.5 w-3.5" aria-hidden="true" /></Button><Button size="sm" onClick={() => { if (canManageAccessories && confirm(uiCopy("هل أنت متأكد من حذف هذا العنصر؟"))) { deleteItem.mutate({ id: item.id }); } }} aria-label={uiCopy`حذف ${item.name}`} className="h-10 w-10 border border-[#c2362b] bg-[#fbe9e7] p-0 text-[#c2362b] hover:bg-[#f6d9d5]"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></Button></>}</div></td></tr>; })}</tbody></table></div>
+            </>
+          )}
+        </CounterPanel>
+      </CounterPage>
 
       {/* Add Item Dialog */}
-      <AddItemDialog
+      {canManageAccessories && <AddItemDialog
         open={showAddForm}
         onClose={() => setShowAddForm(false)}
         categories={categories}
-        onSubmit={(data) => createItem.mutate(data)}
+        onSubmit={(data) => { if (canManageAccessories) createItem.mutate(data); }}
         isLoading={createItem.isPending}
-      />
+      />}
 
       {/* Edit Item Dialog */}
-      {editingItem && (
+      {canManageAccessories && editingItem && (
         <EditItemDialog
           open={!!editingItem}
           onClose={() => setEditingItem(null)}
           categories={categories}
           item={editingItem}
-          onSubmit={(data) => updateItem.mutate({ id: editingItem.id, ...data })}
+          onSubmit={(data) => { if (canManageAccessories) updateItem.mutate({ id: editingItem.id, ...data }); }}
           isLoading={updateItem.isPending}
         />
       )}
 
       {/* Sell Item Dialog */}
-      {sellingItem && (
+      {canManageAccessories && sellingItem && (
         <SellDialog
           open={showSellForm}
           onClose={() => { setShowSellForm(false); setSellingItem(null); }}
           item={sellingItem}
-          onSubmit={(data) => sellItem.mutate(data)}
+          onSubmit={(data) => { if (canManageAccessories) sellItem.mutate(data); }}
           isLoading={sellItem.isPending}
         />
       )}
 
       {/* Add Stock Dialog */}
-      {addingStockItem && (
+      {canManageAccessories && addingStockItem && (
         <AddStockDialog
           open={showAddStockForm}
           onClose={() => { setShowAddStockForm(false); setAddingStockItem(null); }}
           item={addingStockItem}
-          onSubmit={(data) => addStock.mutate(data)}
+          onSubmit={(data) => { if (canManageAccessories) addStock.mutate(data); }}
           isLoading={addStock.isPending}
         />
       )}
@@ -408,40 +232,7 @@ export default function Accessories() {
   );
 }
 
-// Stats Card Component
-function StatsCard({ title, value, icon: Icon, color, bgColor, isText, alert }: {
-  title: string;
-  value: number | string;
-  icon: React.ElementType;
-  color: string;
-  bgColor: string;
-  isText?: boolean;
-  alert?: boolean;
-}) {
-  // Map color to gradient
-  const gradientMap: Record<string, string> = {
-    "text-violet-400": "bg-primary",
-    "text-primary": "bg-primary",
-    "text-amber-400": "bg-amber-500",
-    "text-red-400": "bg-amber-600",
-  };
-  const gradient = gradientMap[color] || "bg-primary";
-
-  return (
-    <div className={`${gradient} text-white border-0 rounded-2xl p-4 hover:shadow-lg hover:scale-[1.02] transition-all`}>
-      <div className="flex items-center gap-3 mb-3">
-        <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-          <Icon className="w-5 h-5" strokeWidth={1.75} />
-        </div>
-        <p className="text-sm opacity-90 font-medium">{title}</p>
-      </div>
-      <div className="bg-white/10 rounded-lg p-2.5">
-        <p className={`font-bold ${isText ? "text-base" : "text-2xl"}`}>{value}</p>
-      </div>
-    </div>
-  );
-}
-
+// Stats Card Component — delegates to the shared quiet workspace metric.
 // Add Item Dialog
 function AddItemDialog({ open, onClose, categories, onSubmit, isLoading }: {
   open: boolean;
@@ -450,6 +241,7 @@ function AddItemDialog({ open, onClose, categories, onSubmit, isLoading }: {
   onSubmit: (data: any) => void;
   isLoading: boolean;
 }) {
+  const uiCopy = useDisplayCopy();
   const [form, setForm] = useState({
     categoryId: "",
     name: "",
@@ -467,7 +259,7 @@ function AddItemDialog({ open, onClose, categories, onSubmit, isLoading }: {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.categoryId || !form.name) {
-      toast.error("يرجى ملء الحقول المطلوبة");
+      toast.error(uiCopy("يرجى ملء الحقول المطلوبة"));
       return;
     }
     onSubmit(form);
@@ -476,74 +268,70 @@ function AddItemDialog({ open, onClose, categories, onSubmit, isLoading }: {
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-card border-border text-foreground max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="counter-system max-h-[90vh] max-w-lg overflow-y-auto border border-[#c9c3b8] bg-white text-[#17283b] shadow-none">
         <DialogHeader>
-          <DialogTitle className="text-foreground flex items-center gap-2">
-            <Plus className="w-5 h-5 text-amber-400" />
-            إضافة إكسسوار جديد
-          </DialogTitle>
+          <DialogTitle className="flex items-center gap-2 font-extrabold text-[#17283b]">
+            <Plus className="h-5 w-5 text-[#b65422]" />{uiCopy("إضافة إكسسوار جديد")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
-              <label className="text-xs text-muted-foreground mb-1 block">الفئة *</label>
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الفئة *")}</label>
               <SearchableSelect
                 options={categories.map(cat => ({ value: cat.id, label: cat.nameAr || cat.name }))}
                 value={form.categoryId}
                 onValueChange={(v) => setForm(f => ({ ...f, categoryId: v }))}
-                placeholder="اختر الفئة"
-                searchPlaceholder="بحث عن فئة..."
+                placeholder={uiCopy("اختر الفئة")}
+                searchPlaceholder={uiCopy("بحث عن فئة...")}
                 emptyMessage="لا توجد فئات"
               />
             </div>
             <div className="col-span-2">
-              <label className="text-xs text-muted-foreground mb-1 block">اسم العنصر *</label>
-              <Input value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="مثال: كفر آيفون 15 شفاف" className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("اسم العنصر *")}</label>
+              <Input value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder={uiCopy("مثال: كفر آيفون 15 شفاف")} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الماركة</label>
-              <Input value={form.brand} onChange={(e) => setForm(f => ({ ...f, brand: e.target.value }))} placeholder="Samsung, Apple..." className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الماركة")}</label>
+              <Input value={form.brand} onChange={(e) => setForm(f => ({ ...f, brand: e.target.value }))} placeholder="Samsung, Apple..." className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الموديل المتوافق</label>
-              <Input value={form.model} onChange={(e) => setForm(f => ({ ...f, model: e.target.value }))} placeholder="iPhone 15 Pro" className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الموديل المتوافق")}</label>
+              <Input value={form.model} onChange={(e) => setForm(f => ({ ...f, model: e.target.value }))} placeholder="iPhone 15 Pro" className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">اللون</label>
-              <Input value={form.color} onChange={(e) => setForm(f => ({ ...f, color: e.target.value }))} placeholder="أسود, شفاف..." className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("اللون")}</label>
+              <Input value={form.color} onChange={(e) => setForm(f => ({ ...f, color: e.target.value }))} placeholder={uiCopy("أسود, شفاف...")} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الباركود</label>
-              <Input value={form.barcode} onChange={(e) => setForm(f => ({ ...f, barcode: e.target.value }))} placeholder="اختياري" className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الباركود")}</label>
+              <Input value={form.barcode} onChange={(e) => setForm(f => ({ ...f, barcode: e.target.value }))} placeholder={uiCopy("اختياري")} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الكمية *</label>
-              <Input type="number" value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الكمية *")}</label>
+              <Input type="number" value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">حد التنبيه</label>
-              <Input type="number" value={form.minQuantity} onChange={(e) => setForm(f => ({ ...f, minQuantity: parseInt(e.target.value) || 5 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("حد التنبيه")}</label>
+              <Input type="number" value={form.minQuantity} onChange={(e) => setForm(f => ({ ...f, minQuantity: parseInt(e.target.value) || 5 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">سعر الشراء (د.ع) *</label>
-              <Input type="number" value={form.purchasePriceDinar} onChange={(e) => setForm(f => ({ ...f, purchasePriceDinar: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("سعر الشراء (د.ع) *")}</label>
+              <Input type="number" value={form.purchasePriceDinar} onChange={(e) => setForm(f => ({ ...f, purchasePriceDinar: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">سعر البيع (د.ع) *</label>
-              <Input type="number" value={form.salePriceDinar} onChange={(e) => setForm(f => ({ ...f, salePriceDinar: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("سعر البيع (د.ع) *")}</label>
+              <Input type="number" value={form.salePriceDinar} onChange={(e) => setForm(f => ({ ...f, salePriceDinar: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-            <Input value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="ملاحظات إضافية..." className="bg-background border-border text-foreground rounded-lg" />
+            <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("ملاحظات")}</label>
+            <Input value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} placeholder={uiCopy("ملاحظات إضافية...")} className="border-[#c9c3b8] bg-white text-[#17283b]" />
           </div>
           <div className="flex gap-3 pt-2">
-            <Button type="submit" disabled={isLoading} className="flex-1 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-600 hover:to-yellow-700 text-white rounded-xl h-11 font-semibold">
-              {isLoading ? "جاري الإضافة..." : "إضافة العنصر"}
+            <Button type="submit" disabled={isLoading} className="counter-action-primary h-11 flex-1">
+              {isLoading ? uiCopy("جاري الإضافة...") : uiCopy("إضافة العنصر")}
             </Button>
-            <Button type="button" onClick={onClose} variant="outline" className="border-border text-muted-foreground hover:bg-muted rounded-xl h-11">
-              إلغاء
-            </Button>
+            <Button type="button" onClick={onClose} variant="outline" className="counter-action-secondary h-11">{uiCopy("إلغاء")}</Button>
           </div>
         </form>
       </DialogContent>
@@ -560,6 +348,7 @@ function EditItemDialog({ open, onClose, categories, item, onSubmit, isLoading }
   onSubmit: (data: any) => void;
   isLoading: boolean;
 }) {
+  const uiCopy = useDisplayCopy();
   const [form, setForm] = useState({
     categoryId: item.categoryId || "",
     name: item.name || "",
@@ -581,74 +370,71 @@ function EditItemDialog({ open, onClose, categories, item, onSubmit, isLoading }
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-card border-border text-foreground max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="counter-system max-h-[90vh] max-w-lg overflow-y-auto border border-[#c9c3b8] bg-white text-[#17283b] shadow-none">
         <DialogHeader>
-          <DialogTitle className="text-foreground flex items-center gap-2">
-            <Edit2 className="w-5 h-5 text-primary" />
-            تعديل: {item.name}
+          <DialogTitle className="flex items-center gap-2 font-extrabold text-[#17283b]">
+            <Edit2 className="h-5 w-5 text-[#112b4f]" />{uiCopy("تعديل: ")}{item.name}
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
-              <label className="text-xs text-muted-foreground mb-1 block">الفئة</label>
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الفئة")}</label>
               <SearchableSelect
                 options={categories.map(cat => ({ value: cat.id, label: cat.nameAr || cat.name }))}
                 value={form.categoryId}
                 onValueChange={(v) => setForm(f => ({ ...f, categoryId: v }))}
-                placeholder="اختر الفئة"
-                searchPlaceholder="بحث عن فئة..."
+                placeholder={uiCopy("اختر الفئة")}
+                searchPlaceholder={uiCopy("بحث عن فئة...")}
                 emptyMessage="لا توجد فئات"
               />
             </div>
             <div className="col-span-2">
-              <label className="text-xs text-muted-foreground mb-1 block">اسم العنصر</label>
-              <Input value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("اسم العنصر")}</label>
+              <Input value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الماركة</label>
-              <Input value={form.brand} onChange={(e) => setForm(f => ({ ...f, brand: e.target.value }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الماركة")}</label>
+              <Input value={form.brand} onChange={(e) => setForm(f => ({ ...f, brand: e.target.value }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الموديل</label>
-              <Input value={form.model} onChange={(e) => setForm(f => ({ ...f, model: e.target.value }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الموديل")}</label>
+              <Input value={form.model} onChange={(e) => setForm(f => ({ ...f, model: e.target.value }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">اللون</label>
-              <Input value={form.color} onChange={(e) => setForm(f => ({ ...f, color: e.target.value }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("اللون")}</label>
+              <Input value={form.color} onChange={(e) => setForm(f => ({ ...f, color: e.target.value }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الباركود</label>
-              <Input value={form.barcode} onChange={(e) => setForm(f => ({ ...f, barcode: e.target.value }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الباركود")}</label>
+              <Input value={form.barcode} onChange={(e) => setForm(f => ({ ...f, barcode: e.target.value }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الكمية</label>
-              <Input type="number" value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الكمية")}</label>
+              <Input type="number" value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">حد التنبيه</label>
-              <Input type="number" value={form.minQuantity} onChange={(e) => setForm(f => ({ ...f, minQuantity: parseInt(e.target.value) || 5 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("حد التنبيه")}</label>
+              <Input type="number" value={form.minQuantity} onChange={(e) => setForm(f => ({ ...f, minQuantity: parseInt(e.target.value) || 5 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">سعر الشراء (د.ع)</label>
-              <Input type="number" value={form.purchasePriceDinar} onChange={(e) => setForm(f => ({ ...f, purchasePriceDinar: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("سعر الشراء (د.ع)")}</label>
+              <Input type="number" value={form.purchasePriceDinar} onChange={(e) => setForm(f => ({ ...f, purchasePriceDinar: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">سعر البيع (د.ع)</label>
-              <Input type="number" value={form.salePriceDinar} onChange={(e) => setForm(f => ({ ...f, salePriceDinar: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("سعر البيع (د.ع)")}</label>
+              <Input type="number" value={form.salePriceDinar} onChange={(e) => setForm(f => ({ ...f, salePriceDinar: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-            <Input value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} className="bg-background border-border text-foreground rounded-lg" />
+            <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("ملاحظات")}</label>
+            <Input value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
           </div>
           <div className="flex gap-3 pt-2">
-            <Button type="submit" disabled={isLoading} className="flex-1 bg-gradient-to-r from-primary to-primary/80 hover:from-emerald-600 hover:to-emerald-800 text-white rounded-xl h-11 font-semibold">
-              {isLoading ? "جاري التحديث..." : "حفظ التعديلات"}
+            <Button type="submit" disabled={isLoading} className="counter-action-primary h-11 flex-1">
+              {isLoading ? uiCopy("جاري التحديث...") : uiCopy("حفظ التعديلات")}
             </Button>
-            <Button type="button" onClick={onClose} variant="outline" className="border-border text-muted-foreground hover:bg-muted rounded-xl h-11">
-              إلغاء
-            </Button>
+            <Button type="button" onClick={onClose} variant="outline" className="counter-action-secondary h-11">{uiCopy("إلغاء")}</Button>
           </div>
         </form>
       </DialogContent>
@@ -664,6 +450,7 @@ function SellDialog({ open, onClose, item, onSubmit, isLoading }: {
   onSubmit: (data: any) => void;
   isLoading: boolean;
 }) {
+  const uiCopy = useDisplayCopy();
   const [form, setForm] = useState({
     quantity: 1,
     unitPrice: item.salePriceDinar || 0,
@@ -678,7 +465,7 @@ function SellDialog({ open, onClose, item, onSubmit, isLoading }: {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (form.quantity > item.quantity) {
-      toast.error(`الكمية المتاحة ${item.quantity} فقط`);
+      toast.error(uiCopy`الكمية المتاحة ${item.quantity} فقط`);
       return;
     }
     onSubmit({
@@ -688,65 +475,62 @@ function SellDialog({ open, onClose, item, onSubmit, isLoading }: {
       discount: form.discount,
       customerName: form.customerName,
       sellerName: form.sellerName,
-      saleDate: new Date().toISOString().split("T")[0],
+      saleDate: businessDate(),
       notes: form.notes,
     });
   };
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-card border-border text-foreground max-w-md">
+      <DialogContent className="counter-system max-w-md border border-[#c9c3b8] bg-white text-[#17283b] shadow-none">
         <DialogHeader>
-          <DialogTitle className="text-foreground flex items-center gap-2">
-            <ShoppingCart className="w-5 h-5 text-primary" />
-            بيع: {item.name}
+          <DialogTitle className="flex items-center gap-2 font-extrabold text-[#17283b]">
+            <ShoppingCart className="h-5 w-5 text-[#112b4f]" />{uiCopy("بيع: ")}{item.name}
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="p-3 bg-background rounded-lg border border-white/5">
+          <div className="border border-[#e3ded5] bg-[#fbfaf7] p-3">
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">المتاح</span>
-              <span className="text-primary font-bold">{item.quantity}</span>
+              <span className="text-[#6e675d]">{uiCopy("المتاح")}</span>
+              <span className="counter-num font-extrabold text-[#112b4f]">{item.quantity}</span>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الكمية *</label>
-              <Input type="number" min={1} max={item.quantity} value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 1 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الكمية *")}</label>
+              <Input type="number" min={1} max={item.quantity} value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 1 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">سعر الوحدة (د.ع)</label>
-              <Input type="number" value={form.unitPrice} onChange={(e) => setForm(f => ({ ...f, unitPrice: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("سعر الوحدة (د.ع)")}</label>
+              <Input type="number" value={form.unitPrice} onChange={(e) => setForm(f => ({ ...f, unitPrice: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">الخصم (د.ع)</label>
-              <Input type="number" value={form.discount} onChange={(e) => setForm(f => ({ ...f, discount: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الخصم (د.ع)")}</label>
+              <Input type="number" value={form.discount} onChange={(e) => setForm(f => ({ ...f, discount: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">اسم الزبون</label>
-              <Input value={form.customerName} onChange={(e) => setForm(f => ({ ...f, customerName: e.target.value }))} placeholder="اختياري" className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("اسم الزبون")}</label>
+              <Input value={form.customerName} onChange={(e) => setForm(f => ({ ...f, customerName: e.target.value }))} placeholder={uiCopy("اختياري")} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
             <div className="col-span-2">
-              <label className="text-xs text-muted-foreground mb-1 block">اسم البائع</label>
-              <Input value={form.sellerName} onChange={(e) => setForm(f => ({ ...f, sellerName: e.target.value }))} placeholder="اختياري" className="bg-background border-border text-foreground rounded-lg" />
+              <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("اسم البائع")}</label>
+              <Input value={form.sellerName} onChange={(e) => setForm(f => ({ ...f, sellerName: e.target.value }))} placeholder={uiCopy("اختياري")} className="border-[#c9c3b8] bg-white text-[#17283b]" />
             </div>
           </div>
           
           {/* Total */}
-          <div className="p-4 bg-primary/10 border border-primary/20 rounded-xl">
+          <div className="border border-[#c9c3b8] bg-[#e3e9f1] p-4">
             <div className="flex justify-between items-center">
-              <span className="text-primary font-semibold">المبلغ الإجمالي</span>
-              <span className="text-primary font-bold text-xl">{totalPrice.toLocaleString()} د.ع</span>
+              <span className="font-bold text-[#112b4f]">{uiCopy("المبلغ الإجمالي")}</span>
+              <span className="counter-num text-xl font-extrabold text-[#112b4f]">{totalPrice.toLocaleString("en-US")}{uiCopy(" د.ع")}</span>
             </div>
           </div>
 
           <div className="flex gap-3 pt-2">
-            <Button type="submit" disabled={isLoading} className="flex-1 bg-gradient-to-r from-emerald-500 to-green-500 hover:from-emerald-600 hover:to-green-600 text-white rounded-xl h-11 font-semibold">
-              {isLoading ? "جاري البيع..." : "تأكيد البيع"}
+            <Button type="submit" disabled={isLoading} className="counter-action-primary h-11 flex-1">
+              {isLoading ? uiCopy("جاري البيع...") : uiCopy("تأكيد البيع")}
             </Button>
-            <Button type="button" onClick={onClose} variant="outline" className="border-border text-muted-foreground hover:bg-muted rounded-xl h-11">
-              إلغاء
-            </Button>
+            <Button type="button" onClick={onClose} variant="outline" className="counter-action-secondary h-11">{uiCopy("إلغاء")}</Button>
           </div>
         </form>
       </DialogContent>
@@ -762,6 +546,7 @@ function AddStockDialog({ open, onClose, item, onSubmit, isLoading }: {
   onSubmit: (data: any) => void;
   isLoading: boolean;
 }) {
+  const uiCopy = useDisplayCopy();
   const [form, setForm] = useState({
     quantity: 1,
     purchasePriceDinar: item.purchasePriceDinar || 0,
@@ -778,35 +563,32 @@ function AddStockDialog({ open, onClose, item, onSubmit, isLoading }: {
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-card border-border text-foreground max-w-sm">
+      <DialogContent className="counter-system max-w-sm border border-[#c9c3b8] bg-white text-[#17283b] shadow-none">
         <DialogHeader>
-          <DialogTitle className="text-foreground flex items-center gap-2">
-            <PackagePlus className="w-5 h-5 text-primary" />
-            إضافة كمية: {item.name}
+          <DialogTitle className="flex items-center gap-2 font-extrabold text-[#17283b]">
+            <PackagePlus className="h-5 w-5 text-[#112b4f]" />{uiCopy("إضافة كمية: ")}{item.name}
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="p-3 bg-background rounded-lg border border-white/5">
+          <div className="border border-[#e3ded5] bg-[#fbfaf7] p-3">
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">الكمية الحالية</span>
-              <span className="text-primary font-bold">{item.quantity}</span>
+              <span className="text-[#6e675d]">{uiCopy("الكمية الحالية")}</span>
+              <span className="counter-num font-extrabold text-[#112b4f]">{item.quantity}</span>
             </div>
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">الكمية المضافة *</label>
-            <Input type="number" min={1} value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 1 }))} className="bg-background border-border text-foreground rounded-lg" />
+            <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("الكمية المضافة *")}</label>
+            <Input type="number" min={1} value={form.quantity} onChange={(e) => setForm(f => ({ ...f, quantity: parseInt(e.target.value) || 1 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">سعر الشراء الجديد (د.ع)</label>
-            <Input type="number" value={form.purchasePriceDinar} onChange={(e) => setForm(f => ({ ...f, purchasePriceDinar: parseInt(e.target.value) || 0 }))} className="bg-background border-border text-foreground rounded-lg" />
+            <label className="mb-1 block text-xs font-bold text-[#6e675d]">{uiCopy("سعر الشراء الجديد (د.ع)")}</label>
+            <Input type="number" value={form.purchasePriceDinar} onChange={(e) => setForm(f => ({ ...f, purchasePriceDinar: parseInt(e.target.value) || 0 }))} className="border-[#c9c3b8] bg-white text-[#17283b]" />
           </div>
           <div className="flex gap-3 pt-2">
-            <Button type="submit" disabled={isLoading} className="flex-1 bg-gradient-to-r from-primary to-primary/80 hover:from-emerald-600 hover:to-emerald-800 text-white rounded-xl h-11 font-semibold">
-              {isLoading ? "جاري الإضافة..." : "إضافة الكمية"}
+            <Button type="submit" disabled={isLoading} className="counter-action-primary h-11 flex-1">
+              {isLoading ? uiCopy("جاري الإضافة...") : uiCopy("إضافة الكمية")}
             </Button>
-            <Button type="button" onClick={onClose} variant="outline" className="border-border text-muted-foreground hover:bg-muted rounded-xl h-11">
-              إلغاء
-            </Button>
+            <Button type="button" onClick={onClose} variant="outline" className="counter-action-secondary h-11">{uiCopy("إلغاء")}</Button>
           </div>
         </form>
       </DialogContent>

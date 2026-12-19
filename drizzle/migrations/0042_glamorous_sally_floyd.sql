@@ -1,0 +1,19 @@
+ALTER TABLE `cash_register_sessions` ADD `opened_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `cash_register_sessions` ADD `opened_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `cash_register_sessions` ADD `closed_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `cash_register_sessions` ADD `closed_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `cash_register_transactions` ADD `employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `external_maintenance` ADD `received_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `external_maintenance` ADD `received_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `external_maintenance` ADD `completed_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `external_maintenance` ADD `completed_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `external_maintenance` ADD `delivered_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `external_maintenance` ADD `delivered_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `inventory_movements` ADD `performed_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `inventory_movements` ADD `performed_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `journal_entries` ADD `employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `maintenance` ADD `created_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `maintenance` ADD `created_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `maintenance` ADD `completed_by_user_id` varchar(255);--> statement-breakpoint
+ALTER TABLE `maintenance` ADD `completed_by_employee_id` varchar(64);--> statement-breakpoint
+ALTER TABLE `sales` ADD `performed_by_employee_id` varchar(64);

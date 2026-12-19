@@ -1,7 +1,10 @@
+import { Spinner } from "@/components/ui/spinner";
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { useState, useRef } from "react";
-import { Camera, Upload, X, Loader2 } from "lucide-react";
+import { Camera, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { imageUploadMessage, MAX_UPLOAD_FILE_BYTES, uploadImage } from "@/lib/uploadImage";
 
 interface ImageUploadProps {
   value?: string | null;
@@ -10,6 +13,7 @@ interface ImageUploadProps {
 }
 
 export function ImageUpload({ value, onChange, className = "" }: ImageUploadProps) {
+  const uiCopy = useDisplayCopy();
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -19,52 +23,24 @@ export function ImageUpload({ value, onChange, className = "" }: ImageUploadProp
 
     // Validate file type
     if (!file.type.startsWith("image/")) {
-      toast.error("يرجى اختيار ملف صورة فقط");
+      toast.error(uiCopy("يرجى اختيار ملف صورة فقط"));
       return;
     }
 
-    // Validate file size (max 5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("حجم الصورة يجب أن لا يتجاوز 5MB");
+    // The server limit applies to the base64 body, so the raw file must stay under ~3.5MB.
+    if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      toast.error(uiCopy("حجم الصورة يجب أن لا يتجاوز 3.5 ميجابايت"));
       return;
     }
 
     setUploading(true);
     try {
-      // Convert to base64
-      const reader = new FileReader();
-      const base64 = await new Promise<string>((resolve, reject) => {
-        reader.onload = () => {
-          const result = reader.result as string;
-          // Remove data:image/xxx;base64, prefix
-          const base64Data = result.split(",")[1];
-          resolve(base64Data);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-
-      // Upload to server
-      const response = await fetch("/api/upload-image", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          base64,
-          filename: file.name,
-          contentType: file.type,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error("Upload failed");
-      }
-
-      const { url } = await response.json();
+      const { url } = await uploadImage(file, file.name);
       onChange(url);
-      toast.success("تم رفع الصورة بنجاح");
+      toast.success(uiCopy("تم رفع الصورة بنجاح"));
     } catch (error) {
       console.error("Upload error:", error);
-      toast.error("فشل رفع الصورة");
+      toast.error(imageUploadMessage(error));
     } finally {
       setUploading(false);
       // Reset input
@@ -105,7 +81,7 @@ export function ImageUpload({ value, onChange, className = "" }: ImageUploadProp
             >
               <Camera className="w-4 h-4" />
             </Button>
-            <Button
+            <Button aria-label={uiCopy("إزالة الصورة")}
               type="button"
               size="sm"
               variant="ghost"
@@ -125,13 +101,13 @@ export function ImageUpload({ value, onChange, className = "" }: ImageUploadProp
         >
           {uploading ? (
             <>
-              <Loader2 className="w-6 h-6 text-primary animate-spin" />
-              <span className="text-xs text-muted-foreground">جاري الرفع...</span>
+              <Spinner className="w-6 h-6" />
+              <span className="text-xs text-muted-foreground">{uiCopy("جاري الرفع...")}</span>
             </>
           ) : (
             <>
               <Upload className="w-6 h-6 text-muted-foreground" />
-              <span className="text-xs text-muted-foreground">اضغط لرفع صورة المنتج</span>
+              <span className="text-xs text-muted-foreground">{uiCopy("اضغط لرفع صورة المنتج")}</span>
             </>
           )}
         </button>

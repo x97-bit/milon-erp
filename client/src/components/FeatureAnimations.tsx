@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Animated SVG illustrations for landing page feature cards
  * Each animation represents a specific feature visually
@@ -7,6 +8,7 @@ import { motion } from "framer-motion";
 
 /* ═══════════ SALES ANIMATION ═══════════ */
 export function SalesAnimation() {
+  const uiCopy = useDisplayCopy();
   return (
     <div className="relative w-full h-full flex items-center justify-center">
       {/* Invoice stack */}
@@ -60,14 +62,14 @@ export function SalesAnimation() {
         animate={{ y: [0, -6, 0], rotate: [0, 10, 0] }}
         transition={{ duration: 2.5, repeat: Infinity, ease: "easeInOut", delay: 0.3 }}
       >
-        <div className="w-6 h-6 rounded-full bg-[#0f3d2c]/10 flex items-center justify-center text-[10px] font-bold text-[#0f3d2c]/60">$</div>
+        <div className="w-6 h-6 rounded-full bg-[#0f3d2c]/10 flex items-center justify-center text-[0.75rem] font-bold text-[#0f3d2c]/60">$</div>
       </motion.div>
       <motion.div
         className="absolute bottom-8 left-6"
         animate={{ y: [0, -5, 0], rotate: [0, -8, 0] }}
         transition={{ duration: 2, repeat: Infinity, ease: "easeInOut", delay: 0.8 }}
       >
-        <div className="w-5 h-5 rounded-full bg-[#0f3d2c]/10 flex items-center justify-center text-[9px] font-bold text-[#0f3d2c]/60">د</div>
+        <div className="w-5 h-5 rounded-full bg-[#0f3d2c]/10 flex items-center justify-center text-[0.75rem] font-bold text-[#0f3d2c]/60">{uiCopy("د")}</div>
       </motion.div>
     </div>
   );
@@ -75,6 +77,7 @@ export function SalesAnimation() {
 
 /* ═══════════ INVENTORY ANIMATION ═══════════ */
 export function InventoryAnimation() {
+  const uiCopy = useDisplayCopy();
   return (
     <div className="relative w-full h-full flex items-center justify-center">
       <svg width="160" height="160" viewBox="0 0 160 160" fill="none">
@@ -124,12 +127,10 @@ export function InventoryAnimation() {
       </svg>
       {/* Status badge */}
       <motion.div
-        className="absolute top-6 left-4 px-2 py-1 rounded-full bg-[#0f3d2c]/10 text-[9px] font-semibold text-[#0f3d2c]/70"
+        className="absolute top-6 left-4 px-2 py-1 rounded-full bg-[#0f3d2c]/10 text-[0.75rem] font-semibold text-[#0f3d2c]/70"
         animate={{ opacity: [0, 1, 1, 0], x: [10, 0, 0, -10] }}
         transition={{ duration: 3, repeat: Infinity, repeatDelay: 1 }}
-      >
-        متوفر
-      </motion.div>
+      >{uiCopy("متوفر")}</motion.div>
     </div>
   );
 }

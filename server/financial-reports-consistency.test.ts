@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 
 /**
  * Financial Reports Consistency Tests
@@ -19,6 +19,36 @@ import * as fs from "fs";
 import * as path from "path";
 
 const ROUTER_PATH = path.join(__dirname, "accountingRouter.ts");
+const itemQueryCode = fs.readFileSync(path.join(__dirname, "accountingItemCategoryQuery.ts"), "utf-8");
+const itemCategoryCode = fs.readFileSync(path.join(__dirname, "accountingItemCategories.ts"), "utf-8");
+
+function expectStoredItemCostSource(section: string) {
+  expect(section).toContain("const itemBreakdown = await loadAccountingItemBreakdown({");
+  expect(section).toMatch(/const totalCosts? = itemBreakdown\.totals\.netCost \+/);
+  expect(itemQueryCode).toContain("purchaseCostDinar: saleItems.purchaseCostDinar");
+  expect(itemQueryCode).toContain(".from(sales).leftJoin(saleItems, and(");
+  expect(itemQueryCode).toContain("eq(saleItems.saleId, sales.id), eq(saleItems.storeId, sales.storeId)");
+  expect(itemQueryCode).toContain("return buildAccountingItemBreakdown(invoiceRows, returnRows, legacyRows)");
+  expect(itemCategoryCode).toContain("category.cost += number(row.purchaseCostDinar) * Math.max(0, number(row.quantity))");
+  expect(itemCategoryCode).toContain("category.returnedCost += number(row.purchaseCostDinar) * Math.max(0, number(row.quantity))");
+  expect(itemCategoryCode).toContain("category.netCost = category.cost - category.returnedCost");
+  expect(itemCategoryCode).toContain("netCost: cost - returnedCost");
+  expect(itemQueryCode).not.toContain("supplierPurchases");
+  expect(itemQueryCode).not.toContain("inventory.purchaseCostDinar");
+}
+
+function expectNetOfReturnsSource(section: string) {
+  expect(section).toContain("const itemBreakdown = await loadAccountingItemBreakdown({");
+  expect(section).toMatch(/returns: and\([^\n]*eq\(returns\.status, "completed"\), returnOnPostedSale\(\)\)/);
+  expect(section).toContain("const totalRevenue = itemBreakdown.totals.netRevenue +");
+  expect(itemQueryCode).toContain("refundAmountDinar: returns.refundAmountDinar");
+  expect(itemQueryCode).toContain(".from(returns).leftJoin(saleItems, and(");
+  expect(itemQueryCode).toContain(".where(conditions.returns)");
+  expect(itemQueryCode).toContain("return buildAccountingItemBreakdown(invoiceRows, returnRows, legacyRows)");
+  expect(itemCategoryCode).toContain("category.returns += number(row.refundAmountDinar)");
+  expect(itemCategoryCode).toContain('refunds = sum("returns")');
+  expect(itemCategoryCode).toContain("netRevenue: grossRevenue - refunds");
+}
 
 describe("Financial Reports Consistency", () => {
   let routerCode: string;
@@ -33,8 +63,8 @@ describe("Financial Reports Consistency", () => {
       const pnlSection = extractSection(routerCode, "profitAndLoss:", "cashFlow:");
       expect(pnlSection).not.toContain("total_cost_iqd");
       expect(pnlSection).not.toContain("supplierPurchases");
-      // Should use saleItems.purchaseCostDinar
-      expect(pnlSection).toContain("saleItems.purchaseCostDinar");
+      // Trace the shared loader through to stored line costs, including returned units.
+      expectStoredItemCostSource(pnlSection);
     });
 
     it("should use chargeAmount for maintenance revenue, not service_charge", () => {
@@ -58,20 +88,21 @@ describe("Financial Reports Consistency", () => {
     it("should deduct returns from revenue", () => {
       const pnlSection = extractSection(routerCode, "profitAndLoss:", "cashFlow:");
       expect(pnlSection).toContain("returns");
-      expect(pnlSection).toContain("refundAmountDinar");
+      expectNetOfReturnsSource(pnlSection);
     });
   });
 
   describe("Period Report", () => {
     it("should use saleItems.purchaseCostDinar for COGS", () => {
       const periodSection = extractSection(routerCode, "period: protectedProcedure", "topItems:");
-      expect(periodSection).toContain("saleItems.purchaseCostDinar");
+      expectStoredItemCostSource(periodSection);
     });
 
     it("should deduct returns from revenue", () => {
       const periodSection = extractSection(routerCode, "period: protectedProcedure", "topItems:");
       expect(periodSection).toContain("returns");
       expect(periodSection).toContain("totalRefunds");
+      expectNetOfReturnsSource(periodSection);
     });
 
     it("should use netProfit for margin calculation", () => {
@@ -83,13 +114,14 @@ describe("Financial Reports Consistency", () => {
   describe("Daily Report", () => {
     it("should use saleItems.purchaseCostDinar for COGS", () => {
       const dailySection = extractSection(routerCode, "daily: protectedProcedure", "period: protectedProcedure");
-      expect(dailySection).toContain("saleItems.purchaseCostDinar");
+      expectStoredItemCostSource(dailySection);
     });
 
     it("should deduct returns from revenue", () => {
       const dailySection = extractSection(routerCode, "daily: protectedProcedure", "period: protectedProcedure");
       expect(dailySection).toContain("returns");
       expect(dailySection).toContain("totalRefunds");
+      expectNetOfReturnsSource(dailySection);
     });
 
     it("should use netProfit for margin calculation", () => {
@@ -101,12 +133,13 @@ describe("Financial Reports Consistency", () => {
   describe("Overview Report", () => {
     it("should use saleItems.purchaseCostDinar for COGS", () => {
       const overviewSection = extractSection(routerCode, "overview: protectedProcedure", "profitAndLoss:");
-      expect(overviewSection).toContain("saleItems.purchaseCostDinar");
+      expectStoredItemCostSource(overviewSection);
     });
 
     it("should deduct returns from revenue", () => {
       const overviewSection = extractSection(routerCode, "overview: protectedProcedure", "profitAndLoss:");
       expect(overviewSection).toContain("totalRefundsDinar");
+      expectNetOfReturnsSource(overviewSection);
     });
 
     it("should include accessories revenue", () => {
@@ -116,35 +149,34 @@ describe("Financial Reports Consistency", () => {
   });
 
   describe("Cash Flow Report", () => {
-    it("should have fallback when journal_entries is empty", () => {
+    it("uses tenant-scoped cash-register movements rather than journals or reconstructed business aggregates", () => {
       const cashFlowSection = extractSection(routerCode, "cashFlow:", "receivables:");
-      expect(cashFlowSection).toContain("hasJournalData");
-      expect(cashFlowSection).toContain("direct");
+      expect(cashFlowSection).toContain(".from(schema.cashRegisterTransactions)");
+      expect(cashFlowSection).toContain("eq(schema.cashRegisterTransactions.storeId, storeId)");
+      expect(cashFlowSection).not.toContain("journalEntries");
+      expect(cashFlowSection).not.toContain("supplierPayments");
+      expect(cashFlowSection).not.toContain("debtPayments");
+      expect(cashFlowSection).not.toContain("installmentPayments");
+      expect(cashFlowSection).not.toContain("deliveryTransactions");
+      expect(cashFlowSection).not.toContain("externalMaintenance");
     });
 
-    it("should include supplier payments in fallback", () => {
+    it("separates positive cash-in and cash-out drawer movements by direction and transaction type", () => {
       const cashFlowSection = extractSection(routerCode, "cashFlow:", "receivables:");
-      expect(cashFlowSection).toContain("supplier_payment");
+      expect(cashFlowSection).toContain('eq(schema.cashRegisterTransactions.direction, "in")');
+      expect(cashFlowSection).toContain('eq(schema.cashRegisterTransactions.direction, "out")');
+      expect(cashFlowSection).toContain("schema.cashRegisterTransactions.amountIQD} > 0");
+      expect(cashFlowSection).toContain(".groupBy(schema.cashRegisterTransactions.transactionType)");
+      expect(cashFlowSection).toContain("totalIn - totalOut");
     });
 
-    it("should include debt collections in fallback", () => {
+    it("uses an inclusive Baghdad business-date range via a half-open timestamp interval", () => {
       const cashFlowSection = extractSection(routerCode, "cashFlow:", "receivables:");
-      expect(cashFlowSection).toContain("debt_collection");
-    });
-
-    it("should include installment collections in fallback", () => {
-      const cashFlowSection = extractSection(routerCode, "cashFlow:", "receivables:");
-      expect(cashFlowSection).toContain("installment_collection");
-    });
-
-    it("should include delivery settlements in fallback", () => {
-      const cashFlowSection = extractSection(routerCode, "cashFlow:", "receivables:");
-      expect(cashFlowSection).toContain("delivery_settlement");
-    });
-
-    it("should include return refunds in fallback", () => {
-      const cashFlowSection = extractSection(routerCode, "cashFlow:", "receivables:");
-      expect(cashFlowSection).toContain("return_refund");
+      expect(cashFlowSection).toContain("const periodStart = businessDayStartUtc(dateFrom)");
+      expect(cashFlowSection).toContain("const periodEndExclusive = businessDayEndUtcExclusive(dateTo)");
+      expect(cashFlowSection).toContain("gte(schema.cashRegisterTransactions.createdAt, periodStart)");
+      expect(cashFlowSection).toContain("lt(schema.cashRegisterTransactions.createdAt, periodEndExclusive)");
+      expect(cashFlowSection).toContain('source: "direct" as const');
     });
   });
 });

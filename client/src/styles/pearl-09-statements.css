@@ -1,0 +1,420 @@
+/* Pearl Precision — scoped financial presentation only, no print-template rules. */
+.pearl-09 {
+  --p09-ink: #18283e;
+  --p09-muted: #5d6a7a;
+  --p09-line: #dce1e7;
+  --p09-ground: #f5f6f8;
+  --p09-success: #25634a;
+  --p09-warning: #815800;
+  --p09-danger: #9c3542;
+  color: var(--p09-ink);
+  font-family: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  font-size: 17px;
+  line-height: 1.65;
+  min-inline-size: 0;
+  padding-block-end: max(16px, env(safe-area-inset-bottom));
+}
+.pearl-09 p,
+.pearl-09 h2,
+.pearl-09 h3 {
+  text-wrap: pretty;
+}
+.pearl-09 .text-xs,
+.pearl-09 .text-sm,
+.pearl-09 [class*="text-[11px]"],
+.pearl-09 [class*="text-[0.8125rem]"] {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+.pearl-09 button,
+.pearl-09 input,
+.pearl-09 [role="combobox"] {
+  min-block-size: 44px;
+  border-radius: 8px;
+}
+.pearl-09 button:disabled {
+  cursor: not-allowed;
+}
+.pearl-09 button:focus-visible,
+.pearl-09 input:focus-visible,
+.pearl-09 [role="combobox"]:focus-visible {
+  outline: 2px solid var(--p09-ink);
+  outline-offset: 3px;
+}
+.pearl-09 .counter-panel,
+.pearl-09 .counter-table-wrap {
+  border-radius: 12px;
+}
+.pearl-09 .counter-toolbar {
+  border-radius: 12px;
+}
+.pearl-09-statement-grid {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(260px, 0.82fr) minmax(0, 2fr);
+  align-items: start;
+}
+.pearl-09-statement-grid > .lg\:col-span-2 {
+  grid-column: auto;
+  min-inline-size: 0;
+}
+.pearl-09-directory {
+  max-block-size: 680px;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overscroll-behavior: contain;
+}
+.pearl-09-account-row {
+  /* Scroll the directory instead of compressing multiline accounts. */
+  flex: none;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+  border-color: transparent;
+  border-block-end-color: var(--p09-line);
+}
+.pearl-09-account-row[aria-pressed="true"] {
+  background: var(--p09-ground);
+  border-color: var(--p09-ink);
+}
+.pearl-09-account-row > div {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.pearl-09-account-row > div > :last-child {
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+}
+.pearl-09-account-row .truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.pearl-09-account-row .counter-status {
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  white-space: normal;
+  row-gap: 2px;
+  overflow-wrap: anywhere;
+}
+.pearl-09-account-row .counter-status bdi {
+  min-inline-size: 0;
+  white-space: normal;
+}
+.pearl-09 .counter-summary {
+  background: #ffffff;
+}
+.pearl-09 .counter-summary > div {
+  border-color: var(--p09-line);
+}
+.pearl-09 .counter-summary .counter-num {
+  overflow-wrap: anywhere;
+}
+.pearl-09-section-nav {
+  background: transparent;
+  padding-block: 0;
+  border-inline: 0;
+  border-block-start: 0;
+  gap: 4px;
+}
+.pearl-09-section-nav button {
+  border-radius: 8px 8px 0 0;
+  border-inline: 0;
+  border-block-start: 0;
+  border-block-end: 2px solid transparent;
+  font-weight: 600;
+}
+.pearl-09-section-nav button[aria-pressed="true"] {
+  color: var(--p09-ink);
+  background: #ffffff;
+  border-block-end-color: var(--p09-ink);
+}
+.pearl-09-period-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.pearl-09-period-grid .counter-panel {
+  min-inline-size: 0;
+}
+.pearl-09-period-task {
+  border-color: var(--p09-line);
+}
+.pearl-09-period-task .md\:grid-cols-3 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pearl-09-period-task .md\:grid-cols-3 > div:last-child {
+  grid-column: 1 / -1;
+}
+.pearl-09-readonly,
+.pearl-09-query-progress {
+  padding-block: 12px;
+  padding-inline: 16px;
+  background: var(--p09-ground);
+  border: 1px solid var(--p09-line);
+  border-radius: 8px;
+  color: var(--p09-muted);
+}
+.pearl-09-query-progress {
+  margin-block-end: 16px;
+}
+.pearl-09-expense-list {
+  min-inline-size: 760px;
+  position: relative;
+}
+.pearl-09-expense-row [role="cell"] {
+  min-inline-size: 0;
+}
+.pearl-09-expense-dialog,
+.pearl-09-journal-dialog {
+  max-block-size: calc(
+    100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+  );
+  overflow-y: auto;
+  padding-block-end: max(24px, env(safe-area-inset-bottom));
+  border-radius: 16px;
+}
+.pearl-09-financial-dialog {
+  border-color: var(--p09-line);
+  border-radius: 16px;
+}
+.pearl-09-financial-dialog > div:last-child {
+  padding-block-end: max(12px, env(safe-area-inset-bottom));
+}
+.pearl-09-financial-dialog table th {
+  border-block-end: 1px solid var(--p09-line);
+  font-size: 0.9375rem;
+}
+.pearl-09-financial-dialog article {
+  box-shadow: none;
+  border-color: var(--p09-line);
+}
+.pearl-09-financial-dialog .sm\:hidden {
+  gap: 0;
+}
+.pearl-09-financial-dialog .sm\:hidden article {
+  border-inline: 0;
+  border-block-start: 0;
+  border-radius: 0;
+  background: #ffffff;
+}
+.pearl-09-receivables .pearl-09-aging {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--p09-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.pearl-09-aging > div {
+  border: 0;
+  border-block-end: 1px solid var(--p09-line);
+  border-inline-end: 1px solid var(--p09-line);
+  border-radius: 0;
+  padding: 16px;
+  background: #ffffff;
+}
+.pearl-09-receivables table th {
+  text-align: start;
+}
+.pearl-09-receivables table th:last-child {
+  text-align: end;
+}
+@media (max-width: 1000px) {
+  .pearl-09-statement-grid {
+    grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.6fr);
+    gap: 16px;
+  }
+  .pearl-09-period-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .pearl-09-statement-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .pearl-09-directory {
+    max-block-size: 288px;
+  }
+  [data-milon-page="AccountStatements"] .counter-toolbar > .relative.max-w-lg {
+    flex-basis: 100%;
+    min-inline-size: 0;
+  }
+  .pearl-09 [role="tablist"] {
+    display: flex;
+    max-inline-size: 100%;
+    justify-content: start;
+  }
+  .pearl-09 [role="tab"] {
+    flex-shrink: 0;
+    flex-basis: auto;
+  }
+  .pearl-09 .counter-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pearl-09 .counter-summary > div {
+    border-block-end: 1px solid var(--p09-line);
+  }
+  .pearl-09 input[type="date"] {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .pearl-09-period-task .md\:grid-cols-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pearl-09-expense-list {
+    min-inline-size: 0;
+  }
+  .pearl-09-expense-head {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .pearl-09-expense-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 8px 12px;
+    padding-block: 16px;
+  }
+  .pearl-09-expense-row > div:nth-child(2) > div {
+    flex-wrap: wrap;
+  }
+  .pearl-09-expense-row > div:nth-child(3),
+  .pearl-09-expense-row > div:nth-child(4) {
+    grid-column: 2;
+    text-align: start;
+  }
+  .pearl-09-expense-row > div:last-child {
+    grid-column: 2;
+    justify-content: start;
+    text-align: start;
+  }
+  .pearl-09-receivables .pearl-09-aging {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pearl-09-financial-dialog {
+    max-block-size: calc(100dvh - 16px - env(safe-area-inset-top));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pearl-09 *,
+  .pearl-09 *::before,
+  .pearl-09 *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+/* FinancialStatementDialog: one bounded screen scroller on narrow viewports.
+ * Append after existing screen styles. Theme-neutral; no print/export changes.
+ * The frame remains viewport-capped by milon-unified-screen.css. Its children
+ * must not compete for a shrinking inner content slot on mobile.
+ */
+@media screen and (max-width: 640px),
+  screen and (max-width: 900px) and (max-height: 500px) {
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 0;
+  }
+
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] > div {
+    flex: none;
+  }
+
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] > div.overflow-y-auto {
+    overflow: visible;
+  }
+
+  /* The description can wrap to a tall header. Do not pin it over the ledger.
+   * Shared dialog CSS continues to pin the separate 44px close control.
+   */
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] > [data-slot="dialog-header"] {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
+
+/* Existing two-date layout also fits ordinary phones; avoid two tall rows.
+ * Very narrow 320px phones retain the safe stacked native date inputs.
+ */
+@media screen and (min-width: 360px) and (max-width: 640px) {
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] > div.border-b > .grid > .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A short landscape viewport also cannot sustain the pinned flex split.
+ * Reuse the existing cards rather than forcing an 810px ledger table across it.
+ */
+@media screen and (min-width: 641px) and (max-width: 900px) and (max-height: 500px) {
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] .hidden.overflow-x-auto {
+    display: none;
+  }
+  body.milon-unified-screen.milon-counter-active
+    .pearl-09-financial-dialog[data-slot="dialog-content"] .sm\:hidden {
+    display: block;
+  }
+}
+
+/* Trellis pilot: only debt/installment statements, not the supplier or payment dialogs. */
+@keyframes xm-statement-appear { from { opacity: 0; } to { opacity: 1; } }
+@keyframes xm-statement-dismiss { from { opacity: 1; } to { opacity: 0; } }
+@media screen {
+  .pearl-09-financial-dialog, [data-statement-opener] { --xm-statement-ring: #b51e31; }
+  .dark :is(.pearl-09-financial-dialog, [data-statement-opener]) { --xm-statement-ring: #ff535b; }
+  .pearl-09-financial-dialog {
+    --xm-statement-caption: .25rem;
+    --xm-statement-related: .5rem;
+    --xm-statement-group: 1rem;
+  }
+  .pearl-09-financial-dialog [data-statement-period] > .grid,
+  .pearl-09-financial-dialog [data-statement-period] > .grid > .grid,
+  .pearl-09-financial-dialog [data-statement-actions] .flex { gap: var(--xm-statement-related); }
+  .pearl-09-financial-dialog [data-statement-period] label { gap: var(--xm-statement-caption); }
+  .pearl-09-financial-dialog [data-slot="dialog-description"] { margin-block-start: var(--xm-statement-caption); }
+  .pearl-09-financial-dialog :is([data-statement-period], [data-statement-actions]) :is(button, input) { min-block-size: 44px; }
+  @media (min-width: 768px) {
+    .pearl-09-financial-dialog [data-statement-period] > .grid { column-gap: var(--xm-statement-group); }
+  }
+  html body.milon-unified-screen.milon-counter-active .pearl-09-financial-dialog[data-slot="dialog-content"] :is([data-statement-heading], button, input):focus-visible,
+  html body.milon-unified-screen.milon-counter-active :is([data-milon-page="Debts"], [data-milon-page="Installments"]) button[data-statement-opener]:focus-visible {
+    outline: 2px solid var(--xm-statement-ring) !important;
+    outline-offset: 2px !important;
+    box-shadow: none !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .pearl-09-financial-dialog[data-slot="dialog-content"] [data-statement-heading] { inline-size: fit-content; max-inline-size: 100%; border-radius: 3px; }
+  /* Do not animate focus outlines inherited from general workspace surfaces. */
+  html body.milon-unified-screen.milon-counter-active :is(.pearl-09-financial-dialog, .xm-statement-overlay)[data-state] { transition: none !important; }
+  html body.milon-unified-screen.milon-counter-active :is(.pearl-09-financial-dialog, .xm-statement-overlay)[data-state="open"] {
+    animation: xm-statement-appear 120ms ease-out both !important;
+  }
+  html body.milon-unified-screen.milon-counter-active :is(.pearl-09-financial-dialog, .xm-statement-overlay)[data-state="closed"] {
+    animation: xm-statement-dismiss 80ms ease-in both !important;
+  }
+}
+@media screen and (prefers-reduced-motion: reduce) {
+  html body.milon-unified-screen.milon-counter-active :is(.pearl-09-financial-dialog, .xm-statement-overlay)[data-state] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media screen and (forced-colors: active) {
+  html body.milon-unified-screen.milon-counter-active :is(.pearl-09-financial-dialog, [data-statement-opener]) { --xm-statement-ring: Highlight; }
+}

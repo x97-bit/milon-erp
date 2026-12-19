@@ -1,0 +1,723 @@
+import { useState, useEffect } from "react";
+import { trpc } from "@/lib/trpc";
+import type { Card } from "../../../../server/statementDirectory";
+import type { FinancialStatement } from "@shared/financialStatement";
+import { Report, type ReportData, type Money } from "./Report";
+import { previousReportPeriod, reportDocumentKey } from "./reportModel";
+import type { StatementActivityResult } from "../../../../server/statementActivity";
+import { words, type Lang } from "./words";
+export type Context = {
+  card: Card;
+  lang: Lang;
+  compact: boolean;
+  dateFrom?: string;
+  dateTo?: string;
+  period: string;
+  comparisonPeriod?: { dateFrom: string; dateTo: string };
+};
+const opts = {
+  retry: false,
+  refetchOnMount: "always" as const,
+  placeholderData: undefined,
+};
+const money = (n: number, c: Money) =>
+  Number.isFinite(n)
+    ? `${n.toLocaleString("en-US", { minimumFractionDigits: c === "USD" ? 2 : 0, maximumFractionDigits: 2 })} ${c}`
+    : "—";
+function base(p: Context, title: string): ReportData {
+  return {
+    title,
+    identity: [p.card.name, p.card.code].filter(Boolean).join(" · "),
+    period: p.period,
+    status: "unchecked",
+    warnings: [],
+    rows: [],
+    summary: [],
+  };
+}
+function period(p: Context) {
+  return { dateFrom: p.dateFrom, dateTo: p.dateTo };
+}
+function Pending({
+  lang,
+  error,
+  retry,
+}: {
+  lang: Lang;
+  error: boolean;
+  retry: () => unknown;
+}) {
+  const t = words(lang);
+  return (
+    <div className="sh-blank" role={error ? "alert" : "status"}>
+      {error ? (
+        <>
+          <p>
+            {t(
+              "تعذر تأكيد بيانات الكشف. التصدير متوقف.",
+              "Statement unavailable. Export disabled.",
+              "پشتڕاستکردنەوەی کەشف سەرکەوتوو نەبوو.",
+            )}
+          </p>
+          <button
+            type="button"
+            className="sh-more"
+            onClick={() => void retry()}
+          >
+            {t("إعادة المحاولة", "Retry", "دووبارە")}
+          </button>
+        </>
+      ) : (
+        t("جارٍ تحميل الكشف…", "Loading statement…", "کەشف بار دەکرێت…")
+      )}
+    </div>
+  );
+}
+function renderData(p: Context, data: ReportData) {
+  return (
+    <Report key={p.period} data={data} lang={p.lang} compact={p.compact} />
+  );
+}
+const currencies = ["IQD", "USD"] as const;
+type LedgerRow = {
+  date: string;
+  type: string;
+  description: string;
+  referenceId: string;
+  currency: Money;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+};
+function ledger(
+  p: Context,
+  data: ReportData,
+  entries: LedgerRow[],
+  totals: Record<Money, { opening: number; closing: number; current: number }>,
+) {
+  const t = words(p.lang),
+    supplier = p.card.kind === "supplier";
+  const types: Record<string, string> = {
+    purchase: supplier
+      ? t("مشتريات", "Purchase", "کڕین")
+      : t("إضافة دين", "Debt added", "زیادکردنی قەرز"),
+    payment: t("تسديد", "Payment", "پارەدان"),
+    debt_payment: t("تحصيل", "Collection", "وەرگرتن"),
+    installment_opened: t("عقد أقساط", "Contract opened", "گرێبەست"),
+    installment_payment: t("دفعة قسط", "Instalment paid", "قیستی دراو"),
+    return: t("مرتجع", "Return", "گەڕاندنەوە"),
+    debt_refund: t("رد دفعة", "Refund", "گەڕاندنەوەی پارە"),
+    installment_refund: t("رد قسط", "Contract refund", "گەڕاندنەوەی قیست"),
+    payment_reversal: t("عكس دفعة", "Reversal", "هەڵوەشاندنەوە"),
+    debt_payment_reversal: t("عكس دفعة", "Reversal", "هەڵوەشاندنەوە"),
+  };
+  data.rows = entries.map((r) => ({
+    date: r.date,
+    type: types[r.type] || t("تعديل", "Adjustment", "ڕێکخستن"),
+    description: r.description,
+    reference: r.referenceId,
+    amount: r.debit - r.credit,
+    balance: r.runningBalance,
+    currency: r.currency,
+  }));
+  for (const c of currencies) {
+    const u = totals[c];
+    const by = entries.filter((r) => r.currency === c);
+    if (!u.current && !u.opening && !u.closing && !by.length && entries.length)
+      continue;
+    const sum = (f: "debit" | "credit") =>
+      by.reduce((x, r) => x + Math.round(r[f] * 100), 0) / 100;
+    for (const [label, n] of [
+      [t("أول الفترة", "Opening", "سەرەتا"), u.opening],
+      [t("الزيادات", "Increases", "زیادبوون"), sum("debit")],
+      [t("التخفيضات", "Decreases", "کەمبوونەوە"), sum("credit")],
+      [t("آخر الفترة", "Closing", "کۆتایی"), u.closing],
+      [t("الحالي", "Current", "ئێستا"), u.current],
+    ] as const)
+      data.summary.push({ label, value: money(n, c) });
+  }
+  return data;
+}
+function activeStore(): string | undefined {
+  try { return sessionStorage.getItem("currentStoreId") || undefined; } catch { return undefined; }
+}
+function Customer(p: Context) {
+  const { card, lang, compact } = p,
+    t = words(lang),
+    legacy = card.legacyName !== undefined;
+  const [store] = useState(activeStore);
+  const [page, setPage] = useState(0);
+  const [pages, setPages] = useState<{ documents: NonNullable<ReportData["documents"]>; last: number; next: number | null; storeId?: string; incomplete: boolean }>({ documents: [], last: -1, next: null, incomplete: false });
+  const identity = legacy ? { customerName: card.legacyName } : { customerProfileId: card.id };
+  const q = trpc.accounting.statements.customer.useQuery(
+    {
+      ...period(p),
+      ...identity,
+    },
+    opts,
+  );
+  const comparison = trpc.accounting.statements.customer.useQuery(
+    { ...identity, ...p.comparisonPeriod },
+    { ...opts, enabled: !compact && !!p.comparisonPeriod },
+  );
+  const refs = trpc.statementActivity.documents.useQuery(
+    { customerProfileId: card.id, ...period(p), page, expectedStoreId: store ?? pages.storeId },
+    { ...opts, enabled: !legacy && !compact },
+  );
+  const validRefs = (value: StatementActivityResult | undefined) => !!value && value.customerProfileId === card.id && !!value.paging && value.paging.page === page && !!value.paging.storeId && value.paging.storeId !== "default" && (!store || value.paging.storeId === store) && (!pages.storeId || value.paging.storeId === pages.storeId) && (!activeStore() || activeStore() === value.paging.storeId);
+  useEffect(() => {
+    const value = refs.data;
+    if (compact || legacy || refs.isFetching || refs.isError || !validRefs(value)) return;
+    setPages(previous => {
+      if (previous.last === page) return previous;
+      if (page !== previous.last + 1) return previous;
+      const seen = new Set(previous.documents.map(reportDocumentKey));
+      let duplicate = false;
+      const fresh = value!.documents.filter(doc => {
+        const key = reportDocumentKey(doc);
+        if (seen.has(key)) { duplicate = true; return false; }
+        seen.add(key); return true;
+      });
+      const documents = [...previous.documents, ...fresh].sort((a, b) => b.date.localeCompare(a.date) || a.kind.localeCompare(b.kind) || b.id.localeCompare(a.id));
+      return { documents, last: page, next: value!.paging!.nextPage, storeId: value!.paging!.storeId, incomplete: previous.incomplete || duplicate || value!.evidenceIncomplete !== false };
+    });
+  }, [refs.data, refs.isFetching, refs.isError, page, compact, legacy, card.id, store, pages.storeId]);
+  const a = q.data;
+  const expectedIdentity = legacy ? "legacy:" + card.legacyName : "profile:" + card.id;
+  const comparing = !compact && !!p.comparisonPeriod;
+  const bad =
+    q.isError ||
+    (!!a && a.statementKey !== expectedIdentity) ||
+    (comparing && (comparison.isError || (!!comparison.data && comparison.data.statementKey !== expectedIdentity)));
+  if (bad || q.isFetching || !a)
+    return <Pending lang={lang} error={bad} retry={() => { void q.refetch(); if (comparing) void comparison.refetch(); }} />;
+  if (comparing && (comparison.isFetching || !comparison.data))
+    return <Pending lang={lang} error={false} retry={comparison.refetch} />;
+  const data = base(
+    p,
+    t(
+      "ذمم الزبون · الديون والأقساط",
+      "Customer · debts & contracts",
+      "قەرز و قیستی کڕیار",
+    ),
+  );
+  data.status = a.auditStatus || "unchecked";
+  data.warnings = a.warnings.map(
+    (w) =>
+      `${w.message} · ${w.referenceId} · ${w.amount ? money(w.amount, w.currency) : w.currency}`,
+  );
+  if (legacy) {
+    data.warnings.unshift(
+      t(
+        "تجميع حسب اسم تاريخي، مو ملف شخص محدد.",
+        "Historical name group, not a verified person.",
+        "گرووپی ناوی مێژووییە، نەک کەسێکی دیاریکراو.",
+      ),
+    );
+    if (data.status === "matched") data.status = "legacy";
+  }
+  if (!compact && !legacy) {
+    if (refs.isFetching)
+      return <Pending lang={lang} error={false} retry={refs.refetch} />;
+    if (refs.isError || !validRefs(refs.data))
+      return <Pending lang={lang} error retry={refs.refetch} />;
+    if (pages.last !== page) return <Pending lang={lang} error={false} retry={refs.refetch} />;
+    data.documents = pages.documents;
+    data.notes = [
+      t(
+        "الفواتير والمرتجعات والصيانة مراجع فقط. أثرها المالي يُحتسب من حركات الذمم، ولا تُجمع قيم المستندات مع الرصيد.",
+        "Documents are references only. Only ledger entries affect the balance.",
+        "بەڵگەکان تەنیا سەرچاوەن و بۆ باڵانس کۆ ناکرێنەوە.",
+      ),
+      t(
+        "المستندات تُقرأ بصفحات مستقلة؛ ليست لقطة واحدة. حمّل الباقي أو ضيّق الفترة، ويظل أي نقص أو تكرار معلناً.",
+        "Document pages are separate reads, not one snapshot. Load remaining pages or narrow the period; gaps and duplicates stay flagged.",
+        "لاپەڕەکانی بەڵگە خوێندنەوەی جیاوازن، نە یەک وێنە. ماوەکە بار بکە یان ماوە تەسک بکەرەوە؛ کەموکوڕی و دووبارە دیارن.",
+      ),
+    ];
+    if (pages.incomplete || pages.next !== null) {
+      if (data.status !== "review") data.status = "incomplete";
+      data.warnings.push(
+        t(
+          "المستندات المتاحة محدودة بالصلاحيات أو عدد النتائج أو اكتمال الروابط. ضيّق الفترة للمراجعة.",
+          "Documents limited by access, result caps or link quality. Narrow the period.",
+          "بەڵگەکان بە دەسەڵات، بەستەر یان ژمارە سنووردارن.",
+        ),
+      );
+    }
+  }
+  if (comparing && comparison.data) {
+    const prior = comparison.data;
+    const priorData = ledger(p, base(p, data.title), prior.entries, prior.totalsByCurrency);
+    data.comparison = {
+      period: `${p.comparisonPeriod!.dateFrom} — ${p.comparisonPeriod!.dateTo}`,
+      status: legacy && prior.auditStatus === "matched" ? "legacy" : prior.auditStatus || "unchecked",
+      warnings: prior.warnings.map(w => `${w.message} · ${w.referenceId} · ${w.amount ? money(w.amount, w.currency) : w.currency}`),
+      summary: priorData.summary,
+    };
+    data.notes = [...(data.notes ?? []), t("المقارنة قراءتان مستقلتان وليست لقطة واحدة. الرصيد الحالي يشمل كل الفترات، ولا تُحسب فروق مالية جديدة.", "Comparison uses independent reads, not one snapshot. Current balances cover all dates; no new financial differences are calculated.", "بەراورد خوێندنەوەی سەربەخۆیە، نە یەک وێنە. باڵانسی ئێستا بۆ هەموو ماوەکانە؛ جیاوازی دارایی نوێ حیساب ناکرێت.")];
+  }
+  return <>{renderData(p, ledger(p, data, a.entries, a.totalsByCurrency))}{!compact && !legacy && pages.next !== null && <div className="sh-dates"><p role="status">{t("مستندات محمّلة", "Loaded reference documents", "بەڵگە بارکراوەکان")}: {pages.documents.length}</p><button type="button" onClick={() => {
+    if (validRefs(refs.data) && pages.next !== null && pages.next === page + 1) setPage(pages.next);
+  }}>{t("تحميل الصفحة التالية من المستندات", "Load next document page", "بارکردنی لاپەڕەی دواتری بەڵگە")}</button></div>}</>;
+}
+function Supplier(p: Context) {
+  const { card, lang } = p,
+    t = words(lang);
+  const q = trpc.accounting.statements.supplier.useQuery(
+    { supplierId: card.id, ...period(p) },
+    opts,
+  );
+  const a = q.data;
+  const bad = q.isError || (!!a && a.supplier.id !== card.id);
+  if (bad || q.isFetching || !a)
+    return <Pending lang={lang} error={bad} retry={q.refetch} />;
+  const data = base(p, t("كشف المورد", "Supplier statement", "کەشفی دابینکەر"));
+  data.summary.push({
+    label: t("الكمية المشتراة", "Units purchased", "ژمارەی کڕدراو"),
+    value: String(
+      a.entries.reduce(
+        (n, r) => n + (r.type === "purchase" ? r.quantity : 0),
+        0,
+      ),
+    ),
+  });
+  for (const c of currencies) {
+    const all = a.entries.filter((r) => r.currency === c);
+    if (!all.length) continue;
+    for (const [type, name] of [
+      ["purchase", t("المشتريات", "Purchases", "کڕین")],
+      ["payment", t("المدفوع", "Paid", "دراو")],
+      ["payment_reversal", t("عكس دفعة", "Reversals", "هەڵوەشاندنەوە")],
+    ] as const) {
+      const amount =
+        all
+          .filter((r) => r.type === type)
+          .reduce((n, r) => n + Math.round((r.debit || r.credit) * 100), 0) /
+        100;
+      data.summary.push({ label: name, value: money(amount, c) });
+    }
+  }
+  return renderData(p, ledger(p, data, a.entries, a.totalsByCurrency));
+}
+export function recordReport(
+  a: FinancialStatement,
+  lang: Lang,
+  label: string,
+): ReportData {
+  const t = words(lang);
+  const c = a.currency;
+  const title =
+    a.kind === "installment"
+      ? t("كشف العقد", "Contract statement", "کەشفی گرێبەست")
+      : a.direction === "payable"
+        ? t("كشف الدين · علينا", "Debt · payable", "قەرز · لەسەر ئێمە")
+        : t("كشف الدين · لنا", "Debt · receivable", "قەرز · بۆ ئێمە");
+  const summary = (
+    [
+      [t("أول الفترة", "Opening", "سەرەتا"), a.openingBalance],
+      [t("الزيادات", "Increases", "زیادبوون"), a.periodIncreases],
+      [t("التخفيضات", "Decreases", "کەمبوونەوە"), a.periodDecreases],
+      [t("إقفال الفترة", "Closing", "کۆتایی"), a.closingBalance],
+      [t("الرصيد الحالي", "Current", "ئێستا"), a.currentBalance],
+      [
+        t("الإجمالي المسجل", "Registered total", "کۆی تۆمارکراو"),
+        a.registeredTotal,
+      ],
+      [
+        t("المدفوع المسجل", "Registered paid", "دراوی تۆمارکراو"),
+        a.registeredPaid,
+      ],
+    ] as const
+  ).map(([label, n]) => ({ label, value: money(n, c) }));
+  const status = a.warnings.length
+    ? a.warnings.every((w) => /غير مؤرخ|غير مفصل/.test(w))
+      ? "legacy"
+      : "review"
+    : "matched";
+  return {
+    title,
+    identity: [a.storeName, a.partyName, a.id].join(" · "),
+    period: label,
+    status,
+    warnings: a.warnings,
+    summary,
+    notes: a.schedule
+      ? [
+          `${t("عدد الأشهر", "Months", "مانگ")}: ${a.schedule.numberOfMonths} · ${t("القسط الشهري", "Monthly payment", "قیستی مانگانە")}: ${money(a.schedule.monthlyPayment, c)}`,
+        ]
+      : [],
+    rows: a.rows.map((r) => ({
+      date: r.date,
+      type: r.paymentMethod || r.description,
+      description: [r.description, r.notes].filter(Boolean).join(" · "),
+      reference: r.reference || r.id,
+      currency: c,
+      amount: r.increase - r.decrease,
+      balance: r.balance,
+    })),
+  };
+}
+function RecordView(p: Context) {
+  const { card, lang } = p;
+  const input = { id: card.id, ...period(p) };
+  const debt = trpc.debts.statement.useQuery(input, {
+    ...opts,
+    enabled: card.kind === "debt",
+  });
+  const contract = trpc.installments.statement.useQuery(input, {
+    ...opts,
+    enabled: card.kind === "installment",
+  });
+  const q = card.kind === "debt" ? debt : contract,
+    a = q.data;
+  const bad =
+    q.isError ||
+    (!!a &&
+      (a.id !== card.id ||
+        a.kind !== card.kind ||
+        a.period.dateFrom !== (p.dateFrom ?? null) ||
+        a.period.dateTo !== (p.dateTo ?? null)));
+  if (bad || q.isFetching || !a)
+    return <Pending lang={lang} error={bad} retry={q.refetch} />;
+  return renderData(p, recordReport(a, lang, p.period));
+}
+function Delivery(p: Context) {
+  const { card, lang } = p,
+    t = words(lang);
+  const q = trpc.delivery.listTransactions.useQuery(
+    { companyId: card.id, limit: 2001 },
+    opts,
+  );
+  const all = q.data;
+  const bad = q.isError || !!all?.some((r) => r.deliveryCompanyId !== card.id);
+  if (bad || q.isFetching || !all)
+    return <Pending lang={lang} error={bad} retry={q.refetch} />;
+  const data = base(p, t("كشف التوصيل", "Delivery statement", "کەشفی گەیاندن"));
+  if (all.length > 2000) {
+    data.status = "incomplete";
+    data.warnings.push(
+      t(
+        "أحدث 2000 حركة فقط.",
+        "Latest 2,000 records only.",
+        "تەنیا ٢٠٠٠ جووڵەی کۆتایی.",
+      ),
+    );
+  }
+  const rows = all
+    .slice(0, 2000)
+    .filter(
+      (r) =>
+        (!p.dateFrom || r.transactionDate >= p.dateFrom) &&
+        (!p.dateTo || r.transactionDate <= p.dateTo),
+    )
+    .reverse();
+  for (const c of currencies) {
+    const value = c === "IQD" ? card.iqd : card.usd;
+    if (value != null)
+      data.summary.push({
+        label: t(
+          "المعلّق الحالي · كل الفترات",
+          "Current pending · all time",
+          "هەڵپەسێردراوی ئێستا",
+        ),
+        value: money(value, c),
+      });
+    let settled = 0,
+      issued = 0;
+    for (const r of rows) {
+      const paid = r.transactionType === "settlement";
+      const n = c === "IQD" ? r.amountDinar : r.amountUSD;
+      if (
+        n == null ||
+        !Number.isFinite(Number(n)) ||
+        (!paid && r.transactionType !== "sale")
+      ) {
+        data.status = "incomplete";
+        continue;
+      }
+      const amount = Number(n);
+      if (!amount) continue;
+      if (paid) settled += amount;
+      else issued += amount;
+      data.rows.push({
+        date: r.transactionDate,
+        type: paid
+          ? t("تسوية", "Settlement", "یەکلاییکردنەوە")
+          : t("توصيل", "Delivery", "گەیاندن"),
+        description: r.notes || "",
+        reference: r.reference || r.saleId || r.id,
+        amount: (paid ? -1 : 1) * amount,
+        balance: null,
+        currency: c,
+      });
+    }
+    if (issued || settled)
+      data.summary.push(
+        {
+          label: t("توصيل الفترة", "Deliveries in period", "گەیاندنی ماوە"),
+          value: money(issued, c),
+        },
+        {
+          label: t(
+            "تسويات الفترة",
+            "Settlements in period",
+            "یەکلاییکردنەوەی ماوە",
+          ),
+          value: money(settled, c),
+        },
+      );
+  }
+  data.rows.sort((a, b) => a.date.localeCompare(b.date));
+  return renderData(p, data);
+}
+function Repair(p: Context) {
+  const { card, lang } = p,
+    t = words(lang);
+  const q = trpc.externalMaintenance.getById.useQuery({ id: card.id }, opts);
+  const a = q.data,
+    bad = q.isError || (!!a && a.id !== card.id);
+  if (bad || q.isFetching || !a)
+    return <Pending lang={lang} error={bad} retry={q.refetch} />;
+  const data = base(
+    p,
+    t("كشف الصيانة", "Repair statement", "کەشفی چاککردنەوە"),
+  );
+  data.summary = [
+    { label: t("الجهاز", "Device", "ئامێر"), value: a.deviceModel },
+    { label: t("الاستلام", "Received", "وەرگرتن"), value: a.receivedDate },
+    { label: t("الحالة", "Status", "دۆخ"), value: a.status },
+  ];
+  data.notes = [
+    t(
+      "سجل خدمة فقط. لا يثبت الدفع أو المديونية.",
+      "Service record only, not proof of payment or debt.",
+      "تۆماری خزمەتگوزارییە، نەک بەڵگەی پارەدان.",
+    ),
+  ];
+  if (a.status === "delivered" && a.chargeAmount != null) {
+    data.summary.push({
+      label: t("أجور الخدمة", "Service charge", "کرێی خزمەت"),
+      value: money(a.chargeAmount, "IQD"),
+    });
+    data.documents = [
+      {
+        id: a.id,
+        kind: "maintenance",
+        date: a.completedDate || "—",
+        description: a.deviceModel,
+        reference: a.id,
+        iqd: a.chargeAmount,
+        usd: null,
+      },
+    ];
+  }
+  return renderData(p, data);
+}
+function Staff(p: Context) {
+  const { card, lang } = p,
+    t = words(lang);
+  const input = { employeeId: card.id };
+  const q = trpc.hr.payroll.employeeStatement.useQuery(input, opts),
+    extra = trpc.statementDirectory.employeeExtras.useQuery(input, opts);
+  const a = q.data,
+    bad = q.isError || extra.isError || (!!a && a.employee.id !== card.id);
+  if (bad || q.isFetching || extra.isFetching || !a || !extra.data)
+    return (
+      <Pending
+        lang={lang}
+        error={bad}
+        retry={() => {
+          void q.refetch();
+          void extra.refetch();
+        }}
+      />
+    );
+  const data = base(
+    p,
+    t("كشف الموظف", "Employee statement", "کەشفی فەرمانبەر"),
+  );
+  for (const c of currencies) {
+    const own = a.totalsByCurrency[c];
+    const adv = extra.data.advances.filter((x) => x.currency === c);
+    if (!adv.length && !own.accrued && !own.paid) continue;
+    data.summary.push(
+      {
+        label: t("صافي الرواتب", "Net payroll", "مووچەی پاک"),
+        value: money(own.accrued, c),
+      },
+      { label: t("المدفوع", "Paid", "دراو"), value: money(own.paid, c) },
+      {
+        label: t("المتبقي", "Outstanding", "ماوە"),
+        value: money(own.outstanding, c),
+      },
+      {
+        label: t("سلف مسجّلة", "Advances recorded", "پێشەکی"),
+        value: money(
+          adv.reduce((s, r) => s + Number(r.amount), 0),
+          c,
+        ),
+      },
+    );
+  }
+  for (const k of ["reward", "penalty"])
+    data.summary.push({
+      label:
+        k === "reward"
+          ? t("مكافآت", "Rewards", "پاداشت")
+          : t("خصومات", "Deductions", "لێبڕین"),
+      value: money(
+        extra.data.rewards.reduce(
+          (s, r) => s + (r.type === k ? Number(r.amount) : 0),
+          0,
+        ),
+        "IQD",
+      ),
+    });
+  data.notes = [
+    t(
+      "السلف والمكافآت والخصومات معلومات مستقلة. لا تُخصم مرة ثانية من صافي الرواتب.",
+      "Advances and adjustments are informational, not applied again.",
+      "پێشەکی و لێبڕین دووبارە لە مووچە لێ نابڕدرێن.",
+    ),
+  ];
+  data.rows = a.entries.map((r) => ({
+    date: String(r.period),
+    type: String(r.status),
+    description: `${t("الصافي", "Net", "پاک")}: ${money(Number(r.accrued), r.currency as Money)} · ${t("المدفوع", "Paid", "دراو")}: ${money(Number(r.paid), r.currency as Money)}`,
+    reference: String(r.paymentReference || r.id),
+    amount: Number(r.accrued) - Number(r.paid),
+    balance: Number(r.remaining),
+    currency: r.currency as Money,
+  }));
+  return renderData(p, data);
+}
+export function StatementBody({
+  card,
+  lang,
+  compact,
+}: {
+  card: Card;
+  lang: Lang;
+  compact: boolean;
+}) {
+  const [from, fromSet] = useState(""),
+    [to, toSet] = useState("");
+  const [dateMode, setDateMode] = useState<"range" | "asOf">("range");
+  const [compare, setCompare] = useState(false);
+  const t = words(lang);
+  const enabled = !compact && !["maintenance", "employee"].includes(card.kind);
+  const customer = enabled && card.kind === "customer";
+  const asOf = customer && dateMode === "asOf";
+  const effectiveFrom = asOf ? "" : from;
+  const invalid = enabled && !!effectiveFrom && !!to && effectiveFrom > to;
+  const range = `${effectiveFrom}/${to}`;
+  const [stable, setStable] = useState(range);
+  useEffect(() => {
+    const timer = setTimeout(() => setStable(range), 220);
+    return () => clearTimeout(timer);
+  }, [range]);
+  function quick(mode: "today" | "week" | "month") {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Baghdad",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    const start = new Date(today + "T00:00:00Z");
+    if (mode === "week") start.setUTCDate(start.getUTCDate() - 6);
+    if (mode === "month") start.setUTCDate(1);
+    const first = start.toISOString().slice(0, 10);
+    setDateMode("range");
+    fromSet(first);
+    toSet(today);
+    setStable(`${first}/${today}`);
+  }
+  const previous = customer && compare && !asOf ? previousReportPeriod(effectiveFrom, to) : undefined;
+  const p = {
+    card,
+    lang,
+    compact,
+    dateFrom: (enabled && effectiveFrom) || undefined,
+    dateTo: (enabled && to) || undefined,
+    comparisonPeriod: previous,
+    period:
+      enabled && (effectiveFrom || to)
+        ? asOf ? `${t("حتى تاريخ", "As of", "تا بەرواری")} ${to}` : `${effectiveFrom || "…"} — ${to || "…"}`
+        : t("كل الفترات", "All dates", "هەموو ماوەکان"),
+  };
+  const Target = {
+    customer: Customer,
+    supplier: Supplier,
+    installment: RecordView,
+    debt: RecordView,
+    delivery: Delivery,
+    maintenance: Repair,
+    employee: Staff,
+  }[card.kind];
+  return (
+    <>
+      {enabled && (
+        <div className="sh-dates">
+          {customer && <label>{t("نطاق التاريخ", "Date scope", "سنوری بەروار")}<select value={dateMode} onChange={event => setDateMode(event.target.value as "range" | "asOf")}><option value="range">{t("فترة", "Date range", "ماوە")}</option><option value="asOf">{t("حتى تاريخ", "As of", "تا بەرواری")}</option></select></label>}
+          {!asOf && <label>
+            {t("من", "From", "لە")}
+            <input
+              type="date"
+              value={from}
+              max={to || "9999-12-31"}
+              onChange={(e) => fromSet(e.target.value)}
+            />
+          </label>}
+          <label>
+            {asOf ? t("حتى تاريخ", "As of", "تا بەرواری") : t("إلى", "To", "بۆ")}
+            <input
+              type="date"
+              value={to}
+              min={effectiveFrom}
+              max="9999-12-31"
+              onChange={(e) => toSet(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              fromSet("");
+              toSet("");
+              setDateMode("range");
+              setCompare(false);
+              setStable("/");
+            }}
+          >
+            {t("كل الفترات", "All dates", "هەموو ماوەکان")}
+          </button>
+          <button type="button" onClick={() => quick("today")}>
+            {t("اليوم", "Today", "ئەمڕۆ")}
+          </button>
+          <button type="button" onClick={() => quick("week")}>
+            {t("آخر ٧ أيام", "Last 7 days", "٧ ڕۆژی ڕابردوو")}
+          </button>
+          <button type="button" onClick={() => quick("month")}>
+            {t("هذا الشهر", "This month", "ئەم مانگە")}
+          </button>
+          {customer && <label><span>{t("مقارنة بالفترة السابقة المساوية", "Compare equal preceding period", "بەراورد بە ماوەی پێشووی یەکسان")}</span><input type="checkbox" checked={compare && !asOf} disabled={asOf} onChange={event => setCompare(event.target.checked)} /></label>}
+        </div>
+      )}
+      {customer && <p className="sh-note">{t("حتى تاريخ يستخدم رصيد إقفال الكشف، وليس الرصيد الحالي لكل الفترات. للمقارنة اختر بداية ونهاية؛ تُقرأ الفترة السابقة مستقلة دون إعادة حساب الأرصدة.", "As of uses statement closing, not the all-time current balance. Comparison requires both dates and reads the preceding period independently without recalculating balances.", "تا بەروار باڵانسی کۆتایی کەشفە، نە باڵانسی ئێستای هەموو ماوەکان. بۆ بەراورد هەردوو بەروار هەڵبژێرە؛ ماوەی پێشوو سەربەخۆ دەخوێنرێتەوە.")}</p>}
+      {customer && compare && !asOf && !previous && !invalid && <p role="status" className="sh-note">{t("اختر تاريخَي البداية والنهاية لتفعيل المقارنة.", "Choose both dates to enable comparison.", "بۆ چالاککردنی بەراورد هەردوو بەروار هەڵبژێرە.")}</p>}
+      {invalid ? (
+        <p role="alert" className="sh-note">
+          {t(
+            "تاريخ البداية بعد نهاية الفترة",
+            "Start is after end",
+            "سەرەتا دوای کۆتاییە",
+          )}
+        </p>
+      ) : stable !== range ? (
+        <Pending lang={lang} error={false} retry={() => {}} />
+      ) : (
+        <Target {...p} key={`${card.kind}:${card.id}:${p.period}:${previous ? previous.dateFrom + previous.dateTo : ""}`} />
+      )}
+    </>
+  );
+}

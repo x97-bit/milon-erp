@@ -109,7 +109,7 @@ export function auditTrail(config: AuditConfig) {
 
       if (config.captureInput && rawInput) {
         // Sanitize sensitive fields before logging
-        details.input = sanitizeForAudit(rawInput as Record<string, any>);
+        details.input = sanitizeForAudit(rawInput);
       }
 
       // Fire-and-forget: don't await to avoid slowing down the response
@@ -155,22 +155,47 @@ function extractResourceId(input: any, result: any): string | undefined {
 }
 
 /**
- * Remove sensitive fields from input before logging
+ * Remove sensitive fields from input before logging. Inputs can contain nested
+ * objects and arrays, so matching must be recursive and key-normalized rather
+ * than a shallow, case-sensitive deny list.
  */
-function sanitizeForAudit(input: Record<string, any>): Record<string, any> {
-  const sensitiveKeys = ["password", "currentPassword", "newPassword", "token", "secret", "apiKey"];
-  const sanitized: Record<string, any> = {};
-  
-  for (const [key, value] of Object.entries(input)) {
-    if (sensitiveKeys.includes(key)) {
-      sanitized[key] = "[REDACTED]";
-    } else if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-      sanitized[key] = sanitizeForAudit(value);
-    } else {
-      sanitized[key] = value;
-    }
+const MAX_AUDIT_DEPTH = 8;
+const MAX_AUDIT_ARRAY_ITEMS = 100;
+const MAX_AUDIT_STRING_LENGTH = 4_096;
+const SENSITIVE_AUDIT_KEYS = new Set([
+  "password", "currentpassword", "newpassword", "passwordhash", "token",
+  "accesstoken", "refreshtoken", "secret", "apikey", "authorization",
+  "cookie", "credential", "passphrase", "privatekey", "sessionid",
+]);
+
+function isSensitiveAuditKey(key: string): boolean {
+  return SENSITIVE_AUDIT_KEYS.has(key.replace(/[^a-z0-9]/gi, "").toLowerCase());
+}
+
+export function sanitizeForAudit(input: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+  if (depth >= MAX_AUDIT_DEPTH) return "[TRUNCATED_DEPTH]";
+  if (typeof input === "string") {
+    return input.length > MAX_AUDIT_STRING_LENGTH
+      ? `${input.slice(0, MAX_AUDIT_STRING_LENGTH)}[TRUNCATED]`
+      : input;
   }
-  
+  if (input === null || typeof input !== "object") return input;
+  if (seen.has(input)) return "[CIRCULAR]";
+  seen.add(input);
+
+  if (Array.isArray(input)) {
+    const items = input.slice(0, MAX_AUDIT_ARRAY_ITEMS)
+      .map((value) => sanitizeForAudit(value, depth + 1, seen));
+    if (input.length > MAX_AUDIT_ARRAY_ITEMS) items.push("[TRUNCATED_ARRAY]");
+    return items;
+  }
+
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    sanitized[key] = isSensitiveAuditKey(key)
+      ? "[REDACTED]"
+      : sanitizeForAudit(value, depth + 1, seen);
+  }
   return sanitized;
 }
 
@@ -200,15 +225,15 @@ export const auditSaleUpdate = auditTrail({
 export const auditSaleDelete = auditTrail({
   resource: "sales",
   action: "delete",
-  getResourceId: (input) => typeof input === "string" ? input : input?.id,
-  getDetails: (input) => ({ deletedId: typeof input === "string" ? input : input?.id }),
+  getResourceId: (input) => input?.id,
+  getDetails: (input) => ({ voidedId: input?.id, reason: input?.reason }),
 });
 
 /** Audit: Bulk sales deleted */
 export const auditSaleBulkDelete = auditTrail({
   resource: "sales",
   action: "bulk_delete",
-  getDetails: (input) => ({ deletedIds: input, count: Array.isArray(input) ? input.length : 0 }),
+  getDetails: (input) => ({ voidedIds: input?.ids || [], count: input?.ids?.length || 0, reason: input?.reason }),
 });
 
 /** Audit: Sale item updated */

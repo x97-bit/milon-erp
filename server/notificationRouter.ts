@@ -3,7 +3,8 @@ import { db, schema } from "./db";
 import { eq, and, desc, sql, isNull, or } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { router, protectedProcedure } from "./trpc";
-
+import { requirePermission, userHasPermission } from "./permissionMiddleware";
+import { notificationAudienceCondition } from "./notificationAudience";
 // ============ HELPER: Create a notification ============
 export async function createStoreNotification(opts: {
   storeId: string;
@@ -100,14 +101,16 @@ export const notificationRouter = router({
     const offset = input?.offset ?? 0;
     const category = input?.category;
 
-    const conditions = [
+    const conditions: any[] = [
       eq(schema.storeNotifications.storeId, storeId),
       or(
         isNull(schema.storeNotifications.recipientId),
         eq(schema.storeNotifications.recipientId, ctx.user.userId)
       ),
     ];
-
+    // TEN-03: a broadcast is readable only by users who hold the permission of its domain.
+    const audience = await notificationAudienceCondition(ctx.user);
+    if (audience) conditions.push(audience);
     if (category) {
       conditions.push(eq(schema.storeNotifications.category, category));
     }
@@ -125,7 +128,7 @@ export const notificationRouter = router({
   // ============ UNREAD COUNT ============
   unreadCount: protectedProcedure.query(async ({ ctx }) => {
     const storeId = ctx.user.storeId;
-
+    const audience = await notificationAudienceCondition(ctx.user);
     const [result] = await db.select({ count: sql<number>`count(*)` })
       .from(schema.storeNotifications)
       .where(and(
@@ -135,6 +138,7 @@ export const notificationRouter = router({
           isNull(schema.storeNotifications.recipientId),
           eq(schema.storeNotifications.recipientId, ctx.user.userId)
         ),
+        audience,
       ));
 
     return { count: result?.count || 0 };
@@ -143,7 +147,7 @@ export const notificationRouter = router({
   // ============ UNREAD COUNT BY CATEGORY ============
   unreadByCategory: protectedProcedure.query(async ({ ctx }) => {
     const storeId = ctx.user.storeId;
-
+    const audience = await notificationAudienceCondition(ctx.user);
     const results = await db.select({
       category: schema.storeNotifications.category,
       count: sql<number>`count(*)`,
@@ -156,6 +160,7 @@ export const notificationRouter = router({
           isNull(schema.storeNotifications.recipientId),
           eq(schema.storeNotifications.recipientId, ctx.user.userId)
         ),
+        audience,
       ))
       .groupBy(schema.storeNotifications.category);
 
@@ -166,6 +171,7 @@ export const notificationRouter = router({
   markRead: protectedProcedure.input(z.object({
     id: z.string(),
   })).mutation(async ({ ctx, input }) => {
+    const audience = await notificationAudienceCondition(ctx.user);
     await db.update(schema.storeNotifications)
       .set({ isRead: true, readAt: new Date() })
       .where(and(
@@ -175,6 +181,7 @@ export const notificationRouter = router({
           isNull(schema.storeNotifications.recipientId),
           eq(schema.storeNotifications.recipientId, ctx.user.userId)
         ),
+        audience,
       ));
     return { success: true };
   }),
@@ -183,7 +190,7 @@ export const notificationRouter = router({
   markAllRead: protectedProcedure.input(z.object({
     category: z.string().optional(), // optionally mark only one category
   }).optional()).mutation(async ({ ctx, input }) => {
-    const conditions = [
+    const conditions: any[] = [
       eq(schema.storeNotifications.storeId, ctx.user.storeId),
       eq(schema.storeNotifications.isRead, false),
       or(
@@ -191,6 +198,8 @@ export const notificationRouter = router({
         eq(schema.storeNotifications.recipientId, ctx.user.userId)
       ),
     ];
+    const audience = await notificationAudienceCondition(ctx.user);
+    if (audience) conditions.push(audience);
 
     if (input?.category) {
       conditions.push(eq(schema.storeNotifications.category, input.category));
@@ -211,10 +220,14 @@ export const notificationRouter = router({
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - days);
 
+    // TEN-04: store-wide cleanup needs store-admin rights or settingsAccess; any other
+    // employee may only clear notifications addressed to that employee.
+    const storeWide = await userHasPermission(ctx.user, "settingsAccess");
     await db.delete(schema.storeNotifications)
       .where(and(
         eq(schema.storeNotifications.storeId, ctx.user.storeId),
         sql`${schema.storeNotifications.createdAt} < ${cutoff}`,
+        storeWide ? undefined : eq(schema.storeNotifications.recipientId, ctx.user.userId),
       ));
 
     return { success: true };
@@ -264,7 +277,7 @@ export const notificationRouter = router({
   }),
 
   // ============ UPDATE PREFERENCES ============
-  updatePreferences: protectedProcedure.input(z.object({
+  updatePreferences: protectedProcedure.use(requirePermission("settingsAccess")).input(z.object({
     installmentOverdue: z.boolean().optional(),
     lowStock: z.boolean().optional(),
     warrantyExpiring: z.boolean().optional(),

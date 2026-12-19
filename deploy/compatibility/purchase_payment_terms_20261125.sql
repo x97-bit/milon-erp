@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS `purchase_payment_terms` (
+`id` varchar(64) NOT NULL,
+`store_id` varchar(64) NOT NULL,
+`purchase_id` varchar(64) NOT NULL,
+`source_type` varchar(12) NOT NULL,
+`method` varchar(10) NOT NULL,
+`currency` varchar(10) NOT NULL,
+`total_amount` decimal(14,2) NOT NULL,
+`paid_now` decimal(14,2) NOT NULL DEFAULT '0',
+`due_date` varchar(10),
+`payment_channel` varchar(20),
+`payment_reference` varchar(100),
+`supplier_payment_id` varchar(64),
+`cash_transaction_id` varchar(64),
+`journal_entry_id` varchar(64),
+`created_by_user_id` varchar(255) NOT NULL,
+`created_at` timestamp NOT NULL DEFAULT (now()),
+CONSTRAINT `purchase_payment_terms_id` PRIMARY KEY(`id`),
+CONSTRAINT `purchase_payment_terms_store_purchase_uq` UNIQUE(`store_id`,`purchase_id`),
+KEY `purchase_payment_terms_store_due_idx` (`store_id`,`due_date`)
+);

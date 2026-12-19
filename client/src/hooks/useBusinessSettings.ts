@@ -6,7 +6,6 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { trpc } from "@/lib/trpc";
-import { BRAND_LOGO_URL, resolveStoreLogoUrl } from "@shared/brand";
 
 export interface BusinessSettings {
   storeNameArabic: string;
@@ -22,15 +21,15 @@ export interface BusinessSettings {
 }
 
 const defaultSettings: BusinessSettings = {
-  storeNameArabic: "متجر ميلون",
-  storeNameEnglish: "Milon Store",
-  businessName: "Milon",
+  storeNameArabic: "",
+  storeNameEnglish: "",
+  businessName: "",
   tagline: "Track your phone sales",
   address: "",
   phone: "",
   email: "",
   website: "",
-  logoUrl: BRAND_LOGO_URL,
+  logoUrl: "",
   storeNumber: "",
 };
 
@@ -42,7 +41,7 @@ export function useBusinessSettings() {
   const utils = trpc.useUtils();
 
   // Fetch settings from database
-  const { data: dbSettings, isLoading } = trpc.settings.getStoreSettings.useQuery(undefined, {
+  const { data: dbSettings, isLoading, isError, isFetching, refetch } = trpc.settings.getStoreSettings.useQuery(undefined, {
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
 
@@ -55,7 +54,7 @@ export function useBusinessSettings() {
 
   // Update local state when database settings are loaded
   useEffect(() => {
-    if (dbSettings && !isLoading) {
+    if (dbSettings && !isLoading && !isError) {
       setSettings({
         ...defaultSettings,
         storeNameArabic: dbSettings.storeNameArabic || defaultSettings.storeNameArabic,
@@ -64,16 +63,19 @@ export function useBusinessSettings() {
         email: dbSettings.storeEmail || defaultSettings.email,
         address: dbSettings.storeAddress || defaultSettings.address,
         tagline: dbSettings.storeTagline || defaultSettings.tagline,
-        logoUrl: resolveStoreLogoUrl(dbSettings.storeLogoUrl),
+        // Keep the stored value in the editable draft; resolve only at display/export boundaries.
+        logoUrl: dbSettings.storeLogoUrl || "",
         businessName: dbSettings.storeNameEnglish || defaultSettings.businessName,
         storeNumber: dbSettings.storeNumber || defaultSettings.storeNumber,
       });
       setIsLoaded(true);
     }
-  }, [dbSettings, isLoading]);
+  }, [dbSettings, isLoading, isError]);
 
   // Save settings to database
   const saveSettings = useCallback(async (newSettings: BusinessSettings) => {
+    // Loading completion is not evidence that the full invoice was read.
+    if (!isLoaded) return false;
     try {
       setIsSaving(true);
       await saveSettingsMutation.mutateAsync({
@@ -94,7 +96,7 @@ export function useBusinessSettings() {
       setIsSaving(false);
       return false;
     }
-  }, [saveSettingsMutation]);
+  }, [saveSettingsMutation, isLoaded]);
 
   // Update a single field
   const updateField = useCallback(
@@ -112,7 +114,10 @@ export function useBusinessSettings() {
 
   return {
     settings,
-    isLoaded: isLoaded || !isLoading,
+    isLoaded,
+    isError,
+    isFetching,
+    refetch,
     isSaving,
     saveSettings,
     updateField,

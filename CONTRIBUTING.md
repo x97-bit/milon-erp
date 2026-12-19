@@ -1,44 +1,34 @@
-# Contributing to Milon ERP
+# Working on X-Milon ERP
 
-Milon is a private, proprietary project. Contributions must preserve tenant boundaries, accounting behavior and Arabic RTL usability. Read [local setup](docs/LOCAL_DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md) and the existing [security policy](SECURITY.md) before changing operational code.
+**للتطوير:** أنشئ فرعاً قصيراً من `main` وافتح طلب دمج إليه. **للمراجعة:** استخدم `production/live` لنسخة الموقع أو [وسماً ثابتاً](docs/RELEASES.md) لإصدار محدد. لا تنشر أو تختبر على قاعدة متجر من خلال طلب الدمج.
 
-## Work on a focused branch
+## Branches and tags
 
-Branch from `main` and keep one cohesive change per pull request. Separate documentation/hygiene from application changes. Preserve the package-manager pin and lockfile; dependency upgrades require their own review.
+| Ref | Purpose | Update policy |
+| --- | --- | --- |
+| `stable` | Default branch: verified release with guides | Publish a reviewed snapshot after release verification. Keep development and merge history on `main`. |
+| `main` | Development branch for reviewed work and documentation | Merge focused pull requests here. Updates may precede deployment. |
+| `production/live` | Source snapshot of the last verified web deployment | Release maintainer advances it after verification. No direct feature work. |
+| `archive/*` | Preserved historical branches | Reference only. Do not use them as development bases. |
+| `web-YYYY.MM.DD-<source7>` | Tag for an individual web release | Use the Baghdad release date and the first seven characters of the deployed source ID. Do not move a published tag. |
 
-Never commit credentials, local environment files, real customer/supplier records, database exports, private screenshots or service logs. Existing reference/seed data must not be assumed synthetic. Use clearly artificial fixtures for new tests.
+GitHub blocks deletion and force pushes on `stable`, `main` and `production/live`. The pull request process is a team convention. These two rules do not enforce approval or run tests.
 
-## Validate at the right safety level
+## Start a change
 
-Inspect scripts before running them. Begin in a clean environment without `.env` or inherited service credentials:
-
-```bash
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm check
-pnpm build
+```sh
+git fetch origin --prune --tags
+git switch -c fix/returns-quantity origin/main
 ```
 
-Run the exact **service-free selection** in [Validation](docs/VALIDATION.md). Do not use bare `pnpm test` on an unreviewed environment: the full suite includes database-writing tests and a live Redis test. Full integration validation requires disposable, approved services and reviewed fixture cleanup. Never use production credentials, migrations, seeds or administrative scripts as a shortcut to getting green checks.
+Use a short name describing one change: `feature/warranty-search`, `fix/returns-quantity`, `perf/invoice-list`, `docs/setup` or `chore/update-tooling`. For an urgent production fix, branch from `origin/production/live` under `hotfix/` and reconcile it into `main`. Check for unrelated unreleased work before preparing a deployment.
 
-`pnpm format` rewrites the whole repository. Prefer `pnpm exec prettier --check <changed-files>` and format only intended files using the existing Prettier configuration. Do not generate broad unrelated diffs.
+## Verify the change
 
-## Review the behavior, not just the types
+1. Run `pnpm check`, `pnpm lint`, `pnpm test` and `pnpm build` in a clean test environment. Report failures and skips separately. Check the [CI limitation](docs/RELEASES.md) when comparing results with the original source.
+2. Keep every tenant-owned query scoped by `storeId`. Test permitted and denied roles using synthetic stores. Preserve transaction boundaries and duplicate submission protections.
+3. For money changes, reconcile the invoice, cash, inventory, debt and journal effects that apply. Keep IQD and USD separate. Verify a transaction's result before considering a retry.
+4. For UI changes, check Arabic, Sorani and English on narrow and wide screens. For performance changes, report comparable timings with the same synthetic input.
+5. Use [the isolated runbook](docs/RC_RUNBOOK_AR.md) for database changes. Document prerequisites, compatibility, restore evidence and any limits on rollback. Never point tests at production.
 
-- Validate store ownership of every tenant-owned record and referenced ID. A frontend route guard or a `storeId` field is not sufficient.
-- Test allowed and denied role/permission paths through the actual API where practical; do not rely only on duplicated test logic.
-- For multi-record financial changes, document the transaction boundary and every post-commit side effect. Preserve established behavior until a reviewed change and reconciliation tests justify altering it.
-- Cover rollback, returns, discounts, payment collection and concurrency for affected workflows. Keep IQD/USD handling and cost snapshots explicit; never change financial calculations merely to satisfy a failing test.
-- Review Arabic labels, layout direction, numeric formatting and invoice output for UI changes.
-- Do not weaken assertions, add unsafe casts, suppress errors or relabel unexecuted checks as passing.
-
-## Pull-request evidence
-
-Include:
-
-1. User-facing purpose and affected UI/API/schema paths.
-2. Exact commands, runtime/tool versions and outcomes, including warnings and checks not run.
-3. Synthetic reproduction steps and regression tests where behavior changes.
-4. Tenant-isolation and financial-impact notes where relevant.
-5. Migration compatibility/rollback considerations if a schema change is separately approved.
-
-Historical audit notes are context, not current acceptance evidence. Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md); do not open a public issue containing sensitive details.
+Select `main` rather than `stable` as the base when opening a pull request using the [template](.github/pull_request_template.md). Keep credentials, real customer data and production exports out of commits, issues and attachments. Follow [SECURITY.md](SECURITY.md) for private reports.

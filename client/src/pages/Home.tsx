@@ -1,39 +1,42 @@
+import { useIsMobile } from "@/hooks/useMobile";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /*
  * DESIGN: Xstate - Premium Enterprise Theme
  * Clean, sophisticated sales page with refined UI
  */
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { playPageFlipOpenSound, playPageFlipCloseSound } from "@/lib/scanSounds";
-import { motion } from "framer-motion";
+import {
+  playPageFlipOpenSound,
+  playPageFlipCloseSound,
+} from "@/lib/scanSounds";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   Search,
-  Download,
-  Package,
-  Users,
-  Banknote,
+  BarChart3,
   ShoppingBag,
   Filter,
   FileText,
-  FileSpreadsheet,
   ListOrdered,
   PlusCircle,
+  Archive,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { SalesTable } from "@/components/SalesTable";
 import { SalesForm } from "@/components/SalesForm";
 import { EditSalesForm } from "@/components/EditSalesForm";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { InvoiceModal } from "@/components/InvoiceModal";
 import { useSalesStore } from "@/hooks/useSalesStore";
+import { useSalesRegisterControls1218 } from "@/hooks/useSalesRegisterControls1218";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { Link } from "wouter";
+import "@/styles/pearl-02-sales.css";
+import "@/styles/ux14-targets.css";
 // useInventoryStore no longer needed here - inventory updates handled server-side
 import { ItemEditModal } from "@/components/ItemEditModal";
 import { ReturnExchangeModal } from "@/components/ReturnExchangeModal";
@@ -42,35 +45,96 @@ import { PostSaleNotification } from "@/components/PostSaleNotification";
 import { trpc } from "@/lib/trpc";
 import { ModalPortal } from "@/components/ModalPortal";
 import { PageSkeleton } from "@/components/TableSkeleton";
+import { SaleVoidDialog } from "@/components/SaleVoidDialog";
+import { VoidedSalesArchive } from "@/components/VoidedSalesArchive";
+import { SALE_VOID_REASON_PRESETS } from "@shared/saleVoidReasons";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterPanel,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
+import { SalesRegisterSummary1218 } from "@/components/sales/SalesRegisterSummary1218";
+import type { SalesRegisterSaleType1218, SalesRegisterSortField1218 } from "@shared/salesRegister1218";
 import type { SalesEntry, SalesFormData, SaleItem } from "@/types/sales";
 import { toast } from "sonner";
-// jsPDF loaded dynamically on export to reduce initial bundle size
+import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
 
-export default function Home() {
+const SALES_PAGE_LIMIT = 50;
+
+export default function Home({ targetId }: { targetId?: string } = {}) {
+  const uiCopy = useDisplayCopy();
+  const displayLocale = useDisplayLocale();
+  const {
+    permissions,
+    isAdmin,
+    isLoading: permissionsLoading,
+  } = usePermissions();
+  const { text, language, locale } = useWorkspaceLanguage();
+  const registerCopy = (arabic: string, english: string, kurdish: string) => locale === "ckb" ? kurdish : text(arabic, english);
+  const compactSearch = useIsMobile();
+  const salesHint = registerCopy("الفاتورة، الزبون، الهاتف، البائع، المنتج، الموديل أو IMEI…", "Invoice, customer, phone, seller, item, model or IMEI…", "پسوڵە، کڕیار، تەلەفۆن، فرۆشیار، کاڵا، مۆدێل یان IMEI…");
+  const archiveHint = text("رقم الفاتورة، الزبون، البائع، السبب أو الموظف", "Invoice, customer, seller, reason or employee");
+  // Sales exports live in «التقارير» now; this page only links to the report.
+  const canOpenSalesReport = isAdmin || (!permissionsLoading && permissions.reportsView === true && permissions.salesView === true);
+  const canAddSale = isAdmin || (!permissionsLoading && permissions.salesAdd);
+  const canEditSale = isAdmin || (!permissionsLoading && permissions.salesEdit);
+  const canDeleteSale =
+    isAdmin || (!permissionsLoading && permissions.salesDelete);
+  // The current return/exchange dialog can submit either a return
+  // (returnsManage) or an exchange (salesEdit), so expose its combined entry
+  // point only when both server capabilities are present.
+  const canReturnOrExchange =
+    isAdmin ||
+    (!permissionsLoading && permissions.returnsManage && permissions.salesEdit);
+  const {
+    salesPage, setSalesPage, searchQuery, setSearchQuery, saleTypeFilter, setSaleTypeFilter,
+    dateRange, setDateRange, sortBy, setSortBy, sortDirection, setSortDirection, resetSalesFilters,
+  } = useSalesRegisterControls1218();
+  const salesDateInvalid = Boolean(dateRange.from && dateRange.to && dateRange.from > dateRange.to);
   const {
     entries,
     isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+    pagination,
+    summary,
     addEntry,
     addEntryAsync,
     updateEntry,
+    updateEntryAsync,
     updateItem,
     deleteEntry,
     deleteItem,
     bulkDelete,
-  } = useSalesStore();
+  } = useSalesStore({
+    page: salesPage, limit: SALES_PAGE_LIMIT,
+    ...(targetId ? { targetId } : {
+      search: searchQuery.trim(), saleType: saleTypeFilter,
+      dateFrom: dateRange.from || undefined, dateTo: dateRange.to || undefined,
+      sortBy, sortDirection, includeSummary: true, enabled: !salesDateInvalid,
+    }),
+  });
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [saleTypeFilter, setSaleTypeFilter] = useState<"all" | "cash" | "credit" | "installment" | "delivery">("all");
   const [activeTab, setActiveTab] = useState("list");
+  const [registerView, setRegisterView] = useState<"active" | "voided">(
+    "active"
+  );
   const [editingEntry, setEditingEntry] = useState<SalesEntry | null>(null);
   const [showDateFilter, setShowDateFilter] = useState(false);
-  const [dateRange, setDateRange] = useState<{
-    from: string | null;
-    to: string | null;
-  }>({ from: null, to: null });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [archiveSearch, setArchiveSearch] = useState("");
+  const [archiveReason, setArchiveReason] = useState("");
+  const [archiveEmployee, setArchiveEmployee] = useState("");
+  const [archiveDateFrom, setArchiveDateFrom] = useState("");
+  const [archiveDateTo, setArchiveDateTo] = useState("");
+  const [archivePage, setArchivePage] = useState(1);
   const [invoiceEntry, setInvoiceEntry] = useState<SalesEntry | null>(null);
-  const [showReturnExchangeInInvoice, setShowReturnExchangeInInvoice] = useState(false);
+  const [reviewedId, setReviewedId] = useState<string | null>(null);
+  const [showReturnExchangeInInvoice, setShowReturnExchangeInInvoice] =
+    useState(false);
   const [editingItem, setEditingItem] = useState<{
     saleId: string;
     itemIndex: number;
@@ -81,12 +145,12 @@ export default function Home() {
     itemIndex: number;
     item: SaleItem;
   } | null>(null);
+  const [returnInvoiceContext, setReturnInvoiceContext] = useState<SalesEntry | null>(null);
+  const reduceMotion = useReducedMotion();
   const [spinWheelData, setSpinWheelData] = useState<{
-    customerPhone: string;
     customerName: string;
     invoiceId: string;
     invoiceTotal: number;
-    invoiceProfit: number;
   } | null>(null);
   const [postSaleNotif, setPostSaleNotif] = useState<{
     customerName: string;
@@ -103,78 +167,152 @@ export default function Home() {
   } | null>(null);
 
   const spinMutation = trpc.loyalty.wheel.spin.useMutation();
+  const archiveInput = useMemo(
+    () => ({
+      page: archivePage,
+      limit: 25,
+      search: archiveSearch.trim() || undefined,
+      reason: archiveReason || undefined,
+      voidedBy: archiveEmployee || undefined,
+      dateFrom: archiveDateFrom || undefined,
+      dateTo: archiveDateTo || undefined,
+    }),
+    [
+      archiveDateFrom,
+      archiveDateTo,
+      archiveEmployee,
+      archivePage,
+      archiveReason,
+      archiveSearch,
+    ]
+  );
+  const archiveDateInvalid = Boolean(
+    archiveDateFrom && archiveDateTo && archiveDateFrom > archiveDateTo
+  );
+  const archiveQuery = trpc.sales.voidArchive.useQuery(archiveInput, {
+    enabled: registerView === "voided" && !archiveDateInvalid,
+  });
+  const archiveHasFilters = Boolean(
+    archiveSearch.trim() ||
+    archiveReason ||
+    archiveEmployee ||
+    archiveDateFrom ||
+    archiveDateTo
+  );
+  const archiveReasonOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...SALE_VOID_REASON_PRESETS,
+          ...(archiveQuery.data?.facets.reasons || []),
+        ])
+      ),
+    [archiveQuery.data?.facets.reasons]
+  );
 
-  // Filter entries based on search and date range
-  const filteredEntries = useMemo(() => {
-    return entries
-      .filter((entry) => {
-        const searchLower = searchQuery.toLowerCase();
-        const matchesSearch =
-          !searchQuery ||
-          entry.sellerName.toLowerCase().includes(searchLower) ||
-          entry.customerName.toLowerCase().includes(searchLower) ||
-          entry.item.toLowerCase().includes(searchLower) ||
-          entry.color.toLowerCase().includes(searchLower) ||
-          entry.imei.toLowerCase().includes(searchLower) ||
-          entry.saleDate.includes(searchLower) ||
-          entry.priceDinar.toString().includes(searchLower);
+  // The server may move an out-of-range page after a void. Keep local state in
+  // sync so the URL-independent register controls always describe its data.
+  useEffect(() => {
+    if (!salesDateInvalid && !isFetching && !isError && pagination && pagination.page !== salesPage)
+      setSalesPage(pagination.page);
+  }, [pagination, salesPage, salesDateInvalid, isFetching, isError, setSalesPage]);
 
-        let matchesDate = true;
-        if (dateRange.from) {
-          matchesDate = matchesDate && entry.saleDate >= dateRange.from;
-        }
-        if (dateRange.to) {
-          matchesDate = matchesDate && entry.saleDate <= dateRange.to;
-        }
+  // A selection belongs only to the visible server page and its query.
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [
+    salesPage,
+    searchQuery,
+    saleTypeFilter,
+    dateRange.from,
+    dateRange.to,
+    sortBy,
+    sortDirection,
+    isFetching,
+    isError,
+  ]);
 
-        // Sale type filter
-        let matchesSaleType = true;
-        if (saleTypeFilter !== "all") {
-          matchesSaleType = (entry as any).saleType === saleTypeFilter;
-        }
+  const resetArchiveFilters = () => {
+    setArchiveSearch("");
+    setArchiveReason("");
+    setArchiveEmployee("");
+    setArchiveDateFrom("");
+    setArchiveDateTo("");
+    setArchivePage(1);
+  };
 
-        return matchesSearch && matchesDate && matchesSaleType;
-      })
-      .sort((a, b) => new Date(a.saleDate).getTime() - new Date(b.saleDate).getTime());
-  }, [entries, searchQuery, dateRange, saleTypeFilter]);
+  // Search/filter/order already cover the full register before server pagination.
+  // Invalid date ranges show no stale rows or money while the request is disabled.
+  const filteredEntries = salesDateInvalid && !targetId ? [] : entries;
 
-  // Calculate stats from filtered entries
-  const stats = useMemo(() => {
-    const uniqueSellers = new Set(filteredEntries.map((e) => e.sellerName)).size;
-    const uniqueCustomers = new Set(filteredEntries.map((e) => e.customerName)).size;
-    // Count total devices sold (all items across all invoices)
-    const totalDevicesSold = filteredEntries.reduce((sum, e) => {
-      // If entry has items array, count them; otherwise count as 1
-      return sum + (e.items?.length || 1);
-    }, 0);
-    const totalDinar = filteredEntries.reduce((sum, e) => sum + (e.priceDinar || 0), 0);
-
-    return {
-      totalSales: filteredEntries.length,
-      uniqueSellers,
-      uniqueCustomers,
-      totalDevicesSold,
-      totalDinar,
-    };
-  }, [filteredEntries]);
+  // A new query key may be loading again: keep mounted search/date controls and focus.
+  const registerHasLoaded = useRef(false);
+  useEffect(() => {
+    if (!isLoading) registerHasLoaded.current = true;
+  }, [isLoading]);
 
   // Server-side sales.create already updates inventory status and quantities
 
-  const handleAddEntry = async (data: SalesFormData, inventoryIds: string[]) => {
-    setActiveTab("list");
+  const handleAddEntry = async (
+    data: SalesFormData,
+    inventoryIds: string[]
+  ) => {
+    if (!canAddSale) {
+      toast.error(
+        text(
+          "لا تملك صلاحية تسجيل بيع جديد.",
+          "You do not have permission to record a new sale."
+        )
+      );
+      return null;
+    }
     const itemCount = inventoryIds.length || data.items?.length || 1;
 
     // Use async version to get server response for spin eligibility
     const serverResult = await addEntryAsync(data);
     if (!serverResult) {
-      // Fallback: sale failed, error already shown by mutation
-      return;
+      // The shared cashier clears its cart only after confirmed success.
+      return null;
     }
-    toast.success(`تم بيع ${itemCount} عنصر بنجاح`);
+    setActiveTab("list");
+    toast.success(uiCopy`تم بيع ${itemCount} عنصر بنجاح`);
 
-    // Show post-sale notification with eligibility info
-    const totalDinar = (data.items || []).reduce((sum, item) => sum + (item.priceDinar || 0), 0);
-    if (data.customerPhone && (serverResult.loyaltyPointsEarned > 0 || serverResult.spinEligible || serverResult.discountEligible || serverResult.activeRaffleTitle)) {
+    // The mutation may expose a canonical persisted total in newer server
+    // versions. Fall back to unit price × quantity (less the sale discount)
+    // instead of summing unit prices once per line.
+    const fallbackTotalDinar = Math.max(
+      0,
+      (data.items || []).reduce(
+        (sum, item) => sum + (item.priceDinar || 0) * (item.quantity || 1),
+        0
+      ) - (data.discountAmount || 0)
+    );
+    const canonicalResult = serverResult as typeof serverResult & {
+      totalPriceDinar?: number;
+      totalDinar?: number;
+      totalPriceUSD?: number;
+    };
+    const invoiceTotal =
+      typeof canonicalResult.totalPriceDinar === "number"
+        ? canonicalResult.totalPriceDinar
+        : typeof canonicalResult.totalDinar === "number"
+          ? canonicalResult.totalDinar
+          : fallbackTotalDinar;
+    const fallbackTotalUsd = (data.items || []).reduce(
+      (sum, item) => sum + (item.priceUSD || 0) * (item.quantity || 1),
+      0
+    );
+    const invoiceTotalUsd =
+      typeof canonicalResult.totalPriceUSD === "number"
+        ? canonicalResult.totalPriceUSD
+        : fallbackTotalUsd;
+    if (
+      data.customerPhone &&
+      (serverResult.loyaltyPointsEarned > 0 ||
+        serverResult.spinEligible ||
+        serverResult.discountEligible ||
+        serverResult.activeRaffleTitle)
+    ) {
       setPostSaleNotif({
         customerName: data.customerName,
         invoiceNumber: serverResult.invoiceNumber,
@@ -186,10 +324,10 @@ export default function Home() {
         customerTotalPoints: serverResult.customerTotalPoints || 0,
         customerPhone: data.customerPhone,
         invoiceId: serverResult.id,
-        invoiceTotal: totalDinar,
+        invoiceTotal,
       });
     }
-    
+
     // Auto-show invoice after successful sale
     const newEntry = serverResult;
     if (newEntry) {
@@ -203,383 +341,1019 @@ export default function Home() {
         item: data.items?.[0]?.name || "",
         color: data.items?.[0]?.color || "",
         imei: data.items?.[0]?.imei || "",
-        priceDinar: (data.items || []).reduce((sum, i) => sum + (i.priceDinar || 0), 0),
-        priceUSD: (data.items || []).reduce((sum, i) => sum + (i.priceUSD || 0), 0),
+        priceDinar: invoiceTotal,
+        priceUSD: invoiceTotalUsd,
         warrantyPeriod: data.warrantyPeriod,
         warrantyNotes: data.warrantyNotes,
         items: data.items || [],
+        saleType: data.saleType,
+        paymentMethod: data.paymentMethod,
+        paymentReference: data.paymentReference,
+        linkedDebtId: newEntry.linkedDebtId || data.existingDebtId,
+        paidNowDinar: newEntry.paidNowDinar,
+        remainingDinar: newEntry.remainingDinar,
         createdAt: new Date(),
       };
       setInvoiceEntry(invoiceData);
     }
   };
 
-  const handleDeleteEntry = (id: string) => {
-    deleteEntry(id);
-    toast.success("تم حذف البيع بنجاح");
+  const handleDeleteEntry = async (id: string, reason: string) => {
+    if (!canDeleteSale) {
+      toast.error(
+        text(
+          "لا تملك صلاحية إلغاء الفواتير.",
+          "You do not have permission to void invoices."
+        )
+      );
+      return;
+    }
+    await deleteEntry(id, reason);
+    toast.success(text("تم إلغاء الفاتورة وعكس آثارها المالية والمخزنية", "Invoice voided and its financial and inventory effects reversed"));
   };
 
-  const handleBulkDelete = () => {
+  const handleBulkDelete = async (reason: string) => {
+    if (!canDeleteSale) {
+      toast.error(
+        text(
+          "لا تملك صلاحية إلغاء الفواتير.",
+          "You do not have permission to void invoices."
+        )
+      );
+      return;
+    }
     if (selectedIds.length > 0) {
-      bulkDelete(selectedIds);
+      const count = selectedIds.length;
+      await bulkDelete([...selectedIds], reason);
       setSelectedIds([]);
-      toast.success(`تم حذف ${selectedIds.length} عملية بيع`);
+      toast.success(text(uiCopy`تم إلغاء ${count} فاتورة مع حفظ سجلاتها وأسباب الإلغاء`, `${count} invoices voided with their records and reasons preserved`));
     }
   };
 
-  const exportToCSV = () => {
-    const headers = ["التاريخ", "البائع", "الزبون", "الجهاز", "اللون", "IMEI", "السعر (دينار)"];
-    const rows = filteredEntries.map((e) => [
-      e.saleDate,
-      e.sellerName,
-      e.customerName,
-      e.item,
-      e.color,
-      e.imei,
-      e.priceDinar.toString(),
-    ]);
-
-    const csvContent = [headers, ...rows].map((row) => row.join(",")).join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `milon-sales-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("تم تصدير CSV بنجاح");
+  const handleEditEntry = (entry: SalesEntry) => {
+    if (!canEditSale) {
+      toast.error(
+        text(
+          "لا تملك صلاحية تعديل المبيعات.",
+          "You do not have permission to edit sales."
+        )
+      );
+      return;
+    }
+    setEditingEntry(entry);
+    playPageFlipOpenSound();
   };
 
-  const exportToPDF = async () => {
-    const { default: jsPDF } = await import("jspdf");
-    const { default: autoTable } = await import("jspdf-autotable");
-    const doc = new jsPDF();
-    
-    doc.setFontSize(20);
-    doc.setTextColor(29, 29, 31);
-    doc.text("Milon - Sales Report", 14, 15);
-    
-    doc.setFontSize(10);
-    doc.setTextColor(134, 134, 139);
-    doc.text(`Generated: ${new Date().toLocaleDateString()}`, 14, 22);
-    
-    doc.setFontSize(12);
-    doc.setTextColor(29, 29, 31);
-    doc.text(`Total Sales: ${stats.totalSales}`, 14, 32);
-    doc.text(`Revenue (Dinar): ${stats.totalDinar.toLocaleString()} IQD`, 14, 38);
+  const handleEditItem = (
+    saleId: string,
+    itemIndex: number,
+    item: SaleItem
+  ) => {
+    if (!canEditSale) {
+      toast.error(
+        text(
+          "لا تملك صلاحية تعديل المبيعات.",
+          "You do not have permission to edit sales."
+        )
+      );
+      return;
+    }
+    setEditingItem({ saleId, itemIndex, item });
+  };
 
-    autoTable(doc, {
-      startY: 46,
-      head: [["Date", "Seller", "Customer", "Item", "Color", "IMEI", "Price (IQD)"]],
-      body: filteredEntries.map((e) => [
-        e.saleDate,
-        e.sellerName,
-        e.customerName,
-        e.item,
-        e.color,
-        e.imei,
-        e.priceDinar.toLocaleString(),
-      ]),
-      styles: { fontSize: 8, cellPadding: 2 },
-      headStyles: { fillColor: [59, 130, 246], textColor: 255 },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-    });
+  const handleDeleteItem = (saleId: string, itemIndex: number) => {
+    if (!canDeleteSale) {
+      toast.error(
+        text(
+          "لا تملك صلاحية حذف عناصر الفواتير.",
+          "You do not have permission to delete invoice items."
+        )
+      );
+      return;
+    }
+    deleteItem(saleId, itemIndex);
+  };
 
-    doc.save(`milon-sales-${new Date().toISOString().split("T")[0]}.pdf`);
-    toast.success("تم تصدير PDF بنجاح");
+  const handleReturnExchange = (
+    sale: SalesEntry,
+    itemIndex: number,
+    item: SaleItem
+  ) => {
+    if (!canReturnOrExchange) {
+      toast.error(
+        text(
+          "تتطلب عملية الإرجاع أو التبديل صلاحياتها المعتمدة.",
+          "Returns or exchanges require their approved permissions."
+        )
+      );
+      return;
+    }
+    if (sale.status === "voided" || !canReturnSaleItem(item)) return;
+    if (sale.items && sale.items.length > 1) {
+      setShowReturnExchangeInInvoice(true);
+      setInvoiceEntry(sale);
+      playPageFlipOpenSound();
+      return;
+    }
+    setReturnExchangeData({ sale, itemIndex, item });
   };
 
   const isDateFilterActive = dateRange.from || dateRange.to;
+  const hasActiveSalesFilters = Boolean(
+    searchQuery || saleTypeFilter !== "all" || dateRange.from || dateRange.to
+  );
 
-  if (isLoading) {
+  // Context is always a real invoice from the visible, filtered server page.
+  const reviewedEntry =
+    filteredEntries.find(entry => entry.id === reviewedId) ||
+    filteredEntries[0] ||
+    null;
+  const reviewSale = reviewedEntry as
+    (SalesEntry & { saleType?: string; paymentMethod?: string }) | null;
+  const saleTypeLabel = (value?: string) =>
+    ({
+      cash: text("نقدي", "Cash sale"),
+      credit: text("بالأجل", "Credit sale"),
+      partial: text("جزئي", "Partial"),
+      installment: text("أقساط", "Installments"),
+      delivery: text("توصيل", "Delivery"),
+    })[value || ""] ||
+    value ||
+    text("غير محدد", "Not specified");
+
+  if (isLoading && !registerHasLoaded.current && !salesDateInvalid && !isError && registerView === "active") {
     return (
-      <>
+      <div
+        data-launcher-page-pending
+        data-milon-page="Home"
+        className="contents"
+        lang={displayLocale ?? language}
+        dir={language === "ar" ? "rtl" : "ltr"}
+      >
+      <CounterPage
+        page="sales"
+        className="pearl-sales workspace-v7 milon-v8-page"
+      >
         <PageSkeleton stats={4} rows={8} columns={6} />
-      </>
+      </CounterPage>
+      </div>
     );
   }
 
   return (
-    <>
-      {/* Page Header — Enterprise Style */}
-      <div className="page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5 mb-8">
-        <div>
-          <h1 className="text-3xl font-bold text-foreground tracking-tight">المبيعات</h1>
-          <p className="text-base text-muted-foreground mt-2">إدارة عمليات البيع والفواتير</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            onClick={() => setShowDateFilter(!showDateFilter)}
-            variant="outline"
-            className={`flex-shrink-0 h-12 px-5 text-[15px] rounded-xl border-border hover:bg-accent ${isDateFilterActive ? "bg-primary/10 border-primary/30 text-primary" : "text-muted-foreground"}`}
-          >
-            <Filter className="w-5 h-5 ml-2" />
-            <span className="hidden sm:inline">فلتر التاريخ</span>
-            {isDateFilterActive && (
-              <span className="mr-1.5 w-2 h-2 bg-primary rounded-full" />
-            )}
-          </Button>
-          
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="flex-shrink-0 h-12 px-5 text-[15px] rounded-xl border-border text-muted-foreground hover:bg-accent hover:text-foreground">
-                <Download className="w-5 h-5 sm:ml-2" />
-                <span className="hidden sm:inline">تصدير</span>
+    <div
+      data-milon-page="Home"
+      className="contents"
+      lang={displayLocale ?? language}
+      dir={language === "ar" ? "rtl" : "ltr"}
+    >
+    <CounterPage
+      page="sales"
+      className="pearl-sales workspace-v7 milon-v8-page"
+    >
+      {!targetId && <>
+      <CounterPageHeader
+        className="milon-v8-title"
+        icon={ShoppingBag}
+        title={text("المبيعات", "Sales")}
+        actions={
+          <>
+            {canAddSale && (
+              <Button asChild className="pearl-sales-primary">
+                <Link href="/new-sale">
+                  <PlusCircle aria-hidden="true" />
+                  {text("بيع جديد", "New sale")}
+                </Link>
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-40">
-              <DropdownMenuItem onClick={exportToCSV} className="py-3 text-[15px]">
-                <FileSpreadsheet className="w-5 h-5 ml-2 text-primary" />
-                CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={exportToPDF} className="py-3 text-[15px]">
-                <FileText className="w-5 h-5 ml-2 text-rose-400" />
-                PDF
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            )}
+            {registerView === "active" && (
+              <>
+                <Button
+                  onClick={() => setShowDateFilter(!showDateFilter)}
+                  variant="outline"
+                  aria-expanded={showDateFilter}
+                  aria-controls="pearl-sales-date-filter"
+                  className={`counter-action-secondary pearl-sales-filter-toggle ${isDateFilterActive ? "is-active" : ""}`}
+                >
+                  <Filter className="h-5 w-5" aria-hidden="true" />
+                  <span>{text("فلتر التاريخ", "Date filter")}</span>
+                  {isDateFilterActive && (
+                    <span
+                      className="pearl-sales-filter-indicator"
+                      aria-hidden="true"
+                    />
+                  )}
+                </Button>
 
-        </div>
-      </div>
+                {canOpenSalesReport && (
+                  <Button asChild variant="outline" className="counter-action-secondary h-12 px-4">
+                    <Link href="/reports?tab=sales" data-report-link="sales">
+                      <BarChart3 className="h-5 w-5" aria-hidden="true" />
+                      <span>{text("عرض التقرير", "View report")}</span>
+                    </Link>
+                  </Button>
+                )}
+              </>
+            )}
+          </>
+        }
+      />
 
       {/* Date Filter */}
-      {showDateFilter && (
+      {registerView === "active" && showDateFilter && (
         <motion.div
-          initial={{ opacity: 0, height: 0 }}
+          initial={reduceMotion ? false : { opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
-          exit={{ opacity: 0, height: 0 }}
-          className="mb-6"
+          exit={reduceMotion ? undefined : { opacity: 0, height: 0 }}
+          transition={reduceMotion ? { duration: 0 } : undefined}
+          className="counter-panel milon-v8-panel mb-4 overflow-hidden"
+          id="pearl-sales-date-filter"
         >
           <DateRangeFilter
             fromDate={dateRange.from || ""}
             toDate={dateRange.to || ""}
-            onFromDateChange={(date) => setDateRange((prev) => ({ ...prev, from: date || null }))}
-            onToDateChange={(date) => setDateRange((prev) => ({ ...prev, to: date || null }))}
+            onFromDateChange={date =>
+              setDateRange(prev => ({ ...prev, from: date || null }))
+            }
+            onToDateChange={date =>
+              setDateRange(prev => ({ ...prev, to: date || null }))
+            }
             onClear={() => setDateRange({ from: null, to: null })}
           />
         </motion.div>
       )}
 
-      {/* Stats Cards — Enterprise Size */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-5 mb-8">
-        <div className="bg-card border border-border/60 rounded-2xl p-6 hover:shadow-lg transition-all">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center">
-              <ShoppingBag className="w-6 h-6 text-blue-600" strokeWidth={1.75} />
-            </div>
-            <p className="text-[15px] text-muted-foreground font-medium">إجمالي المبيعات</p>
-          </div>
-          <p className="text-3xl font-bold text-foreground">{stats.totalSales}</p>
-        </div>
+      {registerView === "active" && isFetching && !isError && (
+        <p className="workspace-v7-refresh" role="status">
+          {text(
+            "جارٍ تحديث السجل. البحث والفلاتر محفوظان، وتظهر المبالغ بعد اكتمال القراءة.",
+             "Updating the register. Search and filters are preserved; amounts appear when the read completes."
+           )}
+         </p>
+       )}
+       {registerView === "active" && !salesDateInvalid && !isError && !isFetching && summary && <SalesRegisterSummary1218 summary={summary} />}
 
-        <div className="bg-card border border-border/60 rounded-2xl p-6 hover:shadow-lg transition-all">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center">
-              <Banknote className="w-6 h-6 text-green-600" strokeWidth={1.75} />
+       </>}
+       {targetId && !reviewedEntry && <p role="status">{isFetching ? text("جارٍ التحميل…", "Loading…") : text("الفاتورة غير متاحة", "Invoice unavailable")}</p>}
+       <div
+         style={targetId ? { display: "block" } : undefined}
+         className={`pearl-sales-registry-layout ${registerView === "active" && !isError && !isFetching && reviewedEntry ? "has-review" : ""}`}
+      >
+        {/* Active register and immutable cancelled-invoice archive */}
+        {!targetId && <section
+          className="counter-panel pearl-sales-registry milon-v8-panel"
+          aria-labelledby="pearl-sales-registry-title"
+        >
+          <div className="counter-panel-body">
+            <div className="pearl-sales-registry-heading">
+              <div>
+                <h2 id="pearl-sales-registry-title">
+                  {text("سجل الفواتير", "Invoice registry")}
+                </h2>
+              </div>
+              <div
+                className="pearl-sales-register-switch"
+                role="group"
+                aria-label={text("نوع سجل الفواتير", "Invoice registry type")}
+              >
+                <button
+                  type="button"
+                  aria-pressed={registerView === "active"}
+                  onClick={() => setRegisterView("active")}
+                  className="pearl-sales-register-tab"
+                >
+                  <ListOrdered className="h-4 w-4" aria-hidden="true" />
+                  {text("النشطة", "Active")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={registerView === "voided"}
+                  onClick={() => setRegisterView("voided")}
+                  className="pearl-sales-register-tab"
+                >
+                  <Archive className="h-4 w-4" aria-hidden="true" />
+                  {text("الملغاة", "Cancelled archive")}
+                </button>
+              </div>
             </div>
-            <p className="text-[15px] text-muted-foreground font-medium">الإيرادات</p>
-          </div>
-          <p className="text-2xl font-bold text-foreground truncate">{stats.totalDinar.toLocaleString()} <span className="text-sm font-normal text-muted-foreground">IQD</span></p>
-        </div>
 
-        <div className="bg-card border border-border/60 rounded-2xl p-6 hover:shadow-lg transition-all">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-12 h-12 rounded-xl bg-violet-50 flex items-center justify-center">
-              <Users className="w-6 h-6 text-violet-600" strokeWidth={1.75} />
-            </div>
-            <p className="text-[15px] text-muted-foreground font-medium">الزبائن</p>
-          </div>
-          <p className="text-3xl font-bold text-foreground">{stats.uniqueCustomers}</p>
-        </div>
+            {registerView === "active" ? (
+              <>
+                {/* Search Bar */}
+                <p className="pearl-sales-scope" role="status">
+                  <FileText aria-hidden="true" />
+                  {registerCopy(
+                    "البحث والفلاتر والترتيب تشمل كل الفواتير النشطة قبل تقسيم الصفحات. الملخص لجميع النتائج المطابقة.",
+                    "Search, filters and sorting cover all active invoices before pagination. The summary covers all matches.",
+                    "گەڕان، پاڵاوتن و ڕیزکردن هەموو پسوڵە چالاکەکان دەگرێتەوە پێش دابەشکردنی لاپەڕەکان. پوختەکە بۆ هەموو ئەنجامە گونجاوەکانە."
+                  )}
+                </p>
+                <CounterToolbar
+                  className="pearl-sales-filters"
+                  label={text(
+                    "أدوات سجل الفواتير النشطة",
+                    "Active invoice registry tools"
+                  )}
+                >
+                  <div className="pearl-sales-search">
+                    <Search aria-hidden="true" />
+                    <Input
+                      type="text"
+                      maxLength={120}
+                      aria-label={registerCopy(
+                        "بحث في جميع الفواتير النشطة",
+                        "Search all active invoices",
+                        "گەڕان لە هەموو پسوڵە چالاکەکان"
+                      )}
+                      title={salesHint}
+                      placeholder={compactSearch ? registerCopy("فاتورة، هاتف، منتج أو IMEI", "Invoice, phone, item or IMEI", "پسوڵە، تەلەفۆن، کاڵا یان IMEI") : salesHint}
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                    />
+                  </div>
+                  <select
+                    aria-label={registerCopy(
+                      "نوع البيع في جميع الفواتير النشطة",
+                      "Sale type across all active invoices",
+                      "جۆری فرۆشتن لە هەموو پسوڵە چالاکەکان"
+                    )}
+                    value={saleTypeFilter}
+                    onChange={e => setSaleTypeFilter(e.target.value as SalesRegisterSaleType1218)}
+                    className="pearl-sales-type-filter"
+                  >
+                    <option value="all">
+                      {text("كل الأنواع", "All sale types")}
+                    </option>
+                    <option value="cash">{text("نقدي", "Cash")}</option>
+                    <option value="credit">{text("بالأجل", "Credit")}</option>
+                    <option value="partial">{text("جزئي", "Partial")}</option>
+                    <option value="installment">
+                      {text("أقساط", "Installments")}
+                    </option>
+                    <option value="delivery">
+                      {text("توصيل", "Delivery")}
+                    </option>
+                  </select>
+                  <select
+                    aria-label={registerCopy("ترتيب جميع الفواتير", "Sort all invoices", "ڕیزکردنی هەموو پسوڵەکان")}
+                    value={sortBy}
+                    onChange={e => setSortBy(e.target.value as SalesRegisterSortField1218)}
+                    className="pearl-sales-type-filter"
+                  >
+                    <option value="createdAt">{registerCopy("وقت التسجيل", "Recorded time", "کاتی تۆمارکردن")}</option>
+                    <option value="saleDate">{text("تاريخ البيع", "Sale date")}</option>
+                    <option value="invoiceNumber">{text("رقم الفاتورة", "Invoice number")}</option>
+                    <option value="customerName">{text("الزبون", "Customer")}</option>
+                    <option value="sellerName">{text("البائع", "Seller")}</option>
+                    <option value="totalPriceDinar">{registerCopy("قيمة الفاتورة", "Invoice value", "بەهای پسوڵە")}</option>
+                  </select>
+                  <select
+                    aria-label={registerCopy("اتجاه ترتيب الفواتير", "Invoice sort direction", "ئاڕاستەی ڕیزکردنی پسوڵەکان")}
+                    value={sortDirection}
+                    onChange={e => setSortDirection(e.target.value as "asc" | "desc")}
+                    className="pearl-sales-type-filter"
+                  >
+                    <option value="desc">{registerCopy("تنازلي", "Descending", "دابەزین")}</option>
+                    <option value="asc">{registerCopy("تصاعدي", "Ascending", "بەرەو سەرەوە")}</option>
+                  </select>
+                </CounterToolbar>
 
-        <div className="bg-card border border-border/60 rounded-2xl p-6 hover:shadow-lg transition-all">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-12 h-12 rounded-xl bg-amber-50 flex items-center justify-center">
-              <Package className="w-6 h-6 text-amber-600" strokeWidth={1.75} />
-            </div>
-            <p className="text-[15px] text-muted-foreground font-medium">المنتجات المباعة</p>
+                {/* Bulk Actions */}
+                {!isError &&
+                  !isFetching &&
+                  canDeleteSale &&
+                  selectedIds.length > 0 && (
+                    <div className="counter-summary pearl-sales-bulk-actions">
+                      <span>
+                        {text(
+                          uiCopy`تم تحديد ${selectedIds.length} فاتورة`,
+                          `${selectedIds.length} invoices selected`
+                        )}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="ghost"
+                          onClick={() => setSelectedIds([])}
+                          className="counter-action-secondary h-11 px-4 text-[0.9375rem]"
+                        >
+                          {text("إلغاء التحديد", "Clear selection")}
+                        </Button>
+                        <SaleVoidDialog
+                          invoiceCount={selectedIds.length}
+                          onConfirm={handleBulkDelete}
+                          trigger={
+                            <Button
+                              variant="destructive"
+                              className="pearl-sales-danger-action"
+                            >
+                              {text("إلغاء المحدد", "Void selected")}
+                            </Button>
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                {/* Sales Table */}
+                <div className="counter-table-wrap" aria-busy={isFetching}>
+                  {salesDateInvalid ? (
+                    <p role="alert" className="pearl-sales-empty">
+                      {registerCopy("تاريخ النهاية يجب ألا يسبق تاريخ البداية", "End date must not precede start date", "بەرواری کۆتایی نابێت پێش بەرواری دەستپێک بێت")}
+                    </p>
+                  ) : isError ? (
+                    <div
+                      className="pearl-sales-empty milon-v8-state"
+                      role="alert"
+                    >
+                      <h3>
+                        {text(
+                          "تعذر تحميل سجل المبيعات",
+                          "Unable to load the sales registry"
+                        )}
+                      </h3>
+                      <p>
+                        {error?.message ||
+                          text(
+                            "تحقق من الاتصال ثم أعد المحاولة.",
+                            "Check your connection and try again."
+                          )}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="counter-action-secondary"
+                        onClick={() => void refetch()}
+                      >
+                        {text("إعادة المحاولة", "Retry")}
+                      </Button>
+                    </div>
+                  ) : !isFetching && filteredEntries.length === 0 && hasActiveSalesFilters ? (
+                    <div className="pearl-sales-empty" role="status">
+                      <h3>{text("لا توجد نتائج مطابقة", "No matching invoices")}</h3>
+                      <p>{registerCopy("لا توجد فواتير نشطة مطابقة في السجل الكامل. جرّب تغيير البحث أو نوع البيع أو التاريخ.", "No active invoices match across the full register. Try changing the search, sale type or date.", "لە تەواوی تۆمارەکەدا پسوڵەی چالاکی گونجاو نییە. گەڕان، جۆری فرۆشتن یان بەروار بگۆڕە.")}</p>
+                      <Button type="button" variant="outline" className="counter-action-secondary" onClick={resetSalesFilters}>
+                        {text("مسح الفلاتر", "Clear filters")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <SalesTable
+                      entries={filteredEntries}
+                      onEdit={handleEditEntry}
+                      onDelete={handleDeleteEntry}
+                      onPrintInvoice={entry => {
+                        setShowReturnExchangeInInvoice(false);
+                        setInvoiceEntry(entry);
+                        playPageFlipOpenSound();
+                      }}
+                      onEditItem={handleEditItem}
+                      onDeleteItem={handleDeleteItem}
+                      onReturnExchange={handleReturnExchange}
+                      canEditSale={canEditSale}
+                      canDeleteSale={canDeleteSale}
+                      canReturnOrExchange={canReturnOrExchange}
+                      selectedIds={canDeleteSale ? selectedIds : []}
+                      onSelectionChange={
+                        canDeleteSale ? setSelectedIds : undefined
+                      }
+                      isLoading={isFetching}
+                      hasActiveFilters={hasActiveSalesFilters}
+                      onResetFilters={resetSalesFilters}
+                      reviewedId={reviewedEntry?.id}
+                      onReview={entry => setReviewedId(entry.id)}
+                      hideSearch
+                    />
+                  )}
+                </div>
+
+                {!salesDateInvalid && !isFetching && !isError && pagination && pagination.total > 0 && (
+                  <div
+                    className="pearl-sales-pagination"
+                    aria-label={text(
+                      "تنقل صفحات سجل المبيعات النشطة",
+                      "Active sales registry pagination"
+                    )}
+                  >
+                    <div>
+                      <p>
+                        {registerCopy(
+                          uiCopy`صفحة ${pagination.page} من ${pagination.totalPages} — الفواتير ${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} من ${pagination.total} فاتورة مطابقة.`,
+                          `Page ${pagination.page} of ${pagination.totalPages} — invoices ${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} of ${pagination.total} matching invoices.`,
+                          `لاپەڕەی ${pagination.page} لە ${pagination.totalPages} — پسوڵەکانی ${(pagination.page - 1) * pagination.limit + 1}–${Math.min(pagination.page * pagination.limit, pagination.total)} لە ${pagination.total} پسوڵەی گونجاو.`
+                        )}
+                      </p>
+                      <p>
+                        {registerCopy(
+                          uiCopy`المعروض في هذه الصفحة: ${filteredEntries.length} فاتورة مطابقة.`,
+                          `Shown on this page: ${filteredEntries.length} matching invoices.`,
+                          `لە ئەم لاپەڕەیە: ${filteredEntries.length} پسوڵەی گونجاو.`
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="counter-action-secondary min-h-11"
+                        onClick={() => setSalesPage(pagination.page - 1)}
+                        disabled={!pagination.hasPrev || isFetching}
+                      >
+                        {text("السابق", "Previous")}
+                      </Button>
+                      <span
+                        className="counter-num min-w-20 text-center text-sm font-extrabold text-foreground"
+                        aria-live="polite"
+                      >
+                        {pagination.page} / {pagination.totalPages}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="counter-action-secondary min-h-11"
+                        onClick={() => setSalesPage(pagination.page + 1)}
+                        disabled={!pagination.hasNext || isFetching}
+                      >
+                        {text("التالي", "Next")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="space-y-4">
+                <CounterToolbar
+                  className="pearl-sales-archive-filters"
+                  label={text(
+                    "فلاتر أرشيف الفواتير الملغاة",
+                    "Cancelled invoice archive filters"
+                  )}
+                >
+                  <div className="pearl-sales-archive-filter-grid">
+                    <div className="pearl-sales-search">
+                      <Search aria-hidden="true" />
+                      <Input
+                        value={archiveSearch}
+                        onChange={event => {
+                          setArchiveSearch(event.target.value);
+                          setArchivePage(1);
+                        }}
+                        title={archiveHint}
+                        placeholder={compactSearch ? text("بحث في الفواتير الملغاة", "Find cancelled invoice") : archiveHint}
+                        aria-label={text(
+                          "بحث في أرشيف الفواتير الملغاة",
+                          "Search cancelled invoice archive"
+                        )}
+                      />
+                    </div>
+                    <select
+                      value={archiveReason}
+                      onChange={event => {
+                        setArchiveReason(event.target.value);
+                        setArchivePage(1);
+                      }}
+                      className="pearl-sales-archive-select"
+                      aria-label={text(
+                        "تصفية حسب سبب الإلغاء",
+                        "Filter by cancellation reason"
+                      )}
+                    >
+                      <option value="">
+                        {text("كل أسباب الإلغاء", "All cancellation reasons")}
+                      </option>
+                      {archiveReasonOptions.map(reason => (
+                        <option key={reason} value={reason}>
+                          {reason}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={archiveEmployee}
+                      onChange={event => {
+                        setArchiveEmployee(event.target.value);
+                        setArchivePage(1);
+                      }}
+                      className="pearl-sales-archive-select"
+                      aria-label={text(
+                        "تصفية حسب موظف الإلغاء",
+                        "Filter by cancelling employee"
+                      )}
+                    >
+                      <option value="">
+                        {text("كل الموظفين", "All employees")}
+                      </option>
+                      {(archiveQuery.data?.facets.cancellers || []).map(
+                        employee => (
+                          <option key={employee.id} value={employee.id}>
+                            {employee.name}
+                          </option>
+                        )
+                      )}
+                    </select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!archiveHasFilters}
+                      onClick={resetArchiveFilters}
+                      className="counter-action-secondary h-11"
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      {text("مسح الفلاتر", "Clear filters")}
+                    </Button>
+                  </div>
+                  <div className="pearl-sales-archive-dates">
+                    <label>
+                      {text("من تاريخ الإلغاء", "Cancellation date from")}
+                      <Input
+                        type="date"
+                        value={archiveDateFrom}
+                        onChange={event => {
+                          setArchiveDateFrom(event.target.value);
+                          setArchivePage(1);
+                        }}
+                        className="h-12 text-base"
+                        dir="ltr"
+                        aria-invalid={archiveDateInvalid}
+                        aria-describedby={
+                          archiveDateInvalid
+                            ? "milon-home-archive-date-error"
+                            : undefined
+                        }
+                      />
+                    </label>
+                    <label>
+                      {text("إلى تاريخ الإلغاء", "Cancellation date to")}
+                      <Input
+                        type="date"
+                        value={archiveDateTo}
+                        onChange={event => {
+                          setArchiveDateTo(event.target.value);
+                          setArchivePage(1);
+                        }}
+                        className="h-12 text-base"
+                        dir="ltr"
+                        aria-invalid={archiveDateInvalid}
+                        aria-describedby={
+                          archiveDateInvalid
+                            ? "milon-home-archive-date-error"
+                            : undefined
+                        }
+                      />
+                    </label>
+                  </div>
+                  {archiveDateInvalid && (
+                    <p
+                      id="milon-home-archive-date-error"
+                      className="pearl-sales-loss milon-v8-status--danger"
+                      role="alert"
+                    >
+                      {text(
+                        "تاريخ النهاية يجب ألا يسبق تاريخ البداية.",
+                        "The end date cannot precede the start date."
+                      )}
+                    </p>
+                  )}
+                </CounterToolbar>
+
+                {archiveDateInvalid ? (
+                  <div className="pearl-sales-empty is-error" role="alert">
+                    <h3>
+                      {text(
+                        "راجع نطاق تاريخ الإلغاء",
+                        "Review the cancellation date range"
+                      )}
+                    </h3>
+                    <p>
+                      {text(
+                        "اختر تاريخ نهاية يساوي تاريخ البداية أو يأتي بعده لعرض الأرشيف.",
+                        "Choose an end date on or after the start date to show the archive."
+                      )}
+                    </p>
+                  </div>
+                ) : (
+                  <VoidedSalesArchive
+                    items={archiveQuery.data?.items || []}
+                    isLoading={
+                      archiveQuery.isLoading ||
+                      (archiveQuery.isFetching && !archiveQuery.isError)
+                    }
+                    isError={archiveQuery.isError}
+                    hasActiveFilters={archiveHasFilters}
+                    page={archiveQuery.data?.pagination.page || archivePage}
+                    totalPages={archiveQuery.data?.pagination.totalPages || 0}
+                    total={archiveQuery.data?.pagination.total || 0}
+                    onRetry={() => void archiveQuery.refetch()}
+                    onResetFilters={resetArchiveFilters}
+                    onPageChange={setArchivePage}
+                  />
+                )}
+              </div>
+            )}
           </div>
-          <p className="text-3xl font-bold text-foreground">{stats.totalDevicesSold}</p>
-        </div>
+        </section>}
+
+        {registerView === "active" &&
+          !isError &&
+          !isFetching &&
+          reviewedEntry && (
+            <aside
+              style={targetId ? { position: "static", width: "100%", maxHeight: "none" } : undefined}
+              className="pearl-sales-review milon-v8-panel"
+              aria-labelledby="pearl-sales-review-title"
+            >
+              <header>
+                <h2 id="pearl-sales-review-title">
+                  {text("مراجعة الفاتورة", "Invoice review")}
+                </h2>
+                <span>
+                  {text("سياق الفاتورة المحددة", "Selected invoice context")}
+                </span>
+              </header>
+              <div className="pearl-sales-review-identity">
+                <span className="pearl-sales-tag">
+                  {text("الفاتورة المحددة", "Selected invoice")}
+                </span>
+                <bdi dir="ltr">
+                  {reviewedEntry.invoiceNumber || reviewedEntry.id}
+                </bdi>
+                <h3>{reviewedEntry.customerName}</h3>
+                <p>
+                  {reviewedEntry.sellerName} ·{" "}
+                  <bdi dir="ltr">{reviewedEntry.saleDate}</bdi>
+                </p>
+                <div className="pearl-sales-review-tags">
+                  <span className="pearl-sales-tag">
+                    {saleTypeLabel(reviewSale?.saleType)}
+                  </span>
+                  {reviewSale?.paymentMethod && (
+                    <span className="pearl-sales-tag">
+                      {reviewSale.paymentMethod === "cash"
+                        ? text("دفع نقد", "Cash payment")
+                        : reviewSale.paymentMethod === "electronic"
+                          ? text("دفع إلكتروني", "Electronic payment")
+                          : reviewSale.paymentMethod}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <ul className="pearl-sales-review-items">
+                {reviewedEntry.items?.length ? (
+                  reviewedEntry.items.map((item, index) => (
+                    <li key={item.id || `${item.inventoryId}-${index}`}>
+                      <div>
+                        <strong>{item.name || item.model || "—"}</strong>
+                        <span>
+                          {text("الكمية", "Quantity")}:{" "}
+                          <bdi dir="ltr">{item.quantity || 1}</bdi>
+                          {item.status === "returned" && (
+                            <span className="pearl-sales-tag is-warning">
+                              {text("مرتجع", "Returned")}
+                            </span>
+                          )}
+                        </span>
+                        {(item.color || item.imei) && (
+                          <small>
+                            {item.color}{" "}
+                            {item.imei && <bdi dir="ltr">{item.imei}</bdi>}
+                          </small>
+                        )}
+                      </div>
+                      <bdi dir="ltr">
+                        {item.priceDinar.toLocaleString("en-US")} IQD
+                      </bdi>
+                    </li>
+                  ))
+                ) : (
+                  <li>
+                    <div>
+                      <strong>{reviewedEntry.item}</strong>
+                      <small>
+                        {reviewedEntry.color}{" "}
+                        <bdi dir="ltr">{reviewedEntry.imei}</bdi>
+                      </small>
+                    </div>
+                    <bdi dir="ltr">
+                      {reviewedEntry.priceDinar.toLocaleString("en-US")} IQD
+                    </bdi>
+                  </li>
+                )}
+              </ul>
+              <p className="pearl-sales-review-note">
+                {text(
+                  "أسعار العناصر كما في السجل؛ الصافي أدناه هو مبلغ الفاتورة المحفوظ.",
+                  "Item prices are as recorded; the net below is the stored invoice amount."
+                )}
+              </p>
+              <dl className="pearl-sales-review-totals">
+                {reviewedEntry.discountAmount != null &&
+                  reviewedEntry.discountAmount > 0 && (
+                    <div>
+                      <dt>{text("الخصم المسجل", "Recorded discount")}</dt>
+                      <dd>
+                        <bdi dir="ltr">
+                          −
+                          {reviewedEntry.discountAmount.toLocaleString(
+                            "en-US"
+                          )}{" "}
+                          IQD
+                        </bdi>
+                      </dd>
+                    </div>
+                  )}
+                <div className="is-net">
+                  <dt>{text("صافي الفاتورة", "Invoice net")}</dt>
+                  <dd>
+                    <bdi dir="ltr">
+                      {reviewedEntry.priceDinar.toLocaleString("en-US")} IQD
+                    </bdi>
+                  </dd>
+                </div>
+                {reviewedEntry.saleType === "partial" ? <>
+                  <div>
+                    <dt>{text("الدفعة المقدمة عند البيع", "Original upfront payment")}</dt>
+                    <dd><bdi dir="ltr">{reviewedEntry.paidNowDinar == null ? "—" : `${reviewedEntry.paidNowDinar.toLocaleString("en-US")} IQD`}</bdi></dd>
+                  </div>
+                  <div>
+                    <dt>{text("صافي المسجل على حساب الدين", "Net invoice debt charge")}</dt>
+                    <dd><bdi dir="ltr">{reviewedEntry.remainingDinar == null ? "—" : `${reviewedEntry.remainingDinar.toLocaleString("en-US")} IQD`}</bdi></dd>
+                  </div>
+                </> : null}
+              </dl>
+              {reviewedEntry.saleType === "partial" ? <p className="pearl-sales-review-note">{text("صافي المسجل هو أثر الفاتورة على حساب الدين مع تعديلات الإرجاع والتبديل، وليس رصيد الحساب الحالي بعد التحصيل. التحصيلات اللاحقة في كشف حساب الزبون.", "Net invoice debt charge includes invoice-linked return and exchange adjustments, not the account’s current balance after collections. Later collections appear in the customer account statement.")}</p> : null}
+              <Button
+                className="pearl-sales-primary"
+                onClick={() => {
+                  setShowReturnExchangeInInvoice(false);
+                  setInvoiceEntry(reviewedEntry);
+                  playPageFlipOpenSound();
+                }}
+              >
+                <FileText aria-hidden="true" />
+                {text("مراجعة وطباعة الفاتورة", "Review and print invoice")}
+              </Button>
+              <p className="pearl-sales-review-note">
+                {text(
+                  "المراجعة والطباعة لا تسجلان تحصيلاً أو تسوية. إلغاء الفاتورة إجراء منفصل للمخول فقط مع سبب وتأكيد.",
+                  "Review and printing do not collect or settle funds. Voiding is a separate permitted action with a reason and confirmation."
+                )}
+              </p>
+            </aside>
+          )}
       </div>
 
-      {/* === TABS: Sales List + New Sale === */}
-      <div className="w-full">
-        <h2 className="text-xl font-bold text-foreground mb-6">سجل المبيعات</h2>
-          {/* Search Bar */}
-          <div className="mb-6 flex flex-col md:flex-row gap-3">
-            <div className="relative flex-1 max-w-lg">
-              <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="بحث في المبيعات (يدعم مسدس الباركود)..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pr-12 h-12 text-[15px] modern-input font-mono"
-              />
-            </div>
-            <select
-              value={saleTypeFilter}
-              onChange={(e) => setSaleTypeFilter(e.target.value as any)}
-              className="h-12 px-4 bg-background border border-border rounded-xl text-[15px] text-foreground outline-none w-full md:w-48"
-            >
-              <option value="all">كل الأنواع</option>
-              <option value="cash">نقدي</option>
-              <option value="credit">بالأجل</option>
-              <option value="installment">أقساط</option>
-              <option value="delivery">توصيل</option>
-            </select>
-          </div>
-
-      {/* Bulk Actions */}
-      {selectedIds.length > 0 && (
-        <div className="mb-4 p-4 bg-secondary border border-border rounded-xl flex items-center justify-between">
-          <span className="text-[15px] text-primary font-medium">
-            تم تحديد {selectedIds.length} عنصر
-          </span>
-          <div className="flex gap-3">
-            <Button
-              variant="ghost"
-              onClick={() => setSelectedIds([])}
-              className="text-muted-foreground hover:text-foreground h-10 px-4 text-[15px]"
-            >
-              إلغاء التحديد
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleBulkDelete}
-              className="h-10 px-4 text-[15px]"
-            >
-              حذف المحدد
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Sales Table */}
-      <div className="bg-card border border-border rounded-2xl overflow-hidden">
-        <SalesTable
-          entries={filteredEntries}
-          onEdit={(entry) => { setEditingEntry(entry); playPageFlipOpenSound(); }}
-          onDelete={handleDeleteEntry}
-          onPrintInvoice={(entry) => { setShowReturnExchangeInInvoice(false); setInvoiceEntry(entry); playPageFlipOpenSound(); }}
-          onEditItem={(saleId, itemIndex, item) => {
-            setEditingItem({ saleId, itemIndex, item });
-          }}
-          onDeleteItem={(saleId, itemIndex) => {
-            deleteItem(saleId, itemIndex);
-            toast.success("تم حذف الجهاز من الفاتورة");
-          }}
-          onReturnExchange={(sale, itemIndex, item) => {
-            if (sale.items && sale.items.length > 1) {
-              // Multi-item: open invoice with return/exchange section visible
-              setShowReturnExchangeInInvoice(true);
-              setInvoiceEntry(sale);
-              playPageFlipOpenSound();
-            } else {
-              // Single-item: open return/exchange modal directly
-              setReturnExchangeData({ sale, itemIndex, item });
+      <ModalPortal>
+        {/* Modals */}
+        <EditSalesForm
+          entry={editingEntry}
+          onSave={async (id, data) => {
+            if (!canEditSale) {
+              const message = text(
+                "لا تملك صلاحية تعديل المبيعات.",
+                "You do not have permission to edit sales."
+              );
+              toast.error(message);
+              throw new Error(message);
             }
+            await updateEntryAsync(id, data);
+            setEditingEntry(null);
+            toast.success(
+              text("تم تحديث البيع بنجاح", "Sale updated successfully")
+            );
           }}
-          selectedIds={selectedIds}
-          onSelectionChange={setSelectedIds}
-          isLoading={false}
-          hideSearch
+          isOpen={!!editingEntry}
+          onClose={() => {
+            setEditingEntry(null);
+            playPageFlipCloseSound();
+          }}
         />
-      </div>
-      </div>
 
-    <ModalPortal>
-      {/* Modals */}
-      <EditSalesForm
-        entry={editingEntry}
-        onSave={(id, data) => {
-          updateEntry(id, data);
-          setEditingEntry(null);
-          toast.success("تم تحديث البيع بنجاح");
-        }}
-        isOpen={!!editingEntry}
-        onClose={() => { setEditingEntry(null); playPageFlipCloseSound(); }}
-      />
-
-      <InvoiceModal
-        entry={invoiceEntry}
-        isOpen={!!invoiceEntry}
-        onClose={() => { setInvoiceEntry(null); setShowReturnExchangeInInvoice(false); playPageFlipCloseSound(); }}
-        showReturnExchange={showReturnExchangeInInvoice}
-        onUpdatePhone={(entryId, phone) => {
-          updateEntry(entryId, { customerPhone: phone });
-          if (invoiceEntry && invoiceEntry.id === entryId) {
-            setInvoiceEntry({ ...invoiceEntry, customerPhone: phone });
+        <InvoiceModal
+          entry={invoiceEntry}
+          isOpen={!!invoiceEntry}
+          onClose={() => {
+            setInvoiceEntry(null);
+            setShowReturnExchangeInInvoice(false);
+            playPageFlipCloseSound();
+          }}
+          showReturnExchange={showReturnExchangeInInvoice}
+          onUpdatePhone={
+            canEditSale
+              ? (entryId, phone) => {
+                  if (!canEditSale) {
+                    toast.error(
+                      text(
+                        "لا تملك صلاحية تعديل المبيعات.",
+                        "You do not have permission to edit sales."
+                      )
+                    );
+                    return;
+                  }
+                  updateEntry(entryId, { customerPhone: phone });
+                  if (invoiceEntry && invoiceEntry.id === entryId) {
+                    setInvoiceEntry({
+                      ...invoiceEntry,
+                      customerPhone: phone,
+                    });
+                  }
+                }
+              : undefined
           }
-        }}
-        onReturnExchange={(sale, itemIndex, item) => {
-          setInvoiceEntry(null);
-          setReturnExchangeData({ sale, itemIndex, item });
-        }}
-      />
-
-      <ItemEditModal
-        isOpen={!!editingItem}
-        onClose={() => setEditingItem(null)}
-        item={editingItem?.item || null}
-        onSave={(itemData) => {
-          if (editingItem) {
-            updateItem(editingItem.saleId, editingItem.itemIndex, itemData);
-            toast.success("تم تحديث الجهاز بنجاح");
+          onReturnExchange={
+            canReturnOrExchange
+              ? (sale, itemIndex, item) => {
+                  if (!canReturnOrExchange) {
+                    toast.error(
+                      text(
+                        "تتطلب عملية الإرجاع أو التبديل صلاحياتها المعتمدة.",
+                        "Returns or exchanges require their approved permissions."
+                      )
+                    );
+                    return;
+                  }
+                  if (sale.status === "voided" || !canReturnSaleItem(item)) return;
+                  setReturnInvoiceContext(sale.items && sale.items.length > 1 ? sale : null);
+                  setInvoiceEntry(null);
+                  setReturnExchangeData({ sale, itemIndex, item });
+                }
+              : undefined
           }
-        }}
-      />
+        />
 
-      <ReturnExchangeModal
-        isOpen={!!returnExchangeData}
-        onClose={() => setReturnExchangeData(null)}
-        sale={returnExchangeData?.sale || null}
-        itemIndex={returnExchangeData?.itemIndex || 0}
-        item={returnExchangeData?.item || null}
-      />
+        <ItemEditModal
+          isOpen={!!editingItem}
+          onClose={() => setEditingItem(null)}
+          item={editingItem?.item || null}
+          onSave={async itemData => {
+            if (!editingItem) return;
+            if (!canEditSale) {
+              toast.error(
+                text(
+                  "لا تملك صلاحية تعديل المبيعات.",
+                  "You do not have permission to edit sales."
+                )
+              );
+              return;
+            }
+            await updateItem(
+              editingItem.saleId,
+              editingItem.itemIndex,
+              itemData
+            );
+            toast.success(text("تم تحديث الجهاز بنجاح", "Device updated successfully"));
+          }}
+        />
 
-      <SpinWheelModal
-        isOpen={!!spinWheelData}
-        onClose={() => setSpinWheelData(null)}
-        customerName={spinWheelData?.customerName}
-        invoiceTotal={spinWheelData?.invoiceTotal || 0}
-        onSpin={async () => {
-          if (!spinWheelData) throw new Error("No spin data");
-          return spinMutation.mutateAsync({
-            customerPhone: spinWheelData.customerPhone,
-            invoiceId: spinWheelData.invoiceId,
-            invoiceTotal: spinWheelData.invoiceTotal,
-            invoiceProfit: spinWheelData.invoiceProfit,
-          });
-        }}
-      />
+        <ReturnExchangeModal
+          isOpen={!!returnExchangeData}
+          onClose={() => { setReturnExchangeData(null); setReturnInvoiceContext(null); }}
+          onBackToItems={returnInvoiceContext ? () => {
+            setInvoiceEntry(returnInvoiceContext);
+            setShowReturnExchangeInInvoice(true);
+            setReturnExchangeData(null);
+            setReturnInvoiceContext(null);
+          } : undefined}
+          sale={returnExchangeData?.sale || null}
+          itemIndex={returnExchangeData?.itemIndex || 0}
+          item={returnExchangeData?.item || null}
+        />
 
-      <PostSaleNotification
-        isOpen={!!postSaleNotif}
-        onClose={() => setPostSaleNotif(null)}
-        customerName={postSaleNotif?.customerName || ""}
-        invoiceNumber={postSaleNotif?.invoiceNumber || ""}
-        loyaltyPointsEarned={postSaleNotif?.loyaltyPointsEarned || 0}
-        spinEligible={postSaleNotif?.spinEligible || false}
-        discountEligible={postSaleNotif?.discountEligible || false}
-        discountPoints={postSaleNotif?.discountPoints || 0}
-        activeRaffleTitle={postSaleNotif?.activeRaffleTitle || null}
-        customerTotalPoints={postSaleNotif?.customerTotalPoints || 0}
-        onSpinWheel={() => {
-          if (postSaleNotif) {
-            setSpinWheelData({
-              customerPhone: postSaleNotif.customerPhone,
-              customerName: postSaleNotif.customerName,
-              invoiceId: postSaleNotif.invoiceId,
-              invoiceTotal: postSaleNotif.invoiceTotal,
-              invoiceProfit: postSaleNotif.invoiceTotal,
+        <SpinWheelModal
+          isOpen={!!spinWheelData}
+          onClose={() => setSpinWheelData(null)}
+          customerName={spinWheelData?.customerName}
+          invoiceTotal={spinWheelData?.invoiceTotal || 0}
+          onSpin={async () => {
+            if (!spinWheelData) throw new Error("No spin data");
+            return spinMutation.mutateAsync({
+              invoiceId: spinWheelData.invoiceId,
             });
-          }
-          setPostSaleNotif(null);
-        }}
-      />
-    </ModalPortal>
-    </>
+          }}
+        />
+
+        <PostSaleNotification
+          isOpen={!!postSaleNotif}
+          onClose={() => setPostSaleNotif(null)}
+          customerName={postSaleNotif?.customerName || ""}
+          invoiceNumber={postSaleNotif?.invoiceNumber || ""}
+          loyaltyPointsEarned={postSaleNotif?.loyaltyPointsEarned || 0}
+          spinEligible={postSaleNotif?.spinEligible || false}
+          discountEligible={postSaleNotif?.discountEligible || false}
+          discountPoints={postSaleNotif?.discountPoints || 0}
+          activeRaffleTitle={postSaleNotif?.activeRaffleTitle || null}
+          customerTotalPoints={postSaleNotif?.customerTotalPoints || 0}
+          onSpinWheel={() => {
+            if (postSaleNotif) {
+              setSpinWheelData({
+                customerName: postSaleNotif.customerName,
+                invoiceId: postSaleNotif.invoiceId,
+                invoiceTotal: postSaleNotif.invoiceTotal,
+              });
+            }
+            setPostSaleNotif(null);
+          }}
+        />
+      </ModalPortal>
+    </CounterPage>
+    </div>
   );
 }

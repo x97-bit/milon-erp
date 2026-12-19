@@ -1,4 +1,10 @@
 /**
+ * EXAMPLE-ONLY SUITE (TST-01): this file never imports the production module it is named after.
+ * It documents intended behaviour with test-local helpers/constants, so a regression in the real
+ * router, middleware or SQL would NOT fail it. Do not cite it as coverage for tenant isolation,
+ * returns, debts, delivery or subscriptions. Real coverage: *.caller.test.ts and *.mysql.test.ts.
+ */
+/**
  * Subscription Management Tests
  * Tests the subscription freeze/unfreeze/delete logic
  */
@@ -97,7 +103,7 @@ function createSubscriptionEndDate(startDate: Date): Date {
   return endDate;
 }
 
-describe("Subscription Management", () => {
+describe("[example-only] Subscription Management", () => {
   describe("Status Transitions", () => {
     it("should allow freezing an active subscription", () => {
       const sub = { id: "sub-1", status: SUBSCRIPTION_STATUSES.ACTIVE as SubscriptionStatus };

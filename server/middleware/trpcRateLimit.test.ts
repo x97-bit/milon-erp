@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Mock the trpc module
 vi.mock("../trpc", () => ({
@@ -10,6 +10,11 @@ describe("Rate Limiting Middleware", () => {
     vi.clearAllMocks();
     // Reset module to clear rate limit stores between tests
     vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   describe("rateLimit factory", () => {
@@ -117,7 +122,99 @@ describe("Rate Limiting Middleware", () => {
       const result = await limiter({ ctx: mockCtx, next: mockNext } as any);
       expect(result).toEqual({ ok: true });
 
-      vi.useRealTimers();
+    });
+
+    it("retains an hourly registration counter beyond the cleanup cadence", async () => {
+      vi.useFakeTimers({ now: new Date("2026-09-22T00:00:00Z") });
+
+      const { rateLimit } = await import("./trpcRateLimit");
+      const limiter = rateLimit({
+        windowMs: 3_600_000,
+        maxRequests: 1,
+        keyBy: "ip",
+        keyPrefix: "hourly-registration-test",
+      });
+      const mockNext = vi.fn().mockResolvedValue({ ok: true });
+      const mockCtx = {
+        user: null,
+        req: { headers: {}, socket: { remoteAddress: "198.51.100.21" } },
+      };
+
+      await limiter({ ctx: mockCtx, next: mockNext } as any);
+      vi.advanceTimersByTime(6 * 60_000);
+
+      await expect(limiter({ ctx: mockCtx, next: mockNext } as any)).rejects.toThrow();
+    });
+
+    it("isolates counters for different procedures sharing the same identity", async () => {
+      const { rateLimit } = await import("./trpcRateLimit");
+      const firstOperation = rateLimit({
+        windowMs: 60_000,
+        maxRequests: 1,
+        keyBy: "ip",
+        keyPrefix: "operation-a",
+      });
+      const secondOperation = rateLimit({
+        windowMs: 60_000,
+        maxRequests: 1,
+        keyBy: "ip",
+        keyPrefix: "operation-b",
+      });
+      const mockNext = vi.fn().mockResolvedValue({ ok: true });
+      const mockCtx = {
+        user: null,
+        req: { headers: {}, socket: { remoteAddress: "198.51.100.22" } },
+      };
+
+      await expect(firstOperation({ ctx: mockCtx, next: mockNext } as any)).resolves.toEqual({ ok: true });
+      await expect(secondOperation({ ctx: mockCtx, next: mockNext } as any)).resolves.toEqual({ ok: true });
+      await expect(firstOperation({ ctx: mockCtx, next: mockNext } as any)).rejects.toThrow();
+    });
+
+    it("ignores a forged Cloudflare header outside the production edge contract", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const { rateLimit } = await import("./trpcRateLimit");
+      const limiter = rateLimit({
+        windowMs: 60_000,
+        maxRequests: 1,
+        keyBy: "ip",
+        keyPrefix: "untrusted-proxy-test",
+        trustClientIpHeader: true,
+      });
+      const mockNext = vi.fn().mockResolvedValue({ ok: true });
+      const baseRequest = { socket: { remoteAddress: "198.51.100.23" } };
+
+      await limiter({
+        ctx: { user: null, req: { ...baseRequest, headers: { "cf-connecting-ip": "203.0.113.1" } } },
+        next: mockNext,
+      } as any);
+      await expect(limiter({
+        ctx: { user: null, req: { ...baseRequest, headers: { "cf-connecting-ip": "203.0.113.2" } } },
+        next: mockNext,
+      } as any)).rejects.toThrow();
+    });
+
+    it("uses Cloudflare client identity only inside the production edge contract", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      const { rateLimit } = await import("./trpcRateLimit");
+      const limiter = rateLimit({
+        windowMs: 60_000,
+        maxRequests: 1,
+        keyBy: "ip",
+        keyPrefix: "trusted-edge-test",
+        trustClientIpHeader: true,
+      });
+      const mockNext = vi.fn().mockResolvedValue({ ok: true });
+      const baseRequest = { socket: { remoteAddress: "10.0.0.9" } };
+
+      await expect(limiter({
+        ctx: { user: null, req: { ...baseRequest, headers: { "cf-connecting-ip": "203.0.113.10" } } },
+        next: mockNext,
+      } as any)).resolves.toEqual({ ok: true });
+      await expect(limiter({
+        ctx: { user: null, req: { ...baseRequest, headers: { "cf-connecting-ip": "203.0.113.11" } } },
+        next: mockNext,
+      } as any)).resolves.toEqual({ ok: true });
     });
   });
 

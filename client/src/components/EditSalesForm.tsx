@@ -1,39 +1,50 @@
-import { formatDate } from "@/lib/formatDate";
-/*
- * DESIGN: Milon - Apple-Inspired Elegant Theme
- * Clean edit sale form modal with refined styling
- */
-
-import { useState, useEffect } from "react";
+import { Spinner } from "@/components/ui/spinner";
+import React, { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Save, X } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Save, X, LockKeyhole } from "lucide-react";
 import type { SalesEntry, SalesFormData } from "@/types/sales";
-import { toast } from "sonner";
+import { businessDate } from "@shared/businessDate";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import "@/styles/workspace-v7.css";
 
 interface EditSalesFormProps {
   entry: SalesEntry | null;
-  onSave: (id: string, data: Partial<SalesFormData>) => void;
+  onSave: (id: string, data: Partial<SalesFormData>) => void | Promise<void>;
   isOpen: boolean;
   onClose: () => void;
 }
 
-const getTodayDate = () => new Date().toISOString().split("T")[0];
-
-export function EditSalesForm({ entry, onSave, isOpen, onClose }: EditSalesFormProps) {
+export function EditSalesForm({
+  entry,
+  onSave,
+  isOpen,
+  onClose,
+}: EditSalesFormProps) {
+  const { text, isRtl } = useWorkspaceLanguage();
   const [formData, setFormData] = useState<SalesFormData>({
     sellerName: "",
     customerName: "",
     item: "",
     color: "",
     imei: "",
-    saleDate: getTodayDate(),
+    saleDate: businessDate(),
     priceDinar: 0,
     priceUSD: 0,
   });
-
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const inFlight = useRef(false);
+  const returnFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (entry) {
       setFormData({
@@ -42,164 +53,249 @@ export function EditSalesForm({ entry, onSave, isOpen, onClose }: EditSalesFormP
         item: entry.item,
         color: entry.color,
         imei: entry.imei,
-        saleDate: entry.saleDate || getTodayDate(),
+        saleDate: entry.saleDate || businessDate(),
         priceDinar: entry.priceDinar || 0,
         priceUSD: entry.priceUSD || 0,
       });
+      setError("");
     }
   }, [entry]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!entry) return;
+  const close = () => {
+    if (!inFlight.current) onClose();
+  };
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!entry || inFlight.current) return;
     if (!formData.sellerName || !formData.customerName || !formData.item) {
-      toast.error("Please fill in all required fields");
+      setError(
+        text(
+          "أكمل الحقول المطلوبة قبل الحفظ.",
+          "Complete the required fields before saving."
+        )
+      );
       return;
     }
-    onSave(entry.id, formData);
+    inFlight.current = true;
+    setPending(true);
+    setError("");
+    try {
+      await onSave(entry.id, formData);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : text(
+              "تعذر حفظ التعديل. بقيت المدخلات كما هي؛ أعد المحاولة.",
+              "The update could not be saved. Your values are preserved; try again."
+            )
+      );
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
   };
-
   return (
-    <AnimatePresence>
-      {isOpen && entry && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm"
-          onClick={onClose}
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            transition={{ duration: 0.25, ease: [0.25, 0.1, 0.25, 1] }}
-            className="w-full max-w-xl max-h-[85vh] overflow-y-auto bg-card rounded-lg border border-border shadow-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-              <h2 className="text-[17px] font-semibold text-foreground tracking-tight">تعديل البيع</h2>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={onClose}
-                className="h-8 w-8 rounded-full text-muted-foreground hover:bg-background transition-colors"
-              >
-                <X className="h-4 w-4" strokeWidth={1.75} />
-              </Button>
+    <Dialog
+      open={Boolean(isOpen && entry)}
+      onOpenChange={open => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent
+        className="workspace-v7 workspace-v7-dialog workspace-v7-sale-dialog milon-v8-panel"
+        showCloseButton={false}
+        dir={isRtl ? "rtl" : "ltr"}
+        onOpenAutoFocus={() => {
+          returnFocus.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+        }}
+        onCloseAutoFocus={event => {
+          if (returnFocus.current?.isConnected) {
+            event.preventDefault();
+            returnFocus.current.focus({ preventScroll: true });
+          }
+        }}
+        onEscapeKeyDown={event => {
+          if (inFlight.current) event.preventDefault();
+        }}
+        onPointerDownOutside={event => event.preventDefault()}
+      >
+        <DialogHeader>
+          <div className="workspace-v7-dialog-heading">
+            <div>
+              <DialogTitle>
+                {text("تعديل بيانات الفاتورة", "Edit invoice details")}
+              </DialogTitle>
+              <DialogDescription>
+                {entry?.invoiceNumber || entry?.id}
+              </DialogDescription>
             </div>
-
-            {/* Form */}
-            <form onSubmit={handleSubmit} className="p-6">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Seller Name *</Label>
-                  <Input
-                    value={formData.sellerName}
-                    onChange={(e) => setFormData({ ...formData, sellerName: e.target.value })}
-                    placeholder="Enter seller name"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Customer Name *</Label>
-                  <Input
-                    value={formData.customerName}
-                    onChange={(e) => setFormData({ ...formData, customerName: e.target.value })}
-                    placeholder="Enter customer name"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Item *</Label>
-                  <Input
-                    value={formData.item}
-                    onChange={(e) => setFormData({ ...formData, item: e.target.value })}
-                    placeholder="e.g., iPhone 15 Pro"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Color</Label>
-                  <Input
-                    value={formData.color}
-                    onChange={(e) => setFormData({ ...formData, color: e.target.value })}
-                    placeholder="e.g., Space Black"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">IMEI</Label>
-                  <Input
-                    value={formData.imei}
-                    onChange={(e) => setFormData({ ...formData, imei: e.target.value })}
-                    placeholder="Enter IMEI number"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Sale Date</Label>
-                  <Input
-                    type="date"
-                    value={formData.saleDate}
-                    onChange={(e) => setFormData({ ...formData, saleDate: e.target.value })}
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Price (Dinar)</Label>
-                  <Input
-                    type="number"
-                    value={formData.priceDinar || ""}
-                    onChange={(e) => setFormData({ ...formData, priceDinar: parseFloat(e.target.value) || 0 })}
-                    placeholder="0"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[13px] font-medium text-foreground">Price (USD)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={formData.priceUSD || ""}
-                    onChange={(e) => setFormData({ ...formData, priceUSD: parseFloat(e.target.value) || 0 })}
-                    placeholder="0.00"
-                    className="h-11 bg-background border-0 rounded-xl text-[15px] text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-primary/30 transition-all"
-                  />
-                </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={pending}
+              aria-label={text("إغلاق", "Close")}
+              onClick={close}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        </DialogHeader>
+        <form
+          onSubmit={handleSubmit}
+          className="workspace-v7-dialog-form"
+          aria-busy={pending}
+        >
+          <div className="workspace-v7-dialog-body milon-v8-dialog-body">
+            <div className="workspace-v7-form-grid">
+              <div>
+                <Label htmlFor="v7-sale-seller">
+                  {text("اسم البائع *", "Seller name *")}
+                </Label>
+                <Input
+                  id="v7-sale-seller"
+                  required
+                  dir="auto"
+                  disabled={pending}
+                  value={formData.sellerName}
+                  onChange={e =>
+                    setFormData({ ...formData, sellerName: e.target.value })
+                  }
+                />
               </div>
-
-              {/* Footer */}
-              <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-border">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={onClose}
-                  className="px-5 h-10 text-[15px] font-medium text-foreground hover:bg-background rounded-xl transition-colors"
-                >
-                  إلغاء
-                </Button>
-                <Button
-                  type="submit"
-                  className="px-5 h-10 text-[15px] font-medium btn-primary rounded-lg shadow-sm transition-all hover:shadow-md active:scale-[0.98]"
-                >
-                  <Save className="w-4 h-4 mr-1.5" strokeWidth={2} />
-                  حفظ التغييرات
-                </Button>
+              <div>
+                <Label htmlFor="v7-sale-customer">
+                  {text("اسم الزبون *", "Customer name *")}
+                </Label>
+                <Input
+                  id="v7-sale-customer"
+                  required
+                  dir="auto"
+                  disabled={pending}
+                  readOnly={Boolean(entry?.customerProfileId)}
+                  aria-describedby={entry?.customerProfileId ? "v7-sale-profile-note" : undefined}
+                  value={formData.customerName}
+                  onChange={e =>
+                    setFormData({ ...formData, customerName: e.target.value })
+                  }
+                />
+                {entry?.customerProfileId && <p id="v7-sale-profile-note" className="text-sm text-muted-foreground">
+                  {text("هذه الفاتورة مرتبطة بملف زبون محفوظ؛ لا يمكن تغيير صاحبها.", "This invoice belongs to a saved customer profile; its owner cannot be changed.")}
+                </p>}
               </div>
-            </form>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+              <div>
+                <Label htmlFor="v7-sale-item">
+                  {text("المنتج المسجل", "Recorded item")}
+                </Label>
+                <Input
+                  id="v7-sale-item"
+                  readOnly
+                  value={formData.item}
+                  aria-describedby="v7-sale-locked-note"
+                />
+              </div>
+              <div>
+                <Label htmlFor="v7-sale-color">
+                  {text("اللون المسجل", "Recorded color")}
+                </Label>
+                <Input
+                  id="v7-sale-color"
+                  readOnly
+                  value={formData.color}
+                  aria-describedby="v7-sale-locked-note"
+                />
+              </div>
+              <div>
+                <Label htmlFor="v7-sale-imei">IMEI</Label>
+                <Input
+                  id="v7-sale-imei"
+                  readOnly
+                  dir="ltr"
+                  value={formData.imei}
+                  aria-describedby="v7-sale-locked-note"
+                />
+              </div>
+              <div>
+                <Label htmlFor="v7-sale-date">
+                  {text("تاريخ البيع", "Sale date")}
+                </Label>
+                <Input
+                  id="v7-sale-date"
+                  type="date"
+                  dir="ltr"
+                  disabled={pending}
+                  value={formData.saleDate}
+                  onChange={e =>
+                    setFormData({ ...formData, saleDate: e.target.value })
+                  }
+                />
+              </div>
+              <div>
+                <Label htmlFor="v7-sale-iqd">
+                  {text("المبلغ المسجل — IQD", "Recorded amount — IQD")}
+                </Label>
+                <Input
+                  id="v7-sale-iqd"
+                  readOnly
+                  dir="ltr"
+                  value={formData.priceDinar.toLocaleString("en-US")}
+                  aria-describedby="v7-sale-locked-note"
+                />
+              </div>
+              <div>
+                <Label htmlFor="v7-sale-usd">
+                  {text("المبلغ المسجل — USD", "Recorded amount — USD")}
+                </Label>
+                <Input
+                  id="v7-sale-usd"
+                  readOnly
+                  dir="ltr"
+                  value={formData.priceUSD.toLocaleString("en-US", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                  aria-describedby="v7-sale-locked-note"
+                />
+              </div>
+            </div>
+            <p className="workspace-v7-note" id="v7-sale-locked-note">
+              <LockKeyhole aria-hidden="true" />
+              {text(
+                "هذه النافذة تحفظ اسم البائع والزبون وتاريخ البيع. بيانات البنود والأسعار للقراءة فقط؛ تعديلها له إجراءه المعتمد، ولا يتغير المبلغ هنا.",
+                "This dialog saves seller, customer and sale date. Item details and prices are read-only; they have separate approved actions, and amounts do not change here."
+              )}
+            </p>
+            {error ? (
+              <p className="workspace-v7-inline-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <DialogFooter className="workspace-v7-dialog-footer milon-v8-dialog-footer">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={close}
+              disabled={pending}
+            >
+              {text("إلغاء", "Cancel")}
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? (
+                <Spinner aria-hidden="true" />
+              ) : (
+                <Save aria-hidden="true" />
+              )}
+              {pending
+                ? text("جارٍ الحفظ…", "Saving…")
+                : text("حفظ التغييرات", "Save changes")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

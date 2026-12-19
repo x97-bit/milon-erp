@@ -139,10 +139,9 @@ export function rlsGuard(table: string) {
       });
     }
 
-    // Super admin bypasses RLS
-    if (user.role === "admin") {
-      return next({ ctx });
-    }
+    // No role bypasses store isolation here: a platform administrator account
+    // attached to a store is scoped to that store like any other caller.
+    // Cross-store administration is served only by the super-admin router.
 
     // Extract record ID from input
     const recordId = extractRecordId(input);
@@ -269,10 +268,9 @@ export function rlsBulkGuard(table: string) {
       });
     }
 
-    // Super admin bypasses RLS
-    if (user.role === "admin") {
-      return next({ ctx });
-    }
+    // No role bypasses store isolation here: a platform administrator account
+    // attached to a store is scoped to that store like any other caller.
+    // Cross-store administration is served only by the super-admin router.
 
     // Extract array of IDs from input
     const ids = Array.isArray(input) ? input : (input as any)?.ids;

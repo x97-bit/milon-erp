@@ -1,0 +1,47 @@
+/* The two reference marks share a transparent canvas. Only the full-page
+   loading surface owns the backdrop; never recolor errors, dialogs or tables. */
+.xm-access-surface[role="status"][aria-busy="true"] { background-color: #fafafb; }
+.dark .xm-access-surface[role="status"][aria-busy="true"] { background-color: #1b1c1e; }
+
+.xm-spinner {
+  --xm-spin-top: #ed263e;
+  --xm-spin-mid: #df1f35;
+  --xm-spin-base: #dc182f;
+  --xm-spin-center: #bf192b;
+  --xm-spin-fade: #e01f36;
+  --xm-spin-band: #ef263f;
+  --xm-spin-end: #cc102a;
+  --xm-spin-tip: #fc334a;
+  flex: none;
+  pointer-events: none;
+  stroke: none;
+}
+
+/* Match the label on filled buttons, including red-on-red primary actions. */
+:is(button, [role="button"]) .xm-spinner {
+  --xm-spin-top: currentColor;
+  --xm-spin-mid: currentColor;
+  --xm-spin-base: currentColor;
+  --xm-spin-center: currentColor;
+  --xm-spin-fade: currentColor;
+  --xm-spin-band: currentColor;
+  --xm-spin-end: currentColor;
+  --xm-spin-tip: currentColor;
+}
+
+.xm-spin-orbit, .xm-spin-mark { transform-origin: 64px 64px; }
+.xm-spin-glint { transform: translateX(-60px); }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .xm-spin-orbit { animation: xm-spin-orbit 1.6s linear infinite; }
+  .xm-spin-mark { animation: xm-spin-breathe 1.6s ease-in-out infinite; }
+  .xm-spin-glint { animation: xm-spin-shine 1.6s ease-in-out infinite; }
+}
+@keyframes xm-spin-orbit { to { transform: rotate(360deg); } }
+@keyframes xm-spin-breathe {
+  0%, 100% { transform: scale(.94); }
+  50% { transform: scale(.99); }
+}
+@keyframes xm-spin-shine {
+  0%, 12% { transform: translateX(-60px); }
+  73%, 100% { transform: translateX(60px); }
+}

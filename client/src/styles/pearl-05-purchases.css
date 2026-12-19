@@ -1,0 +1,628 @@
+/* Pearl Precision — purchases scope only. Shared workspace tokens are parent-owned. */
+.pearl05 {
+  --p05-ground: #f5f6f8;
+  --p05-surface: #ffffff;
+  --p05-line: #dce1e7;
+  --p05-ink: #18283e;
+  --p05-muted: #5d6a7a;
+  --p05-success: #25634a;
+  --p05-warning: #815800;
+  --p05-danger: #9c3542;
+  color: var(--p05-ink);
+  font-family: "Noto Sans Arabic", "Noto Sans", sans-serif;
+  font-size: 17px;
+  line-height: 1.75;
+  text-align: start;
+  min-inline-size: 0;
+}
+.pearl05 :where(p, h2, h3, h4) {
+  text-wrap: pretty;
+}
+.pearl05 :where(h2, h3, h4, strong, .font-bold, .font-extrabold) {
+  font-weight: 600;
+}
+.pearl05
+  :where(
+    .text-xs,
+    .text-sm,
+    .text-\[0\.75rem\],
+    .text-\[0\.8125rem\],
+    .text-\[0\.875rem\]
+  ) {
+  font-size: 1rem;
+}
+.pearl05
+  :where(
+    input:not([type="radio"]):not([type="checkbox"]),
+    button,
+    [role="combobox"]
+  ) {
+  min-block-size: 44px;
+  border-radius: 8px;
+  font-size: 1rem;
+}
+.pearl05
+  :where(input:not([type="radio"]):not([type="checkbox"]), [role="combobox"]) {
+  border: 1px solid var(--p05-line);
+  background: var(--p05-surface);
+  color: var(--p05-ink);
+}
+.pearl05
+  :where(button, input, [role="combobox"], [role="menuitem"]):focus-visible,
+.pearl05 label:has(input:focus-visible) {
+  outline: 2px solid var(--p05-ink);
+  outline-offset: 3px;
+}
+.pearl05 :where(button:disabled, input:disabled, [aria-disabled="true"]) {
+  cursor: not-allowed;
+}
+.pearl05
+  :where(input[type="number"], input[type="date"], .counter-num, .font-mono) {
+  font-family: "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-variant-numeric: tabular-nums;
+  unicode-bidi: isolate;
+}
+.pearl05 input[type="number"],
+.pearl05 input[type="date"] {
+  direction: ltr;
+}
+.pearl05 .pearl05-muted,
+.pearl05 .pearl05-directory-count {
+  color: var(--p05-muted);
+}
+.pearl05 .pearl05-danger {
+  color: var(--p05-danger);
+}
+.pearl05 .pearl05-danger-outline {
+  border: 1px solid var(--p05-line);
+  color: var(--p05-danger);
+  background: var(--p05-surface);
+}
+.pearl05 .pearl05-danger-solid {
+  color: var(--p05-surface);
+  background: var(--p05-danger);
+}
+.pearl05 .pearl05-danger-outline:hover {
+  background: var(--p05-ground);
+  color: var(--p05-danger);
+}
+.pearl05 .pearl05-danger-solid:hover {
+  background: var(--p05-danger);
+  filter: brightness(0.94);
+}
+.pearl05 .pearl05-search {
+  position: relative;
+  min-inline-size: 0;
+}
+.pearl05 .pearl05-search > svg {
+  position: absolute;
+  inset-inline-start: 16px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  color: var(--p05-muted);
+  pointer-events: none;
+}
+.pearl05 .pearl05-search > input {
+  inline-size: 100%;
+  block-size: 48px;
+  padding-inline: 48px 16px;
+}
+.pearl05 .pearl05-page-summary {
+  padding-block: 8px 20px;
+  margin-block-end: 24px;
+  border-block-end: 1px solid var(--p05-line);
+}
+.pearl05 .pearl05-summary-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 24px;
+  margin-block-end: 16px;
+}
+.pearl05 .pearl05-summary-heading h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.pearl05 .pearl05-summary-heading p {
+  color: var(--p05-muted);
+  font-size: 17px;
+  margin: 0;
+}
+.pearl05 .pearl05-summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
+}
+.pearl05 .pearl05-summary-metrics > div {
+  padding: 8px 20px;
+  background: transparent;
+  border-inline-end: 1px solid var(--p05-line);
+}
+.pearl05 .pearl05-summary-metrics > div:first-child {
+  padding-inline-start: 0;
+}
+.pearl05 .pearl05-summary-metrics > div:last-child {
+  border-inline-end: 0;
+}
+.pearl05 .pearl05-summary-metrics > div > div {
+  margin-block-end: 8px;
+  gap: 8px;
+}
+.pearl05 .pearl05-summary-metrics .counter-num {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.pearl05 .pearl05-purchase-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 300px);
+  align-items: start;
+  gap: 24px;
+}
+.pearl05 .pearl05-purchase-registry {
+  min-inline-size: 0;
+}
+.pearl05 .pearl05-purchase-registry > .counter-toolbar {
+  margin-block-end: 16px;
+}
+.pearl05 .pearl05-supplier-context {
+  min-inline-size: 0;
+}
+.pearl05 .pearl05-context-list {
+  max-block-size: 450px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-block-start: 16px;
+}
+.pearl05 .pearl05-context-supplier {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 16px;
+  border-block-start: 1px solid var(--p05-line);
+}
+.pearl05 .pearl05-context-supplier > div {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.pearl05 .pearl05-context-supplier p {
+  margin: 4px 0 0;
+  font-size: 1rem;
+}
+.pearl05 .pearl05-context-empty {
+  padding-block: 24px;
+  color: var(--p05-muted);
+  text-align: center;
+}
+.pearl05 .pearl05-register-note {
+  padding: 16px 20px;
+  margin: 0;
+  color: var(--p05-muted);
+  font-size: 1rem;
+  border-block-start: 1px solid var(--p05-line);
+  line-height: 1.8;
+}
+.pearl05 .pearl05-supplier-context .pearl05-register-note {
+  padding-inline: 0;
+  margin-block-start: 8px;
+}
+.pearl05 .pearl05-purchase-table {
+  min-inline-size: 1220px;
+  border-collapse: collapse;
+}
+.pearl05 .pearl05-purchase-table th {
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--p05-ground);
+  text-align: start;
+}
+.pearl05 .pearl05-purchase-table td {
+  vertical-align: top;
+  font-size: 1rem;
+}
+.pearl05 .pearl05-purchase-table td:nth-child(4) {
+  min-inline-size: 180px;
+  overflow-wrap: anywhere;
+}
+.pearl05 .pearl05-purchase-table td:nth-child(7) {
+  min-inline-size: 180px;
+}
+.pearl05 .pearl05-purchase-table td:nth-child(9) {
+  min-inline-size: 210px;
+}
+.pearl05 .pearl05-purchase-card {
+  border-radius: 12px;
+  padding: 16px;
+}
+.pearl05 .pearl05-purchase-card .truncate {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.pearl05 .pearl05-purchase-card > div:first-child {
+  flex-wrap: wrap;
+}
+.pearl05 .pearl05-purchase-card > div:first-child > div:last-child {
+  max-inline-size: 100%;
+  text-align: end;
+}
+.pearl05 .pearl05-purchased-quantity {
+  color: var(--p05-muted);
+  margin-block-start: 8px;
+  font-size: 1rem;
+}
+.pearl05 .pearl05-availability {
+  white-space: normal;
+  text-align: start;
+  font-size: 1rem;
+  padding: 5px 10px;
+  border-radius: 8px;
+  line-height: 1.6;
+}
+.pearl05 [data-availability-state="available"] {
+  color: var(--p05-success);
+  background: color-mix(in srgb, var(--p05-success) 7%, white);
+}
+.pearl05 [data-availability-state="depleted"] {
+  color: var(--p05-danger);
+  background: color-mix(in srgb, var(--p05-danger) 7%, white);
+}
+.pearl05 [data-availability-state="unavailable"],
+.pearl05 [data-availability-state="review"] {
+  color: var(--p05-warning);
+  background: color-mix(in srgb, var(--p05-warning) 7%, white);
+}
+.pearl05 [data-availability-state="unlinked"] {
+  color: var(--p05-muted);
+  background: var(--p05-ground);
+}
+.pearl05 .pearl05-row-actions {
+  justify-content: flex-start;
+}
+.pearl05-action-menu {
+  background: #ffffff;
+  border-color: #dce1e7;
+}
+.pearl05-action-menu [role="menuitem"] {
+  min-block-size: 44px;
+  font-size: 17px;
+}
+.pearl05 .pearl05-directory-panel > .counter-panel-body {
+  padding: 0;
+}
+.pearl05 .pearl05-directory-panel .counter-toolbar {
+  padding: 20px;
+  border: 0;
+  border-block-end: 1px solid var(--p05-line);
+  border-radius: 0;
+  margin: 0;
+}
+.pearl05 .pearl05-directory-count {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pearl05 .pearl05-directory-table {
+  inline-size: 100%;
+  min-inline-size: 850px;
+  border-collapse: collapse;
+}
+.pearl05 .pearl05-directory-table :where(th, td) {
+  text-align: start;
+  padding: 16px 20px;
+  vertical-align: top;
+  border-block-end: 1px solid var(--p05-line);
+}
+.pearl05 .pearl05-directory-table th {
+  background: var(--p05-ground);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.pearl05 .pearl05-directory-table tr:hover td {
+  background: var(--p05-ground);
+}
+.pearl05 .pearl05-directory-table td:first-child {
+  min-inline-size: 170px;
+}
+.pearl05 .pearl05-directory-table td:nth-child(4) {
+  max-inline-size: 320px;
+  overflow-wrap: anywhere;
+}
+.pearl05 .pearl05-directory-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pearl05 .pearl05-contact {
+  display: grid;
+  gap: 8px;
+}
+.pearl05 .pearl05-contact > span,
+.pearl05 .pearl05-contact-address {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.pearl05 .pearl05-contact svg,
+.pearl05 .pearl05-contact-address svg {
+  align-self: start;
+  margin-block-start: 7px;
+  color: var(--p05-muted);
+}
+.pearl05 .pearl05-contact bdi {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.pearl05 .pearl05-supplier-mobile {
+  display: none;
+}
+.pearl05 .pearl05-empty {
+  min-block-size: 260px;
+  padding: 32px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.pearl05 .pearl05-empty svg {
+  color: var(--p05-muted);
+}
+.pearl05 .pearl05-empty h3 {
+  font-size: 20px;
+  margin: 0;
+}
+.pearl05 .pearl05-empty p {
+  max-inline-size: 460px;
+  color: var(--p05-muted);
+  margin: 0;
+}
+.pearl05-overlay {
+  background: rgba(24, 40, 62, 0.38);
+  padding-block: max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-bottom));
+  padding-inline: max(16px, env(safe-area-inset-left))
+    max(16px, env(safe-area-inset-right));
+}
+.pearl05.pearl05-modal {
+  border: 1px solid var(--p05-line);
+  background: var(--p05-surface);
+  border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(24, 40, 62, 0.14);
+  max-block-size: min(
+    92dvh,
+    calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px)
+  );
+}
+.pearl05 .pearl05-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+  border-block-end: 1px solid var(--p05-line);
+}
+.pearl05 .pearl05-modal-header h2 {
+  font-size: 22px;
+  margin: 0;
+}
+.pearl05 .pearl05-modal-header p {
+  margin: 0 0 4px;
+}
+.pearl05 .pearl05-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--p05-line);
+}
+.pearl05.pearl05-modal form > .pearl05-form-section {
+  border: 0;
+  border-block-start: 1px solid var(--p05-line);
+  background: var(--p05-surface);
+  border-radius: 0;
+  padding-inline: 0;
+  padding-block: 20px 0;
+}
+.pearl05.pearl05-modal label:has(input[type="radio"]) {
+  border-width: 1px;
+  border-radius: 12px;
+}
+.pearl05.pearl05-modal .pearl05-product-types {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.pearl05.pearl05-modal .pearl05-bulk-item > div {
+  min-inline-size: 0;
+}
+.pearl05.pearl05-modal .pearl05-form-footer {
+  padding-block-end: max(16px, env(safe-area-inset-bottom));
+}
+/* Purchase/supplier dialogs: header and actions stay put; only the fields scroll.
+   A <fieldset> body cannot become the scroll container of a flex parent that only
+   has max-height, so the whole dialog scrolled and the sticky actions covered fields.
+   Grid rows resolve against the bounded height. No shared Dialog or centring change. */
+body.milon-unified-screen.milon-counter-active [data-slot="dialog-content"].pearl05.pearl05-modal:is(.workspace-v7-purchase-dialog, .workspace-v7-supplier-dialog) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  overflow: hidden;
+  overflow: clip;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+body.milon-unified-screen.milon-counter-active .pearl05.pearl05-modal:is(.workspace-v7-purchase-dialog, .workspace-v7-supplier-dialog) > .workspace-v7-dialog-form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+body.milon-unified-screen.milon-counter-active .pearl05.pearl05-modal:is(.workspace-v7-purchase-dialog, .workspace-v7-supplier-dialog) > .workspace-v7-dialog-form > .workspace-v7-dialog-body {
+  min-height: 0;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body.milon-unified-screen.milon-counter-active .pearl05.pearl05-modal:is(.workspace-v7-purchase-dialog, .workspace-v7-supplier-dialog) > .workspace-v7-dialog-form > .workspace-v7-dialog-footer {
+  position: static;
+}
+.pearl05.pearl05-statement .pearl05-statement-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--p05-line);
+  padding-block: 16px;
+  margin-block: 16px 24px;
+}
+.pearl05.pearl05-statement .pearl05-statement-summary > section {
+  border: 0;
+  border-inline-end: 1px solid var(--p05-line);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.pearl05.pearl05-statement .pearl05-statement-summary > section:last-child {
+  border-inline-end: 0;
+}
+.pearl05.pearl05-statement .pearl05-statement-summary .counter-panel-body {
+  padding: 12px 20px;
+}
+.pearl05 .pearl05-statement-filters .counter-toolbar {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
+.pearl05.pearl05-statement table {
+  min-inline-size: 900px;
+}
+.pearl05.pearl05-statement :where(th, td) {
+  font-size: 1rem;
+  text-align: start;
+}
+.pearl05 .pearl05-statement-description {
+  min-inline-size: 220px;
+  max-inline-size: 380px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1199px) {
+  .pearl05 .pearl05-purchase-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .pearl05 .pearl05-context-list {
+    max-block-size: 300px;
+  }
+  .pearl05 .pearl05-summary-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 0;
+  }
+  .pearl05 .pearl05-summary-metrics > div:nth-child(3) {
+    border-inline-end: 0;
+  }
+  .pearl05 .pearl05-summary-metrics > div:nth-child(4) {
+    padding-inline-start: 0;
+  }
+  .pearl05.pearl05-statement .pearl05-statement-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pearl05.pearl05-statement .pearl05-statement-summary > section:nth-child(2) {
+    border-inline-end: 0;
+  }
+}
+@media (max-width: 767px) {
+  .pearl05 .pearl05-supplier-mobile {
+    display: block;
+  }
+  .pearl05 .pearl05-supplier-desktop {
+    display: none;
+  }
+  .pearl05 .pearl05-supplier-card {
+    padding: 20px;
+    border-block-end: 1px solid var(--p05-line);
+  }
+  .pearl05 .pearl05-card-heading {
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-block-end: 12px;
+  }
+  .pearl05 .pearl05-card-heading h3 {
+    min-inline-size: 0;
+    margin: 0;
+    font-size: 19px;
+    overflow-wrap: anywhere;
+  }
+  .pearl05 .pearl05-supplier-card > p {
+    color: var(--p05-muted);
+    margin-block: 12px 0;
+  }
+  .pearl05 .pearl05-directory-panel .counter-toolbar {
+    padding: 16px;
+  }
+  .pearl05 .pearl05-row-actions {
+    inline-size: 100%;
+  }
+  .pearl05 .pearl05-row-actions > button {
+    flex: 1;
+  }
+  .pearl05 .pearl05-summary-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pearl05 .pearl05-summary-metrics > div {
+    padding-inline: 12px;
+    border-inline-end: 0;
+  }
+  .pearl05 .pearl05-summary-metrics > div:nth-child(odd) {
+    padding-inline-start: 0;
+    border-inline-end: 1px solid var(--p05-line);
+  }
+  .pearl05 .pearl05-summary-metrics > div:last-child {
+    grid-column: 1 / -1;
+    border-inline-end: 0;
+  }
+  .pearl05 .pearl05-summary-metrics .counter-num {
+    font-size: 22px;
+  }
+  .pearl05.pearl05-modal .pearl05-product-types {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pearl05.pearl05-modal .pearl05-bulk-item {
+    flex-wrap: wrap;
+  }
+  .pearl05.pearl05-modal .pearl05-bulk-item > div {
+    flex-basis: 40%;
+  }
+  .pearl05 .pearl05-form-actions {
+    flex-direction: column;
+  }
+}
+@media (max-width: 479px) {
+  .pearl05.pearl05-statement .pearl05-statement-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pearl05.pearl05-statement .pearl05-statement-summary > section {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--p05-line);
+  }
+  .pearl05.pearl05-statement .pearl05-statement-summary > section:last-child {
+    border-block-end: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pearl05 *,
+  .pearl05-overlay {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

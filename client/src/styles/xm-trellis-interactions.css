@@ -1,0 +1,247 @@
+/* X-Milon TRELLIS · b756 + approved statement pilot · screen interactions only.
+ * Loaded once by main.tsx, after identity/brand, not by a lazy workspace route.
+ * Portals are body descendants too; no authentication/layout class is required.
+ * Paint, typography, hit targets, financial/status colors and export geometry
+ * remain owned by their current modules. The statement pilot owns its own ring,
+ * controls and 120/80ms lifecycle; every applicable rule below excludes it.
+ */
+@media screen {
+  :root {
+    --xm-trellis-caption: 0.25rem;
+    --xm-trellis-related: 0.5rem;
+    --xm-trellis-group: 1rem;
+    --xm-trellis-enter: 120ms;
+    --xm-trellis-exit: 80ms;
+  }
+
+  /* Important declarations in this named layer beat the existing unlayered
+   * !important identity focus rules (3px offset), without specificity escalation.
+   * Only keyboard focus and control feedback participate, never surface geometry.
+   * Remove Tailwind's extra focus ring through its two ring-shadow variables:
+   * do NOT reset box-shadow, which would erase hover elevation/selected insets.
+   */
+  @layer xm-trellis-interactions {
+    html
+      body
+      :focus-visible:not(
+        .pearl-09-financial-dialog,
+        .pearl-09-financial-dialog *,
+        .xm-statement-overlay,
+        [data-statement-opener]
+      ) {
+      outline: 2px solid
+        var(
+          --xm-trellis-ring,
+          var(--v3-system-focus, var(--milon-focus, #b51e31))
+        ) !important;
+      outline-offset: 2px !important;
+      --tw-ring-shadow: 0 0 #0000 !important;
+      --tw-ring-offset-shadow: 0 0 #0000 !important;
+    }
+
+    /* Invalid borders/backgrounds/announcements stay untouched. Retain the
+     * existing error-focus meaning, with system-color substitution below. */
+    html
+      body
+      [aria-invalid="true"]:focus-visible:not(
+        .pearl-09-financial-dialog *,
+        [data-statement-opener]
+      ) {
+      outline-color: var(
+        --xm-trellis-invalid-ring,
+        var(--milon-danger, var(--destructive))
+      ) !important;
+    }
+
+    html
+      body
+      :is(
+        [data-slot="button"],
+        [data-slot="input"],
+        [data-slot="textarea"],
+        [data-slot="select-trigger"],
+        .public-button,
+        .login-input,
+        .login-submit
+      ):not(
+        .pearl-09-financial-dialog *,
+        [data-statement-opener],
+        .milon-pos *,
+        .milon-pos-dialog *
+      ) {
+      transition-property:
+        color, background-color, border-color, box-shadow, opacity !important;
+      transition-duration: var(--xm-trellis-enter) !important;
+      transition-timing-function: ease-out !important;
+      &:active:not(:disabled, [aria-disabled="true"], [data-disabled]) {
+        transition-duration: var(--xm-trellis-exit) !important;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html
+        body
+        :is(
+          [data-slot="button"],
+          [data-slot="input"],
+          [data-slot="textarea"],
+          [data-slot="select-trigger"],
+          .public-button,
+          .login-input,
+          .login-submit
+        ):not(
+          .pearl-09-financial-dialog *,
+          [data-statement-opener],
+          .milon-pos *,
+          .milon-pos-dialog *
+        ) {
+        transition-duration: 0ms !important;
+      }
+    }
+
+    @media (forced-colors: active) {
+      :root {
+        --xm-trellis-ring: Highlight;
+        --xm-trellis-invalid-ring: Highlight;
+      }
+    }
+  }
+
+  @keyframes xm-trellis-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes xm-trellis-dismiss {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
+  /* Radix Presence observes animationend; keep named, finite animations on
+   * both explicit states. Replace utility zoom/slide keyframes, not transforms,
+   * centering, Popper translation, scroll caps, safe areas or focus management.
+   * Sheets/overlays and Vaul drawers/overlays are deliberately NOT selected.
+   */
+  html
+    body
+    :is(
+      [data-slot="dialog-content"],
+      [data-slot="dialog-overlay"],
+      [data-slot="alert-dialog-content"],
+      [data-slot="alert-dialog-overlay"]
+    ):not(
+      .pearl-09-financial-dialog,
+      .xm-statement-overlay,
+      .milon-pos-dialog,
+      .milon-pos-dialog *,
+      .milon-pos *,
+      [data-vaul-drawer]
+    ) {
+    &[data-state="open"] {
+      animation: xm-trellis-appear var(--xm-trellis-enter) ease-out both;
+    }
+    &[data-state="closed"] {
+      animation: xm-trellis-dismiss var(--xm-trellis-exit) ease-in both;
+    }
+  }
+
+  /* Exact shared popup slots, including submenu portals and Select's content
+   * state (its items instead use checked/unchecked, which must not animate).
+   * Anchored placement is not motion: the owning Popper transform is retained.
+   * Notification detail dialogs use the dialog rule above. The bell panel uses
+   * Framer AnimatePresence (130ms inline), NOT Radix data-state: leave it owned.
+   */
+  html
+    body
+    :is(
+      [data-slot="popover-content"],
+      [data-slot="hover-card-content"],
+      [data-slot="select-content"],
+      [data-slot="dropdown-menu-content"],
+      [data-slot="dropdown-menu-sub-content"],
+      [data-slot="context-menu-content"],
+      [data-slot="context-menu-sub-content"],
+      [data-slot="menubar-content"],
+      [data-slot="menubar-sub-content"]
+    ):not(.pearl-09-financial-dialog *, .milon-pos *, .milon-pos-dialog *) {
+    &[data-state="open"] {
+      animation: xm-trellis-appear var(--xm-trellis-enter) ease-out both;
+    }
+    &[data-state="closed"] {
+      animation: xm-trellis-dismiss var(--xm-trellis-exit) ease-in both;
+    }
+  }
+
+  /* Reduced motion still dispatches Radix's animationend; do not cancel
+   * presence, loading/status animations, progress or an animation-end owner.
+   * Only the TRELLIS durations change, not arbitrary descendants' durations. */
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --xm-trellis-enter: 0.01ms;
+      --xm-trellis-exit: 0.01ms;
+    }
+  }
+
+  /* Sonner owns stacked height/transform, swipe gestures, loading icons and
+   * removal timers. Do not replace that positional lifecycle with a fake fade
+   * or target every [data-state]/[role=status]. Its controls get focus above;
+   * its native reduced-motion implementation remains authoritative.
+   */
+
+  /* Narrow-only grouping on existing semantic chrome, never generic .flex,
+   * grids, table actions, connected button groups, financial statement hooks,
+   * POS, calendar, print/PDF documents or a dialog's outer frame.
+   * No widths, heights, padding, font sizes, direction/order or target shrinking.
+   */
+  @media (max-width: 640px) {
+    html
+      body
+      :is(
+        .counter-toolbar.milon-v8-toolbar,
+        .counter-header-actions,
+        .counter-panel-actions
+      ):not(
+        .pearl-09-financial-dialog *,
+        .milon-pos *,
+        .milon-pos-dialog *,
+        [data-slot="calendar"] *,
+        [role="tablist"],
+        [data-slot="tabs-list"],
+        .grid
+      ) {
+      flex-wrap: wrap;
+      gap: var(--xm-trellis-related) var(--xm-trellis-group);
+    }
+    html
+      body
+      :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]):not(
+        .pearl-09-financial-dialog *,
+        .milon-pos-dialog *,
+        .milon-pos *
+      ) {
+      flex-wrap: wrap;
+      gap: var(--xm-trellis-related);
+    }
+    html
+      body
+      [data-slot="form-item"]:not(
+        .pearl-09-financial-dialog *,
+        .milon-pos *,
+        .milon-pos-dialog *,
+        [data-slot="calendar"] *
+      ) {
+      gap: var(--xm-trellis-caption);
+    }
+    html body .milon-public .public-hero-actions {
+      flex-wrap: wrap;
+      gap: var(--xm-trellis-related) var(--xm-trellis-group);
+    }
+  }
+}

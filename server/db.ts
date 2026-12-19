@@ -2,10 +2,19 @@ import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../drizzle/schema";
 import { getRedis } from "./infrastructure/redis";
+import { applyCustomerFinancialLegacyProjection } from "./customerFinancialSchema";
+import { assertCustomerDirectoryConfiguration } from "./customerProfileGate";
+
+// OFF must not emit undeployed columns in legacy default SELECT/INSERT queries.
+assertCustomerDirectoryConfiguration();
+applyCustomerFinancialLegacyProjection(schema);
 
 // Create optimized connection pool for high concurrency (1000+ stores)
 const pool = mysql.createPool({
   uri: process.env.DATABASE_URL,
+  // Drizzle serializes Date values as UTC strings. Match that for raw mysql2
+  // Date parameters/results too, regardless of the Node host timezone.
+  timezone: "Z",
   waitForConnections: true,
   connectionLimit: 150, // Optimized for 1000+ stores with concurrent access
   queueLimit: 500, // Allow queuing up to 500 requests before rejecting
@@ -15,6 +24,28 @@ const pool = mysql.createPool({
   idleTimeout: 60000, // Close idle connections after 60s
   connectTimeout: 10000, // 10s connection timeout
 });
+
+// TIMESTAMP is converted by MySQL's session timezone; DATETIME is not. Keep
+// transport UTC (including Drizzle's UTC DATETIME convention), not Baghdad:
+// businessDayStartUtc already converts Baghdad midnight to the right instant.
+// Gate the core checkout rather than using an async `connection` event: mysql2
+// does not await event listeners, and queued/reused/reset connections need the
+// same guarantee as new connections after reconnect. Both pool.query/execute
+// and Drizzle transactions acquire through this core method.
+const corePool = pool.pool;
+const acquireConnection = corePool.getConnection.bind(corePool);
+corePool.getConnection = (callback) => {
+  acquireConnection((error, connection) => {
+    if (error) return callback(error, connection);
+    connection.query("SET SESSION time_zone = '+00:00'", (setupError) => {
+      if (setupError) {
+        connection.destroy();
+        return callback(setupError, connection);
+      }
+      callback(null, connection);
+    });
+  });
+};
 
 // Create drizzle instance
 export const db = drizzle(pool, { schema, mode: "default" });
@@ -57,6 +88,12 @@ class HybridCache {
     redisErrors: 0,
   };
   private startTime = Date.now();
+  // SEC-02: revocation records live apart from the evictable cache. They are never dropped by the
+  // 5000-entry FIFO, only by their own expiry, and a read that cannot reach Redis (when Redis is
+  // expected) throws instead of answering "not revoked".
+  private durable = new Map<string, CacheEntry<any>>();
+  private pendingDurable = new Map<string, { data: any; ttlMs: number; expiresAt: number }>();
+  private lastDurableFailureAt = 0;
   private redisAvailable = true;
 
   constructor() {
@@ -144,6 +181,72 @@ class HybridCache {
     this.metrics.sets++;
   }
 
+  // Redis counts as "expected" once it has answered a ping: from then on a failed read is an outage,
+  // not a single-process deployment. (A deployment that never reached Redis stays process-local; a
+  // shared persistent revocation table is the proper fix there and needs schema approval.)
+  private expectsRedis(): boolean {
+    return this.redisAvailable;
+  }
+
+  /** Store a record that must survive cache eviction and be visible to every worker. */
+  async setDurable<T>(key: string, data: T, ttlMs: number): Promise<void> {
+    const expiresAt = Date.now() + ttlMs;
+    this.durable.set(key, { data, expiresAt });
+    if (!this.expectsRedis()) return;
+    try {
+      const redis = getRedis();
+      await redis.setex(`cache:${key}`, Math.ceil(ttlMs / 1000), JSON.stringify(data));
+      this.pendingDurable.delete(key);
+    } catch (err) {
+      // Keep it locally and retry from the cleanup tick so other workers learn about it.
+      this.metrics.redisErrors++;
+      this.pendingDurable.set(key, { data, ttlMs, expiresAt });
+    }
+  }
+
+  /**
+   * Read a durable record. Returns null only when the record is known not to exist. When Redis is
+   * expected but cannot answer, throws an error with code REVOCATION_STORE_UNAVAILABLE so the caller
+   * can fail closed.
+   */
+  async getDurable<T>(key: string): Promise<T | null> {
+    const local = this.durable.get(key);
+    if (local) {
+      if (Date.now() <= local.expiresAt) return local.data as T;
+      this.durable.delete(key);
+    }
+    if (!this.expectsRedis()) return null;
+    const unavailable = () => Object.assign(new Error("Revocation store unavailable"), { code: "REVOCATION_STORE_UNAVAILABLE" });
+    // Do not make every request wait for the command timeout while Redis is down.
+    if (Date.now() - this.lastDurableFailureAt < 5000) throw unavailable();
+    try {
+      const redis = getRedis();
+      const cached = await redis.get(`cache:${key}`);
+      if (!cached) return null;
+      return JSON.parse(cached) as T;
+    } catch (err) {
+      this.metrics.redisErrors++;
+      this.lastDurableFailureAt = Date.now();
+      throw unavailable();
+    }
+  }
+
+  private async flushPendingDurable(): Promise<void> {
+    if (this.pendingDurable.size === 0 || !this.expectsRedis()) return;
+    const now = Date.now();
+    for (const [key, item] of Array.from(this.pendingDurable.entries())) {
+      if (now > item.expiresAt) { this.pendingDurable.delete(key); continue; }
+      try {
+        const redis = getRedis();
+        const remaining = Math.max(1, Math.ceil((item.expiresAt - now) / 1000));
+        await redis.setex(`cache:${key}`, remaining, JSON.stringify(item.data));
+        this.pendingDurable.delete(key);
+      } catch {
+        break; // Redis still down; try again on the next tick.
+      }
+    }
+  }
+
   async invalidate(pattern: string): Promise<void> {
     // Invalidate in Redis
     if (this.redisAvailable) {
@@ -198,8 +301,11 @@ class HybridCache {
       }
     });
     keysToDelete.forEach(key => this.localCache.delete(key));
+    this.durable.forEach((entry, key) => {
+      if (now > entry.expiresAt) this.durable.delete(key);
+    });
+    void this.flushPendingDurable();
   }
-
   getStats() {
     const totalRequests = this.metrics.hits + this.metrics.misses;
     const hitRate = totalRequests > 0 ? (this.metrics.hits / totalRequests) * 100 : 0;

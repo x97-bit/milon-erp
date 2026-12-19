@@ -11,19 +11,23 @@
  */
 import { Request, Response, NextFunction } from "express";
 import { logAuditEvent } from "../auth";
+import { sendApiRejection } from "./apiErrorResponse";
+import { apiBudgetKey, getRequestPrincipal, isSignInRequest } from "./requestPrincipal";
+import { getTrustedClientIp } from "../clientAddress";
 
 // ==================== IP BLOCKING ====================
 // Blocked IPs (in-memory store - persists until server restart)
-const blockedIPs: Map<string, { reason: string; blockedAt: number; expiresAt: number }> = new Map();
+type BlockRecord = { reason: string; blockedAt: number; expiresAt: number; manual: boolean };
+const blockedIPs: Map<string, BlockRecord> = new Map();
 const suspiciousActivity: Map<string, { count: number; firstSeen: number }> = new Map();
 
 const BLOCK_DURATION = 5 * 60 * 1000; // 5 minute block (reduced from 1 hour)
 const SUSPICIOUS_THRESHOLD = 50; // 50 suspicious requests = block (increased from 10)
 const SUSPICIOUS_WINDOW = 5 * 60 * 1000; // 5 minute window
 
-export function getBlockedIPs(): Array<{ ip: string; reason: string; blockedAt: number; expiresAt: number }> {
+export function getBlockedIPs(): Array<{ ip: string } & BlockRecord> {
   const now = Date.now();
-  const result: Array<{ ip: string; reason: string; blockedAt: number; expiresAt: number }> = [];
+  const result: Array<{ ip: string } & BlockRecord> = [];
   const entries = Array.from(blockedIPs.entries());
   for (const [ip, data] of entries) {
     if (data.expiresAt > now) {
@@ -35,53 +39,100 @@ export function getBlockedIPs(): Array<{ ip: string; reason: string; blockedAt: 
   return result;
 }
 
-export function blockIP(ip: string, reason: string, durationMs: number = BLOCK_DURATION): void {
+/**
+ * Automatic blocks come from traffic patterns seen on an IP. Shop staff and
+ * mobile-carrier customers share public IPs, so an automatic block applies
+ * only to anonymous API requests: signed-in users on that IP keep working
+ * (their own volume is capped per user), and the app shell still loads so a
+ * blocked visitor sees a readable message instead of raw JSON. Manual admin
+ * blocks apply to every request from the IP.
+ */
+export function blockIP(
+  ip: string,
+  reason: string,
+  durationMs: number = BLOCK_DURATION,
+  options: { manual?: boolean } = {},
+): void {
   blockedIPs.set(ip, {
     reason,
     blockedAt: Date.now(),
     expiresAt: Date.now() + durationMs,
+    manual: options.manual === true,
   });
+}
+
+function isApiPath(path: string): boolean {
+  return path === "/api" || path.startsWith("/api/");
+}
+
+function blockApplies(record: BlockRecord, req: Request): boolean {
+  if (record.manual) return true;
+  // Staff on a shared IP can still sign in after someone else tripped the block.
+  if (isSignInRequest(req)) return false;
+  return isApiPath(req.path) && !getRequestPrincipal(req);
 }
 
 export function unblockIP(ip: string): boolean {
   return blockedIPs.delete(ip);
 }
 
-function recordSuspiciousActivity(ip: string, reason: string): void {
+type Attribution = { ipAddress: string; userId?: string; storeId?: string };
+
+/**
+ * Who a security event belongs to. Signed-in requests carry the verified
+ * session principal (resolved before this middleware), so the super-admin log
+ * shows the real user and store instead of "visitor / system".
+ */
+function attributionFor(req: Request, ip: string): Attribution {
+  const principal = getRequestPrincipal(req);
+  return {
+    ipAddress: ip,
+    userId: principal?.userId || undefined,
+    storeId: principal?.storeId || undefined,
+  };
+}
+
+function recordSuspiciousActivity(offender: string, reason: string, who: Attribution): void {
   const now = Date.now();
-  const record = suspiciousActivity.get(ip);
+  const record = suspiciousActivity.get(offender);
 
   if (!record || now - record.firstSeen > SUSPICIOUS_WINDOW) {
-    suspiciousActivity.set(ip, { count: 1, firstSeen: now });
+    suspiciousActivity.set(offender, { count: 1, firstSeen: now });
     return;
   }
 
   record.count++;
 
   if (record.count >= SUSPICIOUS_THRESHOLD) {
-    blockIP(ip, `Auto-blocked: ${reason} (${record.count} suspicious requests in ${SUSPICIOUS_WINDOW / 1000}s)`);
-    suspiciousActivity.delete(ip);
+    blockIP(offender, `Auto-blocked: ${reason} (${record.count} suspicious requests in ${SUSPICIOUS_WINDOW / 1000}s)`);
+    suspiciousActivity.delete(offender);
     logAuditEvent({
       action: "ip_auto_blocked",
-      details: { ip, reason, count: record.count },
-      ipAddress: ip,
+      userId: who.userId,
+      storeId: who.storeId,
+      // The offender key of a signed-in user is "user:<store>:<id>", not an
+      // address; the audit column stores the real client IP (max 45 chars).
+      details: { ip: who.ipAddress, reason, count: record.count, signedIn: Boolean(who.userId) },
+      ipAddress: who.ipAddress,
     }).catch(() => {});
   }
 }
 
 // ==================== XSS SANITIZATION ====================
 const XSS_PATTERNS = [
-  /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi,
-  /javascript:/gi,
-  /on\w+\s*=/gi, // onclick=, onerror=, etc.
-  /<iframe/gi,
-  /<object/gi,
-  /<embed/gi,
-  /<link.*?href/gi,
-  /data:text\/html/gi,
-  /vbscript:/gi,
-  /expression\s*\(/gi,
+  /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/i,
+  /javascript:/i,
+  /\bon\w+\s*=/i, // onclick=, onerror=, etc. ("condition=" is not a handler)
+  /<iframe/i,
+  /<object/i,
+  /<embed/i,
+  /<link.*?href/i,
+  /data:text\/html/i,
+  /vbscript:/i,
+  /expression\s*\(/i,
 ];
+// Never use the /g flag with .test(): it keeps lastIndex between calls, so the
+// same payload sent twice would pass every second time.
 
 function containsXSS(value: string): boolean {
   return XSS_PATTERNS.some(pattern => pattern.test(value));
@@ -102,7 +153,15 @@ function sanitizeString(value: string): string {
 const SQL_INJECTION_PATTERNS = [
   /(\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|EXEC|EXECUTE|UNION|TRUNCATE|DECLARE)\b.*\b(FROM|INTO|TABLE|DATABASE|WHERE|SET|VALUES)\b)/i,
   /(\b(OR|AND)\b\s+\d+\s*=\s*\d+)/i, // OR 1=1, AND 1=1
-  /(--|#|\/\*|\*\/)/g, // SQL comments
+  // Comment terminator right after a closing quote/paren: admin'-- , x' # , 1')/*
+  // A bare "--", "#" or "/*" is NOT an attack: nanoid ids (k5HN…b2--TM…),
+  // invoice numbers (#125) and notes contain them, and every value reaches
+  // the database through bound parameters.
+  /['"`]\s*\)*\s*((--|#)(\s|$)|\/\*)/,
+  // Quote-breaking tautology: ' OR 'a'='a , ') OR ('1'='1 , " OR ""="
+  /['"`]\s*\)*\s*\b(OR|AND)\b\s*\(*\s*['"`]?\w*['"`]?\s*(=|<|>|\bLIKE\b)/i,
+  // Keywords glued with inline comments: UNION/**/SELECT
+  /\b(UNION|SELECT|INSERT|UPDATE|DELETE|DROP|FROM|WHERE|AND|OR)\b\s*\/\*.*?\*\/\s*\w/i,
   /(\bUNION\b\s+\bSELECT\b)/i,
   /(\bDROP\b\s+\bTABLE\b)/i,
   /(\bINSERT\b\s+\bINTO\b)/i,
@@ -121,11 +180,11 @@ function containsSQLInjection(value: string): boolean {
 
 // ==================== PATH TRAVERSAL DETECTION ====================
 const PATH_TRAVERSAL_PATTERNS = [
-  /\.\.\//g,
-  /\.\.\\/, 
-  /%2e%2e/gi,
-  /%252e%252e/gi,
-  /\.\.%2f/gi,
+  /\.\.\//,
+  /\.\.\\/,
+  /%2e%2e/i,
+  /%252e%252e/i,
+  /\.\.%2f/i,
   /etc\/passwd/i,
   /etc\/shadow/i,
   /proc\/self/i,
@@ -137,10 +196,36 @@ function containsPathTraversal(value: string): boolean {
 }
 
 // ==================== DEEP SCAN OBJECT ====================
-function deepScanObject(obj: any, path: string = ""): { safe: boolean; threat?: string; location?: string } {
+const MAX_SCAN_DEPTH = 64;
+
+/**
+ * tRPC GET requests carry their whole input as one JSON string
+ * (?input={"json":{...}}). Scanning that raw text let JSON punctuation and
+ * neighbouring keys combine into false "attacks"; the scanner now parses it
+ * and checks every key and leaf value on its own.
+ */
+function parseJsonContainer(value: string): unknown {
+  const trimmed = value.trim();
+  if (trimmed.length < 2) return undefined;
+  const first = trimmed[0];
+  const last = trimmed[trimmed.length - 1];
+  if (!((first === "{" && last === "}") || (first === "[" && last === "]"))) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
+}
+
+function deepScanObject(obj: any, path: string = "", depth = 0): { safe: boolean; threat?: string; location?: string } {
   if (obj === null || obj === undefined) return { safe: true };
+  if (depth > MAX_SCAN_DEPTH) return { safe: false, threat: "excessive_nesting", location: path };
 
   if (typeof obj === "string") {
+    const parsed = parseJsonContainer(obj);
+    if (parsed !== undefined && typeof parsed === "object" && parsed !== null) {
+      return deepScanObject(parsed, path, depth + 1);
+    }
     if (containsSQLInjection(obj)) {
       return { safe: false, threat: "sql_injection", location: path };
     }
@@ -155,7 +240,7 @@ function deepScanObject(obj: any, path: string = ""): { safe: boolean; threat?: 
 
   if (Array.isArray(obj)) {
     for (let i = 0; i < obj.length; i++) {
-      const result = deepScanObject(obj[i], `${path}[${i}]`);
+      const result = deepScanObject(obj[i], `${path}[${i}]`, depth + 1);
       if (!result.safe) return result;
     }
     return { safe: true };
@@ -174,7 +259,7 @@ function deepScanObject(obj: any, path: string = ""): { safe: boolean; threat?: 
       if (containsSQLInjection(key) || containsXSS(key)) {
         return { safe: false, threat: "malicious_key", location: `${path}.${key}` };
       }
-      const result = deepScanObject(obj[key], `${path}.${key}`);
+      const result = deepScanObject(obj[key], `${path}.${key}`, depth + 1);
       if (!result.safe) return result;
     }
     return { safe: true };
@@ -183,34 +268,92 @@ function deepScanObject(obj: any, path: string = ""): { safe: boolean; threat?: 
   return { safe: true };
 }
 
+/**
+ * Re-check a recorded security_blocked event against the CURRENT rules, so the
+ * super-admin log can label events written by an older, over-eager rule as
+ * false positives instead of attacks. Only the URL is stored, so URL and query
+ * events can be re-checked; body events cannot.
+ */
+export function rescanRecordedRequest(details: Record<string, unknown>): "still_blocked" | "now_allowed" | "not_rescannable" {
+  const url = typeof details.url === "string" ? details.url : "";
+  const location = typeof details.location === "string" ? details.location : "";
+  if (!url || url.length > 16_384) return "not_rescannable";
+  if (location === "url") return containsPathTraversal(url) ? "still_blocked" : "now_allowed";
+  if (!location.startsWith("query")) return "not_rescannable";
+  if (containsPathTraversal(url)) return "still_blocked";
+  const queryIndex = url.indexOf("?");
+  if (queryIndex < 0) return "not_rescannable";
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(url.slice(queryIndex + 1));
+  } catch {
+    return "not_rescannable";
+  }
+  const query: Record<string, string | string[]> = {};
+  params.forEach((value, key) => {
+    const existing = query[key];
+    query[key] = existing === undefined ? value : Array.isArray(existing) ? [...existing, value] : [existing, value];
+  });
+  return deepScanObject(query, "query").safe ? "now_allowed" : "still_blocked";
+}
+
 // ==================== MAIN SECURITY MIDDLEWARE ====================
 export function securityMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const ip = (req.headers["cf-connecting-ip"] as string) || req.socket.remoteAddress || "unknown";
+  const ip = getTrustedClientIp(req);
+  // A signed-in request is attributed to its user ("user:<store>:<user>"), so
+  // a misbehaving account is blocked on its own instead of blocking every
+  // coworker or carrier customer behind the same public IP.
+  const principalKey = getRequestPrincipal(req) ? apiBudgetKey(req) : null;
+  const offender = principalKey ?? ip;
+  const who = attributionFor(req, ip);
+  const signedIn = Boolean(who.userId);
 
   // 1. Check if IP is blocked
-  const blockRecord = blockedIPs.get(ip);
-  if (blockRecord) {
-    if (blockRecord.expiresAt > Date.now()) {
-      res.status(403).json({ 
-        error: "تم حظر الوصول مؤقتاً بسبب نشاط مشبوه",
-        retryAfter: Math.ceil((blockRecord.expiresAt - Date.now()) / 1000),
+  const principalBlock = principalKey ? blockedIPs.get(principalKey) : undefined;
+  if (principalBlock) {
+    if (principalBlock.expiresAt <= Date.now()) {
+      blockedIPs.delete(principalKey!);
+    } else {
+      const retryAfter = Math.ceil((principalBlock.expiresAt - Date.now()) / 1000);
+      sendApiRejection(req, res, {
+        status: 403,
+        code: "FORBIDDEN",
+        message: "تم حظر الوصول مؤقتاً بسبب نشاط مشبوه",
+        legacyBody: { error: "تم حظر الوصول مؤقتاً بسبب نشاط مشبوه", retryAfter },
+        retryAfterSeconds: retryAfter,
       });
       return;
-    } else {
+    }
+  }
+  const blockRecord = blockedIPs.get(ip);
+  if (blockRecord) {
+    if (blockRecord.expiresAt <= Date.now()) {
       blockedIPs.delete(ip);
+    } else if (blockApplies(blockRecord, req)) {
+      const retryAfter = Math.ceil((blockRecord.expiresAt - Date.now()) / 1000);
+      sendApiRejection(req, res, {
+        status: 403,
+        code: "FORBIDDEN",
+        message: "تم حظر الوصول مؤقتاً بسبب نشاط مشبوه",
+        legacyBody: { error: "تم حظر الوصول مؤقتاً بسبب نشاط مشبوه", retryAfter },
+        retryAfterSeconds: retryAfter,
+      });
+      return;
     }
   }
 
   // 2. Check URL for path traversal
   if (containsPathTraversal(req.url)) {
-    recordSuspiciousActivity(ip, "path_traversal_in_url");
+    recordSuspiciousActivity(offender, "path_traversal_in_url", who);
     logAuditEvent({
       action: "security_blocked",
-      details: { threat: "path_traversal", url: req.url },
+      userId: who.userId,
+      storeId: who.storeId,
+      details: { threat: "path_traversal", location: "url", url: req.url, signedIn },
       ipAddress: ip,
       userAgent: req.headers["user-agent"] || "",
     }).catch(() => {});
-    res.status(400).json({ error: "طلب غير صالح" });
+    sendApiRejection(req, res, { status: 400, code: "BAD_REQUEST", message: "طلب غير صالح" });
     return;
   }
 
@@ -218,14 +361,16 @@ export function securityMiddleware(req: Request, res: Response, next: NextFuncti
   if (req.query) {
     const queryScan = deepScanObject(req.query, "query");
     if (!queryScan.safe) {
-      recordSuspiciousActivity(ip, `${queryScan.threat}_in_query`);
+      recordSuspiciousActivity(offender, `${queryScan.threat}_in_query`, who);
       logAuditEvent({
         action: "security_blocked",
-        details: { threat: queryScan.threat, location: queryScan.location, url: req.url },
+        userId: who.userId,
+        storeId: who.storeId,
+        details: { threat: queryScan.threat, location: queryScan.location, url: req.url, signedIn },
         ipAddress: ip,
         userAgent: req.headers["user-agent"] || "",
       }).catch(() => {});
-      res.status(400).json({ error: "طلب غير صالح" });
+      sendApiRejection(req, res, { status: 400, code: "BAD_REQUEST", message: "طلب غير صالح" });
       return;
     }
   }
@@ -234,14 +379,16 @@ export function securityMiddleware(req: Request, res: Response, next: NextFuncti
   if (req.body && typeof req.body === "object") {
     const bodyScan = deepScanObject(req.body, "body");
     if (!bodyScan.safe) {
-      recordSuspiciousActivity(ip, `${bodyScan.threat}_in_body`);
+      recordSuspiciousActivity(offender, `${bodyScan.threat}_in_body`, who);
       logAuditEvent({
         action: "security_blocked",
-        details: { threat: bodyScan.threat, location: bodyScan.location, method: req.method, url: req.url },
+        userId: who.userId,
+        storeId: who.storeId,
+        details: { threat: bodyScan.threat, location: bodyScan.location, method: req.method, url: req.url, signedIn },
         ipAddress: ip,
         userAgent: req.headers["user-agent"] || "",
       }).catch(() => {});
-      res.status(400).json({ error: "طلب غير صالح - تم اكتشاف محتوى ضار" });
+      sendApiRejection(req, res, { status: 400, code: "BAD_REQUEST", message: "طلب غير صالح - تم اكتشاف محتوى ضار" });
       return;
     }
   }
@@ -252,8 +399,8 @@ export function securityMiddleware(req: Request, res: Response, next: NextFuncti
   // that can cause DB errors and leak schema info. Image uploads have their own limit.
   const maxPayload = req.path.startsWith("/api/upload-image") ? 5 * 1024 * 1024 : 1 * 1024 * 1024;
   if (contentLength > maxPayload) {
-    recordSuspiciousActivity(ip, "oversized_payload");
-    res.status(413).json({ error: "حجم الطلب كبير جداً" });
+    recordSuspiciousActivity(offender, "oversized_payload", who);
+    sendApiRejection(req, res, { status: 413, code: "PAYLOAD_TOO_LARGE", message: "حجم الطلب كبير جداً" });
     return;
   }
 
@@ -264,10 +411,12 @@ export function securityMiddleware(req: Request, res: Response, next: NextFuncti
     blockIP(ip, `Blocked scanner: ${userAgent.slice(0, 50)}`, 24 * 60 * 60 * 1000); // 24h block
     logAuditEvent({
       action: "scanner_blocked",
-      details: { userAgent: userAgent.slice(0, 200), ip },
+      userId: who.userId,
+      storeId: who.storeId,
+      details: { userAgent: userAgent.slice(0, 200), ip, signedIn },
       ipAddress: ip,
     }).catch(() => {});
-    res.status(403).json({ error: "Access denied" });
+    sendApiRejection(req, res, { status: 403, code: "FORBIDDEN", message: "Access denied" });
     return;
   }
 
@@ -289,7 +438,11 @@ export function additionalSecurityHeaders(req: Request, res: Response, next: Nex
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   
   // Permissions Policy (disable unnecessary browser features)
-  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  // Smart attendance needs the front camera, precise location and Face ID / fingerprint on Milon's own pages only.
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(self), microphone=(), geolocation=(self), payment=(), publickey-credentials-get=(self), publickey-credentials-create=(self), usb=()",
+  );
   
   // Strict Transport Security (HTTPS enforcement)
   if (process.env.NODE_ENV === "production") {

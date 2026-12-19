@@ -1,0 +1,36 @@
+/* UX-14: bounded target geometry only; Torino paint, focus and icons stay owned
+ * by the existing controls. No row-wide hit areas or overlapping pseudo targets. */
+@media screen {
+  button.xm-ux14-sort-target {
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    height: auto;
+    block-size: auto;
+    width: fit-content;
+    inline-size: fit-content;
+    padding-inline: 4px;
+  }
+
+  /* Both mobile and desktop render the measured “2 items” expansion target.
+   * Set physical and logical minima together: the coarse-pointer workspace rule
+   * otherwise overrides the original logical minimum with min-height: 40px. */
+  .counter-page[data-counter-page="sales"] button.pearl-sales-expand {
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    height: auto;
+    block-size: auto;
+    flex-shrink: 0;
+  }
+}
+
+@layer torino-sort-targets {
+  @media screen {
+    table button.xm-ux14-sort-target { min-height: 44px !important; min-width: 44px !important; min-block-size: 44px !important; min-inline-size: 44px !important; }
+  }
+}

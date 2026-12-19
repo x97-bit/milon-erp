@@ -1,0 +1,28 @@
+.milon-login .login-illustration :is(.xm-login-rose, .xm-login-fallback) {
+  margin: clamp(20px, 3.3vh, 32px) auto 0;
+  max-width: 560px;
+  aspect-ratio: 1.7;
+}
+.milon-login .xm-login-fallback img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+@media (max-width: 1023px) {
+  /* Form first, then the artwork before the secondary copy. */
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-main:has(.xm-login-rose, .xm-login-fallback) {
+    row-gap: 16px !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-shell .login-illustration {
+    display: flex !important;
+    flex-direction: column-reverse;
+    gap: 24px;
+    border-top: 0 !important;
+    padding-top: 0 !important;
+  }
+  .milon-login .login-illustration :is(.xm-login-rose, .xm-login-fallback) {
+    margin-top: 0;
+    width: min(100%, clamp(260px, calc((100svh - 636px) * 1.7), 460px));
+  }
+}

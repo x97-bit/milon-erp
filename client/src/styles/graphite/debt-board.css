@@ -1,0 +1,745 @@
+/* Confine the layout to this register, not standalone payment flows. */
+@layer studio {
+  @media screen {
+    .pure-store-shell
+      .counter-workspace-main
+      .counter-page.tp-debt-page.db-board {
+      max-inline-size: 1920px !important;
+      width: 100% !important;
+    }
+    .db-board > [data-milon-page="Debts"] {
+      min-width: 0;
+      container: debtbody / inline-size;
+    }
+    .pure-store-shell .tp-debt-page.db-board > [data-milon-page="Debts"] {
+      gap: 12px !important;
+    }
+    .pure-store-shell
+      .tp-debt-page.db-board
+      > [data-milon-page="Debts"]
+      > *
+      + * {
+      margin-block-start: 0 !important;
+    }
+    .db-board .tp-debt-header :is(.counter-page-subtitle, .counter-eyebrow) {
+      position: absolute !important;
+      width: 1px !important;
+      height: 1px !important;
+      overflow: hidden !important;
+      clip-path: inset(50%) !important;
+    }
+    .db-board .tp-debt-header .counter-heading-group {
+      flex: 1 1 auto !important;
+    }
+    .db-board .tp-debt-header .counter-header-actions {
+      flex: 0 1 auto !important;
+    }
+    .pure-store-shell .db-board .tp-debt-summary > div {
+      padding: 6px 15px !important;
+    }
+    .pure-store-shell .db-board .tp-debt-summary > div > p:nth-child(2) {
+      font-size: clamp(18px, 1.5vw, 24px) !important;
+      margin-block: 2px !important;
+    }
+    .db-board .tp-debt-overview > .milon-v8-section-title {
+      margin-bottom: 4px !important;
+    }
+    .db-board .pearl-08-filter-region {
+      padding: 10px 14px 7px !important;
+    }
+    .db-tab-row,
+    .db-switch {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .db-board button.db-tools,
+    .db-tile .db-statement svg {
+      display: none !important;
+    }
+    .db-board
+      .db-tile
+      .db-select
+      :is(.db-avatar, .db-context, .db-balance)
+      :is(bdi, svg, span) {
+      color: inherit !important;
+    }
+    .db-avatar svg {
+      stroke: currentColor !important;
+    }
+    .db-switch {
+      background: var(--tp-bg);
+      border-radius: 11px;
+      gap: 2px;
+      padding: 3px !important;
+    }
+    .db-switch button,
+    .db-heading button,
+    .db-extra summary {
+      display: inline-flex !important;
+      align-items: center;
+      justify-content: center;
+      width: 44px !important;
+      min-height: 44px !important;
+      padding: 0 !important;
+      border-radius: 9px !important;
+      background: transparent !important;
+      color: var(--tp-muted, #64646b) !important;
+      border: none !important;
+      cursor: pointer;
+    }
+    .db-switch button[aria-pressed="true"] {
+      background: var(--tp-ink) !important;
+      color: var(--tp-paper) !important;
+    }
+    .db-grid {
+      display: grid;
+      gap: 14px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      align-items: stretch;
+    }
+    .db-tile,
+    .db-panel {
+      --accent-debt: #087557;
+      --wash: #e4f6ef;
+      --solid: #067554;
+      --edge: var(--tp-edge, #e2e3e6);
+      --paper: var(--tp-paper, #fff);
+      --dim: var(--tp-muted, #62656c);
+      --ink: var(--tp-ink, #17171a);
+      color: var(--ink) !important;
+      background: var(--paper);
+      border: 1px solid var(--edge) !important;
+      border-radius: 15px;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+    :is(.db-tile, .db-panel)[data-tone="payable"] {
+      --accent-debt: #b4173d;
+      --wash: #ffebef;
+      --solid: #b4163c;
+    }
+    :is(.db-tile, .db-panel)[data-tone="settled"] {
+      --accent-debt: var(--dim);
+      --wash: var(--tp-bg, #f4f4f6);
+      --solid: #63636a;
+    }
+    .dark :is(.db-tile, .db-panel) {
+      --paper: #1c1c1f;
+      --ink: #fafafa;
+      --dim: #b8b8c1;
+      --edge: #39393c;
+      --accent-debt: #73dfb7;
+      --wash: #163c31;
+    }
+    .dark :is(.db-tile, .db-panel)[data-tone="payable"] {
+      --accent-debt: #ff99ae;
+      --wash: #492431;
+    }
+    .dark :is(.db-tile, .db-panel)[data-tone="settled"] {
+      --accent-debt: #b8b8c1;
+      --wash: #333338;
+    }
+    .db-tile {
+      position: relative;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition:
+        border-color 0.16s,
+        box-shadow 0.16s;
+      box-shadow: 0 2px 5px #11111304;
+    }
+    .db-tile:has(.db-extra[open]) {
+      z-index: 4;
+    }
+    .db-tile[data-active="true"] {
+      border-color: var(--ink) !important;
+      box-shadow: 0 0 0 1px var(--ink);
+    }
+    .db-tile[data-active="true"] .db-avatar {
+      background: var(--ink);
+      color: var(--paper) !important;
+    }
+    .db-board .db-tile button.db-select {
+      display: flex !important;
+      flex-direction: column;
+      align-items: stretch !important;
+      justify-content: space-between !important;
+      gap: 5px !important;
+      padding: 16px 16px 12px !important;
+      flex: 1 1 auto;
+      width: 100%;
+      min-width: 0;
+      text-align: start !important;
+      background: transparent !important;
+      color: var(--ink) !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      white-space: normal !important;
+      cursor: pointer;
+    }
+    .db-person,
+    .db-hero > div,
+    .db-context,
+    .db-actions,
+    .db-heading,
+    .db-meter,
+    .db-events li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .db-person bdi,
+    .db-hero > div > bdi {
+      font-weight: 800 !important;
+      font-size: 16px !important;
+      line-height: 1.5;
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .db-avatar {
+      border-radius: 50%;
+      width: 35px;
+      height: 35px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      font-weight: 800 !important;
+      font-size: 16px;
+      color: var(--accent-debt) !important;
+      background: var(--wash);
+    }
+    .db-tile .db-tag[data-debt-direction],
+    .db-panel .db-tag[data-debt-direction] {
+      padding: 4px 8px !important;
+      border-radius: 7px !important;
+      background: var(--wash) !important;
+      color: var(--accent-debt) !important;
+      font-size: 11px !important;
+      font-weight: 750 !important;
+      line-height: 1.5;
+      max-width: 42%;
+    }
+    .db-context {
+      flex-wrap: wrap;
+      gap: 3px 9px;
+      min-height: 19px;
+      color: var(--dim) !important;
+      font-size: 11px;
+      font-weight: 550 !important;
+    }
+    .db-balance {
+      color: var(--accent-debt) !important;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: clamp(22px, 1.75vw, 29px);
+      font-weight: 800 !important;
+      line-height: 1.4;
+      letter-spacing: -0.025em;
+      margin-top: 6px !important;
+    }
+    .db-balance small {
+      font-size: 12px;
+      letter-spacing: 0;
+    }
+    .db-actions {
+      margin: 0 10px !important;
+      padding: 9px 0 !important;
+      gap: 6px;
+      border-top: 1px solid var(--edge) !important;
+    }
+    .db-actions > button,
+    .db-panel-actions > button,
+    .db-extra button {
+      display: flex !important;
+      flex: 1;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      font-family: inherit;
+      min-width: 0 !important;
+      min-height: 44px !important;
+      font-size: 13px !important;
+      line-height: 1.4 !important;
+      font-weight: 700 !important;
+      white-space: normal !important;
+      padding: 6px 5px !important;
+      background: var(--paper) !important;
+      border: 1px solid var(--edge) !important;
+      border-radius: 9px !important;
+      color: var(--ink) !important;
+      cursor: pointer;
+    }
+    .db-board .db-actions > button.db-primary,
+    .db-panel .db-panel-actions > button.db-primary {
+      color: white !important;
+      background: var(--solid) !important;
+      border-color: var(--solid) !important;
+      margin: 0 !important;
+      min-inline-size: 0 !important;
+    }
+    .db-actions > button.db-statement {
+      flex: 1.12;
+    }
+    .db-extra {
+      position: relative;
+      flex: none;
+    }
+    .db-extra summary {
+      list-style: none !important;
+      color: var(--ink) !important;
+    }
+    .db-extra summary::-webkit-details-marker {
+      display: none;
+    }
+    .db-extra > div {
+      position: absolute;
+      inset-inline-end: 0;
+      bottom: 100%;
+      padding: 5px !important;
+      inline-size: min(210px, 65vw);
+      background: var(--paper);
+      border: 1px solid var(--edge) !important;
+      border-radius: 12px;
+      box-shadow: 0 8px 30px #0002;
+      max-height: min(255px, 45dvh);
+      overflow: auto;
+    }
+    .db-extra button {
+      justify-content: flex-start;
+      width: 100%;
+      border: 0 !important;
+      padding-inline: 12px !important;
+    }
+    .db-panel {
+      margin: 0 !important;
+      position: sticky;
+      top: var(--db-offset, 136px);
+      max-height: calc(100dvh - var(--db-offset, 136px) - 12px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      min-width: 0;
+      align-self: start;
+      scrollbar-width: thin;
+      padding: 0 17px !important;
+      box-shadow: 0 6px 18px #11111306;
+      animation: db-in 0.2s cubic-bezier(0.16, 0.8, 0.28, 1);
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .db-heading {
+      position: sticky;
+      top: 0;
+      padding: 8px 0 !important;
+      gap: 0;
+      background: var(--paper);
+      z-index: 1;
+    }
+    .db-heading h2 {
+      margin: 0 !important;
+      flex: 1;
+      font-size: 17px !important;
+      font-weight: 800 !important;
+      color: var(--ink) !important;
+    }
+    .db-heading button {
+      color: var(--ink) !important;
+    }
+    .db-panel button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .db-panel button:focus-visible,
+    .db-extra summary:focus-visible {
+      outline: 2px solid var(--tp-brand, #c51644);
+      outline-offset: 1px;
+    }
+    .db-detail {
+      animation: db-refresh 0.14s ease-out;
+    }
+    .db-hero {
+      background: #1b1b1e;
+      border-radius: 13px;
+      padding: 16px 18px !important;
+      color: white !important;
+      border: 1px solid #ffffff0d !important;
+    }
+    .db-hero > span:not(.db-balance) {
+      display: block;
+      color: #d1d1d5 !important;
+      font-size: 13px;
+      margin-top: 10px !important;
+    }
+    .db-hero .db-balance {
+      color: white !important;
+      justify-content: flex-start;
+      margin: 0 !important;
+      font-size: clamp(23px, 1.8vw, 30px);
+    }
+    .db-hero > div > bdi {
+      font-size: 19px !important;
+      color: white !important;
+    }
+    .db-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      padding: 17px 0 10px !important;
+      color: var(--dim) !important;
+      font-size: 12px;
+    }
+    .db-pair span + span {
+      border-inline-start: 1px solid var(--edge) !important;
+      padding-inline-start: 12px !important;
+    }
+    .db-pair bdi {
+      display: block;
+      color: var(--ink) !important;
+      font-size: 16px;
+      font-weight: 800 !important;
+      margin-top: 4px !important;
+      text-align: match-parent;
+    }
+    .db-meter {
+      color: var(--dim) !important;
+      font-size: 13px;
+      gap: 12px;
+    }
+    .db-meter progress {
+      appearance: none;
+      accent-color: var(--accent-debt);
+      flex: 1;
+      min-width: 0;
+      height: 7px;
+      border: 0 !important;
+      border-radius: 9px;
+      overflow: hidden;
+      background: var(--edge);
+    }
+    .db-meter progress::-webkit-progress-bar {
+      background: var(--edge);
+    }
+    .db-meter progress::-webkit-progress-value {
+      background: var(--accent-debt);
+      border-radius: 9px;
+    }
+    .db-meter progress::-moz-progress-bar {
+      background: var(--accent-debt);
+    }
+    .db-detail h3 {
+      margin: 14px 0 3px !important;
+      padding-top: 13px !important;
+      border-top: 1px solid var(--edge) !important;
+      font-size: 15px;
+      font-weight: 750 !important;
+    }
+    .db-detail p {
+      padding-block: 12px !important;
+      color: var(--dim) !important;
+    }
+    .db-detail p button {
+      min-height: 44px;
+      text-decoration: underline;
+    }
+    .db-events {
+      list-style: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .db-events li {
+      padding: 10px 0 !important;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 700 !important;
+    }
+    .db-events li + li {
+      border-top: 1px solid var(--edge) !important;
+    }
+    .db-event-icon {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      color: var(--accent-debt) !important;
+      background: var(--wash);
+      flex: none;
+    }
+    .db-events small {
+      display: block;
+      font-size: 12px;
+      margin-top: 2px !important;
+      font-weight: 600 !important;
+      color: var(--dim) !important;
+    }
+    .db-events time {
+      margin-inline-start: auto !important;
+      white-space: nowrap;
+      color: var(--dim) !important;
+      font-weight: 500 !important;
+      font-size: 11px;
+    }
+    .db-reference {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px 12px;
+      padding: 10px 0 !important;
+      color: var(--dim) !important;
+      font-size: 12px;
+      border-top: 1px solid var(--edge) !important;
+    }
+    .db-reference bdi[dir="auto"] {
+      width: 100%;
+    }
+    .db-panel-actions {
+      display: grid;
+      gap: 8px;
+      padding: 10px 0 15px !important;
+      background: var(--paper);
+    }
+    .db-panel-actions > button {
+      font-size: 15px !important;
+      min-height: 46px !important;
+    }
+    .db-shade {
+      position: fixed;
+      inset: 0;
+      z-index: 146;
+      background: #10101466;
+    }
+    .db-panel[role="dialog"] {
+      position: fixed;
+      z-index: 147;
+      inset: 0 auto 0 0 !important;
+      width: min(100%, 420px) !important;
+      height: 100dvh !important;
+      max-height: 100dvh !important;
+      translate: none !important;
+      transform: none !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      padding-top: env(safe-area-inset-top) !important;
+      padding-bottom: env(safe-area-inset-bottom) !important;
+      font-family: inherit;
+    }
+    @media (min-width: 1100px) {
+      .pure-store-shell .counter-workspace-main .counter-page.db-board.db-open {
+        display: grid !important;
+        grid-template-columns: clamp(320px, 24vw, 416px) minmax(0, 1fr) !important;
+        gap: 18px !important;
+        direction: ltr;
+        align-items: start !important;
+      }
+      .db-board.db-open > [data-milon-page="Debts"] {
+        grid-column: 2;
+        grid-row: 1;
+      }
+      .db-board .db-panel {
+        grid-column: 1;
+        grid-row: 1;
+      }
+    }
+    @container debtbody (max-width:1009px) {
+      .db-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .db-board .tp-debt-header {
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+      }
+    }
+    @container debtbody (max-width:835px) {
+      .db-board .tp-debt-search {
+        grid-template-columns: minmax(140px, 1fr) repeat(2, minmax(98px, 0.6fr)) !important;
+      }
+      .db-board .tp-debt-search > :nth-child(4) {
+        grid-column: 1/3 !important;
+      }
+      .db-board .tp-debt-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      }
+      .db-board .tp-debt-summary > div:nth-child(3) {
+        border-inline-start: 0 !important;
+      }
+      .db-board .tp-debt-summary > div:nth-child(n + 3) {
+        border-block-start: 1px solid var(--tp-edge) !important;
+      }
+    }
+    @container debtbody (max-width:749px) {
+      .db-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .db-board .tp-debt-search {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      }
+      .db-board .tp-debt-search > :first-child {
+        grid-column: 1/-1 !important;
+      }
+      .db-board .tp-debt-search > :nth-child(4) {
+        grid-column: auto !important;
+      }
+    }
+    @container debtbody (max-width:501px) {
+      .db-board .db-tab-row {
+        justify-content: space-between;
+      }
+      .db-board button.db-tools {
+        display: inline-flex !important;
+        align-items: center;
+        gap: 7px;
+        min-height: 44px !important;
+        background: var(--tp-paper) !important;
+        border: 1px solid var(--tp-edge) !important;
+        color: var(--tp-ink) !important;
+        padding: 4px 9px !important;
+        border-radius: 10px;
+        font-size: 13px !important;
+      }
+      .pure-store-shell
+        .counter-page.db-board:not(.db-tools-open)
+        :is(
+          .tp-debt-search > :not(:first-child),
+          .tp-debt-sort,
+          #pearl-08-debt-advanced-filters
+        ) {
+        display: none !important;
+      }
+      .db-board .pearl-08-filter-region {
+        padding: 7px 9px !important;
+      }
+      .pure-store-shell .db-board .tp-debt-summary > div {
+        padding: 4px 8px !important;
+      }
+      .pure-store-shell .tp-debt-page.db-board > [data-milon-page="Debts"] {
+        gap: 8px !important;
+      }
+      .pure-store-shell .db-board .tp-debt-summary > div > p:nth-child(2) {
+        font-size: 16px !important;
+      }
+      .db-board .pearl-08-tabs {
+        width: 100% !important;
+      }
+
+      .db-board .db-tile button.db-select {
+        padding: 13px 16px !important;
+      }
+    }
+    @container debtbody (max-width:327px) {
+      .db-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+    @container debtbody (min-width:328px) and (max-width:501px) {
+      .db-grid {
+        gap: 8px;
+      }
+      .db-board .db-tile button.db-select {
+        padding: 10px 9px 8px !important;
+        gap: 3px !important;
+      }
+      .db-person {
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .db-person bdi {
+        font-size: 14px !important;
+      }
+      .db-person .db-avatar {
+        width: 27px;
+        height: 27px;
+        font-size: 13px;
+      }
+      .db-tile .db-tag[data-debt-direction] {
+        max-width: 100%;
+        padding: 2px 6px !important;
+        margin-inline-end: auto !important;
+      }
+      .db-context {
+        font-size: 10px;
+        gap: 2px 5px;
+        min-height: 15px;
+      }
+      .db-tile .db-balance {
+        font-size: clamp(16px, 4.6vw, 21px);
+        margin-top: 2px !important;
+      }
+      .db-actions {
+        gap: 2px;
+        margin: 0 5px !important;
+        padding: 6px 0 !important;
+      }
+      .db-actions > button {
+        font-size: 12px !important;
+        padding: 4px 2px !important;
+      }
+      .db-tile .db-statement svg {
+        display: block !important;
+      }
+      .db-tile .db-statement span {
+        display: none !important;
+      }
+      .db-tile .db-statement {
+        flex: 0 0 44px !important;
+      }
+      .db-extra > div {
+        inline-size: min(40vw, 192px);
+      }
+    }
+    @media (hover: hover) {
+      .db-tile:not([data-active="true"]):hover {
+        box-shadow: 0 5px 14px #1111130b;
+        border-color: color-mix(
+          in srgb,
+          var(--ink) 30%,
+          var(--edge)
+        ) !important;
+      }
+      .db-extra button:hover,
+      .db-heading button:hover,
+      .db-extra summary:hover,
+      .db-statement:hover {
+        background: color-mix(in srgb, var(--ink) 6%, var(--paper)) !important;
+      }
+      .db-primary:hover:not(:disabled) {
+        filter: brightness(0.94);
+      }
+    }
+    @keyframes db-in {
+      from {
+        opacity: 0;
+        transform: translateX(-12px);
+      }
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+    @keyframes db-refresh {
+      from {
+        opacity: 0.65;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .db-panel,
+      .db-detail,
+      .db-tile {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  }
+}

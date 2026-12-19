@@ -1,0 +1,342 @@
+/* Torino Pure — public paint only. Imported centrally after layer order is declared.
+ * Existing marks, artwork, animation, page composition and application logic remain owned
+ * by their original components. No body/root palette reset and no workspace selectors.
+ */
+@media screen {
+  @layer purePublic {
+    /* Bind aliases at real route roots AND nested Counter frames: older route bundles
+       declare their own local tokens, so inherited values alone are not sufficient. */
+    :is(
+      .milon-public,
+      .milon-public .public-shell,
+      [data-milon-page="AgentLogin"],
+      [data-milon-page="WarrantyVerify"],
+      [data-milon-page="AttendanceEnroll"],
+      [data-milon-page="RepairTracking"],
+      [data-milon-page="Play"],
+      .counter-page[data-counter-page="referral"],
+      .counter-page[data-counter-page="not-found"],
+      #registration-legal-dialog
+    ),
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"])
+      :is(.counter-page, .milon-v8-page),
+    body:not(.milon-workspace-active):not(.milon-admin-sizing):has(:is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"]))
+      :is([data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+      --public-canvas: #f5f5f7 !important;
+      --public-surface: #ffffff !important;
+      --public-ink: #19191b !important;
+      --public-muted: #636367 !important;
+      --public-action: #df1948 !important;
+      --public-action-hover: #c6123d !important;
+      --public-accent: #df1948 !important;
+      --public-line-soft: #e4e4e7 !important;
+      --public-control-border: #b6b6bb !important;
+      --public-focus: #df1948 !important;
+      --public-on-action: #ffffff !important;
+      --secondary-line: var(--public-line-soft) !important;
+      --secondary-soft: #ebebee !important;
+      --secondary-radius: 16px !important;
+      --milon-ground: var(--public-canvas) !important;
+      --milon-header: var(--public-surface) !important;
+      --milon-surface: var(--public-surface) !important;
+      --milon-raised: var(--public-surface) !important;
+      --milon-ink: var(--public-ink) !important;
+      --milon-muted: var(--public-muted) !important;
+      --milon-line: var(--public-line-soft) !important;
+      --milon-field-line: var(--public-control-border) !important;
+      --milon-hover: #ebebee !important;
+      --milon-selected: #fce9ee !important;
+      --milon-action: var(--public-action) !important;
+      --milon-action-hover: var(--public-action-hover) !important;
+      --milon-action-ink: #ffffff !important;
+      --milon-focus: var(--public-focus) !important;
+      --milon-shadow: 0 4px 20px rgb(25 25 27 / 4%) !important;
+      --counter-window: var(--public-canvas) !important;
+      --counter-bar: var(--public-surface) !important;
+      --counter-panel: var(--public-surface) !important;
+      --counter-line: var(--public-line-soft) !important;
+      --counter-grid: var(--public-line-soft) !important;
+      --counter-text: var(--public-ink) !important;
+      --counter-muted: var(--public-muted) !important;
+      --counter-navy: var(--public-ink) !important;
+      --counter-orange: var(--public-action) !important;
+      --counter-hover: var(--milon-hover) !important;
+      --background: var(--public-canvas) !important;
+      --foreground: var(--public-ink) !important;
+      --card: var(--public-surface) !important;
+      --card-foreground: var(--public-ink) !important;
+      --popover: var(--public-surface) !important;
+      --popover-foreground: var(--public-ink) !important;
+      --primary: var(--public-action) !important;
+      --primary-foreground: #ffffff !important;
+      --secondary: var(--secondary-soft) !important;
+      --secondary-foreground: var(--public-ink) !important;
+      --muted: var(--secondary-soft) !important;
+      --muted-foreground: var(--public-muted) !important;
+      --accent: var(--milon-hover) !important;
+      --accent-foreground: var(--public-ink) !important;
+      --border: var(--public-line-soft) !important;
+      --input: var(--public-control-border) !important;
+      --ring: var(--public-focus) !important;
+      font-family: "Milon Cairo", "Cairo", "Segoe UI", Tahoma, sans-serif !important;
+      color-scheme: light !important;
+    }
+
+    /* Respect the actual theme, including the agent portal's explicit theme toggle.
+       Public shell and utilities retain the same hierarchy, not a forced light skin. */
+    html.dark :is(
+      .milon-public, .milon-public .public-shell, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"],
+      [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"],
+      [data-milon-page="Play"], .counter-page[data-counter-page="referral"],
+      .counter-page[data-counter-page="not-found"], #registration-legal-dialog
+    ),
+    html.dark :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"])
+      :is(.counter-page, .milon-v8-page),
+    html.dark body:not(.milon-workspace-active):not(.milon-admin-sizing):has(:is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"]))
+      :is([data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+      --public-canvas: #131315 !important;
+      --public-surface: #19191b !important;
+      --public-ink: #f0f0f2 !important;
+      --public-muted: #b6b6bb !important;
+      --public-line-soft: #313134 !important;
+      --public-control-border: #636367 !important;
+      --public-focus: #ff7697 !important;
+      --public-accent: #ff7697 !important;
+      --secondary-soft: #202022 !important;
+      --milon-hover: #28282b !important;
+      --milon-selected: #432638 !important;
+      --milon-shadow: 0 4px 20px rgb(0 0 0 / 16%) !important;
+      color-scheme: dark !important;
+    }
+
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"]) {
+      background: var(--public-canvas) !important;
+      color: var(--public-ink) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"])
+      :is(.counter-page, .secondary-main, .register-main, .login-main) {
+      background-color: var(--public-canvas) !important;
+      color: var(--public-ink) !important;
+    }
+
+    /* Keep original header/footer logo treatments and contrast backgrounds intact.
+       Their approved white wordmarks retain navy contrast in either theme. */
+    .milon-public .public-header {
+      background: #111113 !important;
+      border-bottom-color: var(--public-line-soft) !important;
+      box-shadow: 0 2px 12px rgb(25 25 27 / 3%) !important;
+    }
+    .milon-public .public-header :is(.public-desktop-nav > a, .public-desktop-nav > button, .public-language, .public-back, .public-menu-toggle) {
+      color: #ebebee !important;
+      background: transparent !important;
+    }
+    .milon-public .public-header :is(.public-desktop-nav > a, .public-desktop-nav > button, .public-language, .public-back):is(:hover, [aria-current="page"]) {
+      color: #ff8ba7 !important;
+    }
+    .milon-public .public-header .public-mobile-menu > :is(a, button):not(.public-button) {
+      color: var(--public-ink) !important;
+    }
+    .milon-public :is(.public-footer, .public-auth-footer) {
+      --milon-header: #19191b !important;
+      --milon-muted: #c6c6ca !important;
+      background: #111113 !important;
+      color: #c6c6ca !important;
+    }
+    .milon-public :is(.public-footer-row p, .public-footer-row nav a, .public-copyright) {
+      color: #c6c6ca !important;
+    }
+    .milon-public :is(.public-mobile-menu, .public-explainer-image, .public-product-image, .login-product-image, .register-form-surface, .register-status, .blog-card, .blog-related-card, .blog-faq, .blog-empty, .secondary-contact) {
+      background-color: var(--public-surface) !important;
+      border-color: var(--public-line-soft) !important;
+      border-radius: 16px !important;
+      box-shadow: var(--milon-shadow) !important;
+    }
+    .milon-public :is(.public-feature, .secondary-feature) {
+      border-color: var(--public-line-soft) !important;
+    }
+    .milon-public :is(.public-section, .public-footer, .secondary-hero, .legal-section, .register-form-top) {
+      border-color: var(--public-line-soft) !important;
+    }
+    .milon-public .secondary-section-muted {
+      background-color: var(--secondary-soft) !important;
+      border-color: var(--public-line-soft) !important;
+    }
+    .milon-public :is(.public-accent, .public-feature > svg, .public-benefit > svg, .secondary-kicker > svg, .secondary-breadcrumb > svg) {
+      color: var(--public-accent) !important;
+    }
+    .milon-public :is(.public-hero-title, .public-section-title, .login-intro h1, .login-illustration-copy h2, .register-form-top h1, .secondary-hero h1) {
+      color: var(--public-ink) !important;
+    }
+    .milon-public :is(.public-hero-description, .public-section-description, .public-feature p, .public-benefit p, .login-intro p, .public-trial-note, .register-form-top p, .legal-description, .legal-updated) {
+      color: var(--public-muted) !important;
+    }
+
+    /* Shared controls are styled ONLY inside these public roots. Keep icon insets,
+       password toggles, native input types and validation semantics untouched. */
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
+      :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]):not([type="file"]):not([type="color"]), textarea, select, [data-slot="select-trigger"]) {
+      min-height: 48px !important;
+      border: 1px solid var(--public-control-border) !important;
+      border-radius: 10px !important;
+      background-color: var(--public-surface) !important;
+      color: var(--public-ink) !important;
+      font-family: inherit !important;
+      font-size: 16px !important;
+      box-shadow: 0 1px 2px rgb(25 25 27 / 3%) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"])
+      :is(input, textarea)::placeholder {
+      color: var(--public-muted) !important;
+      opacity: 1 !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"])
+      :is(input, textarea, select, [data-slot="select-trigger"]):focus {
+      border-color: var(--public-focus) !important;
+      outline: 2px solid color-mix(in srgb, var(--public-focus) 24%, transparent) !important;
+      outline-offset: 2px !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"])
+      :is(input, textarea, select)[aria-invalid="true"] {
+      border-color: var(--milon-danger, #df1948) !important;
+    }
+    .milon-public :is(input[type="checkbox"], input[type="radio"]) {
+      accent-color: var(--public-action) !important;
+    }
+
+    /* Layered important declarations outrank the unlayered minimal underline.
+       Keep the shared type and hit area, but let the two screen headers own paint. */
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
+      :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back) {
+      min-height: 44px !important;
+      font-family: inherit !important;
+      font-weight: 750 !important;
+    }
+    .milon-public.milon-landing .public-header .public-mobile-menu > a.public-button {
+      color: var(--public-ink) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
+      :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back):not(:where(.milon-landing .public-header .public-header-login, .milon-landing .public-header .public-mobile-menu > a)) {
+      background: var(--public-action) !important;
+      border: 1px solid var(--public-action) !important;
+      color: #ffffff !important;
+      border-radius: 10px !important;
+      box-shadow: 0 3px 8px rgb(223 25 72 / 13%) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
+      :is(.public-button:not(.public-button-secondary), .counter-action-primary, .registration-legal-back):not(:where(.milon-landing .public-header .public-header-login, .milon-landing .public-header .public-mobile-menu > a)):hover:not(:disabled):not([aria-disabled="true"]) {
+      background: var(--public-action-hover) !important;
+      border-color: var(--public-action-hover) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"])
+      :is(.public-button-secondary, .counter-action-secondary) {
+      background: var(--public-surface) !important;
+      border: 1px solid var(--public-line-soft) !important;
+      border-radius: 10px !important;
+      color: var(--public-ink) !important;
+      min-height: 44px !important;
+      box-shadow: 0 1px 3px rgb(25 25 27 / 4%) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"])
+      :is(.public-button-secondary, .counter-action-secondary):hover:not(:disabled) {
+      background: var(--milon-hover) !important;
+      border-color: var(--public-control-border) !important;
+    }
+    :is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"], #registration-legal-dialog)
+      :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible:not(:where(:is(.milon-landing,.milon-login) .public-header .public-header-row :is(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle))) {
+      outline: 2px solid var(--public-focus) !important;
+      outline-offset: 3px !important;
+    }
+    /* The global Trellis ring otherwise wins over identity even without the rule above.
+       Keep the stronger red on the white flyout, logo, form and nested select. */
+    .milon-public:is(.milon-landing,.milon-login) .public-header .public-header-row
+      :is(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle):focus-visible {
+      outline: 2px solid #f18c95 !important;
+      outline-offset: 2px !important;
+    }
+    @media (forced-colors: active) {
+      .milon-public:is(.milon-landing,.milon-login) .public-header .public-header-row
+        :is(.public-desktop-nav > button,.public-desktop-nav > a,.public-language,.public-back,.public-header-login,.public-menu-toggle):focus-visible {
+        outline-color: Highlight !important;
+      }
+    }
+    .milon-public :is(.public-language, .public-back, .public-menu-toggle, .login-password-toggle, .login-access-help-summary):not(:where(:is(.milon-landing,.milon-login) .public-header *)) {
+      color: var(--public-ink) !important;
+      border-color: var(--public-line-soft) !important;
+    }
+    .milon-public .login-access-help {
+      background: var(--public-surface) !important;
+      border: 1px solid var(--public-line-soft) !important;
+      border-radius: 12px !important;
+    }
+    .milon-public :is(.login-access-help-content, .login-access-help-note) {
+      color: var(--public-muted) !important;
+      border-color: var(--public-line-soft) !important;
+    }
+    .milon-public .register-stepper-line { background: var(--public-line-soft) !important; }
+    .milon-public .register-stepper-line.is-active { background: var(--public-action) !important; }
+    .milon-public .register-stepper-label.is-active span {
+      background: var(--public-action) !important;
+      border-color: var(--public-action) !important;
+      color: #ffffff !important;
+    }
+
+    /* Standalone public service panels; their existing width/grid stays unchanged. */
+    :is([data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"])
+      :is(.counter-panel, .counter-toolbar) {
+      background: var(--public-surface) !important;
+      color: var(--public-ink) !important;
+      border: 1px solid var(--public-line-soft) !important;
+      border-radius: 16px !important;
+      box-shadow: var(--milon-shadow) !important;
+    }
+    :is([data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"])
+      :is(.counter-panel-heading, .counter-panel-body) {
+      border-color: var(--public-line-soft) !important;
+    }
+
+    /* Portals are gated by a currently mounted public route, never by the shared
+       milon-counter-active body flag (also present in authenticated workspaces). */
+    body:not(.milon-workspace-active):not(.milon-admin-sizing):has(:is(.milon-public, [data-milon-page="AgentLogin"], [data-milon-page="WarrantyVerify"], [data-milon-page="AttendanceEnroll"], [data-milon-page="RepairTracking"], [data-milon-page="Play"], .counter-page[data-counter-page="referral"], .counter-page[data-counter-page="not-found"]))
+      :is([data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"]),
+    #registration-legal-dialog {
+      background-color: var(--public-surface) !important;
+      color: var(--public-ink) !important;
+      border-color: var(--public-line-soft) !important;
+      border-radius: 16px !important;
+      box-shadow: 0 16px 48px rgb(25 25 27 / 16%) !important;
+    }
+    body:not(.milon-workspace-active):not(.milon-admin-sizing):has(.milon-public)
+      :is([data-slot="select-item"], [data-slot="dropdown-menu-item"]):is(:focus, [data-highlighted]) {
+      background-color: var(--milon-hover, #ebebee) !important;
+      color: var(--public-ink, #19191b) !important;
+    }
+    #registration-legal-dialog :is(.registration-legal-header, .registration-legal-footer) {
+      background: var(--public-surface) !important;
+      border-color: var(--public-line-soft) !important;
+    }
+    #registration-legal-dialog .registration-legal-scroll {
+      background: var(--public-surface) !important;
+    }
+    .registration-legal-overlay[data-slot="dialog-overlay"] {
+      background: rgb(19 19 21 / 48%) !important;
+      backdrop-filter: blur(3px);
+    }
+
+    @media (max-width: 640px) {
+      .milon-public .public-container {
+        padding-inline-start: max(16px, env(safe-area-inset-left, 0px)) !important;
+        padding-inline-end: max(16px, env(safe-area-inset-right, 0px)) !important;
+      }
+      .milon-public .secondary-container { width: calc(100% - 32px) !important; }
+      .milon-public .public-header-actions { gap: 8px !important; }
+      .milon-public .public-section { padding-block: 40px !important; }
+      .milon-public .register-form-surface { padding: 20px 16px !important; }
+      .milon-public .register-stepper-label { gap: 5px !important; }
+      .milon-public :is(.public-hero-actions, .public-trial-action) { gap: 12px !important; }
+      .milon-public .login-main { row-gap: 28px !important; }
+      #registration-legal-dialog :is(.registration-legal-header, .registration-legal-footer, .registration-legal-scroll) {
+        padding: 14px 16px !important;
+      }
+    }
+  }
+}

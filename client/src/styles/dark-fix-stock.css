@@ -1,0 +1,74 @@
+/* Inventory and its real body portals only. Screen paint; no workflow/print changes.
+ * Verified against Inventory.tsx and ExistingStockDialog.tsx at 3c93cb64.
+ * Late Pearl utility literals otherwise survive the authenticated charcoal frame.
+ */
+@media screen {
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is([data-milon-page="Inventory"] .pearl-inventory, .pearl-inventory-modal)
+    [class~="text-[#18283E]"] {
+    color: var(--inventory-ink);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is([data-milon-page="Inventory"] .pearl-inventory, .pearl-inventory-modal)
+    [class~="text-[#5D6A7A]"] {
+    color: var(--inventory-muted);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is([data-milon-page="Inventory"] .pearl-inventory, .pearl-inventory-modal)
+    [class~="bg-[#F5F6F8]"] {
+    background-color: var(--milon-hover);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is([data-milon-page="Inventory"] .pearl-inventory, .pearl-inventory-modal)
+    [class~="hover:bg-[#F5F6F8]"]:hover {
+    background-color: var(--milon-hover);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .pearl-inventory-modal [class~="hover:text-[#18283E]"]:hover {
+    color: var(--inventory-ink);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-milon-page="Inventory"] .pearl-inventory [class~="text-[#25634A]"] {
+    color: var(--inventory-success);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-milon-page="Inventory"] .pearl-inventory [class~="text-[#9C3542]"] {
+    color: var(--inventory-danger);
+  }
+
+  /* The alert's literal navy children must inherit its existing warning role. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-milon-page="Inventory"] .pearl-inventory
+    button[aria-controls="inventory-low-stock-details"] [class~="text-[#18283E]"] {
+    color: var(--inventory-warning);
+  }
+
+  /* Radix renders this manager-only dialog directly under body, not Inventory. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-slot="dialog-content"][data-milon-page="ExistingStock"] [class~="text-[#b42318]"] {
+    color: var(--milon-danger);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-slot="dialog-content"][data-milon-page="ExistingStock"] .text-emerald-700 {
+    color: var(--milon-success);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-slot="dialog-content"][data-milon-page="ExistingStock"]
+    :is([data-exs-row-ok="false"], [data-exs-history] > [role="group"][class~="bg-[#fdf1f0]"]) {
+    background-color: color-mix(in srgb, var(--milon-danger) 6%, var(--milon-surface));
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    [data-slot="dialog-content"][data-milon-page="ExistingStock"]
+    [data-exs-history] > [role="group"][class~="border-[#f1c7c3]"] {
+    border-color: var(--milon-danger);
+  }
+}

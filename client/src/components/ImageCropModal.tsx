@@ -4,11 +4,24 @@
  * Auto-compresses output to ensure it's always under 2MB
  */
 
+import { Spinner } from "@/components/ui/spinner";
 import { useState, useRef, useCallback } from "react";
-import ReactCrop, { type Crop, centerCrop, makeAspectCrop } from "react-image-crop";
+import ReactCrop, {
+  type Crop,
+  centerCrop,
+  makeAspectCrop,
+} from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { Button } from "@/components/ui/button";
-import { Crop as CropIcon, X, Check, RotateCcw, Loader2 } from "lucide-react";
+import { Crop as CropIcon, X, Check, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 
 interface ImageCropModalProps {
   imageSrc: string;
@@ -17,7 +30,11 @@ interface ImageCropModalProps {
   isUploading?: boolean;
 }
 
-function centerAspectCrop(mediaWidth: number, mediaHeight: number, aspect: number): Crop {
+function centerAspectCrop(
+  mediaWidth: number,
+  mediaHeight: number,
+  aspect: number
+): Crop {
   return centerCrop(
     makeAspectCrop(
       {
@@ -72,10 +89,14 @@ async function compressCanvasToBlob(
   return blob;
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob> {
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality: number
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
-      (blob) => {
+      blob => {
         if (blob) resolve(blob);
         else reject(new Error("canvas.toBlob returned null"));
       },
@@ -85,16 +106,31 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number):
   });
 }
 
-export function ImageCropModal({ imageSrc, onCropComplete, onCancel, isUploading }: ImageCropModalProps) {
+export function ImageCropModal({
+  imageSrc,
+  onCropComplete,
+  onCancel,
+  isUploading,
+}: ImageCropModalProps) {
+  const { text, isRtl } = useWorkspaceLanguage();
   const [crop, setCrop] = useState<Crop>();
   const [isProcessing, setIsProcessing] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+  const returnFocusRef = useRef(
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  );
+  const processingRef = useRef(false);
 
-  const onImageLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
-    const { width, height } = e.currentTarget;
-    const initialCrop = centerAspectCrop(width, height, 1);
-    setCrop(initialCrop);
-  }, []);
+  const onImageLoad = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>) => {
+      const { width, height } = e.currentTarget;
+      const initialCrop = centerAspectCrop(width, height, 1);
+      setCrop(initialCrop);
+    },
+    []
+  );
 
   const handleResetCrop = () => {
     if (imgRef.current) {
@@ -105,10 +141,11 @@ export function ImageCropModal({ imageSrc, onCropComplete, onCancel, isUploading
 
   const handleConfirm = async () => {
     const image = imgRef.current;
-    if (!image || !crop) {
+    if (!image || !crop || processingRef.current || isUploading) {
       return;
     }
 
+    processingRef.current = true;
     setIsProcessing(true);
 
     try {
@@ -116,8 +153,10 @@ export function ImageCropModal({ imageSrc, onCropComplete, onCancel, isUploading
       const pixelCrop = {
         x: crop.unit === "%" ? (crop.x / 100) * image.width : crop.x,
         y: crop.unit === "%" ? (crop.y / 100) * image.height : crop.y,
-        width: crop.unit === "%" ? (crop.width / 100) * image.width : crop.width,
-        height: crop.unit === "%" ? (crop.height / 100) * image.height : crop.height,
+        width:
+          crop.unit === "%" ? (crop.width / 100) * image.width : crop.width,
+        height:
+          crop.unit === "%" ? (crop.height / 100) * image.height : crop.height,
       };
 
       const canvas = document.createElement("canvas");
@@ -130,7 +169,7 @@ export function ImageCropModal({ imageSrc, onCropComplete, onCancel, isUploading
       canvas.height = outputSize;
 
       const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      if (!ctx) throw new Error("canvas 2d context unavailable");
 
       // Enable high quality rendering
       ctx.imageSmoothingEnabled = true;
@@ -150,10 +189,17 @@ export function ImageCropModal({ imageSrc, onCropComplete, onCancel, isUploading
 
       // Auto-compress to ensure under 2MB
       const blob = await compressCanvasToBlob(canvas);
-      onCropComplete(blob);
+      await onCropComplete(blob);
     } catch (error) {
       console.error("[Crop] Error:", error);
+      toast.error(
+        text(
+          "تعذر تجهيز الصورة، جرّب صورة PNG أو JPG أخرى",
+          "Could not prepare the image; try another PNG or JPG"
+        )
+      );
     } finally {
+      processingRef.current = false;
       setIsProcessing(false);
     }
   };
@@ -161,95 +207,124 @@ export function ImageCropModal({ imageSrc, onCropComplete, onCancel, isUploading
   const isBusy = isUploading || isProcessing;
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-card rounded-2xl shadow-2xl border border-border max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+    <Dialog
+      open
+      onOpenChange={open => {
+        if (!open && !isBusy) onCancel();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        dir={isRtl ? "rtl" : "ltr"}
+        aria-busy={Boolean(isBusy)}
+        className="flex flex-col gap-0 p-0 rounded-2xl max-h-[calc(100dvh-2rem)]"
+        onEscapeKeyDown={event => {
+          if (isBusy) event.preventDefault();
+        }}
+        onInteractOutside={event => event.preventDefault()}
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          returnFocusRef.current?.focus();
+        }}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-          <div className="flex items-center gap-2">
-            <CropIcon className="w-5 h-5 text-primary" />
-            <h3 className="text-base font-semibold text-foreground">اقتصاص الشعار</h3>
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--milon-line)] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <CropIcon className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <DialogTitle className="text-lg font-semibold">
+              {text("اقتصاص الشعار", "Crop logo")}
+            </DialogTitle>
           </div>
           <button
+            type="button"
+            aria-label={text("إلغاء القص", "Cancel cropping")}
             onClick={onCancel}
             disabled={isBusy}
-            className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded-lg hover:bg-accent disabled:opacity-50"
+            className="milon-v8-muted grid h-11 w-11 shrink-0 place-items-center rounded-xl hover:bg-[var(--milon-hover)] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--milon-focus)]"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Crop Area */}
-        <div className="flex-1 overflow-auto p-5 flex items-center justify-center min-h-0">
-          <div className="max-w-full max-h-[50vh]">
+        <div className="milon-v8-dialog-body flex-1 overflow-auto p-4 min-h-0">
+          <DialogDescription className="text-base mb-3">
+            {text(
+              "اسحب المربع لتحديد المنطقة المطلوبة. سيتم ضغط الصورة تلقائياً. التأكيد يحفظ الشعار وبيانات الفاتورة الحالية أيضاً.",
+              "Drag the square to choose the area. The image is automatically compressed. Confirming also saves the logo and current invoice details."
+            )}
+          </DialogDescription>
+          <div className="max-w-full flex justify-center">
             <ReactCrop
               crop={crop}
-              onChange={(c) => setCrop(c)}
+              onChange={c => setCrop(c)}
               aspect={1}
               circularCrop={false}
-              className="max-w-full max-h-[50vh] [&_img]:max-h-[50vh] [&_img]:max-w-full"
+              disabled={Boolean(isBusy)}
+              className="max-w-full [&_img]:max-h-[45dvh] [&_img]:max-w-full"
             >
               <img
                 ref={imgRef}
                 src={imageSrc}
-                alt="صورة للاقتصاص"
+                alt={text("صورة للاقتصاص", "Image to crop")}
                 onLoad={onImageLoad}
-                className="max-w-full max-h-[50vh] object-contain"
+                onError={() =>
+                  toast.error(
+                    text(
+                      "تعذر فتح هذه الصورة، استخدم PNG أو JPG أو WEBP",
+                      "Could not open this image; use PNG, JPG or WEBP"
+                    )
+                  )
+                }
+                className="max-w-full max-h-[45dvh] object-contain"
               />
             </ReactCrop>
           </div>
         </div>
 
-        {/* Helper text */}
-        <div className="px-5 pb-2">
-          <p className="text-xs text-muted-foreground text-center">
-            اسحب المربع لتحديد المنطقة المطلوبة • سيتم ضغط الصورة تلقائياً
-          </p>
-        </div>
-
         {/* Actions */}
-        <div className="flex items-center justify-between px-5 py-4 border-t border-border gap-3">
+        <div className="milon-v8-dialog-footer flex flex-wrap items-center justify-between px-4 py-3 border-t border-[var(--milon-line)] gap-2 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <Button
             variant="ghost"
-            size="sm"
             onClick={handleResetCrop}
-            className="text-muted-foreground hover:text-foreground hover:bg-accent"
+            className="min-h-12 milon-v8-muted"
             disabled={isBusy}
           >
-            <RotateCcw className="w-4 h-4 ml-1.5" />
-            إعادة ضبط
+            <RotateCcw className="w-4 h-4 me-1.5" aria-hidden="true" />
+            {text("إعادة ضبط", "Reset crop")}
           </Button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
-              size="sm"
               onClick={onCancel}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent"
+              className="min-h-12 milon-v8-muted"
               disabled={isBusy}
             >
-              إلغاء
+              {text("إلغاء", "Cancel")}
             </Button>
             <Button
-              size="sm"
               onClick={handleConfirm}
               disabled={!crop || isBusy}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground px-4"
+              className="counter-action-primary min-h-12 px-4"
             >
               {isBusy ? (
                 <>
-                  <Loader2 className="w-4 h-4 ml-1.5 animate-spin" />
-                  جاري المعالجة...
+                  <Spinner className="w-4 h-4 me-1.5"
+                    aria-hidden="true"
+                  />
+                  {text("جارٍ المعالجة والحفظ...", "Processing and saving...")}
                 </>
               ) : (
                 <>
-                  <Check className="w-4 h-4 ml-1.5" />
-                  تأكيد واستخدام
+                  <Check className="w-4 h-4 me-1.5" aria-hidden="true" />
+                  {text("تأكيد واستخدام", "Confirm and use")}
                 </>
               )}
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

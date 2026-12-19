@@ -1,6 +1,7 @@
-import { Request, Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
+import { getTrustedClientIp } from "../clientAddress";
+import { MONITOR_ENDPOINT_SAMPLE_LIMIT, MONITOR_ENDPOINT_SERIES_LIMIT, MONITOR_ENDPOINT_INACTIVITY_TTL_MS } from "../../shared/systemMonitoring";
 
-// Track request metrics
 interface RequestMetrics {
   startTime: number;
   endTime?: number;
@@ -8,119 +9,111 @@ interface RequestMetrics {
   statusCode?: number;
 }
 
-const metrics: Map<string, RequestMetrics[]> = new Map();
+interface EndpointSeries {
+  requests: RequestMetrics[];
+  lastSeen: number;
+}
 
-/**
- * Middleware to track request performance
- */
+const MAX_ENDPOINT_SERIES = MONITOR_ENDPOINT_SERIES_LIMIT;
+const MAX_SAMPLES_PER_SERIES = MONITOR_ENDPOINT_SAMPLE_LIMIT;
+const SERIES_TTL_MS = MONITOR_ENDPOINT_INACTIVITY_TTL_MS;
+const metrics = new Map<string, EndpointSeries>();
+
+export function normalizeMetricEndpoint(req: Pick<Request, "path" | "method">): string | null {
+  if (!req.path.startsWith("/api/") && req.path !== "/healthz" && req.path !== "/readyz") return null;
+  const normalizedPath = req.path
+    .replace(/\/api\/public\/warranty\/verify\/[^/]+$/i, "/api/public/warranty/verify/:id")
+    .replace(/\/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "/:id")
+    .replace(/\/[A-Za-z0-9_-]{20,}(?=\/|$)/g, "/:id")
+    .replace(/\/\d+(?=\/|$)/g, "/:id");
+  return `${req.method.toUpperCase()} ${normalizedPath}`;
+}
+
+function pruneSeries(now: number, reserveSlot = false) {
+  for (const [key, series] of Array.from(metrics.entries())) {
+    if (now - series.lastSeen > SERIES_TTL_MS) metrics.delete(key);
+  }
+  while (metrics.size > MAX_ENDPOINT_SERIES - (reserveSlot ? 1 : 0)) {
+    let oldestKey: string | null = null;
+    let oldestSeen = Number.POSITIVE_INFINITY;
+    for (const [key, series] of Array.from(metrics.entries())) {
+      if (series.lastSeen < oldestSeen) {
+        oldestSeen = series.lastSeen;
+        oldestKey = key;
+      }
+    }
+    if (!oldestKey) break;
+    metrics.delete(oldestKey);
+  }
+}
+
 export function performanceMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const endpoint = normalizeMetricEndpoint(req);
+  if (!endpoint) {
+    next();
+    return;
+  }
+
   const startTime = Date.now();
-  const endpoint = req.path;
-
-  // Track response completion
-  res.on('finish', () => {
-    const duration = Date.now() - startTime;
-    
-    if (!metrics.has(endpoint)) {
-      metrics.set(endpoint, []);
+  res.on("finish", () => {
+    const completedAt = Date.now();
+    const duration = completedAt - startTime;
+    let series = metrics.get(endpoint);
+    if (!series) {
+      pruneSeries(completedAt, true);
+      series = { requests: [], lastSeen: completedAt };
+      metrics.set(endpoint, series);
     }
-    
-    const endpointMetrics = metrics.get(endpoint)!;
-    endpointMetrics.push({
-      startTime,
-      endTime: Date.now(),
-      duration,
-      statusCode: res.statusCode,
-    });
-
-    // Keep only last 100 requests per endpoint
-    if (endpointMetrics.length > 100) {
-      endpointMetrics.shift();
-    }
-
-    // Log slow requests (> 1 second)
-    if (duration > 1000) {
-      console.warn(`[SLOW REQUEST] ${req.method} ${endpoint} took ${duration}ms`);
-    }
+    series.lastSeen = completedAt;
+    series.requests.push({ startTime, endTime: completedAt, duration, statusCode: res.statusCode });
+    if (series.requests.length > MAX_SAMPLES_PER_SERIES) series.requests.shift();
+    if (duration > 1000) console.warn(`[SLOW REQUEST] ${endpoint} took ${duration}ms`);
   });
-
   next();
 }
 
-/**
- * Get performance metrics for monitoring
- */
-export function getMetrics(): Record<string, any> {
-  const summary: Record<string, any> = {};
-  
-  metrics.forEach((requests, endpoint) => {
-    if (requests.length === 0) return;
-    
-    const durations = requests.map((r: RequestMetrics) => r.duration || 0);
-    const avgDuration = durations.reduce((a: number, b: number) => a + b, 0) / durations.length;
-    const maxDuration = Math.max(...durations);
-    const minDuration = Math.min(...durations);
-    
+export function getMetrics(): Record<string, unknown> {
+  pruneSeries(Date.now());
+  const summary: Record<string, unknown> = {};
+  for (const [endpoint, series] of Array.from(metrics.entries())) {
+    if (series.requests.length === 0) continue;
+    const durations = series.requests.map(request => request.duration || 0);
     summary[endpoint] = {
-      requestCount: requests.length,
-      avgDuration: Math.round(avgDuration),
-      maxDuration,
-      minDuration,
-      lastRequest: requests[requests.length - 1],
+      requestCount: series.requests.length,
+      sampleCount: series.requests.length,
+      sampleStartedAt: Math.min(...series.requests.map(request => request.startTime)),
+      sampleEndedAt: series.requests[series.requests.length - 1].endTime,
+      avgDuration: Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length),
+      maxDuration: Math.max(...durations),
+      minDuration: Math.min(...durations),
     };
-  });
-  
+  }
   return summary;
 }
 
-/**
- * Rate limiting middleware to prevent abuse
- */
-export function rateLimitMiddleware(maxRequests: number = 1000, windowMs: number = 60000) {
-  const requestCounts: Map<string, number[]> = new Map();
-
+export function rateLimitMiddleware(maxRequests = 1000, windowMs = 60_000) {
+  const requestCounts = new Map<string, number[]>();
   return (req: Request, res: Response, next: NextFunction): void => {
-    const clientIp = (req.headers['cf-connecting-ip'] as string) || req.socket.remoteAddress || 'unknown';
+    const clientIp = getTrustedClientIp(req);
     const now = Date.now();
-
-    if (!requestCounts.has(clientIp)) {
-      requestCounts.set(clientIp, []);
-    }
-
-    const timestamps = requestCounts.get(clientIp)!;
-    
-    // Remove old timestamps outside the window
-    const validTimestamps = timestamps.filter((t: number) => now - t < windowMs);
-    
+    const validTimestamps = (requestCounts.get(clientIp) || []).filter(timestamp => now - timestamp < windowMs);
     if (validTimestamps.length >= maxRequests) {
-      res.status(429).json({
-        error: 'Too many requests',
-        retryAfter: Math.ceil((validTimestamps[0] + windowMs - now) / 1000),
-      });
+      res.status(429).json({ error: "Too many requests", retryAfter: Math.ceil((validTimestamps[0] + windowMs - now) / 1000) });
       return;
     }
-
     validTimestamps.push(now);
     requestCounts.set(clientIp, validTimestamps);
-
     next();
   };
 }
 
-/**
- * Request timeout middleware
- */
-export function requestTimeoutMiddleware(timeoutMs: number = 30000) {
-  return (req: Request, res: Response, next: NextFunction): void => {
+export function requestTimeoutMiddleware(timeoutMs = 30_000) {
+  return (_req: Request, res: Response, next: NextFunction): void => {
     const timeout = setTimeout(() => {
-      if (!res.headersSent) {
-        res.status(408).json({ error: 'Request timeout' });
-      }
+      if (!res.headersSent) res.status(408).json({ error: "Request timeout" });
     }, timeoutMs);
-
-    res.on('finish', () => clearTimeout(timeout));
-    res.on('close', () => clearTimeout(timeout));
-
+    res.on("finish", () => clearTimeout(timeout));
+    res.on("close", () => clearTimeout(timeout));
     next();
   };
 }

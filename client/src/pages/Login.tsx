@@ -1,121 +1,165 @@
-/*
- * Login Page - DAN ERP Theme
- * Clean, elegant dark teal design consistent with the app
- */
-
-import { useState, useEffect, useMemo } from "react";
-import { useLocation } from "wouter";
-import { Lock, User, Eye, EyeOff, Sun, Moon } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Spinner } from "@/components/ui/spinner";
+import { startLoginSatinFold } from "@/components/branding/loginSatinFold";
+import "@/styles/login-satin-fold.css";
+import { RosetteArc } from "@/components/public/RosetteArc";
+import "@/styles/login-rosette.css";
+import "@/styles/login-access-help.css";
+import "@/styles/login-palette.css";
+import { shouldSkipBackgroundPrefetch } from "@/lib/lazyRoute";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
+import { Eye, EyeOff, Lock, User } from "lucide-react";
 import { toast } from "sonner";
-import { trpc } from "@/lib/trpc";
-import { motion } from "framer-motion";
-import { playLoginSuccessSound } from "@/lib/scanSounds";
+import { PublicLocaleProvider, usePublicLocale } from "@/components/public/PublicLocale";
+import { PublicFooter, PublicHeader, PublicShell } from "@/components/public/PublicShell";
+import { isStoreAccessDisabled, StoreAccessDisabled } from "@/components/StoreAccessDisabled";
 import { useTheme } from "@/contexts/ThemeContext";
-import { BrandLogo } from "@/components/BrandLogo";
+import { trpc } from "@/lib/trpc";
+import { resetSessionQueriesForIdentityHandoff } from "@/lib/sessionQueryCache";
+import { publishSessionChange } from "@/lib/sessionEvents";
+import { takeStoreReturn } from "@/lib/sessionReturn";
+import { SESSION_ENDED_EXPIRED, SESSION_ENDED_REASON_KEY, SESSION_EXPIRED_NOTICE } from "@shared/sessionExpiry";
+import { OFFICIAL_MILON_WHATSAPP_NUMBER } from "@/lib/officialMilonContact";
 
-// Motivational quotes displayed after login
-const WELCOME_QUOTES = [
-  "النجاح يبدأ بخطوة واحدة",
-  "العمل المنظم يصنع الفارق",
-  "كل يوم فرصة جديدة للتميز",
-  "الإدارة الذكية مفتاح النجاح",
-  "التنظيم أساس كل إنجاز",
-];
+/** Reads the reason the app sent the user back to this page (cleared after mount). */
+function readSessionEndedNotice(): string | null {
+  try {
+    return sessionStorage.getItem(SESSION_ENDED_REASON_KEY) === SESSION_ENDED_EXPIRED ? SESSION_EXPIRED_NOTICE : null;
+  } catch {
+    return null;
+  }
+}
 
-// Define page order for finding first available page
-const pageOrder = [
-  { path: "/dashboard", permission: "salesView" },
-  { path: "/purchases", permission: "purchasesView" },
-  { path: "/suppliers", permission: "suppliersView" },
-  { path: "/inventory", permission: "inventoryView" },
-  { path: "/maintenance", permission: "maintenanceView" },
-  { path: "/stats", permission: "reportsView" },
-  { path: "/settings", permission: "settingsAccess" },
-  { path: "/trash", permission: "trashAccess" },
-];
+/** Store pages that may be requested as the landing page after login via ?next=. */
+const LOGIN_NEXT_ALLOWLIST = new Set(["/attendance"]);
 
+function warmStoreWorkspace() {
+  return Promise.allSettled([
+    import("@/components/AppLayout"),
+    import("./StoreAppLauncher"),
+  ]);
+}
 
+function LoginRosette() {
+  const { locale, text } = usePublicLocale();
+  const [failed, setFailed] = useState(false);
+  const showFallback = () => setFailed(true);
 
-export default function Login() {
-  const { theme, setTemporaryTheme, restoreTheme } = useTheme();
-  const isDark = theme === 'dark';
+  if (failed) {
+    return (
+      <div className="xm-login-fallback">
+        <img
+          src="/milon-brand/media/37b4f45ee3458c9632093cda.webp"
+          alt={text("تشكيلة أجهزة بألوان متعددة ضمن مخزون Milon", "A range of mobile devices managed in Milon inventory")}
+          loading="lazy"
+          fetchPriority="low"
+          decoding="async"
+        />
+      </div>
+    );
+  }
 
-  // Set initial theme on login page based on saved preference
-  useEffect(() => {
-    const savedLoginTheme = localStorage.getItem('login-page-theme');
-    if (savedLoginTheme) {
-      setTemporaryTheme(savedLoginTheme as 'dark' | 'light');
-    } else {
-      setTemporaryTheme('dark');
-    }
-    return () => {
-      restoreTheme();
-    };
-  }, []);
+  return (
+    <div className="xm-bloom xm-login-rose" dir="ltr">
+      <RosetteArc />
+      <img
+        className="xm-lineup"
+        src="/milon-brand/media/1cabb242643af4f1d7238b2d.webp"
+        alt={text("تشكيلة أجهزة بألوان متعددة ضمن مخزون Milon", "A range of mobile devices managed in Milon inventory")}
+        width={533}
+        height={313}
+        loading="lazy"
+        fetchPriority="low"
+        onError={showFallback}
+        decoding="async"
+      />
+      <img
+        className="xm-fold"
+        src="/milon-brand/media/0eb970a16d6054da71008079.webp"
+        alt={locale === "ckb"
+          ? "مۆبایلێکی قاتکراوەیی بە ڕەنگی سورێکی تۆخ و شاشەی کراوە"
+          : text("هاتف خمري قابل للطي بشاشة مفتوحة", "Burgundy foldable phone with its screen open")}
+        width={711}
+        height={615}
+        loading="lazy"
+        fetchPriority="low"
+        onError={showFallback}
+        decoding="async"
+      />
+    </div>
+  );
+}
 
-  const toggleLoginTheme = () => {
-    const newTheme = isDark ? 'light' : 'dark';
-    localStorage.setItem('login-page-theme', newTheme);
-    setTemporaryTheme(newTheme);
+function LoginContent() {
+  const loginMain = useRef<HTMLElement>(null);
+  const prepared = useRef(false);
+  const prepareDestination = () => {
+    if (prepared.current || !navigator.onLine || shouldSkipBackgroundPrefetch()) return;
+    prepared.current = true;
+    void warmStoreWorkspace();
   };
+  useEffect(() => {
+    const link = loginMain.current?.closest(".public-shell")?.querySelector<HTMLElement>(".public-header .public-brand");
+    if (link) return startLoginSatinFold(link);
+  }, []);
+  const { language, text } = usePublicLocale();
+  const { setTemporaryTheme, restoreTheme } = useTheme();
   const [, setLocation] = useLocation();
+  const queryClient = useQueryClient();
+  const utils = trpc.useUtils();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [focusedField, setFocusedField] = useState<string | null>(null);
   const [loginSuccess, setLoginSuccess] = useState(false);
   const [shakeError, setShakeError] = useState(false);
-  const [loggedInName, setLoggedInName] = useState("");
-  const [rememberMe, setRememberMe] = useState(() => {
-    return localStorage.getItem("rememberMe") === "true";
-  });
+  const [loginError, setLoginError] = useState<"credentials" | "request" | "store-disabled" | null>(null);
+  const [rememberMe, setRememberMe] = useState(() => localStorage.getItem("rememberMe") === "true");
+  const [sessionNotice] = useState(readSessionEndedNotice);
 
-  // Random quote for post-login
-  const randomQuote = useMemo(
-    () => WELCOME_QUOTES[Math.floor(Math.random() * WELCOME_QUOTES.length)],
-    []
-  );
-
-  const utils = trpc.useUtils();
-
-  const navigateAfterLogin = async (data: any) => {
-    if (data.user.role === "admin") {
-      setLocation("/super-admin");
-    } else if (data.user.role === "store_admin") {
-      setLocation("/dashboard");
-    } else {
-      try {
-        const perms = await utils.permissions.get.fetch();
-        let targetPage = "/profile";
-        for (const page of pageOrder) {
-          const permKey = page.permission as keyof typeof perms;
-          if (permKey.includes("Access")) {
-            if (perms[permKey] === true) {
-              targetPage = page.path;
-              break;
-            }
-          } else {
-            if (perms[permKey] !== false) {
-              targetPage = page.path;
-              break;
-            }
-          }
-        }
-        setLocation(targetPage);
-      } catch (error) {
-        setLocation("/dashboard");
-      }
+  useEffect(() => {
+    // Shown once: a later reload or visit opens the plain sign-in form.
+    try {
+      sessionStorage.removeItem(SESSION_ENDED_REASON_KEY);
+    } catch {
+      // Storage blocked: nothing to clear.
     }
+  }, []);
+
+  useEffect(() => {
+    setTemporaryTheme("light");
+    return () => restoreTheme();
+  }, [restoreTheme, setTemporaryTheme]);
+
+  const navigateAfterLogin = (data: any) => {
+    const previousStorePath = takeStoreReturn();
+    if (data.user.role === "admin" || data.user.platformOwner === true) {
+      setLocation("/super-admin");
+      return;
+    }
+    // Saved internal intent is not ?next= input and is rechecked by the live
+    // subscription/permission boundaries at its destination.
+    if (previousStorePath) {
+      setLocation(previousStorePath);
+      return;
+    }
+    // Only a fixed allowlist of local pages may be requested with ?next= (no open redirect).
+    const next = new URLSearchParams(window.location.search).get("next");
+    if (next && LOGIN_NEXT_ALLOWLIST.has(next)) {
+      setLocation(next);
+      return;
+    }
+    setLocation("/dashboard");
   };
 
   const loginMutation = trpc.users.login.useMutation({
-    onSuccess: async (data) => {
+    onSuccess: data => {
       if (data.success && data.user) {
-        // SECURITY: authToken is no longer stored in web storage.
-        // Authentication relies on the HttpOnly session cookie set by the server.
+        resetSessionQueriesForIdentityHandoff(queryClient);
+        if (data.user.role === "user" && data.permissions) {
+          utils.permissions.get.setData(undefined, data.permissions);
+        }
         const storage = rememberMe ? localStorage : sessionStorage;
         storage.setItem("isAuthenticated", "true");
         storage.setItem("authUser", data.user.username || "");
@@ -127,7 +171,7 @@ export default function Login() {
         storage.setItem("authTime", new Date().toISOString());
         storage.setItem("currentStoreId", data.user.storeId || data.user.openId);
         storage.setItem("currentStoreName", data.user.storeName || "");
-        // Also write to sessionStorage for current-session compatibility
+
         if (rememberMe) {
           sessionStorage.setItem("isAuthenticated", "true");
           sessionStorage.setItem("authUser", data.user.username || "");
@@ -140,262 +184,165 @@ export default function Login() {
           sessionStorage.setItem("currentStoreId", data.user.storeId || data.user.openId);
           sessionStorage.setItem("currentStoreName", data.user.storeName || "");
         }
-        // Save remember me preference
-        localStorage.setItem("rememberMe", rememberMe ? "true" : "false");
 
-        setLoggedInName(data.user.displayName || data.user.username || "");
+        localStorage.setItem("rememberMe", rememberMe ? "true" : "false");
+        publishSessionChange();
         setLoginSuccess(true);
         setIsLoading(false);
-
-        playLoginSuccessSound();
-
-        // Navigate after welcome animation (fast transition)
-        setTimeout(() => {
-          navigateAfterLogin(data);
-        }, 800);
-      } else {
-        toast.error("اسم المستخدم أو كلمة المرور غير صحيحة");
-        setIsLoading(false);
-        setShakeError(true);
-        setTimeout(() => setShakeError(false), 600);
+        void import("@/lib/scanSounds").then(({ playLoginSuccessSound }) => playLoginSuccessSound());
+        const destinationReady = data.user.role === "admin" || data.user.platformOwner === true
+          ? Promise.allSettled([
+              import("@/components/SuperAdminLayout"),
+              import("./SuperAdminOverview"),
+            ])
+          : warmStoreWorkspace();
+        void destinationReady.finally(() => navigateAfterLogin(data));
+        return;
       }
+
+      setLoginError("credentials");
+      toast.error(text("اسم المستخدم أو كلمة المرور غير صحيحة", "The username or password is incorrect"));
+      setIsLoading(false);
+      setShakeError(true);
+      setTimeout(() => setShakeError(false), 600);
     },
-    onError: () => {
-      toast.error("حدث خطأ أثناء تسجيل الدخول");
+    onError: error => {
+      if (isStoreAccessDisabled(error)) {
+        setLoginError("store-disabled");
+        setIsLoading(false);
+        return;
+      }
+      const credentialsDenied = error.data?.code === "UNAUTHORIZED";
+      setLoginError(credentialsDenied ? "credentials" : "request");
+      toast.error(credentialsDenied
+        ? text("اسم المستخدم أو كلمة المرور غير صحيحة", "The username or password is incorrect")
+        : text("تعذر تسجيل الدخول. يرجى المحاولة مجددًا.", "Unable to sign in. Please try again."));
       setIsLoading(false);
       setShakeError(true);
       setTimeout(() => setShakeError(false), 600);
     },
   });
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleLogin = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isLoading || loginSuccess) return;
+    setLoginError(null);
     setIsLoading(true);
+    void warmStoreWorkspace();
     loginMutation.mutate({ username, password, rememberMe });
   };
 
+  const isBusy = isLoading || loginSuccess;
+  const errorMessage = loginError === "credentials"
+    ? text("اسم المستخدم أو كلمة المرور غير صحيحة", "The username or password is incorrect")
+    : loginError === "request"
+      ? text("تعذر تسجيل الدخول. يرجى المحاولة مجددًا.", "Unable to sign in. Please try again.")
+      : null;
+  const errorDescriptionId = errorMessage || loginError === "store-disabled" ? "login-error" : undefined;
+
   return (
-    <div className="min-h-screen h-[100dvh] flex items-center justify-center relative overflow-hidden animate-gradient-bg p-4 sm:p-6">
-      {/* Animated background layers */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_hsl(var(--primary)/0.08)_0%,_transparent_50%)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_right,_hsl(var(--primary)/0.06)_0%,_transparent_40%)]" />
-
-      {/* Theme Toggle */}
-      <motion.button
-        initial={{ opacity: 0, scale: 0.8 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ delay: 0.3 }}
-        onClick={toggleLoginTheme}
-        className="absolute top-6 left-6 z-20 w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-300 bg-card/50 backdrop-blur-sm border border-border hover:bg-card text-muted-foreground hover:text-foreground"
-        title={isDark ? "الوضع الفاتح" : "الوضع الداكن"}
-      >
-        {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-      </motion.button>
-
-      {/* Main Content */}
-      {!loginSuccess ? (
-        <div className="w-full max-w-[400px] relative z-10 px-2 sm:px-4">
-          {/* Logo Section */}
-          <div className="text-center mb-6 sm:mb-8">
-            <BrandLogo
-              alt="Milon - نظام إدارة شركات الموبايل"
-              className="mx-auto animate-logo-pulse w-[190px] sm:w-[240px] md:w-[270px] [@media(max-height:780px)]:w-[210px] drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
-            />
-          </div>
-
-          {/* Login Card */}
-          <motion.div
-            className={`clean-card p-5 sm:p-8 ${
-              shakeError ? "border-destructive/60" : ""
-            }`}
-            animate={
-              shakeError
-                ? { x: [0, -8, 8, -8, 8, -4, 4, 0] }
-                : { x: 0 }
-            }
-            transition={
-              shakeError
-                ? { x: { duration: 0.5, ease: "easeInOut" } }
-                : { duration: 0 }
-            }
-          >
-            {/* Title */}
-            <div className="text-center mb-5 sm:mb-7">
-              <h2 className="text-base sm:text-lg font-semibold text-foreground">
-                تسجيل الدخول
-              </h2>
-              <div className="mt-2 flex items-center justify-center gap-2">
-                <div className="w-8 h-[1px] bg-gradient-to-r from-transparent to-primary/40" />
-                <div className="w-1.5 h-1.5 rounded-full bg-primary/50" />
-                <div className="w-8 h-[1px] bg-gradient-to-l from-transparent to-primary/40" />
-              </div>
+    <PublicShell page="login" className="milon-login">
+        <PublicHeader mode="auth" />
+        <main ref={loginMain} data-milon-page="Login" className="login-main milon-v8-page" style={{ paddingLeft: "max(clamp(16px, 2vw, 24px), env(safe-area-inset-left, 0px))", paddingRight: "max(clamp(16px, 2vw, 24px), env(safe-area-inset-right, 0px))" }}>
+          <section className={`login-form-section ${shakeError ? "animate-login-shake" : ""}`} aria-labelledby="login-title">
+            <div className="login-intro">
+              <h1 id="login-title" className="milon-v8-title">{text("تسجيل الدخول", "Welcome back.")}</h1>
+              <p className="milon-v8-muted">{text("أدخل بيانات حسابك للوصول إلى مساحة عمل Milon.", "Sign in to your Milon workspace.")}</p>
             </div>
 
-            <form onSubmit={handleLogin} className="space-y-4 sm:space-y-5">
-              {/* Username Field */}
-              <div>
-                  <label className="block text-xs font-medium text-muted-foreground mb-2">
-                    اسم المستخدم
-                  </label>
-                  <div className="relative">
-                    <User
-                      className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
-                      strokeWidth={1.5}
-                    />
-                    <Input
-                      id="username"
-                      name="username"
-                      type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      onFocus={() => setFocusedField("username")}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder="أدخل اسم المستخدم"
-                      className={`h-12 sm:h-11 pl-10 pr-3 bg-background border text-base sm:text-sm text-foreground placeholder:text-muted-foreground/60 rounded-lg transition-all duration-200 ${
-                        focusedField === "username"
-                          ? "border-primary/50 ring-2 ring-primary/15"
-                          : "border-border hover:border-primary/30"
-                      }`}
-                      required
-                      dir="ltr"
-                      autoComplete="username"
-                    />
-                  </div>
+            {sessionNotice ? (
+              <div role="status" data-testid="login-session-notice" className="login-session-notice milon-v8-state milon-v8-status--warning">
+                <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{text(sessionNotice, "Your session has expired. Sign in again to continue.")}</span>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleLogin} onFocus={prepareDestination} className="login-form" aria-busy={isBusy} aria-describedby={errorDescriptionId}>
+              <div className="login-field">
+                <label htmlFor="username">{text("اسم المستخدم أو البريد الإلكتروني", "Username or email")}</label>
+                <div className="login-input-wrap">
+                  <User aria-hidden="true" className="login-field-icon" strokeWidth={1.8} />
+                  <input id="username" name="username" type="text" value={username} onChange={event => setUsername(event.target.value)} placeholder={text("اسم المستخدم أو البريد الإلكتروني", "Username or email")} className="login-input" required dir="ltr" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} readOnly={isBusy} aria-describedby={errorDescriptionId} />
+                </div>
               </div>
 
-              {/* Password Field */}
-              <div>
-                  <label className="block text-xs font-medium text-muted-foreground mb-2">
-                    كلمة المرور
-                  </label>
-                  <div className="relative">
-                    <Lock
-                      className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
-                      strokeWidth={1.5}
-                    />
-                    <Input
-                      id="password"
-                      name="password"
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      onFocus={() => setFocusedField("password")}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder="أدخل كلمة المرور"
-                      className={`h-12 sm:h-11 pl-10 pr-10 bg-background border text-base sm:text-sm text-foreground placeholder:text-muted-foreground/60 rounded-lg transition-all duration-200 ${
-                        focusedField === "password"
-                          ? "border-primary/50 ring-2 ring-primary/15"
-                          : "border-border hover:border-primary/30"
-                      }`}
-                      required
-                      dir="ltr"
-                      autoComplete="current-password"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary transition-colors"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="w-4 h-4" strokeWidth={1.5} />
-                      ) : (
-                        <Eye className="w-4 h-4" strokeWidth={1.5} />
-                      )}
-                    </button>
-                  </div>
+              <div className="login-field">
+                <label htmlFor="password">{text("كلمة المرور", "Password")}</label>
+                <div className="login-input-wrap">
+                  <Lock aria-hidden="true" className="login-field-icon" strokeWidth={1.8} />
+                  <input id="password" name="password" type={showPassword ? "text" : "password"} value={password} onChange={event => setPassword(event.target.value)} placeholder={text("كلمة المرور", "Password")} className="login-input login-password-input" required dir="ltr" autoComplete="current-password" readOnly={isBusy} aria-describedby={errorDescriptionId} />
+                  <button type="button" aria-label={showPassword ? text("إخفاء كلمة المرور", "Hide password") : text("إظهار كلمة المرور", "Show password")} aria-controls="password" aria-pressed={showPassword} disabled={isBusy} onClick={() => setShowPassword(!showPassword)} className="login-password-toggle">
+                    {showPassword ? <EyeOff className="h-[18px] w-[18px]" aria-hidden="true" /> : <Eye className="h-[18px] w-[18px]" aria-hidden="true" />}
+                  </button>
+                </div>
               </div>
 
-              {/* Remember Me */}
-              <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="remember-me"
-                    checked={rememberMe}
-                    onCheckedChange={(checked) => setRememberMe(checked === true)}
-                  />
-                  <label
-                    htmlFor="remember-me"
-                    className="text-xs text-muted-foreground cursor-pointer select-none"
-                  >
-                    تذكرني
-                  </label>
+              <div className="login-remember">
+                <input id="remember-me" type="checkbox" checked={rememberMe} disabled={isBusy} onChange={event => setRememberMe(event.target.checked)} />
+                <label htmlFor="remember-me">{text("تذكرني على هذا الجهاز", "Remember me on this device")}</label>
               </div>
 
-              {/* Submit Button */}
-              <div className="pt-1 sm:pt-2">
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full h-12 sm:h-11 flex items-center justify-center btn-primary rounded-lg text-sm font-medium disabled:opacity-50 cursor-pointer active:scale-[0.97] transition-transform"
-                >
-                  {isLoading ? (
-                    <div className="w-5 h-5 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                  ) : (
-                    <span>تسجيل الدخول</span>
-                  )}
-                </button>
-              </div>
+              {errorMessage ? (
+                <div id="login-error" role="alert" aria-atomic="true" className="milon-v8-state milon-v8-status--danger rounded-xl border p-3 text-base leading-relaxed">
+                  {errorMessage}
+                </div>
+              ) : null}
+              {loginError === "store-disabled" ? (
+                <div id="login-error"><StoreAccessDisabled locale={language} embedded /></div>
+              ) : null}
+
+              <button type="submit" disabled={isBusy} className="public-button login-submit" aria-busy={isBusy}>
+                {isBusy ? <Spinner size={18} aria-hidden="true" /> : null}
+                <span role={isBusy ? "status" : undefined} aria-live="polite">
+                  {loginSuccess ? text("جارٍ فتح مساحة العمل...", "Opening your workspace...") : isLoading ? text("جارٍ تسجيل الدخول...", "Signing in...") : text("تسجيل الدخول", "Sign in")}
+                </span>
+              </button>
             </form>
-          </motion.div>
+            <details className="login-access-help">
+              <summary className="login-access-help-summary">
+                {text("نسيت كلمة المرور؟ اعرف طريقة استعادة الوصول", "Forgot your password? Learn how to regain access")}
+              </summary>
+              <div className="login-access-help-content">
+                <p>{text("لا تنشئ متجراً جديداً لاستعادة الوصول إلى متجرك الحالي.", "Do not create a new store to regain access to your existing store.")}</p>
+                <ul>
+                  <li>{text("إذا كنت موظفاً، راجع مدير متجرك لمساعدتك في استعادة الوصول.", "If you are an employee, ask your store manager for help regaining access.")}</li>
+                  <li>
+                    {text("إذا كنت صاحب الاشتراك، فقناة دعم Milon الرسمية هي واتساب:", "If you are the subscription owner, Milon's official support channel is WhatsApp:")} {" "}
+                    <bdi dir="ltr">+{OFFICIAL_MILON_WHATSAPP_NUMBER}</bdi>
+                  </li>
+                </ul>
+                <p>{text("تتطلب استعادة الوصول مراجعة الجهة المخوّلة والتحقق من الهوية. لا تشارك كلمة المرور أو رموز التحقق.", "Regaining access requires review by an authorized person and identity verification. Do not share your password or verification codes.")}</p>
+                <p className="login-access-help-note">{text("هذه إرشادات عامة لا تؤكد وجود أي حساب. فتحها لا يرسل طلباً ولا يغيّر كلمة المرور، وهي منفصلة عن تجديد الاشتراك.", "This general guidance does not confirm whether any account exists. Opening it does not send a request or change a password, and it is separate from subscription renewal.")}</p>
+              </div>
+            </details>
+            <nav aria-label={text("خيارات تسجيل الدخول", "Sign-in options")}>
+              <p className="milon-v8-muted mt-4 text-base leading-7">
+                {text("ليس لديك حساب؟", "Don't have an account?")} {" "}
+                <Link href="/register" className="inline-flex min-h-11 items-center font-bold text-[var(--milon-action)] underline underline-offset-4">
+                  {text("إنشاء حساب", "Create an account")}
+                </Link>
+              </p>
+              <Link href="/agent/login" className="inline-flex min-h-11 items-center text-base font-medium text-[var(--milon-action)] underline underline-offset-4">
+                {text("تسجيل دخول الوكيل", "Agent sign in")}
+              </Link>
+            </nav>
+          </section>
 
-          {/* Footer */}
-          <div className="text-center mt-4 sm:mt-6">
-            <p className="text-[11px] text-muted-foreground/60">
-              © 2026 Milon ERP
-            </p>
-          </div>
-        </div>
-      ) : (
-        /* Success Transition - keep animations here as they are intentional UX */
-        <div className="fixed inset-0 flex flex-col items-center justify-center z-50 bg-background animate-fade-in">
-          {/* Subtle radial glow */}
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_hsl(var(--primary)/0.08)_0%,_transparent_50%)]" />
-
-          {/* Logo */}
-          <div className="relative z-10 mb-6 animate-fade-in-up">
-            <BrandLogo
-              variant="mark"
-              alt="Milon ERP"
-              className="w-28 h-28 drop-shadow-[0_0_28px_rgba(124,92,255,0.35)]"
-            />
-          </div>
-
-          {/* Welcome text */}
-          <div className="relative z-10 text-center animate-fade-in-up" style={{ animationDelay: '200ms' }}>
-            <p className="text-muted-foreground text-xs tracking-wider mb-3">
-              مرحباً بك
-            </p>
-
-            {/* User's name */}
-            <h1 className="text-3xl sm:text-4xl font-bold text-primary">
-              {loggedInName}
-            </h1>
-
-            {/* Decorative separator */}
-            <div className="flex items-center justify-center gap-2 mt-6">
-              <div className="w-10 h-[1px] bg-gradient-to-r from-transparent to-primary/30" />
-              <div className="w-1.5 h-1.5 rounded-full bg-primary/40" />
-              <div className="w-10 h-[1px] bg-gradient-to-l from-transparent to-primary/30" />
+          <section className="login-illustration" aria-labelledby="login-illustration-title">
+            <div className="login-illustration-copy">
+              <p className="public-eyebrow">{text("عملك، بوضوح أكثر", "A clearer working day")}</p>
+              <h2 id="login-illustration-title">{text("كل عمليات متجرك،", "Every part of your store.")}<br /><span className="public-accent">{text("في مكان واحد.", "One connected place.")}</span></h2>
+              <p>{text("المبيعات والمخزون والصيانة والحسابات تعمل معاً ضمن نظام واضح وآمن.", "Sales, inventory, repairs and accounts work together in one clear system.")}</p>
             </div>
+            <LoginRosette />
+          </section>
+        </main>
 
-            {/* Quote */}
-            <p className="text-[12px] text-muted-foreground/70 mt-4 max-w-[250px] mx-auto">
-              « {randomQuote} »
-            </p>
-
-            {/* Loading status */}
-            <p className="text-[11px] text-muted-foreground/50 mt-3">
-              جارٍ تحميل لوحة التحكم...
-            </p>
-          </div>
-
-          {/* Progress bar */}
-          <div className="relative z-10 mt-8 w-48 h-[2px] bg-border rounded-full overflow-hidden">
-            <div
-              className="h-full bg-primary rounded-full animate-progress-bar"
-            />
-          </div>
-        </div>
-      )}
-    </div>
+        <PublicFooter compact />
+    </PublicShell>
   );
+}
+
+export default function Login() {
+  return <PublicLocaleProvider><LoginContent /></PublicLocaleProvider>;
 }

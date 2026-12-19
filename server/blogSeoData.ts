@@ -1,9 +1,9 @@
+import { BRAND_LOGO_MASTER_URL } from "../shared/brand";
 /**
  * Blog article metadata for server-side SEO injection.
  * This data is used to inject proper meta tags into the initial HTML
  * for blog routes so crawlers see article-specific metadata without JS.
  */
-import { BRAND_LOGO_URL } from "../shared/brand";
 
 export interface BlogSeoEntry {
   slug: string;
@@ -98,7 +98,7 @@ export function findArticleBySlug(slug: string): BlogSeoEntry | undefined {
  */
 export function generateArticleHead(article: BlogSeoEntry, baseUrl: string): string {
   const fullUrl = `${baseUrl}/blog/${article.slug}`;
-  const ogImage = "https://d2xsxph8kpxj0f.cloudfront.net/310419663030520609/2d3vTWbiU2todNM636L3Xf/milon-og-image-eWVFdLMsKfAnTzVP6Rj5jj.png";
+  const ogImage = `${baseUrl}/manus-storage/milon-erp-hero_58fce3cd.webp`;
   
   return `
     <title>${article.title} | Milon</title>
@@ -143,7 +143,7 @@ export function generateArticleJsonLd(article: BlogSeoEntry, baseUrl: string): s
       "name": "Milon",
       "logo": {
         "@type": "ImageObject",
-        "url": `${baseUrl}${BRAND_LOGO_URL}`
+        "url": `${baseUrl}${BRAND_LOGO_MASTER_URL}`
       }
     },
     "mainEntityOfPage": {

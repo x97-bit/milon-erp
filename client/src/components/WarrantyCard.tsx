@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Printer } from "lucide-react";
 import { toast } from "sonner";
 import QRCode from "qrcode";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 
 interface WarrantyCardProps {
   warranty: {
     warrantyNumber: string;
+    verifyKey?: string | null;
     customerName: string;
     customerPhone?: string | null;
     deviceName: string;
@@ -37,9 +39,10 @@ const WARRANTY_TYPE_AR: Record<string, string> = {
 };
 
 export function WarrantyCard({ warranty, storeName = "Milon", storePhone }: WarrantyCardProps) {
+  const { text } = useWorkspaceLanguage();
   const handlePrint = async () => {
     // Generate real QR code with verification URL
-    const verifyUrl = `${window.location.origin}/warranty/verify?wn=${encodeURIComponent(warranty.warrantyNumber)}`;
+    const verifyUrl = `${window.location.origin}/warranty/verify?wn=${encodeURIComponent(warranty.warrantyNumber)}${warranty.verifyKey ? `&k=${encodeURIComponent(warranty.verifyKey)}` : ""}`;
     const qrDataUrl = await QRCode.toDataURL(verifyUrl, {
       width: 150,
       margin: 1,
@@ -67,17 +70,17 @@ export function WarrantyCard({ warranty, storeName = "Milon", storePhone }: Warr
         }, 1000);
       }, 500);
     };
-    toast.success("جاري طباعة بطاقة الضمان...");
+    toast.success(text("جاري طباعة بطاقة الضمان...", "Preparing the warranty card for printing..."));
   };
 
   return (
     <Button
       onClick={handlePrint}
       variant="outline"
-      className="h-9 rounded-xl gap-2 text-xs"
+      className="counter-action-secondary min-h-11 rounded-xl gap-2 text-sm"
     >
-      <Printer className="w-3.5 h-3.5" />
-      طباعة بطاقة الضمان
+      <Printer className="w-4 h-4" aria-hidden="true" />
+      {text("طباعة بطاقة الضمان", "Print warranty card")}
     </Button>
   );
 }

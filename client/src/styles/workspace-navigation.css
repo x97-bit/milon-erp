@@ -1,0 +1,163 @@
+/* Approved shared navigation: real shell controls only. The drawer, original
+   brand artwork/position, permission filtering and separate phone dock stay owned
+   by their existing components. No preview chrome or page-specific back copies. */
+@media screen {
+  html body .pearl-topbar-row .pearl-apps-trigger.xm-all-apps {
+    display: inline-flex !important;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 11px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, currentColor 17%, transparent) !important;
+    background: transparent !important;
+    color: var(--pearl-ink) !important;
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  html body .pearl-topbar-row .pearl-apps-trigger.xm-all-apps span { display: inline; }
+  html body .pearl-topbar-row .pearl-apps-trigger.xm-all-apps:is(:hover, [aria-expanded="true"]) {
+    background: var(--pearl-hover) !important;
+  }
+
+  /* A normal-flow shell sibling of main, never a child of [data-counter-page].
+     Logical start follows the workspace locale: right in Arabic, left in English.
+     Native flow reserves all 44px before content arrives; no observer, portal,
+     transform or guessed heading geometry can move/duplicate the actual button. */
+  html body .counter-shell .xm-page-context-rail {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 0;
+    padding-block: 24px 0;
+    padding-left: max(32px, env(safe-area-inset-left, 0px));
+    padding-right: max(32px, env(safe-area-inset-right, 0px));
+  }
+  html body .counter-shell .xm-page-context-rail:not([hidden]) + .counter-workspace-main {
+    padding-block-start: 16px;
+  }
+  html body .counter-shell .xm-page-return {
+    --return-text: #38536F;
+    --return-tint: rgba(84, 120, 154, .07);
+    --return-line: rgba(84, 120, 154, .28);
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    min-width: 44px;
+    box-sizing: border-box;
+    padding: 3px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--return-line) !important;
+    background: var(--return-tint) !important;
+    color: var(--return-text) !important;
+    text-decoration: none !important;
+    font: 650 13px/1.3 var(--pearl-font, sans-serif);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+  html.dark body .counter-shell .xm-page-return {
+    --return-text: #BCD0E7;
+    --return-tint: rgba(142, 169, 199, .075);
+    --return-line: rgba(154, 183, 213, .26);
+  }
+  html body .counter-shell .xm-page-return :is(span, svg) { color: inherit !important; }
+  html body .counter-shell .xm-page-return:hover {
+    background: color-mix(in srgb, var(--return-text) 15%, transparent) !important;
+    border-color: var(--return-text) !important;
+  }
+  html body .counter-shell :is(.xm-all-apps, .xm-page-return):focus-visible {
+    outline: 2px solid var(--pearl-ink) !important;
+    outline-offset: 3px;
+  }
+  /* Launcher/POS render no return button; their empty rail reserves no space.
+     Honor native hidden explicitly even against shared display rules. */
+  html body .counter-shell :is(.xm-page-context-rail, .xm-page-return)[hidden] { display: none !important; }
+
+  /* Sales enhancement: the SAME shell button overlays a reserved inline slot,
+     not a second button or a guessed offset from the heading. Until the real
+     eyebrow exists (and in older browsers), the normal-flow rail above wins. */
+  @supports (anchor-name: --xm-sales-eyebrow) and (inset-inline-start: anchor(start)) {
+    html body .counter-shell .counter-workspace-column:has(> .xm-page-context-rail:not([hidden]) + main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) {
+      position: relative;
+    }
+    html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) {
+      display: contents;
+    }
+    html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) + .counter-workspace-main {
+      padding-block-start: 28px;
+    }
+    html body .counter-shell:has(.xm-page-context-rail:not([hidden])) [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow {
+      anchor-name: --xm-sales-eyebrow;
+      display: flex;
+      align-items: center;
+      min-block-size: 44px;
+    }
+    html body .counter-shell:has(.xm-page-context-rail:not([hidden])) [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow::before {
+      content: "";
+      flex: 0 0 74px;
+      block-size: 44px;
+      margin-inline-end: 10px;
+    }
+    html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) > .xm-page-return {
+      position: absolute;
+      position-anchor: --xm-sales-eyebrow;
+      inset: auto;
+      inset-block-start: anchor(top);
+      inset-inline-start: anchor(start);
+      inline-size: 74px;
+      block-size: 44px;
+      margin: 0;
+      z-index: 1;
+    }
+    @media (max-width: 768px) {
+      html body .counter-shell .xm-page-context-rail:not([hidden]):has(+ main [data-counter-page="sales"] > [data-counter-header] .counter-eyebrow) + .counter-workspace-main {
+        padding-block-start: 24px;
+      }
+    }
+  }
+
+  @media (max-width: 768px) {
+    html body .counter-shell .xm-page-context-rail {
+      padding-block-start: 20px;
+      padding-left: max(16px, env(safe-area-inset-left, 0px));
+      padding-right: max(16px, env(safe-area-inset-right, 0px));
+    }
+  }
+  @media (max-width: 767px) {
+    html body .pearl-topbar-row .pearl-apps-trigger.xm-all-apps { padding: 0 8px; inline-size: auto; }
+  }
+  @media (max-width: 359px) {
+    html body .pearl-topbar-row .pearl-apps-trigger.xm-all-apps { padding: 0; inline-size: 44px; }
+    html body .pearl-topbar-row .pearl-apps-trigger.xm-all-apps span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html body .counter-shell .xm-page-return { transition: none !important; }
+  }
+  @media (forced-colors: active) {
+    html body .counter-shell :is(.xm-all-apps, .xm-page-return) {
+      border-color: ButtonText !important;
+      color: ButtonText !important;
+      background: ButtonFace !important;
+    }
+  }
+}
+@media print {
+  .xm-page-context-rail, .xm-page-return { display: none !important; }
+}

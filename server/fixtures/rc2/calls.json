@@ -1,0 +1,883 @@
+{
+  "client/src/pages/AccountStatements.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.accounting.statements.customers.useQuery",
+          "argument": "profileId ? { customerProfileId: profileId } : undefined"
+        },
+        {
+          "expression": "trpc.accounting.statements.customer.useQuery",
+          "argument": "{\n    ...(selected?.customerProfileId\n        ? { customerProfileId: selected.customerProfileId }\n        : { customerName: selected?.customerName ?? selected?.name ?? \"\" }),\n    dateFrom: dateFrom || undefined,\n    dateTo: dateTo || undefined,\n}"
+        },
+        {
+          "expression": "canView",
+          "argument": "'accounting'"
+        },
+        {
+          "expression": "canView",
+          "argument": "\"suppliers\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"purchases\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"sales\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"accounting\""
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.accounting.statements.customers.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.accounting.statements.customer.useQuery",
+          "argument": "{\n    customerName: selectedCustomer || \"\",\n    dateFrom: dateFrom || undefined,\n    dateTo: dateTo || undefined,\n}"
+        },
+        {
+          "expression": "trpc.supplierPurchases.listBySupplier.useQuery",
+          "argument": "{ supplierId: selectedId! }"
+        },
+        {
+          "expression": "trpc.supplierPayments.list.useQuery",
+          "argument": "undefined"
+        }
+      ]
+    },
+    "release": {
+      "added": [
+        {
+          "expression": "trpc.delivery.listCompanies.useQuery",
+          "argument": "{ includeInactive: true }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.delivery.listCompanies.useQuery",
+          "argument": ""
+        }
+      ]
+    }
+  },
+  "client/src/pages/Accounting.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.accounting.overview.useQuery",
+          "argument": "{ period: overviewPeriod, asOf: today }"
+        },
+        {
+          "expression": "canView",
+          "argument": "\"newSale\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"inventory\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"newSale\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"inventory\""
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.accounting.overview.useQuery",
+          "argument": "{ period: overviewPeriod }"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/Debts.tsx": {
+    "bridge": "640ad5a985179c41742a2f45a2d9165aa13dba2a",
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.customerDirectory?.workflowAvailability?.useQuery",
+          "argument": "{ scope: \"debt\" }"
+        },
+        {
+          "expression": "sessionStorage.getItem",
+          "argument": "\"authRole\""
+        },
+        {
+          "expression": "trpc.debts.searchCreators.useQuery",
+          "argument": "undefined"
+        },
+        {
+          "expression": "trpc.debts.accountOptions.useQuery",
+          "argument": "{\n    direction: \"receivable\", currency: formData.currency, scope: \"manual-adjustment\",\n    customerProfileId: selectedProfile?.id,\n}"
+        },
+        {
+          "expression": "trpc.debts.searchPage.useQuery",
+          "argument": "{ ...searchFilters, page: requestedPage, pageSize: 50 }"
+        },
+        {
+          "expression": "trpc.debts.getById.useQuery",
+          "argument": "targetId || \"\""
+        },
+        {
+          "expression": "createMutation.mutate",
+          "argument": "{\n    direction: formData.direction,\n    customerProfileId: formData.direction === \"receivable\" ? selectedProfile?.id : undefined,\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    description: formData.description || undefined,\n    currency: formData.currency,\n    totalAmount: parseDebtAccountAmount(formData.totalAmount) as number,\n    notes: formData.notes || undefined,\n}"
+        },
+        {
+          "expression": "recordPaymentMutation.mutate",
+          "argument": "{\n    debtId: selectedDebtId,\n    customerProfileId: paymentDebt?.customerProfileId || undefined,\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod as \"cash\" | \"transfer\" | \"card\",\n    notes: paymentData.notes || undefined,\n}"
+        },
+        {
+          "expression": "sessionStorage.getItem",
+          "argument": "\"authRole\""
+        }
+      ],
+      "removed": [
+        {
+          "expression": "createMutation.mutate",
+          "argument": "{\n    direction: formData.direction,\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    description: formData.description || undefined,\n    currency: formData.currency,\n    totalAmount: parseDebtAccountAmount(formData.totalAmount) as number,\n    notes: formData.notes || undefined,\n}"
+        },
+        {
+          "expression": "recordPaymentMutation.mutate",
+          "argument": "{\n    debtId: selectedDebtId,\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod as \"cash\" | \"transfer\" | \"card\",\n    notes: paymentData.notes || undefined,\n}"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/debts/DebtAccountAdditionDialog.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "mutation.mutateAsync",
+          "argument": "{\n    debtId: account.id,\n    customerProfileId: account.customerProfileId || undefined,\n    amount: value,\n    description: description.trim(),\n    transactionDate: date,\n    notes: notes.trim() || undefined,\n    requestId,\n}"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "mutation.mutateAsync",
+          "argument": "{\n    debtId: account.id,\n    amount: value,\n    description: description.trim(),\n    transactionDate: date,\n    notes: notes.trim() || undefined,\n    requestId,\n}"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/Delivery.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [],
+      "removed": []
+    },
+    "release": {
+      "added": [
+        {
+          "expression": "trpc.delivery.listCompanies.useQuery",
+          "argument": "{ includeInactive: true }"
+        },
+        {
+          "expression": "recordSettlement.mutateAsync",
+          "argument": "{ companyId: selectedCompanyId, ...settlementForm, direction: \"out\" }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.delivery.listCompanies.useQuery",
+          "argument": ""
+        }
+      ]
+    }
+  },
+  "client/src/components/hr/workspace/HREntitlementsWorkspace.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "canView",
+          "argument": "\"hrEmployees\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"hrEmployees\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"hrEmployees\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"hrEmployees\""
+        },
+        {
+          "expression": "canView",
+          "argument": "\"hrEmployees\""
+        }
+      ],
+      "removed": []
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/ReturnExchangeModal.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.inventory.list.useQuery",
+          "argument": "undefined"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.inventory.list.useQuery",
+          "argument": ""
+        }
+      ]
+    },
+    "release": {
+      "added": [
+        {
+          "expression": "trpc.returns.refundQuote.useQuery",
+          "argument": "{ saleId: sale?.id || \"\", saleItemId: item?.id || \"\", quantity: mode === \"return\" ? returnQuantity : 1 }"
+        },
+        {
+          "expression": "trpc.inventory.listReplacements.useQuery",
+          "argument": "{ page: inventoryPage, limit: 25, search: inventorySearch.trim() || undefined }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.inventory.list.useQuery",
+          "argument": "undefined"
+        }
+      ]
+    }
+  },
+  "client/src/pages/Installments.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.customerDirectory?.workflowAvailability?.useQuery",
+          "argument": "{ scope: \"installment\" }"
+        },
+        {
+          "expression": "createMutation.mutate",
+          "argument": "{\n    customerProfileId: selectedProfile?.id,\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    itemDescription: formData.itemDescription,\n    currency: formData.currency,\n    totalPrice,\n    downPayment,\n    numberOfMonths: parseInt(formData.numberOfMonths),\n    startDate: formData.startDate,\n    notes: formData.notes || undefined,\n}"
+        },
+        {
+          "expression": "addPaymentMutation.mutate",
+          "argument": "{\n    installmentId: selectedInstallmentId,\n    ...(detailsData?.customerProfileId ? { customerProfileId: detailsData.customerProfileId } : {}),\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod,\n    notes: paymentData.notes || undefined,\n}"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "createMutation.mutate",
+          "argument": "{\n    customerName: formData.customerName,\n    customerPhone: formData.customerPhone || undefined,\n    itemDescription: formData.itemDescription,\n    currency: formData.currency,\n    totalPrice,\n    downPayment,\n    numberOfMonths: parseInt(formData.numberOfMonths),\n    startDate: formData.startDate,\n    notes: formData.notes || undefined,\n}"
+        },
+        {
+          "expression": "addPaymentMutation.mutate",
+          "argument": "{\n    installmentId: selectedInstallmentId,\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod,\n    notes: paymentData.notes || undefined,\n}"
+        }
+      ]
+    },
+    "release": {
+      "added": [
+        {
+          "expression": "addPaymentMutation.mutate",
+          "argument": "{ ...payment, requestId }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "addPaymentMutation.mutate",
+          "argument": "{\n    installmentId: selectedInstallmentId,\n    ...(detailsData?.customerProfileId ? { customerProfileId: detailsData.customerProfileId } : {}),\n    amount: parseFloat(paymentData.amount),\n    paymentDate: paymentData.paymentDate,\n    paymentMethod: paymentData.paymentMethod,\n    notes: paymentData.notes || undefined,\n}"
+        }
+      ]
+    }
+  },
+  "client/src/pages/Inventory.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "stockCountMutation.mutate",
+          "argument": "{\n    id: stockCountItem.id,\n    physicalQuantity: quantity,\n    expectedQuantity: stockCountItem.quantity ?? 0,\n    operation: stockOperation,\n    countDate: businessDate(),\n    notes: stockCountNotes || undefined,\n}"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "stockCountMutation.mutate",
+          "argument": "{\n    id: stockCountItem.id,\n    physicalQuantity: Math.max(0, Math.trunc(Number(physicalQuantity) || 0)),\n    countDate: businessDate(),\n    notes: stockCountNotes || undefined,\n}"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/Loyalty.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "canView",
+          "argument": "\"loyalty\""
+        },
+        {
+          "expression": "trpc.loyalty.customers.history.useQuery",
+          "argument": "identity"
+        },
+        {
+          "expression": "trpc.loyalty.customers.addPoints.useMutation",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.loyalty.customers.deductPoints.useMutation",
+          "argument": ""
+        },
+        {
+          "expression": "add.mutate",
+          "argument": "{ ...identity, points: Number(points), reason: reason.trim() }"
+        },
+        {
+          "expression": "deduct.mutate",
+          "argument": "{ ...identity, points: Number(points), reason: reason.trim() }"
+        }
+      ],
+      "removed": []
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/SalesForm.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.customerView?.balance?.useQuery",
+          "argument": "{ id: trustedCustomerProfile?.id || \"\" }"
+        }
+      ],
+      "removed": []
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminAgents.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.superAdmin.finance.flags.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.superAdmin.agentDetails.useQuery",
+          "argument": "{ agentId: openingAgent.id }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.superAdmin.agentDetails.useQuery",
+          "argument": "{ agentId: agent.id }"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminAuditLog.tsx": {
+    "bridge": "6a87a7ea4cbed7648a5a1090d7085b89d78f77eb",
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.superAdmin.auditActionState.useQuery",
+          "argument": "{ ip: ip || undefined, userId: row.userId || undefined }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.superAdmin.listBlockedIps.useQuery",
+          "argument": "undefined"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminManagement.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.superAdmin.listStores.useQuery",
+          "argument": "{\n    search: search || undefined,\n    status: statusFilter === \"all\" ? undefined : statusFilter,\n    page, limit: 20,\n}"
+        },
+        {
+          "expression": "trpc.superAdmin.listStorePicker.useQuery",
+          "argument": "{ search: pickerSearch || undefined, page: pickerPage, limit: 20 }"
+        },
+        {
+          "expression": "trpc.superAdmin.getStoreDetails.useQuery",
+          "argument": "{ storeId: newSubStoreId }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.superAdmin.listStores.useQuery",
+          "argument": "{\n    search: search || undefined,\n    status: statusFilter === \"all\" ? undefined : statusFilter,\n    limit: 100,\n}"
+        },
+        {
+          "expression": "trpc.superAdmin.listSubscriptions.useQuery",
+          "argument": "{ limit: 200 }"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminOverview.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.superAdmin.salesTrend.useQuery",
+          "argument": "undefined"
+        },
+        {
+          "expression": "trpc.superAdmin.overview.useQuery",
+          "argument": "undefined"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.superAdmin.salesTrend.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.superAdmin.overview.useQuery",
+          "argument": ""
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminSubscriptionPlans.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.superAdmin.listSubscriptionPlanCatalog.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.superAdmin.awaitingSubscriptionPlanDecisions.useQuery",
+          "argument": "{ page: awaitingPage, pageSize: 20, ...(linkedRevision ? { revisionId: linkedRevision } : {}), ...(linkedV2 ? { workflow: \"v2\" as const, ...(linkedPlan ? { planId: linkedPlan } : {}) } : {}) }"
+        },
+        {
+          "expression": "trpc.superAdmin.subscriptionPlanDecisionLog.useQuery",
+          "argument": "{ page: historyPage, pageSize: 20 }"
+        },
+        {
+          "expression": "trpc.superAdmin.finance.flags.useQuery",
+          "argument": ""
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.superAdmin.listSubscriptionPlans.useQuery",
+          "argument": ""
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminSupport.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "adminMarkReadMutation.mutate",
+          "argument": "{ ticketId: id }"
+        },
+        {
+          "expression": "trpc.support.adminList.useQuery",
+          "argument": "{ status: statusFilter === \"all\" ? \"all\" : statusFilter, search: searchQuery || undefined, limit, offset }"
+        },
+        {
+          "expression": "replyMutation.mutate",
+          "argument": "{\n    ticketId: selectedTicketId,\n    message: replyMessage.trim(),\n    requestId: draft.requestId,\n}"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.support.adminList.useQuery",
+          "argument": "{ status: statusFilter === \"all\" ? \"all\" : statusFilter, search: searchQuery || undefined }"
+        },
+        {
+          "expression": "replyMutation.mutate",
+          "argument": "{\n    ticketId: selectedTicketId,\n    message: replyMessage.trim(),\n}"
+        },
+        {
+          "expression": "adminMarkReadMutation.mutate",
+          "argument": "{ ticketId: ticket.id }"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SuperAdminUsage.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.superAdmin.getUsageStats.useQuery",
+          "argument": "{ search: query, page, pageSize: 25 }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.superAdmin.getUsageStats.useQuery",
+          "argument": "{}"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SupplierPurchases.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [],
+      "removed": [
+        {
+          "expression": "sessionStorage.getItem",
+          "argument": "\"authOpenId\""
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/Support.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.support.getById.useQuery",
+          "argument": "{ id: selectedTicketId || \"\" }"
+        },
+        {
+          "expression": "closeMutation.mutate",
+          "argument": "{ ticketId: ticket.id }"
+        },
+        {
+          "expression": "reopenMutation.mutate",
+          "argument": "{ ticketId: ticket.id }"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.support.getById.useQuery",
+          "argument": "{ id: selectedTicketId! }"
+        },
+        {
+          "expression": "closeMutation.mutate",
+          "argument": "{ ticketId: selectedTicketId }"
+        },
+        {
+          "expression": "reopenMutation.mutate",
+          "argument": "{ ticketId: selectedTicketId }"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/Warranties.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.warranties.getById?.useQuery",
+          "argument": "targetId ?? \"\""
+        },
+        {
+          "expression": "trpc.warranties.list.useQuery",
+          "argument": "undefined"
+        },
+        {
+          "expression": "trpc.warranties.stats.useQuery",
+          "argument": "undefined"
+        },
+        {
+          "expression": "trpc.warranties.expiringSoon.useQuery",
+          "argument": "undefined"
+        },
+        {
+          "expression": "trpc.warranties.listClaims.useQuery",
+          "argument": "undefined"
+        },
+        {
+          "expression": "trpc.warranties.problematicDevices.useQuery",
+          "argument": "undefined"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "trpc.warranties.list.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.warranties.stats.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.warranties.expiringSoon.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.warranties.listClaims.useQuery",
+          "argument": ""
+        },
+        {
+          "expression": "trpc.warranties.problematicDevices.useQuery",
+          "argument": ""
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/ExternalMaintenanceTab.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.customerDirectory?.workflowAvailability?.useQuery",
+          "argument": "{ scope: \"maintenance\" }"
+        },
+        {
+          "expression": "trpc.externalMaintenance.getById.useQuery",
+          "argument": "{ id: repairId || \"\" }"
+        },
+        {
+          "expression": "update.mutateAsync",
+          "argument": "{\n    id: editingId,\n    ...fields,\n    ...(selectedProfile ? { customerProfileId: selectedProfile.id } : {}),\n    expectedCompletionDate: form.expectedCompletionDate || null,\n    ...(permissions.maintenancePrice\n        ? { pricing: buildSimpleRepairPricing(form) }\n        : {}),\n}"
+        },
+        {
+          "expression": "receive.mutateAsync",
+          "argument": "{\n    clientRequestId: requestId,\n    ...fields,\n    ...(selectedProfile ? { customerProfileId: selectedProfile.id } : {}),\n    expectedCompletionDate: form.expectedCompletionDate || undefined,\n    privacyAcknowledged: true,\n    pricing: permissions.maintenancePrice\n        ? buildSimpleRepairPricing(form)\n        : {\n            partSource: \"none\",\n            quantity: 1,\n            partCharge: 0,\n            laborCharge: 0,\n            actualPartCost: null,\n            actualLaborCost: 0,\n        },\n}"
+        },
+        {
+          "expression": "deliver.mutateAsync",
+          "argument": "{\n    id: target.record.id,\n    paymentMethod,\n    ...(!target.record.customerProfileId &&\n        paymentMethod === \"credit\" &&\n        !deliveryProfile &&\n        existingDebtId\n        ? { existingDebtId }\n        : {}),\n    ...(creditLinkContext && deliveryProfile\n        ? { customerProfileId: deliveryProfile.id }\n        : {}),\n}"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "update.mutateAsync",
+          "argument": "{\n    id: editingId,\n    ...fields,\n    expectedCompletionDate: form.expectedCompletionDate || null,\n    ...(permissions.maintenancePrice\n        ? { pricing: buildSimpleRepairPricing(form) }\n        : {}),\n}"
+        },
+        {
+          "expression": "receive.mutateAsync",
+          "argument": "{\n    clientRequestId: requestId,\n    ...fields,\n    expectedCompletionDate: form.expectedCompletionDate || undefined,\n    privacyAcknowledged: true,\n    pricing: permissions.maintenancePrice\n        ? buildSimpleRepairPricing(form)\n        : {\n            partSource: \"none\",\n            quantity: 1,\n            partCharge: 0,\n            laborCharge: 0,\n            actualPartCost: null,\n            actualLaborCost: 0,\n        },\n}"
+        },
+        {
+          "expression": "deliver.mutateAsync",
+          "argument": "{\n    id: target.record.id,\n    paymentMethod,\n    existingDebtId: paymentMethod === \"credit\" && existingDebtId\n        ? existingDebtId\n        : undefined,\n}"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/maintenance/MaintenanceCustomerAccountWorkspace.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "previewSettlement.mutateAsync",
+          "argument": "{\n    customerKey: active.account.customerKey,\n    selectionMode: active.draft.selectionMode,\n    maintenanceIds: active.draft.selectionMode === \"selected\"\n        ? active.readyIds\n        : [],\n    paymentMethod: method,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+        },
+        {
+          "expression": "previewDebt.mutateAsync",
+          "argument": "{\n    customerKey: active.account.customerKey,\n    selectionMode: active.draft.selectionMode,\n    paymentMethod: method,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n    targets: active.draft.selectionMode === \"selected\"\n        ? [\n            ...active.creditIds.map((maintenanceId) => ({\n                target: \"repair\" as const,\n                maintenanceId,\n            })),\n            ...active.aggregateDebtIds.map((debtId) => ({\n                target: \"debt_account\" as const,\n                debtId,\n            })),\n        ]\n        : [],\n}"
+        },
+        {
+          "expression": "executeSettlement.mutateAsync",
+          "argument": "input"
+        },
+        {
+          "expression": "executeDebt.mutateAsync",
+          "argument": "input"
+        }
+      ],
+      "removed": [
+        {
+          "expression": "previewSettlement.mutateAsync",
+          "argument": "{\n    customerKey: account.customerKey,\n    selectionMode: draft.selectionMode,\n    maintenanceIds: draft.selectionMode === \"selected\" ? readyIds : [],\n    paymentMethod: method,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+        },
+        {
+          "expression": "previewDebt.mutateAsync",
+          "argument": "{\n    customerKey: account.customerKey,\n    selectionMode: draft.selectionMode,\n    paymentMethod: method,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n    targets: draft.selectionMode === \"selected\"\n        ? [\n            ...creditIds.map(maintenanceId => ({\n                target: \"repair\" as const,\n                maintenanceId,\n            })),\n            ...aggregateDebtIds.map(debtId => ({\n                target: \"debt_account\" as const,\n                debtId,\n            })),\n        ]\n        : [],\n}"
+        },
+        {
+          "expression": "executeSettlement.mutateAsync",
+          "argument": "{\n    requestId: preview.requestId,\n    previewRevision: preview.previewRevision,\n    plan: preview.plan,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+        },
+        {
+          "expression": "executeDebt.mutateAsync",
+          "argument": "{\n    requestId: preview.requestId,\n    previewRevision: preview.previewRevision,\n    plan: preview.plan,\n    confirmSelectedRepairWithoutPhone: confirmedNoPhone,\n}"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/LegacyExternalMaintenanceTab.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "trpc.externalMaintenance.getById.useQuery",
+          "argument": "{ id: initialRecordId || \"\" }"
+        }
+      ],
+      "removed": []
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/pages/SubscriptionBlocked.tsx": {
+    "bridge": "6f27ed48618f17f540f3656b197210c3ecc0e48b",
+    "history": {
+      "added": [],
+      "removed": [
+        {
+          "expression": "window.sessionStorage.getItem",
+          "argument": "\"authRole\""
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/AppLayout.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [],
+      "removed": [
+        {
+          "expression": "sessionStorage.getItem",
+          "argument": "STORE_HISTORY_KEY"
+        },
+        {
+          "expression": "sessionStorage.setItem",
+          "argument": "STORE_HISTORY_KEY"
+        },
+        {
+          "expression": "canView",
+          "argument": "item.permission"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/SuperAdminLayout.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [
+        {
+          "expression": "window.sessionStorage.getItem",
+          "argument": "\"authOpenId\""
+        }
+      ],
+      "removed": []
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  },
+  "client/src/components/public/PublicLocale.tsx": {
+    "bridge": null,
+    "history": {
+      "added": [],
+      "removed": [
+        {
+          "expression": "window.localStorage.getItem",
+          "argument": "PUBLIC_LANGUAGE_KEY"
+        },
+        {
+          "expression": "window.localStorage.setItem",
+          "argument": "PUBLIC_LANGUAGE_KEY"
+        }
+      ]
+    },
+    "release": {
+      "added": [],
+      "removed": []
+    }
+  }
+}

@@ -1,9 +1,21 @@
-/**
- * Mobile compact card view for a single sales entry
- * Shown on screens < md breakpoint instead of the table
- */
-
+/* Phone registry presentation. No record or financial mutation is owned here. */
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Trash2,
+  Pencil,
+  Printer,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  RotateCcw,
+  Eye,
+} from "lucide-react";
+import type { SalesEntry, SaleItem } from "@/types/sales";
+import { useState } from "react";
+import { SaleVoidDialog } from "@/components/SaleVoidDialog";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,48 +27,38 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Trash2,
-  Pencil,
-  Printer,
-  ChevronDown,
-  ChevronUp,
-  Layers,
-  RotateCcw,
-  Calendar,
-  User,
-  Users,
-} from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
-import type { SalesEntry, SaleItem } from "@/types/sales";
-import { useState } from "react";
 
 interface MobileSaleCardProps {
   entry: SalesEntry;
-  onDelete: (id: string) => void;
+  onDelete: (id: string, reason: string) => Promise<void>;
   onEdit: (entry: SalesEntry) => void;
   onPrintInvoice?: (entry: SalesEntry) => void;
   onEditItem?: (saleId: string, itemIndex: number, item: SaleItem) => void;
   onDeleteItem?: (saleId: string, itemIndex: number) => void;
-  onReturnExchange?: (entry: SalesEntry, itemIndex: number, item: SaleItem) => void;
+  onReturnExchange?: (
+    entry: SalesEntry,
+    itemIndex: number,
+    item: SaleItem
+  ) => void;
   isSelected: boolean;
   onSelectionChange?: (id: string, checked: boolean) => void;
+  canEditSale?: boolean;
+  canDeleteSale?: boolean;
+  canReturnOrExchange?: boolean;
+  isReviewed?: boolean;
+  onReview?: (entry: SalesEntry) => void;
 }
-
-function formatDate(dateString: string): string {
+function formatDate(dateString: string, language: "ar" | "en" | "ckb"): string {
   if (!dateString) return "-";
   try {
-    const date = new Date(dateString);
-    return date.toLocaleDateString("ar-IQ", {
-      month: "short",
-      day: "numeric",
-    });
+    return new Date(dateString).toLocaleDateString(
+      language === "en" ? "en-US" : language === "ckb" ? "ckb-IQ-u-ca-gregory-nu-latn" : "ar-IQ-u-nu-latn",
+      { month: "short", day: "numeric" }
+    );
   } catch {
     return dateString;
   }
 }
-
 export function MobileSaleCard({
   entry,
   onDelete,
@@ -67,250 +69,300 @@ export function MobileSaleCard({
   onReturnExchange,
   isSelected,
   onSelectionChange,
+  canEditSale = true,
+  canDeleteSale = true,
+  canReturnOrExchange = true,
+  isReviewed = false,
+  onReview,
 }: MobileSaleCardProps) {
+  const { text, language, locale: dateLanguage } = useWorkspaceLanguage();
   const [expanded, setExpanded] = useState(false);
   const hasMultipleItems = entry.items && entry.items.length > 1;
   const itemCount = entry.items?.length || 1;
-
   return (
-    <div
-      className={`clean-card p-3.5 transition-all duration-150 ${
-        isSelected ? "ring-1 ring-primary/50 bg-primary/5" : ""
-      }`}
+    <article
+      className="pearl-sales-mobile-card"
+      data-state={isSelected ? "selected" : undefined}
+      data-reviewed={isReviewed ? "true" : undefined}
+      data-row-status={entry.status}
     >
-      {/* Top Row: Checkbox + Date + Price */}
-      <div className="flex items-start justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2.5">
-          {onSelectionChange && (
-            <Checkbox
-              checked={isSelected}
-              onCheckedChange={(checked) => onSelectionChange(entry.id, !!checked)}
-              className="border-border data-[state=checked]:bg-primary data-[state=checked]:border-primary mt-0.5"
-            />
-          )}
-          <div>
-            <div className="flex items-center gap-1.5 text-muted-foreground text-[11px]">
-              <Calendar className="w-3 h-3" />
-              <span>{formatDate(entry.saleDate)}</span>
-            </div>
-            {/* Item name or count */}
-            <div className="mt-1">
-              {hasMultipleItems ? (
-                <button
-                  onClick={() => setExpanded(!expanded)}
-                  className="flex items-center gap-1.5"
-                >
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-primary/10 text-primary">
-                    <Layers className="w-3 h-3" />
-                    {itemCount} عناصر
-                  </span>
-                  {expanded ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
-                  )}
-                </button>
-              ) : (
-                <p className="text-[13px] text-foreground font-medium leading-tight">
-                  {entry.item}
-                </p>
-              )}
-            </div>
-          </div>
+      <header className="pearl-sales-mobile-header">
+        {onSelectionChange && (
+          <Checkbox
+            checked={isSelected}
+            onCheckedChange={checked => onSelectionChange(entry.id, !!checked)}
+            aria-label={`${text("تحديد الفاتورة", "Select invoice")} ${entry.invoiceNumber || entry.id}`}
+          />
+        )}
+        <div>
+          <strong>
+            <bdi dir="ltr">{entry.invoiceNumber || entry.id}</bdi>
+          </strong>
+          <span>{formatDate(entry.saleDate, dateLanguage ?? language)}</span>
         </div>
-
-        {/* Price */}
-        <div className="text-left shrink-0">
-          <p className="text-[14px] font-semibold text-foreground">
-            {entry.priceDinar.toLocaleString()}
-          </p>
-          <p className="text-[10px] text-muted-foreground">IQD</p>
+        <div className="pearl-sales-mobile-amount">
+          <bdi dir="ltr">
+            {entry.priceDinar.toLocaleString("en-US")} <small>IQD</small>
+          </bdi>
         </div>
-      </div>
-
-      {/* Middle Row: Seller + Customer + Profit */}
-      <div className="flex items-center gap-3 text-[11px] text-muted-foreground mb-2.5 pr-7">
-        <span className="flex items-center gap-1">
-          <User className="w-3 h-3" />
-          {entry.sellerName}
+      </header>
+      {entry.status === "voided" && (
+        <span className="pearl-sales-tag is-danger">
+          {text("فاتورة ملغاة", "Voided invoice")}
         </span>
-        {entry.customerName && (
-          <span className="flex items-center gap-1">
-            <Users className="w-3 h-3" />
-            {entry.customerName}
-          </span>
-        )}
-        {entry.profit != null && entry.profit !== 0 && (
-          <span className={`font-medium ${entry.profit > 0 ? "text-primary" : "text-red-500"}`}>
-            {entry.profit > 0 ? "+" : ""}{entry.profit.toLocaleString()}
-          </span>
-        )}
-      </div>
-
-      {/* Single item details */}
-      {!hasMultipleItems && (entry.color || entry.imei) && (
-        <p className="text-[11px] text-muted-foreground mb-2.5 pr-7">
-          {entry.color && entry.imei ? `${entry.color} • ${entry.imei}` : entry.color || entry.imei}
-        </p>
       )}
-
-      {/* Discount badge */}
-      {entry.discountAmount && entry.discountAmount > 0 && (
-        <div className="mb-2.5 pr-7">
-          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-red-500/10 text-red-500">
-            خصم: -{entry.discountAmount.toLocaleString()} IQD
-            {entry.discountType === "percentage" && ` (${entry.discountValue}%)`}
-          </span>
+      <dl className="pearl-sales-mobile-parties">
+        <div>
+          <dt>{text("الزبون", "Customer")}</dt>
+          <dd>{entry.customerName || "—"}</dd>
+        </div>
+        <div>
+          <dt>{text("البائع", "Seller")}</dt>
+          <dd>{entry.sellerName}</dd>
+        </div>
+      </dl>
+      {hasMultipleItems ? (
+        <button
+          type="button"
+          className="pearl-sales-expand"
+          aria-expanded={expanded}
+          aria-controls={`pearl-mobile-items-${entry.id}`}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <Layers aria-hidden="true" />
+          {itemCount} {text("عناصر", "items")}
+          {expanded ? (
+            <ChevronUp aria-hidden="true" />
+          ) : (
+            <ChevronDown aria-hidden="true" />
+          )}
+        </button>
+      ) : (
+        <div className="pearl-sales-item-name">
+          <strong>{entry.item}</strong>
+          {(entry.color || entry.imei) && (
+            <small>
+              {entry.color} {entry.imei && <bdi dir="ltr">{entry.imei}</bdi>}
+            </small>
+          )}
         </div>
       )}
-
-      {/* Expanded Items */}
-      <AnimatePresence>
-        {hasMultipleItems && expanded && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.15 }}
-            className="overflow-hidden"
-          >
-            <div className="border-t border-border/40 pt-2.5 mt-1 mb-2.5 space-y-2">
-              {entry.items?.map((item, itemIndex) => (
-                <div
-                  key={item.inventoryId || itemIndex}
-                  className={`flex items-center justify-between gap-2 py-1.5 px-2 rounded-md bg-muted/30 ${
-                    item.status === "returned" ? "opacity-60" : ""
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-[12px] font-medium text-foreground truncate">
-                        {item.name || item.model || "-"}
-                      </p>
-                      {item.status === "returned" && (
-                        <span className="shrink-0 px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-900/30 text-amber-400">
-                          مرتجع
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[10px] text-muted-foreground truncate">
-                      {item.color ? item.color : ""}{item.imei ? ` • ${item.imei}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-[12px] font-medium text-foreground">
-                      {item.priceDinar.toLocaleString()}
-                    </span>
-                    {/* Item actions */}
-                    {item.status !== "returned" && (
-                      <div className="flex items-center gap-0.5 mr-1">
-                        {onReturnExchange && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onReturnExchange(entry, itemIndex, item)}
-                            className="h-6 w-6 text-muted-foreground hover:text-amber-500 rounded"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                          </Button>
-                        )}
-                        {onEditItem && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onEditItem(entry.id, itemIndex, item)}
-                            className="h-6 w-6 text-muted-foreground hover:text-primary rounded"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </Button>
-                        )}
-                        {onDeleteItem && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onDeleteItem(entry.id, itemIndex)}
-                            className="h-6 w-6 text-muted-foreground hover:text-destructive rounded"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </motion.div>
+      <dl className="pearl-sales-mobile-financial">
+        {entry.discountAmount && entry.discountAmount > 0 ? (
+          <div>
+            <dt>{text("الخصم", "Discount")}</dt>
+            <dd className="pearl-sales-discount">
+              <bdi dir="ltr">
+                -{entry.discountAmount.toLocaleString("en-US")} IQD
+                {entry.discountType === "percentage" &&
+                  ` (${entry.discountValue}%)`}
+              </bdi>
+            </dd>
+          </div>
+        ) : null}
+        {entry.profit != null && entry.profit !== 0 && (
+          <div>
+            <dt>{text("الربح", "Profit")}</dt>
+            <dd
+              className={
+                entry.profit > 0 ? "pearl-sales-profit" : "pearl-sales-loss"
+              }
+            >
+              <bdi dir="ltr">
+                {entry.profit > 0 ? "+" : ""}
+                {entry.profit.toLocaleString("en-US")} IQD
+              </bdi>
+            </dd>
+          </div>
         )}
-      </AnimatePresence>
-
-      {/* Bottom Row: Actions */}
-      <div className="flex items-center justify-end gap-1 border-t border-border/30 pt-2">
-        {onReturnExchange && entry.items && entry.items.some(i => i.status !== "returned") && (
+      </dl>
+      {hasMultipleItems && expanded && (
+        <ul
+          className="pearl-sales-mobile-items"
+          id={`pearl-mobile-items-${entry.id}`}
+        >
+          {entry.items?.map((item, itemIndex) => (
+            <li
+              key={item.inventoryId || itemIndex}
+              data-item-status={item.status}
+            >
+              <div className="pearl-sales-item-name">
+                <strong>{item.name || item.model || "-"}</strong>
+                {item.status === "returned" && (
+                  <span className="pearl-sales-tag is-warning">
+                    {text("مرتجع", "Returned")}
+                  </span>
+                )}
+                <small>
+                  {item.color} {item.imei && <bdi dir="ltr">{item.imei}</bdi>}
+                </small>
+              </div>
+              <div className="pearl-sales-mobile-item-price">
+                <span>
+                  {text("الكمية", "Quantity")}:{" "}
+                  <bdi dir="ltr">{item.quantity || 1}</bdi>
+                </span>
+                <bdi dir="ltr">
+                  {item.priceDinar.toLocaleString("en-US")} IQD
+                </bdi>
+              </div>
+              {item.status !== "returned" && (
+                <div className="pearl-sales-row-actions">
+                  {canReturnOrExchange && onReturnExchange && entry.status !== "voided" && canReturnSaleItem(item) && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="pearl-sales-icon-action"
+                      onClick={() => onReturnExchange(entry, itemIndex, item)}
+                      aria-label={`${text("إرجاع أو تبديل", "Return or exchange")} ${item.name || item.model || text("العنصر", "item")}`}
+                    >
+                      <RotateCcw aria-hidden="true" />
+                    </Button>
+                  )}
+                  {canEditSale && onEditItem && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="pearl-sales-icon-action"
+                      onClick={() => onEditItem(entry.id, itemIndex, item)}
+                      aria-label={`${text("تعديل", "Edit")} ${item.name || item.model || text("العنصر", "item")}`}
+                    >
+                      <Pencil aria-hidden="true" />
+                    </Button>
+                  )}
+                  {canDeleteSale && onDeleteItem && (
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="pearl-sales-icon-action is-danger"
+                          aria-label={`${text("حذف", "Delete")} ${item.name || item.model || text("العنصر", "item")}`}
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent
+                        className="pearl-sales-item-dialog milon-v8-panel"
+                        dir={language === "ar" ? "rtl" : "ltr"}
+                      >
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>
+                            {text("حذف العنصر", "Delete item")}
+                          </AlertDialogTitle>
+                          <AlertDialogDescription>
+                            {text("هل تريد حذف", "Delete")}{" "}
+                            <bdi>
+                              {item.name ||
+                                item.model ||
+                                text("العنصر", "item")}
+                            </bdi>{" "}
+                            {text("من الفاتورة", "from invoice")}{" "}
+                            <bdi dir="ltr">
+                              {entry.invoiceNumber || entry.id}
+                            </bdi>
+                            {text("؟", "?")}{" "}
+                            {text(
+                              "سيتم تحديث الإجمالي تلقائياً.",
+                              "The total will update automatically."
+                            )}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter className="milon-v8-dialog-footer">
+                          <AlertDialogCancel>
+                            {text("إلغاء", "Cancel")}
+                          </AlertDialogCancel>
+                          <AlertDialogAction
+                            className="pearl-sales-danger-action"
+                            onClick={() => onDeleteItem(entry.id, itemIndex)}
+                          >
+                            {text("حذف", "Delete")}
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <footer className="pearl-sales-mobile-actions">
+        {onReview && (
           <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => {
-              const firstActiveItem = entry.items!.find(i => i.status !== "returned");
-              const firstActiveIndex = entry.items!.findIndex(i => i.status !== "returned");
-              if (firstActiveItem) onReturnExchange(entry, firstActiveIndex, firstActiveItem);
-            }}
-            className="h-8 w-8 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 rounded-lg"
+            variant="outline"
+            className="pearl-sales-review-action"
+            onClick={() => onReview(entry)}
+            aria-pressed={isReviewed}
           >
-            <RotateCcw className="h-4 w-4" />
+            <Eye aria-hidden="true" />
+            {text("مراجعة", "Review")}
           </Button>
         )}
+        {canReturnOrExchange &&
+          entry.status !== "voided" &&
+          onReturnExchange &&
+          entry.items &&
+          entry.items.some(canReturnSaleItem) && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="pearl-sales-icon-action"
+              onClick={() => {
+                const firstActiveItem = entry.items!.find(
+                  canReturnSaleItem
+                );
+                const firstActiveIndex = entry.items!.findIndex(
+                  canReturnSaleItem
+                );
+                if (firstActiveItem)
+                  onReturnExchange(entry, firstActiveIndex, firstActiveItem);
+              }}
+              aria-label={`${text("إرجاع أو تبديل الفاتورة", "Return or exchange invoice")} ${entry.invoiceNumber || ""}`}
+            >
+              <RotateCcw aria-hidden="true" />
+            </Button>
+          )}
         {onPrintInvoice && (
           <Button
             variant="ghost"
             size="icon"
+            className="pearl-sales-icon-action"
             onClick={() => onPrintInvoice(entry)}
-            className="h-8 w-8 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg"
+            aria-label={`${text("عرض وطباعة الفاتورة", "View and print invoice")} ${entry.invoiceNumber || ""}`}
           >
-            <Printer className="h-4 w-4" />
+            <Printer aria-hidden="true" />
           </Button>
         )}
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => onEdit(entry)}
-          className="h-8 w-8 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg"
-        >
-          <Pencil className="h-4 w-4" />
-        </Button>
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent className="bg-card border border-border rounded-lg shadow-lg max-w-sm">
-            <AlertDialogHeader>
-              <AlertDialogTitle className="text-[17px] font-semibold text-foreground text-center">
-                حذف الفاتورة
-              </AlertDialogTitle>
-              <AlertDialogDescription className="text-[15px] text-muted-foreground text-center">
-                هل أنت متأكد من حذف هذه الفاتورة؟
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="flex-row gap-3 sm:justify-center mt-2">
-              <AlertDialogCancel className="flex-1 m-0 bg-background hover:bg-muted text-foreground border-0 rounded-lg h-11 text-[15px] font-medium">
-                إلغاء
-              </AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() => onDelete(entry.id)}
-                className="flex-1 m-0 bg-destructive hover:bg-destructive text-white border-0 rounded-lg h-11 text-[15px] font-medium"
+        {canEditSale && entry.status !== "voided" && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="pearl-sales-icon-action"
+            onClick={() => onEdit(entry)}
+            aria-label={`${text("تعديل الفاتورة", "Edit invoice")} ${entry.invoiceNumber || ""}`}
+          >
+            <Pencil aria-hidden="true" />
+          </Button>
+        )}
+        {canDeleteSale && entry.status !== "voided" && (
+          <SaleVoidDialog
+            invoiceNumber={entry.invoiceNumber}
+            onConfirm={reason => onDelete(entry.id, reason)}
+            trigger={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="pearl-sales-icon-action is-danger"
+                aria-label={`${text("إلغاء الفاتورة", "Void invoice")} ${entry.invoiceNumber || ""}`.trim()}
               >
-                حذف
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
-    </div>
+                <Trash2 aria-hidden="true" />
+              </Button>
+            }
+          />
+        )}
+      </footer>
+    </article>
   );
 }

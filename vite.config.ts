@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { vitePluginManusRuntime } from "vite-plugin-manus-runtime";
 import type { Plugin, ViteDevServer } from "vite";
@@ -66,7 +67,9 @@ function apiPlugin(): Plugin {
       // Start the Express server as a separate process
       console.log("[API] Starting Express server on port", API_PORT);
       
-      serverProcess = spawn("npx", ["tsx", "server/index.ts"], {
+      // Invoke the installed CLI directly: npx is a .cmd shim on Windows,
+      // which cannot be spawned without a shell. No shell or download needed.
+      serverProcess = spawn(process.execPath, [fileURLToPath(import.meta.resolve("tsx/cli")), path.resolve(import.meta.dirname, "server/index.ts")], {
         cwd: process.cwd(),
         env: { ...process.env, PORT: String(API_PORT) },
         stdio: "inherit",
@@ -135,17 +138,17 @@ function apiPlugin(): Plugin {
   };
 }
 
-const plugins = [
-  react(),
-  tailwindcss(),
-  jsxLocPlugin(),
-  vitePluginManusRuntime(),
-  vitePluginStorageProxy(),
-  apiPlugin(),
-];
-
-export default defineConfig({
-  plugins,
+export default defineConfig(({ command }) => ({
+  plugins: [
+    react(),
+    tailwindcss(),
+    jsxLocPlugin(),
+    // The visual-editor runtime is useful in the managed dev preview, but it
+    // adds hundreds of kilobytes of inline JavaScript to production HTML.
+    ...(command === "serve" ? [vitePluginManusRuntime()] : []),
+    vitePluginStorageProxy(),
+    apiPlugin(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
@@ -161,11 +164,20 @@ export default defineConfig({
     // Reduce memory usage during build
     minify: "esbuild",
     sourcemap: false,
-    modulePreload: false,
+    // When a page chunk is imported, fetch all of its shared dependencies at the
+    // same time (<link rel="modulepreload">) instead of discovering them one
+    // network round trip at a time (3-4 sequential hops per page before this).
+    // Every supported browser has native modulepreload, so no inline polyfill.
+    modulePreload: { polyfill: false },
     // Split into smaller chunks to reduce peak memory during bundling
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // Keep Vite's tiny dynamic-import helper out of large feature/vendor
+          // chunks; otherwise the public entry can pull PDF tooling at startup.
+          if (id.includes("vite/preload-helper")) {
+            return "vite-preload";
+          }
           // Vendor: React core
           if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/")) {
             return "vendor-react";
@@ -215,10 +227,6 @@ export default defineConfig({
           if (id.includes("node_modules/lucide-react")) {
             return "vendor-icons";
           }
-          // Shared components (Sidebar, layouts, common UI)
-          if (id.includes("client/src/components/Sidebar") || id.includes("client/src/components/SuperAdminLayout")) {
-            return "shared-layouts";
-          }
           // Shared hooks and stores
           if (id.includes("client/src/hooks/")) {
             return "shared-hooks";
@@ -250,4 +258,4 @@ export default defineConfig({
     hmr: false,
     ws: false,
   },
-});
+}));

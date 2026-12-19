@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { useState, useMemo } from "react";
 import { motion } from "framer-motion";
 import { Plus, Search, Edit, Trash2, Phone, Mail, User, Filter, MoreHorizontal } from "lucide-react";
@@ -11,6 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { businessDate } from "@shared/businessDate";
+import { usePermissions } from "@/hooks/usePermissions";
+import { MAX_BASE_SALARY } from "@/lib/attendance/employeeSalary";
 
 type EmployeeFormData = {
   name: string;
@@ -34,25 +38,28 @@ type EmployeeFormData = {
 
 const emptyForm: EmployeeFormData = {
   name: "", phone: "", email: "", departmentId: "", jobTitle: "",
-  employmentType: "full_time", hireDate: new Date().toISOString().split("T")[0],
+  employmentType: "full_time", hireDate: businessDate(),
   baseSalary: 0, salaryCurrency: "IQD", dateOfBirth: "", gender: "",
   nationalId: "", address: "", emergencyContactName: "",
   emergencyContactPhone: "", emergencyContactRelation: "", notes: "",
 };
 
-const statusLabels: Record<string, string> = {
-  active: "نشط", inactive: "غير نشط", terminated: "منتهي",
-};
 const statusColors: Record<string, string> = {
   active: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
   inactive: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
   terminated: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
 };
-const typeLabels: Record<string, string> = {
-  full_time: "دوام كامل", part_time: "دوام جزئي", contract: "عقد",
-};
 
 export function HREmployees() {
+  const uiCopy = useDisplayCopy();
+  const typeLabels: Record<string, string> = {
+    full_time: uiCopy("دوام كامل"), part_time: uiCopy("دوام جزئي"), contract: uiCopy("عقد"),
+  };
+  const statusLabels: Record<string, string> = {
+    active: uiCopy("نشط"), inactive: uiCopy("غير نشط"), terminated: uiCopy("منتهي"),
+  };
+  const { canView, canManage } = usePermissions();
+  const manage = canView("hrEmployees") && canManage("hrEmployees");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("active");
   const [showForm, setShowForm] = useState(false);
@@ -65,15 +72,15 @@ export function HREmployees() {
   const { data: departments = [] } = trpc.hr.departments.list.useQuery();
 
   const createMutation = trpc.hr.employees.create.useMutation({
-    onSuccess: () => { utils.hr.employees.invalidate(); utils.hr.employees.stats.invalidate(); setShowForm(false); setForm(emptyForm); toast.success("تم إضافة الموظف بنجاح"); },
+    onSuccess: () => { utils.hr.employees.invalidate(); utils.hr.employees.stats.invalidate(); utils.attendance.admin.overview.invalidate(); setShowForm(false); setForm(emptyForm); toast.success(uiCopy("تم إضافة الموظف بنجاح")); },
     onError: (e) => toast.error(e.message),
   });
   const updateMutation = trpc.hr.employees.update.useMutation({
-    onSuccess: () => { utils.hr.employees.invalidate(); setShowForm(false); setEditingId(null); setForm(emptyForm); toast.success("تم تحديث بيانات الموظف"); },
+    onSuccess: () => { utils.hr.employees.invalidate(); utils.attendance.admin.overview.invalidate(); utils.hr.payroll.invalidate(); setShowForm(false); setEditingId(null); setForm(emptyForm); toast.success(uiCopy("تم تحديث بيانات الموظف")); },
     onError: (e) => toast.error(e.message),
   });
   const deleteMutation = trpc.hr.employees.delete.useMutation({
-    onSuccess: () => { utils.hr.employees.invalidate(); utils.hr.employees.stats.invalidate(); setDeleteId(null); toast.success("تم حذف الموظف"); },
+    onSuccess: () => { utils.hr.employees.invalidate(); utils.hr.employees.stats.invalidate(); setDeleteId(null); toast.success(uiCopy("تم حذف الموظف")); },
     onError: (e) => toast.error(e.message),
   });
 
@@ -88,8 +95,10 @@ export function HREmployees() {
   }, [employees, search]);
 
   const handleSubmit = () => {
-    if (!form.name.trim()) { toast.error("اسم الموظف مطلوب"); return; }
-    if (!form.hireDate) { toast.error("تاريخ التعيين مطلوب"); return; }
+    if (!manage || createMutation.isPending || updateMutation.isPending) return;
+    if (!form.name.trim()) { toast.error(uiCopy("اسم الموظف مطلوب")); return; }
+    if (!form.hireDate) { toast.error(uiCopy("تاريخ التعيين مطلوب")); return; }
+    if (!Number.isInteger(form.baseSalary) || form.baseSalary < 0 || form.baseSalary > MAX_BASE_SALARY) { toast.error(uiCopy("مبلغ الراتب يجب أن يكون صحيحاً وضمن الحد المسموح، دون كسور.")); return; }
 
     const payload: any = {
       name: form.name,
@@ -119,6 +128,7 @@ export function HREmployees() {
   };
 
   const openEdit = (emp: any) => {
+    if (!manage) return;
     setEditingId(emp.id);
     setForm({
       name: emp.name || "",
@@ -145,46 +155,44 @@ export function HREmployees() {
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+      <div className="counter-toolbar flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
         <div className="flex items-center gap-2 flex-1 w-full sm:w-auto">
           <div className="relative flex-1 max-w-sm">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <Input
-              placeholder="بحث بالاسم أو الهاتف..."
+              placeholder={uiCopy("بحث بالاسم أو الهاتف...")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pr-9 bg-white dark:bg-[#252547] border-gray-200 dark:border-white/10 rounded-xl"
+              className="pr-9 rounded-[3px]"
             />
           </div>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-[130px] bg-white dark:bg-[#252547] border-gray-200 dark:border-white/10 rounded-xl">
+            <SelectTrigger className="w-[130px] rounded-[3px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="active">النشطين</SelectItem>
-              <SelectItem value="inactive">غير النشطين</SelectItem>
-              <SelectItem value="terminated">المنتهين</SelectItem>
-              <SelectItem value="all">الكل</SelectItem>
+              <SelectItem value="active">{uiCopy("النشطين")}</SelectItem>
+              <SelectItem value="inactive">{uiCopy("غير النشطين")}</SelectItem>
+              <SelectItem value="terminated">{uiCopy("المنتهين")}</SelectItem>
+              <SelectItem value="all">{uiCopy("الكل")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
-        <Button onClick={() => { setEditingId(null); setForm(emptyForm); setShowForm(true); }} className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white rounded-xl shadow-md">
-          <Plus className="w-4 h-4 ml-1.5" />
-          إضافة موظف
-        </Button>
+        {manage && <Button onClick={() => { setEditingId(null); setForm(emptyForm); setShowForm(true); }} className="counter-action-primary">
+          <Plus className="w-4 h-4 ml-1.5" />{uiCopy("إضافة موظف")}</Button>}
       </div>
 
       {/* Employee Cards */}
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[1,2,3].map(i => (
-            <div key={i} className="bg-white dark:bg-[#252547] rounded-2xl p-5 animate-pulse h-40" />
+            <div key={i} className="counter-panel h-40 animate-pulse rounded-[3px] p-5" />
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="text-center py-16 bg-white dark:bg-[#252547] rounded-2xl border border-gray-100 dark:border-white/5">
+        <div className="counter-panel py-16 text-center">
           <User className="w-12 h-12 mx-auto text-gray-300 dark:text-gray-600 mb-3" />
-          <p className="text-gray-500 dark:text-gray-400">لا يوجد موظفين</p>
+          <p className="text-gray-500 dark:text-gray-400">{uiCopy("لا يوجد موظفين")}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -194,36 +202,34 @@ export function HREmployees() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: i * 0.03 }}
-              className="bg-white dark:bg-[#252547] rounded-2xl p-5 border border-gray-100 dark:border-white/5 hover:shadow-md transition-shadow group"
+              className="counter-panel group rounded-[3px] p-4 transition-colors hover:border-[#b65422]"
             >
               <div className="flex items-start justify-between mb-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-[3px] bg-[#e3e9f1] text-sm font-bold text-[#112b4f]">
                     {emp.name.charAt(0)}
                   </div>
                   <div>
-                    <h3 className="font-semibold text-gray-900 dark:text-white text-sm">{emp.name}</h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">{emp.jobTitle || "بدون منصب"}</p>
+                    <h3 className="text-sm font-semibold text-foreground">{emp.name}</h3>
+                    <p className="text-xs text-muted-foreground">{emp.jobTitle || uiCopy("بدون منصب")}</p>
                   </div>
                 </div>
-                <DropdownMenu>
+                {manage && <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Button aria-label={uiCopy("إجراءات الموظف")} variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground">
                       <MoreHorizontal className="w-4 h-4" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onClick={() => openEdit(emp)}>
-                      <Edit className="w-4 h-4 ml-2" /> تعديل
-                    </DropdownMenuItem>
+                      <Edit className="w-4 h-4 ml-2" />{uiCopy(" تعديل")}</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => setDeleteId(emp.id)} className="text-red-600">
-                      <Trash2 className="w-4 h-4 ml-2" /> حذف
-                    </DropdownMenuItem>
+                      <Trash2 className="w-4 h-4 ml-2" />{uiCopy(" حذف")}</DropdownMenuItem>
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
               </div>
 
-              <div className="space-y-1.5 text-xs text-gray-600 dark:text-gray-400">
+              <div className="space-y-1.5 text-xs text-muted-foreground">
                 {emp.phone && (
                   <div className="flex items-center gap-1.5">
                     <Phone className="w-3.5 h-3.5" />
@@ -238,16 +244,16 @@ export function HREmployees() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-100 dark:border-white/5">
-                <Badge variant="secondary" className={`text-[10px] ${statusColors[emp.status]}`}>
+              <div className="mt-3 flex items-center gap-2 border-t border-[var(--counter-grid)] pt-3">
+                <Badge variant="secondary" className={`text-[0.75rem] ${statusColors[emp.status]}`}>
                   {statusLabels[emp.status]}
                 </Badge>
-                <Badge variant="outline" className="text-[10px]">
+                <Badge variant="outline" className="text-[0.75rem]">
                   {typeLabels[emp.employmentType]}
                 </Badge>
                 {emp.baseSalary > 0 && (
-                  <span className="text-[10px] text-gray-500 dark:text-gray-400 mr-auto">
-                    {emp.baseSalary.toLocaleString()} {emp.salaryCurrency === "IQD" ? "د.ع" : "$"}
+                  <span className="counter-num mr-auto text-[0.75rem] text-muted-foreground">
+                    {emp.baseSalary.toLocaleString("en-US")} {emp.salaryCurrency === "IQD" ? uiCopy("د.ع") : "$"}
                   </span>
                 )}
               </div>
@@ -257,31 +263,31 @@ export function HREmployees() {
       )}
 
       {/* Add/Edit Dialog */}
-      <Dialog open={showForm} onOpenChange={(open) => { if (!open) { setShowForm(false); setEditingId(null); } }}>
+      <Dialog open={showForm && manage} onOpenChange={(open) => { if (!open) { setShowForm(false); setEditingId(null); } }}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingId ? "تعديل بيانات الموظف" : "إضافة موظف جديد"}</DialogTitle>
+            <DialogTitle>{editingId ? uiCopy("تعديل بيانات الموظف") : uiCopy("إضافة موظف جديد")}</DialogTitle>
           </DialogHeader>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
             <div className="md:col-span-2">
-              <Label>الاسم الكامل *</Label>
-              <Input value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="أدخل اسم الموظف" />
+              <Label>{uiCopy("الاسم الكامل *")}</Label>
+              <Input value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder={uiCopy("أدخل اسم الموظف")} />
             </div>
             <div>
-              <Label>رقم الهاتف</Label>
+              <Label>{uiCopy("رقم الهاتف")}</Label>
               <Input value={form.phone} onChange={(e) => setForm(f => ({ ...f, phone: e.target.value }))} placeholder="07xxxxxxxxx" dir="ltr" />
             </div>
             <div>
-              <Label>البريد الإلكتروني</Label>
+              <Label>{uiCopy("البريد الإلكتروني")}</Label>
               <Input type="email" value={form.email} onChange={(e) => setForm(f => ({ ...f, email: e.target.value }))} placeholder="email@example.com" dir="ltr" />
             </div>
             <div>
-              <Label>القسم</Label>
+              <Label>{uiCopy("القسم")}</Label>
               <Select value={form.departmentId || "none"} onValueChange={(v) => setForm(f => ({ ...f, departmentId: v === "none" ? "" : v }))}>
-                <SelectTrigger><SelectValue placeholder="اختر القسم" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder={uiCopy("اختر القسم")} /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">بدون قسم</SelectItem>
+                  <SelectItem value="none">{uiCopy("بدون قسم")}</SelectItem>
                   {departments.map((d: any) => (
                     <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>
                   ))}
@@ -289,104 +295,105 @@ export function HREmployees() {
               </Select>
             </div>
             <div>
-              <Label>المنصب الوظيفي</Label>
-              <Input value={form.jobTitle} onChange={(e) => setForm(f => ({ ...f, jobTitle: e.target.value }))} placeholder="مثال: مندوب مبيعات" />
+              <Label>{uiCopy("المنصب الوظيفي")}</Label>
+              <Input value={form.jobTitle} onChange={(e) => setForm(f => ({ ...f, jobTitle: e.target.value }))} placeholder={uiCopy("مثال: مندوب مبيعات")} />
             </div>
             <div>
-              <Label>نوع التوظيف</Label>
+              <Label>{uiCopy("نوع التوظيف")}</Label>
               <Select value={form.employmentType} onValueChange={(v: any) => setForm(f => ({ ...f, employmentType: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="full_time">دوام كامل</SelectItem>
-                  <SelectItem value="part_time">دوام جزئي</SelectItem>
-                  <SelectItem value="contract">عقد</SelectItem>
+                  <SelectItem value="full_time">{uiCopy("دوام كامل")}</SelectItem>
+                  <SelectItem value="part_time">{uiCopy("دوام جزئي")}</SelectItem>
+                  <SelectItem value="contract">{uiCopy("عقد")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label>تاريخ التعيين *</Label>
+              <Label>{uiCopy("تاريخ التعيين *")}</Label>
               <Input type="date" value={form.hireDate} onChange={(e) => setForm(f => ({ ...f, hireDate: e.target.value }))} />
             </div>
             <div>
-              <Label>الراتب الأساسي</Label>
-              <Input type="number" value={form.baseSalary} onChange={(e) => setForm(f => ({ ...f, baseSalary: Number(e.target.value) }))} min={0} />
+              <Label htmlFor="hr-employee-base-salary">{uiCopy("الراتب الأساسي الشهري")}</Label>
+              <Input id="hr-employee-base-salary" type="number" value={form.baseSalary} onChange={(e) => setForm(f => ({ ...f, baseSalary: Number(e.target.value) }))} min={0} max={MAX_BASE_SALARY} step={1} />
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">{uiCopy("المبلغ المتفق عليه قبل الخصومات؛ يعتمد عليه كشف الرواتب.")}</p>
             </div>
             <div>
-              <Label>عملة الراتب</Label>
+              <Label>{uiCopy("عملة الراتب")}</Label>
               <Select value={form.salaryCurrency} onValueChange={(v: any) => setForm(f => ({ ...f, salaryCurrency: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="IQD">دينار عراقي (IQD)</SelectItem>
-                  <SelectItem value="USD">دولار أمريكي (USD)</SelectItem>
+                  <SelectItem value="IQD">{uiCopy("دينار عراقي (IQD)")}</SelectItem>
+                  <SelectItem value="USD">{uiCopy("دولار أمريكي (USD)")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label>تاريخ الميلاد</Label>
+              <Label>{uiCopy("تاريخ الميلاد")}</Label>
               <Input type="date" value={form.dateOfBirth} onChange={(e) => setForm(f => ({ ...f, dateOfBirth: e.target.value }))} />
             </div>
             <div>
-              <Label>الجنس</Label>
+              <Label>{uiCopy("الجنس")}</Label>
               <Select value={form.gender || "none"} onValueChange={(v) => setForm(f => ({ ...f, gender: v === "none" ? "" : v as any }))}>
-                <SelectTrigger><SelectValue placeholder="اختر" /></SelectTrigger>
+                <SelectTrigger><SelectValue placeholder={uiCopy("اختر")} /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">غير محدد</SelectItem>
-                  <SelectItem value="male">ذكر</SelectItem>
-                  <SelectItem value="female">أنثى</SelectItem>
+                  <SelectItem value="none">{uiCopy("غير محدد")}</SelectItem>
+                  <SelectItem value="male">{uiCopy("ذكر")}</SelectItem>
+                  <SelectItem value="female">{uiCopy("أنثى")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label>رقم الهوية الوطنية</Label>
+              <Label>{uiCopy("رقم الهوية الوطنية")}</Label>
               <Input value={form.nationalId} onChange={(e) => setForm(f => ({ ...f, nationalId: e.target.value }))} />
             </div>
             <div className="md:col-span-2">
-              <Label>العنوان</Label>
-              <Input value={form.address} onChange={(e) => setForm(f => ({ ...f, address: e.target.value }))} placeholder="المدينة، المنطقة" />
+              <Label>{uiCopy("العنوان")}</Label>
+              <Input value={form.address} onChange={(e) => setForm(f => ({ ...f, address: e.target.value }))} placeholder={uiCopy("المدينة، المنطقة")} />
             </div>
 
             {/* Emergency Contact */}
             <div className="md:col-span-2 border-t pt-4 mt-2">
-              <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">جهة الاتصال في حالات الطوارئ</p>
+              <p className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">{uiCopy("جهة الاتصال في حالات الطوارئ")}</p>
             </div>
             <div>
-              <Label>الاسم</Label>
+              <Label>{uiCopy("الاسم")}</Label>
               <Input value={form.emergencyContactName} onChange={(e) => setForm(f => ({ ...f, emergencyContactName: e.target.value }))} />
             </div>
             <div>
-              <Label>رقم الهاتف</Label>
+              <Label>{uiCopy("رقم الهاتف")}</Label>
               <Input value={form.emergencyContactPhone} onChange={(e) => setForm(f => ({ ...f, emergencyContactPhone: e.target.value }))} dir="ltr" />
             </div>
             <div>
-              <Label>صلة القرابة</Label>
-              <Input value={form.emergencyContactRelation} onChange={(e) => setForm(f => ({ ...f, emergencyContactRelation: e.target.value }))} placeholder="مثال: أخ، أب" />
+              <Label>{uiCopy("صلة القرابة")}</Label>
+              <Input value={form.emergencyContactRelation} onChange={(e) => setForm(f => ({ ...f, emergencyContactRelation: e.target.value }))} placeholder={uiCopy("مثال: أخ، أب")} />
             </div>
             <div className="md:col-span-2">
-              <Label>ملاحظات</Label>
+              <Label>{uiCopy("ملاحظات")}</Label>
               <Textarea value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} />
             </div>
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setShowForm(false); setEditingId(null); }}>إلغاء</Button>
+            <Button variant="outline" onClick={() => { setShowForm(false); setEditingId(null); }}>{uiCopy("إلغاء")}</Button>
             <Button onClick={handleSubmit} disabled={createMutation.isPending || updateMutation.isPending}>
-              {(createMutation.isPending || updateMutation.isPending) ? "جاري الحفظ..." : editingId ? "تحديث" : "إضافة"}
+              {(createMutation.isPending || updateMutation.isPending) ? uiCopy("جاري الحفظ...") : editingId ? uiCopy("تحديث") : uiCopy("إضافة")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Delete Confirmation */}
-      <Dialog open={!!deleteId} onOpenChange={(open) => { if (!open) setDeleteId(null); }}>
+      <Dialog open={!!deleteId && manage} onOpenChange={(open) => { if (!open) setDeleteId(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>تأكيد حذف الموظف</DialogTitle>
+            <DialogTitle>{uiCopy("تأكيد حذف الموظف")}</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-gray-600 dark:text-gray-400">هل أنت متأكد من حذف هذا الموظف؟ سيتم تغيير حالته إلى "منتهي".</p>
+          <p className="text-sm text-gray-600 dark:text-gray-400">{uiCopy("هل أنت متأكد من حذف هذا الموظف؟ سيتم تغيير حالته إلى \"منتهي\".")}</p>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteId(null)}>إلغاء</Button>
+            <Button variant="outline" onClick={() => setDeleteId(null)}>{uiCopy("إلغاء")}</Button>
             <Button variant="destructive" onClick={() => deleteId && deleteMutation.mutate({ id: deleteId })} disabled={deleteMutation.isPending}>
-              {deleteMutation.isPending ? "جاري الحذف..." : "حذف"}
+              {deleteMutation.isPending ? uiCopy("جاري الحذف...") : uiCopy("حذف")}
             </Button>
           </DialogFooter>
         </DialogContent>

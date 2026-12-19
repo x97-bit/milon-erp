@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
 import { useState } from "react";
 import { motion } from "framer-motion";
@@ -10,10 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { businessDate } from "@shared/businessDate";
 
-const statusLabels: Record<string, string> = {
-  pending: "معلق", approved: "مقبول", rejected: "مرفوض", deducted: "تم الخصم",
-};
 const statusColors: Record<string, string> = {
   pending: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
   approved: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
@@ -22,6 +21,10 @@ const statusColors: Record<string, string> = {
 };
 
 export function HRAdvances() {
+  const uiCopy = useDisplayCopy();
+  const statusLabels: Record<string, string> = {
+    pending: uiCopy("معلق"), approved: uiCopy("مقبول"), rejected: uiCopy("مرفوض"), deducted: uiCopy("تم الخصم"),
+  };
   const [statusFilter, setStatusFilter] = useState("all");
   const [showForm, setShowForm] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -29,7 +32,7 @@ export function HRAdvances() {
     employeeId: "",
     amount: 0,
     currency: "IQD" as "IQD" | "USD",
-    requestDate: new Date().toISOString().split("T")[0],
+    requestDate: businessDate(),
     reason: "",
     numberOfInstallments: 1,
   });
@@ -39,20 +42,20 @@ export function HRAdvances() {
   const { data: employees = [] } = trpc.hr.employees.list.useQuery({ status: "active" });
 
   const createMutation = trpc.hr.advances.create.useMutation({
-    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); setShowForm(false); toast.success("تم تسجيل السلفة"); },
+    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); setShowForm(false); toast.success(uiCopy("تم تسجيل السلفة")); },
     onError: (e: any) => toast.error(e.message),
   });
   const approveMutation = trpc.hr.advances.approve.useMutation({
-    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); toast.success("تم قبول السلفة"); },
+    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); toast.success(uiCopy("تم قبول السلفة")); },
     onError: (e: any) => toast.error(e.message),
   });
   const rejectMutation = trpc.hr.advances.reject.useMutation({
-    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); toast.success("تم رفض السلفة"); },
+    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); toast.success(uiCopy("تم رفض السلفة")); },
     onError: (e: any) => toast.error(e.message),
   });
 
   const payInstallmentMutation = trpc.hr.installments.markPaid.useMutation({
-    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.installments.invalidate(); toast.success("تم تسجيل دفع القسط"); },
+    onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.installments.invalidate(); toast.success(uiCopy("تم تسجيل دفع القسط")); },
     onError: (e: any) => toast.error(e.message),
   });
 
@@ -60,7 +63,7 @@ export function HRAdvances() {
 
   const handleSubmit = () => {
     if (!form.employeeId || form.amount <= 0) {
-      toast.error("يرجى ملء جميع الحقول المطلوبة");
+      toast.error(uiCopy("يرجى ملء جميع الحقول المطلوبة"));
       return;
     }
     createMutation.mutate({
@@ -80,31 +83,29 @@ export function HRAdvances() {
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex items-center justify-between">
+      <div className="counter-toolbar justify-between">
         <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
-          className="rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#252547] px-3 py-2 text-sm">
-          <option value="all">الكل</option>
-          <option value="pending">المعلقة</option>
-          <option value="approved">المقبولة</option>
-          <option value="deducted">المخصومة</option>
-          <option value="rejected">المرفوضة</option>
+          className="h-11 rounded-[3px] border border-[var(--counter-line)] bg-[var(--counter-panel)] px-3 text-sm">
+          <option value="all">{uiCopy("الكل")}</option>
+          <option value="pending">{uiCopy("المعلقة")}</option>
+          <option value="approved">{uiCopy("المقبولة")}</option>
+          <option value="deducted">{uiCopy("المخصومة")}</option>
+          <option value="rejected">{uiCopy("المرفوضة")}</option>
         </select>
-        <Button onClick={() => { setForm({ employeeId: "", amount: 0, currency: "IQD", requestDate: new Date().toISOString().split("T")[0], reason: "", numberOfInstallments: 1 }); setShowForm(true); }}
-          className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white rounded-xl shadow-md">
-          <Plus className="w-4 h-4 ml-1.5" />
-          تسجيل سلفة
-        </Button>
+        <Button onClick={() => { setForm({ employeeId: "", amount: 0, currency: "IQD", requestDate: businessDate(), reason: "", numberOfInstallments: 1 }); setShowForm(true); }}
+          className="counter-action-primary">
+          <Plus className="w-4 h-4 ml-1.5" />{uiCopy("تسجيل سلفة")}</Button>
       </div>
 
       {/* Advances List */}
       {isLoading ? (
         <div className="space-y-3">
-          {[1,2,3].map(i => <div key={i} className="bg-white dark:bg-[#252547] rounded-2xl p-5 animate-pulse h-20" />)}
+          {[1,2,3].map(i => <div key={i} className="counter-panel h-20 animate-pulse rounded-[3px] p-5" />)}
         </div>
       ) : (advances as any[]).length === 0 ? (
-        <div className="text-center py-16 bg-white dark:bg-[#252547] rounded-2xl border border-gray-100 dark:border-white/5">
+        <div className="counter-panel py-16 text-center">
           <HandCoins className="w-12 h-12 mx-auto text-gray-300 dark:text-gray-600 mb-3" />
-          <p className="text-gray-500 dark:text-gray-400">لا يوجد سلف مسجلة</p>
+          <p className="text-gray-500 dark:text-gray-400">{uiCopy("لا يوجد سلف مسجلة")}</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -114,42 +115,42 @@ export function HRAdvances() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: i * 0.03 }}
-              className="bg-white dark:bg-[#252547] rounded-2xl border border-gray-100 dark:border-white/5 overflow-hidden"
+              className="counter-panel overflow-hidden rounded-[3px]"
             >
               <div className="p-4">
-                <div className="flex items-center justify-between">
+                <div className="counter-toolbar justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-400 to-orange-500 flex items-center justify-center text-white text-xs font-bold">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-[3px] bg-[#f6ecea] text-xs font-bold text-[#c2362b]">
                       {getEmployeeName(adv.employeeId).charAt(0)}
                     </div>
                     <div>
-                      <p className="font-medium text-gray-900 dark:text-white text-sm">{getEmployeeName(adv.employeeId)}</p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        {Number(adv.amount).toLocaleString()} {adv.currency === "IQD" ? "د.ع" : "$"} &middot; {adv.requestDate}
+                      <p className="text-sm font-medium text-foreground">{getEmployeeName(adv.employeeId)}</p>
+                      <p className="counter-num text-xs text-muted-foreground">
+                        {Number(adv.amount).toLocaleString("en-US")} {adv.currency === "IQD" ? uiCopy("د.ع") : "$"} &middot; {adv.requestDate}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {adv.numberOfInstallments > 1 && (
-                      <span className="text-xs text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/30 px-2 py-0.5 rounded-full">
-                        {adv.numberOfInstallments} أقساط
-                      </span>
+                      <span className="counter-status border border-[#c9c3b8] bg-[#e3e9f1] text-[#112b4f]">
+                        {adv.numberOfInstallments}{uiCopy(" أقساط")}</span>
                     )}
-                    <Badge className={`text-[10px] ${statusColors[adv.status]}`}>
+                    <Badge className={`text-[0.75rem] ${statusColors[adv.status]}`}>
                       {statusLabels[adv.status]}
                     </Badge>
                     {adv.status === "pending" && (
                       <div className="flex gap-1">
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-green-600 hover:bg-green-50" onClick={() => approveMutation.mutate({ id: adv.id })}>
+                        <Button size="icon" variant="ghost" className="h-8 w-8 text-[#2b7a4b] hover:bg-[#eef5f3]" aria-label={uiCopy("قبول السلفة")} onClick={() => approveMutation.mutate({ id: adv.id })}>
                           <Check className="w-4 h-4" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-red-600 hover:bg-red-50" onClick={() => rejectMutation.mutate({ id: adv.id })}>
+                        <Button size="icon" variant="ghost" className="h-8 w-8 text-[#c2362b] hover:bg-[#f6ecea]" aria-label={uiCopy("رفض السلفة")} onClick={() => rejectMutation.mutate({ id: adv.id })}>
                           <X className="w-4 h-4" />
                         </Button>
                       </div>
                     )}
                     {adv.numberOfInstallments > 1 && adv.status === "approved" && (
-                      <Button size="icon" variant="ghost" className="h-7 w-7"
+                      <Button size="icon" variant="ghost" className="h-8 w-8"
+                        aria-label={expandedId === adv.id ? uiCopy("إخفاء تفاصيل الأقساط") : uiCopy("عرض تفاصيل الأقساط")}
                         onClick={() => setExpandedId(expandedId === adv.id ? null : adv.id)}>
                         {expandedId === adv.id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </Button>
@@ -157,13 +158,13 @@ export function HRAdvances() {
                   </div>
                 </div>
                 {adv.reason && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 pr-[52px]">السبب: {adv.reason}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 pr-[52px]">{uiCopy("السبب: ")}{adv.reason}</p>
                 )}
                 {adv.numberOfInstallments > 1 && (
                   <div className="mt-2 pr-[52px]">
                     <div className="flex items-center gap-2 text-xs">
                       <CreditCard className="w-3.5 h-3.5 text-gray-400" />
-                      <span className="text-gray-500">القسط الشهري: {Number(adv.monthlyInstallment || Math.ceil(adv.amount / adv.numberOfInstallments)).toLocaleString()} {adv.currency === "IQD" ? "د.ع" : "$"}</span>
+                      <span className="text-gray-500">{uiCopy("القسط الشهري: ")}{Number(adv.monthlyInstallment || Math.ceil(adv.amount / adv.numberOfInstallments)).toLocaleString("en-US")} {adv.currency === "IQD" ? uiCopy("د.ع") : "$"}</span>
                     </div>
                   </div>
                 )}
@@ -182,14 +183,14 @@ export function HRAdvances() {
       <Dialog open={showForm} onOpenChange={(open) => { if (!open) setShowForm(false); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>تسجيل سلفة جديدة</DialogTitle>
+            <DialogTitle>{uiCopy("تسجيل سلفة جديدة")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div>
-              <Label>الموظف *</Label>
+              <Label>{uiCopy("الموظف *")}</Label>
               <select value={form.employeeId} onChange={e => setForm(f => ({ ...f, employeeId: e.target.value }))}
-                className="w-full mt-1 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1e1e3a] p-2 text-sm">
-                <option value="">اختر الموظف</option>
+                className="mt-1 h-11 w-full rounded-[3px] border border-input bg-background px-3 text-sm">
+                <option value="">{uiCopy("اختر الموظف")}</option>
                 {(employees as any[]).map((e: any) => (
                   <option key={e.id} value={e.id}>{e.name}</option>
                 ))}
@@ -197,44 +198,44 @@ export function HRAdvances() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>المبلغ *</Label>
+                <Label>{uiCopy("المبلغ *")}</Label>
                 <Input type="number" min={1} value={form.amount || ""} onChange={(e) => setForm(f => ({ ...f, amount: Number(e.target.value) }))} />
               </div>
               <div>
-                <Label>العملة</Label>
+                <Label>{uiCopy("العملة")}</Label>
                 <select value={form.currency} onChange={e => setForm(f => ({ ...f, currency: e.target.value as any }))}
-                  className="w-full mt-1 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1e1e3a] p-2 text-sm">
-                  <option value="IQD">دينار عراقي</option>
-                  <option value="USD">دولار أمريكي</option>
+                  className="mt-1 h-11 w-full rounded-[3px] border border-input bg-background px-3 text-sm">
+                  <option value="IQD">{uiCopy("دينار عراقي")}</option>
+                  <option value="USD">{uiCopy("دولار أمريكي")}</option>
                 </select>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>عدد الأقساط</Label>
+                <Label>{uiCopy("عدد الأقساط")}</Label>
                 <Input type="number" min={1} max={24} value={form.numberOfInstallments}
                   onChange={(e) => setForm(f => ({ ...f, numberOfInstallments: Math.max(1, Number(e.target.value)) }))} />
               </div>
               <div>
-                <Label>القسط الشهري</Label>
-                <div className="mt-1 rounded-lg border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/5 p-2 text-sm text-gray-700 dark:text-gray-300">
-                  {monthlyInstallment.toLocaleString()} {form.currency === "IQD" ? "د.ع" : "$"}
+                <Label>{uiCopy("القسط الشهري")}</Label>
+                <div className="counter-num mt-1 rounded-[3px] border border-[var(--counter-line)] bg-[var(--counter-bar)] p-2 text-sm text-foreground">
+                  {monthlyInstallment.toLocaleString("en-US")} {form.currency === "IQD" ? uiCopy("د.ع") : "$"}
                 </div>
               </div>
             </div>
             <div>
-              <Label>تاريخ الطلب</Label>
+              <Label>{uiCopy("تاريخ الطلب")}</Label>
               <Input type="date" value={form.requestDate} onChange={(e) => setForm(f => ({ ...f, requestDate: e.target.value }))} />
             </div>
             <div>
-              <Label>السبب</Label>
+              <Label>{uiCopy("السبب")}</Label>
               <Textarea value={form.reason} onChange={(e) => setForm(f => ({ ...f, reason: e.target.value }))} rows={2} />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowForm(false)}>إلغاء</Button>
+            <Button variant="outline" onClick={() => setShowForm(false)}>{uiCopy("إلغاء")}</Button>
             <Button onClick={handleSubmit} disabled={createMutation.isPending}>
-              {createMutation.isPending ? "جاري الحفظ..." : "تسجيل السلفة"}
+              {createMutation.isPending ? uiCopy("جاري الحفظ...") : uiCopy("تسجيل السلفة")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -244,35 +245,33 @@ export function HRAdvances() {
 }
 
 function InstallmentsDetail({ advanceId, onPay }: { advanceId: string; onPay: (id: string) => void }) {
+  const uiCopy = useDisplayCopy();
   const { data: installments = [], isLoading } = trpc.hr.installments.listByAdvance.useQuery({ advanceId });
 
   if (isLoading) return <div className="px-4 pb-4"><div className="animate-pulse h-8 bg-gray-100 dark:bg-white/5 rounded" /></div>;
 
   if ((installments as any[]).length === 0) {
-    return <div className="px-4 pb-4 text-xs text-gray-400">لا توجد أقساط مسجلة بعد</div>;
+    return <div className="px-4 pb-4 text-xs text-gray-400">{uiCopy("لا توجد أقساط مسجلة بعد")}</div>;
   }
 
   return (
-    <div className="border-t border-gray-100 dark:border-white/5 px-4 pb-4 pt-3">
-      <p className="text-xs font-medium text-gray-600 dark:text-gray-300 mb-2">تفاصيل الأقساط:</p>
+    <div className="border-t border-[var(--counter-grid)] px-4 pb-4 pt-3">
+      <p className="text-xs font-medium text-gray-600 dark:text-gray-300 mb-2">{uiCopy("تفاصيل الأقساط:")}</p>
       <div className="space-y-2">
         {(installments as any[]).map((inst: any, idx: number) => (
-          <div key={inst.id} className="flex items-center justify-between text-xs bg-gray-50 dark:bg-white/5 rounded-lg px-3 py-2">
+          <div key={inst.id} className="flex items-center justify-between rounded-[3px] bg-[var(--counter-bar)] px-3 py-2 text-xs">
             <div className="flex items-center gap-2">
-              <span className="text-gray-500">قسط {idx + 1}</span>
-              <span className="font-medium text-gray-700 dark:text-gray-300">{Number(inst.amount).toLocaleString()}</span>
+              <span className="text-gray-500">{uiCopy("قسط ")}{idx + 1}</span>
+              <span className="font-medium text-gray-700 dark:text-gray-300">{Number(inst.amount).toLocaleString("en-US")}</span>
               <span className="text-gray-400">{formatDate(inst.dueDate)}</span>
             </div>
             <div className="flex items-center gap-2">
               {inst.isPaid ? (
-                <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 text-[10px]">
-                  مدفوع {inst.paidAt ? `(${inst.paidAt.split("T")[0]})` : ""}
+                <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 text-[0.75rem]">{uiCopy("مدفوع ")}{inst.paidAt ? `(${inst.paidAt.split("T")[0]})` : ""}
                 </Badge>
               ) : (
-                <Button size="sm" variant="outline" className="h-6 text-[10px] px-2 rounded-md"
-                  onClick={() => onPay(inst.id)}>
-                  تسجيل دفع
-                </Button>
+                <Button size="sm" variant="outline" className="h-6 text-[0.75rem] px-2 rounded-md"
+                  onClick={() => onPay(inst.id)}>{uiCopy("تسجيل دفع")}</Button>
               )}
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Spin Wheel Modal - Fun, game-like prize wheel experience
  * Features: SVG wheel, smooth CSS animation, confetti particles, sound effects feel
@@ -192,6 +193,7 @@ export function SpinWheelModal({
   customerName,
   invoiceTotal,
 }: SpinWheelModalProps) {
+  const uiCopy = useDisplayCopy();
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState<SpinResult | null>(null);
   const [showResult, setShowResult] = useState(false);
@@ -315,15 +317,13 @@ export function SpinWheelModal({
               className="inline-flex items-center gap-2 px-4 py-1.5 bg-gradient-to-r from-amber-500/20 to-orange-500/20 rounded-full mb-2 border border-amber-500/30"
             >
               <Sparkles className="w-4 h-4 text-amber-400" />
-              <span className="text-amber-300 text-xs font-bold tracking-wide">عجلة الحظ</span>
+              <span className="text-amber-300 text-xs font-bold tracking-wide">{uiCopy("عجلة الحظ")}</span>
               <Sparkles className="w-4 h-4 text-amber-400" />
             </motion.div>
             <h3 className="text-white text-lg font-bold">
-              {customerName ? `مبروك ${customerName}!` : "مبروك! لديك فرصة"}
+              {customerName ? uiCopy`مبروك ${customerName}!` : uiCopy("مبروك! لديك فرصة")}
             </h3>
-            <p className="text-white/50 text-xs mt-1">
-              فاتورة <span className="text-amber-400 font-semibold">{invoiceTotal.toLocaleString()}</span> IQD تؤهلك لتدوير العجلة
-            </p>
+            <p className="text-white/50 text-xs mt-1">{uiCopy("فاتورة ")}<span className="text-amber-400 font-semibold">{invoiceTotal.toLocaleString("en-US")}</span>{uiCopy(" IQD تؤهلك لتدوير العجلة")}</p>
           </div>
 
           {/* Wheel Section */}
@@ -378,14 +378,10 @@ export function SpinWheelModal({
                       transition={{ duration: 1, repeat: Infinity }}
                       className="flex items-center gap-2"
                     >
-                      <RotatingIcon />
-                      جاري التدوير...
-                    </motion.span>
+                      <RotatingIcon />{uiCopy("جاري التدوير...")}</motion.span>
                   ) : (
                     <span className="flex items-center gap-2">
-                      <Gift className="w-5 h-5" />
-                      دوّر العجلة!
-                    </span>
+                      <Gift className="w-5 h-5" />{uiCopy("دوّر العجلة!")}</span>
                   )}
                 </Button>
               </motion.div>
@@ -405,7 +401,7 @@ export function SpinWheelModal({
                       className="flex items-center justify-center gap-2"
                     >
                       <PartyPopper className="w-6 h-6 text-amber-400" />
-                      <span className="text-white text-xl font-bold">مبروك!</span>
+                      <span className="text-white text-xl font-bold">{uiCopy("مبروك!")}</span>
                       <PartyPopper className="w-6 h-6 text-amber-400" />
                     </motion.div>
                     <motion.div
@@ -415,13 +411,13 @@ export function SpinWheelModal({
                       className="bg-gradient-to-br from-amber-500/20 to-orange-500/10 rounded-2xl p-5 border border-amber-500/30 shadow-inner"
                     >
                       <Trophy className="w-8 h-8 text-amber-400 mx-auto mb-2" />
-                      <p className="text-amber-300 text-sm font-medium mb-1">ربحت</p>
+                      <p className="text-amber-300 text-sm font-medium mb-1">{uiCopy("ربحت")}</p>
                       <p className="text-white text-2xl font-bold">{result?.prize.name}</p>
                       {result?.prize.value && (
                         <p className="text-white/60 text-sm mt-2 bg-white/5 rounded-lg px-3 py-1 inline-block">
-                          {result.prize.type === "bonus_points" ? `${result.prize.value} نقطة` :
-                           result.prize.type === "discount_next" ? `خصم ${result.prize.value}%` :
-                           result.prize.type === "discount_fixed" ? `خصم ${parseInt(result.prize.value).toLocaleString()} IQD` :
+                          {result.prize.type === "bonus_points" ? uiCopy`${result.prize.value} نقطة` :
+                           result.prize.type === "discount_next" ? uiCopy`خصم ${result.prize.value}%` :
+                           result.prize.type === "discount_fixed" ? uiCopy`خصم ${parseInt(result.prize.value).toLocaleString("en-US")} IQD` :
                            result.prize.value}
                         </p>
                       )}
@@ -434,17 +430,15 @@ export function SpinWheelModal({
                     className="py-2"
                   >
                     <div className="text-4xl mb-2">🍀</div>
-                    <p className="text-white/80 text-lg font-medium">حظ أوفر!</p>
-                    <p className="text-white/40 text-sm mt-1">جرّب حظك المرة القادمة</p>
+                    <p className="text-white/80 text-lg font-medium">{uiCopy("حظ أوفر!")}</p>
+                    <p className="text-white/40 text-sm mt-1">{uiCopy("جرّب حظك المرة القادمة")}</p>
                   </motion.div>
                 )}
                 <Button
                   onClick={handleClose}
                   variant="outline"
                   className="w-full mt-3 border-white/20 text-white hover:bg-white/10 rounded-xl h-11"
-                >
-                  إغلاق
-                </Button>
+                >{uiCopy("إغلاق")}</Button>
               </motion.div>
             )}
           </div>

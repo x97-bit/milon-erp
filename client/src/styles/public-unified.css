@@ -1,0 +1,180 @@
+/* Milon Quiet Luxury. Public scope only; no Counter or workspace token changes. */
+.counter-page.milon-public,
+.dark .counter-page.milon-public {
+  --public-canvas: #fbfaf7;
+  --public-surface: #fff;
+  --public-ink: #17283b;
+  --public-muted: #6e675d;
+  --public-action: #112b4f;
+  --public-action-hover: #183b68;
+  --public-accent: #b65422;
+  --public-line-soft: #e3ded5;
+  --public-control-border: #8a8378;
+  --public-focus: #b65422;
+  --public-on-action: #fff;
+  /* Keep inherited Counter/brand utilities readable here without changing the
+     persisted workspace theme or any token outside this public page. */
+  --counter-window: var(--public-canvas);
+  --counter-bar: var(--public-canvas);
+  --counter-panel: var(--public-surface);
+  --counter-line: var(--public-control-border);
+  --counter-grid: var(--public-line-soft);
+  --counter-text: var(--public-ink);
+  --counter-muted: var(--public-muted);
+  --counter-navy: var(--public-action);
+  --counter-orange: var(--public-accent);
+  --background: var(--public-canvas);
+  --foreground: var(--public-ink);
+  --card: var(--public-surface);
+  --card-foreground: var(--public-ink);
+  background: var(--public-canvas);
+  color: var(--public-ink);
+  color-scheme: light;
+  min-height: 100dvh;
+  font-family: "Cairo", "Segoe UI", Tahoma, sans-serif;
+}
+.milon-public .public-shell { min-height: 100dvh; display: flex; flex-direction: column; }
+.milon-public .public-container { width: min(1200px, 100%); margin-inline: auto; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.milon-public :is(h1,h2,h3,p) { margin: 0; text-wrap: pretty; }
+.milon-public :is(h1,h2,h3) { color: var(--public-ink); letter-spacing: 0; }
+.milon-public a { text-decoration: none; }
+.milon-public button { font: inherit; cursor: pointer; }
+.milon-public :is(a,button,input):focus-visible { outline: 2px solid var(--public-focus); outline-offset: 4px; }
+.milon-public .public-header { position: sticky; top: 0; z-index: 50; padding-top: env(safe-area-inset-top, 0px); background: var(--public-canvas); border-bottom: 1px solid var(--public-line-soft); }
+.milon-public .public-header-row { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.milon-public .public-brand { display: inline-flex; flex-shrink: 0; align-items: center; min-height: 44px; border-radius: 10px; }
+.milon-public .public-desktop-nav { display: flex; gap: 28px; }
+.milon-public .public-desktop-nav :is(button,a) { display: inline-flex; align-items: center; border: 0; background: transparent; color: var(--public-muted); min-height: 44px; font-size: 14px; font-weight: 600; }
+.milon-public .public-desktop-nav :is(button,a):hover,
+.milon-public .public-desktop-nav a[aria-current="page"] { color: var(--public-action); }
+.milon-public .public-header-actions { display: flex; align-items: center; gap: 16px; }
+.milon-public .public-header-spacer { flex: 1; }
+.milon-public .public-language { padding: 0 8px; min-height: 44px; border: 0; background: transparent; color: var(--public-muted); font-size: 13px; font-weight: 600; border-radius: 10px; }
+.milon-public .public-language:hover { color: var(--public-accent); }
+.milon-public .public-back { display: inline-flex; align-items: center; min-height: 44px; gap: 8px; color: var(--public-muted); font-size: 14px; font-weight: 600; }
+.milon-public .public-menu-toggle { display: none; border: 1px solid var(--public-line-soft); border-radius: 10px; width: 44px; height: 44px; background: var(--public-surface); color: var(--public-ink); align-items: center; justify-content: center; }
+.milon-public .public-mobile-menu { position: absolute; inset-inline: 16px; top: 100%; padding: 16px; display: flex; flex-direction: column; gap: 4px; background: var(--public-surface); border: 1px solid var(--public-line-soft); border-radius: 12px; box-shadow: 0 12px 32px rgb(23 40 59 / .08); max-height: calc(100dvh - 100px - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+.milon-public .public-mobile-menu > :is(button,a) { min-height: 44px; display: flex; align-items: center; padding: 10px 14px; text-align: start; border: 0; background: transparent; color: var(--public-ink); border-radius: 10px; }
+.milon-public .public-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 12px 24px; border: 1px solid var(--public-action); border-radius: 10px; background: var(--public-action); color: var(--public-on-action); font-size: 16px; font-weight: 650; line-height: 1.4; transition: background-color 160ms, transform 160ms; }
+.milon-public .public-button:hover:not(:disabled) { background: var(--public-action-hover); }
+.milon-public .public-button:active:not(:disabled) { transform: scale(.985); }
+.milon-public .public-button:disabled { opacity: .75; cursor: wait; }
+.milon-public .public-button-small { min-height: 44px; padding: 10px 18px; font-size: 14px; }
+.milon-public .public-button-secondary { background: transparent; color: var(--public-action); border-color: var(--public-control-border); }
+.milon-public .public-button-secondary:hover:not(:disabled) { background: var(--public-surface); }
+.milon-public .public-mobile-menu > .public-button { background: var(--public-action); color: var(--public-on-action); }
+.milon-public .public-eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; color: var(--public-muted); font-size: 13px; font-weight: 600; }
+.milon-public .public-eyebrow::before { content: ""; width: 24px; height: 2px; background: var(--public-accent); }
+.milon-public .public-hero { display: grid; grid-template-columns: 1fr 1.05fr; gap: 64px; align-items: center; padding-block: clamp(64px, 8vw, 104px); }
+.milon-public .public-hero-title { color: var(--public-ink); font-size: clamp(44px, 4.6vw, 64px); font-weight: 750; line-height: 1.3; }
+.milon-public .public-accent { color: var(--public-accent); }
+.milon-public .public-hero-description { margin-top: 24px; color: var(--public-muted); font-size: 17px; line-height: 1.85; max-width: 480px; }
+.milon-public .public-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.milon-public .public-trial-note { display: flex; align-items: center; gap: 8px; margin-top: 18px; color: var(--public-muted); font-size: 13px; line-height: 1.7; }
+.milon-public .public-trial-note svg { color: var(--public-accent); }
+.milon-public .public-product-image { overflow: hidden; border-radius: 16px; background: var(--public-surface); }
+.milon-public .public-product-image img { display: block; width: 100%; height: auto; object-fit: contain; }
+.milon-public .public-product-caption { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; font-size: 12px; color: var(--public-muted); }
+.milon-public .public-section { padding-block: 72px; border-top: 1px solid var(--public-line-soft); }
+.milon-public .public-section-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; margin-bottom: 40px; }
+.milon-public .public-section-title { font-size: clamp(28px, 3vw, 36px); line-height: 1.45; font-weight: 750; }
+.milon-public .public-section-description { color: var(--public-muted); font-size: 15px; line-height: 1.8; max-width: 400px; }
+.milon-public .public-features { display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px 28px; }
+.milon-public .public-feature { padding-top: 20px; border-top: 1px solid var(--public-line-soft); }
+.milon-public .public-feature svg { color: var(--public-accent); width: 23px; height: 23px; margin-bottom: 18px; stroke-width: 1.8; }
+.milon-public .public-feature h3 { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+.milon-public .public-feature p { color: var(--public-muted); font-size: 14px; line-height: 1.85; }
+.milon-public .public-explainer { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; }
+.milon-public .public-explainer-image { border-radius: 16px; background: var(--public-surface); overflow: hidden; }
+.milon-public .public-explainer-image img { display: block; width: 100%; height: auto; object-fit: contain; }
+.milon-public .public-benefits { margin-top: 28px; display: grid; gap: 20px; }
+.milon-public .public-benefit { display: flex; align-items: flex-start; gap: 12px; }
+.milon-public .public-benefit svg { color: var(--public-accent); flex-shrink: 0; margin-top: 5px; }
+.milon-public .public-benefit h3 { font-size: 16px; font-weight: 700; }
+.milon-public .public-benefit p { margin-top: 5px; color: var(--public-muted); font-size: 14px; line-height: 1.8; }
+.milon-public .public-trial { display: flex; align-items: center; justify-content: space-between; gap: 48px; }
+.milon-public .public-trial p { margin-top: 16px; color: var(--public-muted); font-size: 15px; line-height: 1.8; max-width: 640px; }
+.milon-public .public-trial-action { display: flex; flex-shrink: 0; flex-direction: column; align-items: center; gap: 12px; }
+.milon-public .public-trial-action p { font-size: 13px; margin: 0; }
+.milon-public .public-trial-action p a { color: var(--public-action); text-decoration: underline; text-underline-offset: 4px; }
+.milon-public .public-footer { border-top: 1px solid var(--public-line-soft); padding-block: 32px max(20px, env(safe-area-inset-bottom, 0px)); }
+.milon-public .public-footer-row { display: flex; justify-content: space-between; align-items: center; gap: 32px; }
+.milon-public .public-footer-row p { margin-top: 10px; color: var(--public-muted); font-size: 13px; }
+.milon-public .public-footer-row nav { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; }
+.milon-public .public-footer-row nav a { display: inline-flex; align-items: center; min-height: 44px; color: var(--public-muted); font-size: 13px; }
+.milon-public .public-copyright { margin-top: 28px; text-align: center; font-size: 12px; color: var(--public-muted); }
+.milon-public .public-auth-footer { margin-top: auto; padding: 12px 16px max(16px, env(safe-area-inset-bottom, 0px)); text-align: center; color: var(--public-muted); font-size: 12px; }
+/* The auth page shares the header, canvas and control geometry; only its composition differs. */
+.milon-public .login-main { flex: 1; width: min(1200px, 100%); margin-inline: auto; padding: 32px 24px; display: grid; grid-template-columns: 1fr 1fr; align-content: center; align-items: center; gap: 64px; }
+.milon-public .login-form-section { width: 100%; max-width: 420px; margin-inline: auto; }
+.milon-public .login-intro { margin-bottom: 24px; }
+.milon-public .login-intro h1 { font-size: 32px; line-height: 1.4; font-weight: 750; color: var(--public-ink); }
+.milon-public .login-intro p { margin-top: 8px; color: var(--public-muted); font-size: 15px; line-height: 1.75; }
+.milon-public .login-form { display: flex; flex-direction: column; gap: 18px; }
+.milon-public .login-field label { display: block; font-size: 14px; font-weight: 650; line-height: 1.5; margin-bottom: 8px; color: var(--public-ink); }
+.milon-public .login-input-wrap { position: relative; }
+.milon-public .login-input { display: block; width: 100%; height: 48px; min-height: 48px; padding: 0 44px 0 16px; border: 1px solid var(--public-control-border); border-radius: 10px; background: var(--public-surface); color: var(--public-ink); font: inherit; font-size: 16px; line-height: 1.5; }
+.milon-public .login-input:focus-visible { outline-offset: 2px; }
+.milon-public .login-input::placeholder { color: var(--public-muted); opacity: 1; }
+.milon-public .login-password-input { padding-left: 52px; }
+.milon-public .login-field-icon { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--public-muted); width: 18px; height: 18px; pointer-events: none; }
+.milon-public .login-password-toggle { position: absolute; left: 2px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; color: var(--public-muted); border-radius: 8px; }
+.milon-public .public-shell[dir="ltr"] .login-input { padding-left: 44px; padding-right: 16px; }
+.milon-public .public-shell[dir="ltr"] .login-password-input { padding-right: 52px; }
+.milon-public .public-shell[dir="ltr"] .login-field-icon { left: 16px; right: auto; }
+.milon-public .public-shell[dir="ltr"] .login-password-toggle { right: 2px; left: auto; }
+.milon-public .login-remember { min-height: 44px; display: flex; gap: 10px; align-items: center; }
+.milon-public .login-remember input { width: 18px; height: 18px; accent-color: var(--public-accent); }
+.milon-public .login-remember label { min-height: 44px; display: inline-flex; align-items: center; color: var(--public-muted); font-size: 14px; font-weight: 500; }
+.milon-public .login-submit { width: 100%; }
+.milon-public .login-session-notice { display: flex; align-items: flex-start; gap: 10px; background: #fff5eb; color: #7a3f0c; border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.6; margin-bottom: 16px; }
+.milon-public .login-illustration { min-width: 0; }
+.milon-public .login-illustration-copy h2 { font-size: 30px; font-weight: 750; line-height: 1.5; }
+.milon-public .login-illustration-copy p { font-size: 15px; color: var(--public-muted); line-height: 1.85; margin-top: 12px; }
+.milon-public .login-product-image { margin-top: 24px; border-radius: 16px; overflow: hidden; background: var(--public-surface); }
+.milon-public .login-product-image img { display: block; width: 100%; height: auto; max-height: min(350px, calc(100dvh - 280px)); object-fit: contain; }
+@media (max-width: 1023px) {
+  .milon-public .public-hero { gap: 32px; }
+  .milon-public .public-hero-title { font-size: 44px; }
+  .milon-public .public-features { grid-template-columns: repeat(2, 1fr); }
+  .milon-public .public-explainer { gap: 32px; }
+  .milon-public .login-main { grid-template-columns: 1fr; }
+  .milon-public .login-illustration { display: none; }
+}
+@media (max-width: 767px) {
+  .milon-public .public-container { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .milon-public .public-header { padding-top: calc(env(safe-area-inset-top, 0px) + 8px); }
+  .milon-public .public-header-row { gap: 8px; }
+  .milon-public .public-header-actions { gap: 8px; }
+  .milon-public .public-desktop-nav, .milon-public .public-header-login { display: none; }
+  .milon-public .public-menu-toggle { display: flex; }
+  .milon-public .public-hero { grid-template-columns: 1fr; padding-block: 40px 48px; gap: 32px; }
+  .milon-public .public-hero-title { font-size: clamp(34px, 7.5vw, 40px); }
+  .milon-public .public-hero-description { margin-top: 18px; font-size: 16px; }
+  .milon-public .public-hero-actions { margin-top: 24px; }
+  .milon-public .public-hero-actions .public-button { padding-inline: 18px; }
+  .milon-public .public-eyebrow { margin-bottom: 16px; font-size: 12px; }
+  .milon-public .public-section { padding-block: 48px; }
+  .milon-public .public-section-heading { flex-direction: column; align-items: flex-start; gap: 16px; margin-bottom: 32px; }
+  .milon-public .public-explainer { grid-template-columns: 1fr; }
+  .milon-public .public-trial { flex-direction: column; align-items: stretch; gap: 24px; }
+  .milon-public .public-trial-action { align-items: flex-start; }
+  .milon-public .public-footer-row { flex-direction: column; align-items: flex-start; gap: 24px; }
+  .milon-public .public-footer-row nav { gap: 16px; }
+  .milon-public .login-main { padding: 24px 16px; }
+  .milon-public .public-back { gap: 4px; font-size: 12px; }
+  .milon-public .public-back svg { display: none; }
+}
+@media (max-height: 700px) {
+  .milon-public .login-main { padding-block: 16px; }
+  .milon-public .login-intro { margin-bottom: 16px; }
+  .milon-public .login-intro h1 { font-size: 28px; }
+  .milon-public .login-intro p { margin-top: 6px; line-height: 1.6; }
+  .milon-public .login-form { gap: 12px; }
+  .milon-public .login-product-image { margin-top: 16px; }
+}
+@media (max-height: 480px) { .milon-public .login-main { align-content: start; } }
+@media (prefers-reduced-motion: reduce) {
+  .milon-public :is(a,button) { transition: none; }
+  .milon-public .login-form-section { animation: none; }
+}

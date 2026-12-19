@@ -1,3 +1,4 @@
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
  * Professional Invoice Preview - Enhanced Design
  * Elegant, clean layout with premium typography and spacing
@@ -11,6 +12,7 @@ import type { BusinessSettings } from "@/hooks/useBusinessSettings";
 import { InvoiceQRCode } from "./InvoiceQRCode";
 import type { InvoiceQRData } from "./InvoiceQRCode";
 import { resolveStoreLogoUrl } from "@shared/brand";
+import { formatInvoiceNumber } from "@/lib/invoiceNumber";
 
 interface InvoiceProps {
   entry: SalesEntry;
@@ -56,10 +58,14 @@ function formatWarrantyEndDate(saleDate: string, period: WarrantyPeriod | undefi
 
 export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
   ({ entry, businessSettings }, ref) => {
-    const storeNameArabic = businessSettings.storeNameArabic || "متجر ميلون";
-    const storeNameEnglish = (businessSettings.storeNameEnglish || "Milon Store").toUpperCase();
+    const uiCopy = useDisplayCopy();
+    const displayLocale = useDisplayLocale();
+    const storeNameArabic = businessSettings.storeNameArabic || "";
+    const storeNameEnglish = (businessSettings.storeNameEnglish || "").toUpperCase();
+    // Merchant slots show only an owner-selected logo, never the platform default.
+    const logoSrc = resolveStoreLogoUrl(businessSettings.logoUrl);
     
-    const invoiceNumber = `SN${String(entry.invoiceNumber || 1).padStart(4, '0')}`;
+    const invoiceNumber = formatInvoiceNumber(entry.invoiceNumber);
     const items: SaleItem[] = entry.items || [
       {
         inventoryId: "",
@@ -76,7 +82,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
     const hasQuantity = items.some(i => (i.quantity || 1) > 1);
     
     // Discount
-    const itemsSubtotal = items.reduce((sum, item) => sum + (item.priceDinar || 0) * (item.quantity || 1), 0);
+    const itemsSubtotal = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.priceDinar || 0) * (item.quantity || 1), 0);
     const subtotal = entry.subtotalDinar || itemsSubtotal;
     const finalTotal = entry.priceDinar;
     const discountAmount = entry.discountAmount || (subtotal - finalTotal);
@@ -86,7 +92,9 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
       : entry.discountType === "fixed" 
         ? `${formatDinar(entry.discountValue || 0)}` 
         : "";
-    const totalQty = items.reduce((sum, item) => sum + (item.quantity || 1), 0);
+    const totalQty = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.quantity || 1), 0);
+    // Partial sale: show what was paid at the counter and what stayed on the customer's account.
+    const showPartial = entry.saleType === "partial" && (entry.paidNowDinar || 0) > 0 && (entry.remainingDinar || 0) > 0;
 
     // Premium Color Palette
     const primaryColor = '#000000';    // Deep navy
@@ -107,7 +115,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
           minHeight: "297mm",
           margin: "0 auto",
           backgroundColor: "#ffffff",
-          fontFamily: "'Cairo', 'Segoe UI', Arial, sans-serif",
+          fontFamily: displayLocale === "ckb" ? "'Milon Sorani', 'Cairo', sans-serif" : "'Cairo', 'Segoe UI', Arial, sans-serif",
           fontSize: "13px",
           color: textPrimary,
           position: "relative",
@@ -128,7 +136,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
         }}>
           {/* Logo + Store Info */}
           <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-            <div style={{
+            {logoSrc && <div style={{
               width: "72px",
               height: "72px",
               borderRadius: "50%",
@@ -143,8 +151,8 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               padding: "6px",
             }}>
               <img
-                src={resolveStoreLogoUrl(businessSettings.logoUrl)}
-                alt="Logo"
+                src={logoSrc}
+                alt="Store logo"
                 crossOrigin="anonymous"
                 style={{
                   maxHeight: "58px",
@@ -152,7 +160,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
                   objectFit: "contain",
                 }}
               />
-            </div>
+            </div>}
             <div>
               <div style={{ fontSize: "24px", fontWeight: 800, color: primaryColor, lineHeight: 1.2 }}>
                 {storeNameArabic}
@@ -184,9 +192,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               fontWeight: 800,
               letterSpacing: "1px",
               boxShadow: "none",
-            }}>
-              فاتورة مبيعات
-            </div>
+            }}>{uiCopy("فاتورة مبيعات")}</div>
             <div style={{ fontSize: "10px", color: textSecondary, marginTop: "6px", fontWeight: 500 }}>Sales Invoice</div>
           </div>
         </div>
@@ -213,26 +219,24 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               color: accentColor,
               textTransform: "uppercase",
               letterSpacing: "0.5px",
-            }}>
-              بيانات الفاتورة
-            </div>
+            }}>{uiCopy("بيانات الفاتورة")}</div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
                 <tr>
-                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, width: "40%", borderBottom: `1px solid ${borderColor}` }}>رقم الفاتورة</td>
+                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, width: "40%", borderBottom: `1px solid ${borderColor}` }}>{uiCopy("رقم الفاتورة")}</td>
                   <td style={{ padding: "7px 12px", fontSize: "13px", fontWeight: 700, direction: "ltr", textAlign: "center", borderBottom: `1px solid ${borderColor}`, color: accentColor }}>{invoiceNumber}</td>
                 </tr>
                 <tr>
-                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderBottom: `1px solid ${borderColor}` }}>التاريخ</td>
+                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderBottom: `1px solid ${borderColor}` }}>{uiCopy("التاريخ")}</td>
                   <td style={{ padding: "7px 12px", fontSize: "12px", fontWeight: 600, direction: "ltr", textAlign: "center", borderBottom: `1px solid ${borderColor}` }}>{formatDate(entry.saleDate)}</td>
                 </tr>
                 <tr>
-                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600 }}>الوقت</td>
+                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600 }}>{uiCopy("الوقت")}</td>
                   <td style={{ padding: "7px 12px", fontSize: "12px", fontWeight: 600, direction: "ltr", textAlign: "center" }}>{formatTime(entry.saleDate)}</td>
                 </tr>
                 {businessSettings.storeNumber && (
                   <tr>
-                    <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderTop: `1px solid ${borderColor}` }}>رقم المحل</td>
+                    <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderTop: `1px solid ${borderColor}` }}>{uiCopy("رقم المحل")}</td>
                     <td style={{ padding: "7px 12px", fontSize: "12px", fontWeight: 600, direction: "ltr", textAlign: "center", borderTop: `1px solid ${borderColor}` }}>{businessSettings.storeNumber}</td>
                   </tr>
                 )}
@@ -255,22 +259,20 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               color: accentColor,
               textTransform: "uppercase",
               letterSpacing: "0.5px",
-            }}>
-              بيانات الأطراف
-            </div>
+            }}>{uiCopy("بيانات الأطراف")}</div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
                 <tr>
-                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, width: "35%", borderBottom: `1px solid ${borderColor}` }}>منظم الفاتورة</td>
+                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, width: "35%", borderBottom: `1px solid ${borderColor}` }}>{uiCopy("منظم الفاتورة")}</td>
                   <td style={{ padding: "7px 12px", fontSize: "13px", fontWeight: 600, borderBottom: `1px solid ${borderColor}` }}>{entry.sellerName}</td>
                 </tr>
                 <tr>
-                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderBottom: `1px solid ${borderColor}` }}>اسم العميل</td>
+                  <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderBottom: `1px solid ${borderColor}` }}>{uiCopy("اسم العميل")}</td>
                   <td style={{ padding: "7px 12px", fontSize: "13px", fontWeight: 700, borderBottom: `1px solid ${borderColor}` }}>{entry.customerName}</td>
                 </tr>
                 {entry.customerPhone && (
                   <tr>
-                    <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600 }}>هاتف العميل</td>
+                    <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600 }}>{uiCopy("هاتف العميل")}</td>
                     <td style={{ padding: "7px 12px", fontSize: "12px", fontWeight: 600, direction: "ltr", textAlign: "right" }}>{entry.customerPhone}</td>
                   </tr>
                 )}
@@ -297,12 +299,12 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
             <thead>
               <tr style={{ background: darkHeaderBg }}>
                 <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>#</th>
-                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "right", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>اسم المادة</th>
+                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "right", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>{uiCopy("اسم المادة")}</th>
                 {hasIMEI && <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>IMEI</th>}
-                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>اللون</th>
-                {hasQuantity && <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>الكمية</th>}
-                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>سعر الوحدة</th>
-                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px" }}>المبلغ الكلي</th>
+                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>{uiCopy("اللون")}</th>
+                {hasQuantity && <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>{uiCopy("الكمية")}</th>}
+                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px", borderLeft: `1px solid rgba(255,255,255,0.1)` }}>{uiCopy("سعر الوحدة")}</th>
+                <th style={{ padding: "10px 12px", fontWeight: 700, color: "#ffffff", textAlign: "center", fontSize: "12px" }}>{uiCopy("المبلغ الكلي")}</th>
               </tr>
             </thead>
             <tbody>
@@ -312,12 +314,13 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
                 const totalPrice = unitPrice * qty;
                 const isEven = index % 2 === 0;
                 return (
-                  <tr key={index} style={{ background: isEven ? "#ffffff" : headerBg }}>
+                  <tr key={index} data-exchanged-out={item.exchangedOut === true ? "true" : undefined} style={{ background: isEven ? "#ffffff" : headerBg }}>
                     <td style={{ padding: "9px 12px", textAlign: "center", fontSize: "12px", fontWeight: 600, color: textSecondary, borderBottom: `1px solid ${borderColor}`, borderLeft: `1px solid ${borderColor}` }}>
                       {index + 1}
                     </td>
                     <td style={{ padding: "9px 12px", textAlign: "right", fontSize: "13px", fontWeight: 600, borderBottom: `1px solid ${borderColor}`, borderLeft: `1px solid ${borderColor}` }}>
                       {item.name || item.model || "-"}
+                      {item.exchangedOut === true && <div style={{ fontSize: "11px", fontWeight: 400 }}>{uiCopy("مستبدل — للتوثيق فقط (ليس بيعاً جديداً)")}</div>}
                     </td>
                     {hasIMEI && (
                       <td style={{ padding: "9px 12px", textAlign: "center", fontSize: "10px", fontFamily: "'Courier New', monospace", direction: "ltr", borderBottom: `1px solid ${borderColor}`, borderLeft: `1px solid ${borderColor}`, color: textSecondary }}>
@@ -333,10 +336,10 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
                       </td>
                     )}
                     <td style={{ padding: "9px 12px", textAlign: "center", fontSize: "12px", fontWeight: 600, direction: "ltr", borderBottom: `1px solid ${borderColor}`, borderLeft: `1px solid ${borderColor}` }}>
-                      {new Intl.NumberFormat("en-US").format(unitPrice)} IQD
+                      {item.exchangedOut === true ? "—" : `${new Intl.NumberFormat("en-US").format(unitPrice)} IQD`}
                     </td>
                     <td style={{ padding: "9px 12px", textAlign: "center", fontSize: "13px", fontWeight: 700, direction: "ltr", borderBottom: `1px solid ${borderColor}` }}>
-                      {new Intl.NumberFormat("en-US").format(totalPrice)} IQD
+                      {item.exchangedOut === true ? "—" : `${new Intl.NumberFormat("en-US").format(totalPrice)} IQD`}
                     </td>
                   </tr>
                 );
@@ -362,7 +365,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
             justifyContent: "space-between",
             background: headerBg,
           }}>
-            <span style={{ fontSize: "12px", fontWeight: 600, color: textSecondary }}>إجمالي الكمية</span>
+            <span style={{ fontSize: "12px", fontWeight: 600, color: textSecondary }}>{uiCopy("إجمالي الكمية")}</span>
             <span style={{ fontSize: "18px", fontWeight: 800, color: primaryColor }}>{totalQty}</span>
           </div>
 
@@ -381,7 +384,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               borderBottom: `1px solid ${borderColor}`,
               background: headerBg,
             }}>
-              <span style={{ fontSize: "11px", fontWeight: 600, color: textSecondary }}>المجموع الفرعي</span>
+              <span style={{ fontSize: "11px", fontWeight: 600, color: textSecondary }}>{uiCopy("المجموع الفرعي")}</span>
               <span style={{ fontSize: "13px", fontWeight: 700, direction: "ltr" }}>{new Intl.NumberFormat("en-US").format(subtotal)} IQD</span>
             </div>
 
@@ -395,8 +398,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
                 borderBottom: `1px solid ${borderColor}`,
                 background: "#fef2f2",
               }}>
-                <span style={{ fontSize: "11px", fontWeight: 600, color: "#dc2626" }}>
-                  الخصم {discountTypeLabel && `(${discountTypeLabel})`}
+                <span style={{ fontSize: "11px", fontWeight: 600, color: "#dc2626" }}>{uiCopy("الخصم ")}{discountTypeLabel && `(${discountTypeLabel})`}
                 </span>
                 <span style={{ fontSize: "13px", fontWeight: 700, color: "#dc2626", direction: "ltr" }}>
                   - {new Intl.NumberFormat("en-US").format(discountAmount)} IQD
@@ -412,11 +414,38 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               padding: "12px 14px",
               background: darkHeaderBg,
             }}>
-              <span style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>الإجمالي النهائي</span>
+              <span style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>{uiCopy("الإجمالي النهائي")}</span>
               <span style={{ fontSize: "18px", fontWeight: 800, color: "#ffffff", direction: "ltr" }}>
                 {new Intl.NumberFormat("en-US").format(finalTotal)} IQD
               </span>
             </div>
+
+            {/* Partial payment split */}
+            {showPartial && (
+              <>
+                <div style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "8px 14px",
+                  borderTop: `1px solid ${borderColor}`,
+                }}>
+                  <span style={{ fontSize: "12px", fontWeight: 700 }}>{uiCopy("الدفعة المقدمة عند البيع")}</span>
+                  <span style={{ fontSize: "13px", fontWeight: 700, direction: "ltr" }}>{new Intl.NumberFormat("en-US").format(entry.paidNowDinar || 0)} IQD</span>
+                </div>
+                <div style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "8px 14px",
+                  borderTop: `1px solid ${borderColor}`,
+                  background: headerBg,
+                }}>
+                  <span style={{ fontSize: "12px", fontWeight: 700 }}>{uiCopy("صافي المسجل على حساب الدين")}</span>
+                  <span style={{ fontSize: "13px", fontWeight: 800, direction: "ltr" }}>{new Intl.NumberFormat("en-US").format(entry.remainingDinar || 0)} IQD</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -437,17 +466,17 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               gap: "6px",
             }}>
               <span style={{ fontSize: "14px" }}>🛡️</span>
-              <span style={{ fontSize: "12px", fontWeight: 700, color: successGreen }}>شهادة الضمان</span>
+              <span style={{ fontSize: "12px", fontWeight: 700, color: successGreen }}>{uiCopy("شهادة الضمان")}</span>
               <span style={{ fontSize: "10px", color: textSecondary, marginRight: "auto" }}>Warranty Certificate</span>
             </div>
             <div style={{ padding: "10px 14px" }}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "8px" }}>
                 <div>
-                  <span style={{ fontSize: "10px", color: textSecondary, display: "block" }}>فترة الضمان</span>
+                  <span style={{ fontSize: "10px", color: textSecondary, display: "block" }}>{uiCopy("فترة الضمان")}</span>
                   <span style={{ fontSize: "13px", fontWeight: 700 }}>{getWarrantyDisplayText(entry.warrantyPeriod, entry.warrantyDays)}</span>
                 </div>
                 <div>
-                  <span style={{ fontSize: "10px", color: textSecondary, display: "block" }}>تاريخ الانتهاء</span>
+                  <span style={{ fontSize: "10px", color: textSecondary, display: "block" }}>{uiCopy("تاريخ الانتهاء")}</span>
                   <span style={{ fontSize: "13px", fontWeight: 700, direction: "ltr", display: "inline-block" }}>
                     {formatWarrantyEndDate(entry.saleDate, entry.warrantyPeriod, entry.warrantyDays)}
                   </span>
@@ -455,14 +484,10 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               </div>
               {entry.warrantyNotes && (
                 <div style={{ fontSize: "11px", color: textSecondary, padding: "6px 0", borderTop: `1px dashed ${borderColor}` }}>
-                  <strong>ملاحظات:</strong> {entry.warrantyNotes}
+                  <strong>{uiCopy("ملاحظات:")}</strong> {entry.warrantyNotes}
                 </div>
               )}
-              <div style={{ fontSize: "10px", color: textSecondary, borderTop: `1px dashed ${borderColor}`, paddingTop: "6px", lineHeight: 1.6 }}>
-                • الضمان لا يشمل الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء
-                <br />
-                • يجب إحضار هذه الفاتورة عند طلب خدمة الضمان
-              </div>
+              <div style={{ fontSize: "10px", color: textSecondary, borderTop: `1px dashed ${borderColor}`, paddingTop: "6px", lineHeight: 1.6 }}>{uiCopy("• الضمان لا يشمل الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء")}<br />{uiCopy("• يجب إحضار هذه الفاتورة عند طلب خدمة الضمان")}</div>
             </div>
           </div>
         )}
@@ -479,7 +504,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
           {/* Seller Signature */}
           <div style={{ flex: 1, textAlign: "center" }}>
             <div style={{ height: "50px", borderBottom: `2px solid ${borderColor}`, marginBottom: "8px" }}></div>
-            <div style={{ fontSize: "12px", color: textSecondary, fontWeight: 700 }}>توقيع البائع</div>
+            <div style={{ fontSize: "12px", color: textSecondary, fontWeight: 700 }}>{uiCopy("توقيع البائع")}</div>
             <div style={{ fontSize: "9px", color: "#94a3b8", marginTop: "2px" }}>Seller Signature</div>
           </div>
 
@@ -503,7 +528,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
           {/* Buyer Signature */}
           <div style={{ flex: 1, textAlign: "center" }}>
             <div style={{ height: "50px", borderBottom: `2px solid ${borderColor}`, marginBottom: "8px" }}></div>
-            <div style={{ fontSize: "12px", color: textSecondary, fontWeight: 700 }}>توقيع المشتري</div>
+            <div style={{ fontSize: "12px", color: textSecondary, fontWeight: 700 }}>{uiCopy("توقيع المشتري")}</div>
             <div style={{ fontSize: "9px", color: "#94a3b8", marginTop: "2px" }}>Buyer Signature</div>
           </div>
         </div>
@@ -515,7 +540,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
           textAlign: "center",
           marginTop: "16px",
         }}>
-          <div style={{ fontSize: "14px", color: primaryColor, fontWeight: 700 }}>شكراً لتعاملكم معنا</div>
+          <div style={{ fontSize: "14px", color: primaryColor, fontWeight: 700 }}>{uiCopy("شكراً لتعاملكم معنا")}</div>
           <div style={{ fontSize: "10px", color: textSecondary, marginTop: "4px", direction: "ltr", letterSpacing: "0.5px" }}>
             {storeNameEnglish} {businessSettings.phone ? `| ${businessSettings.phone}` : ''} {businessSettings.address ? `| ${businessSettings.address}` : ''}
           </div>

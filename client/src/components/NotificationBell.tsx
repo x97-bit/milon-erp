@@ -1,10 +1,42 @@
-import { useState, useRef, useEffect } from "react";
-import { Bell, Check, CheckCheck, ExternalLink, Filter } from "lucide-react";
-import { trpc } from "@/lib/trpc";
-import { motion, AnimatePresence } from "framer-motion";
+import { Spinner } from "@/components/ui/spinner";
+import { useDisplayCopy } from "@/lib/displayCopy";
+import "@/styles/notification-center.css";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Banknote,
+  BarChart3,
+  Bell,
+  CalendarDays,
+  Check,
+  CheckCheck,
+  Clock,
+  CreditCard,
+  ExternalLink,
+  Gift,
+  MessageSquare,
+  Package,
+  ShieldAlert,
+  ShieldCheck,
+  Timer,
+  Wallet,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useLocation } from "wouter";
+import { trpc } from "@/lib/trpc";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspaceHref } from "@/lib/workspaceHistory";
+import { confirmWorkspaceLeave } from "@/lib/navigationLeaveGuard";
+import { internalWorkspaceHref } from "@/lib/workspaceNavigation";
+import { useWorkspaceLanguage, type WorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import {
+  HRNotificationDetailDialog,
+  type HRNotificationRef,
+} from "@/components/HRNotificationDetailDialog";
 
-interface Notification {
+interface StoreNotification {
   id: string;
   type: string;
   category: string;
@@ -16,253 +48,496 @@ interface Notification {
   createdAt: string | Date;
 }
 
+interface HRNotificationRow extends HRNotificationRef {
+  isRead: boolean;
+}
+
+type FeedItem =
+  | { source: "store"; item: StoreNotification }
+  | { source: "hr"; item: HRNotificationRow };
+type NoticeSource = FeedItem["source"];
+type MarkAllState = Partial<Record<NoticeSource, "pending" | "failed" | "done">>;
+
 const CATEGORY_FILTERS = [
-  { key: "all", label: "الكل" },
-  { key: "finance", label: "مالية" },
-  { key: "inventory", label: "مخزون" },
-  { key: "maintenance", label: "صيانة" },
-  { key: "support", label: "دعم" },
-  { key: "system", label: "نظام" },
-  { key: "hr", label: "موظفين" },
+  { key: "all", label: "الكل", englishLabel: "All" },
+  { key: "finance", label: "مالية", englishLabel: "Finance" },
+  { key: "inventory", label: "مخزون", englishLabel: "Inventory" },
+  { key: "maintenance", label: "صيانة", englishLabel: "Maintenance" },
+  { key: "support", label: "دعم", englishLabel: "Support" },
+  { key: "system", label: "نظام", englishLabel: "System" },
+  { key: "hr", label: "موظفين", englishLabel: "Employees" },
 ] as const;
 
+const TYPE_ICON: Record<string, LucideIcon> = {
+  installment_overdue: CreditCard,
+  low_stock: Package,
+  warranty_expiring: ShieldCheck,
+  maintenance_ready: Wrench,
+  maintenance_sla_breach: Timer,
+  debt_overdue: Wallet,
+  subscription_expiring: Clock,
+  support_reply: MessageSquare,
+  daily_summary: BarChart3,
+  leave_approved: CalendarDays,
+  leave_rejected: CalendarDays,
+  advance_approved: Banknote,
+  advance_rejected: Banknote,
+  reward_recorded: Gift,
+  penalty_recorded: ShieldAlert,
+  attendance_alert: AlertTriangle,
+};
+
+const PRIORITY_LABELS = {
+  urgent: { ar: "أولوية عاجلة", en: "Urgent priority" },
+  high: { ar: "أولوية عالية", en: "High priority" },
+  normal: { ar: "أولوية عادية", en: "Normal priority" },
+  low: { ar: "أولوية منخفضة", en: "Low priority" },
+} as const;
+type NoticePriority = keyof typeof PRIORITY_LABELS;
+const priorityOf = (priority: string): NoticePriority =>
+  Object.prototype.hasOwnProperty.call(PRIORITY_LABELS, priority) ? priority as NoticePriority : "normal";
+
+const toTime = (value: string | Date) => (typeof value === "string" ? new Date(value) : value).getTime();
+
+function timeAgo(value: string | Date, language: WorkspaceLanguage = "ar") {
+  const diffMin = Math.floor((Date.now() - toTime(value)) / 60000);
+  if (diffMin < 1) return language === "en" ? "Now" : "الآن";
+  if (diffMin < 60) return language === "en" ? `${diffMin}m ago` : `منذ ${diffMin} د`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return language === "en" ? `${diffHours}h ago` : `منذ ${diffHours} س`;
+  const diffDays = Math.floor(diffHours / 24);
+  return language === "en" ? `${diffDays}d ago` : `منذ ${diffDays} ي`;
+}
+
 export function NotificationBell({ collapsed = false, position = "sidebar" }: { collapsed?: boolean; position?: "sidebar" | "header" }) {
+  const uiCopy = useDisplayCopy();
+  const workspace = useWorkspaceLanguage();
+  // Only the header bell follows workspace locale; retain the sidebar contract.
+  const text = (arabic: string, english: string) => position === "header" ? workspace.text(arabic, english) : arabic;
   const [open, setOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string>("all");
+  const [selectedHr, setSelectedHr] = useState<HRNotificationRef | null>(null);
+  const [markAllState, setMarkAllState] = useState<MarkAllState>({});
+  const [readErrors, setReadErrors] = useState<FeedItem[]>([]);
+  const [retrying, setRetrying] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const [, navigate] = useLocation();
-
-  // Unified store notifications
-  const { data: unreadData } = trpc.storeNotifications.unreadCount.useQuery(undefined, {
-    refetchInterval: 30000,
-  });
-
-  const { data: notifications, isLoading: notificationsLoading, error: notificationsError, refetch: refetchNotifications } = trpc.storeNotifications.list.useQuery(
-    { category: activeCategory === "all" ? undefined : activeCategory, limit: 50 },
-    { enabled: open }
-  );
-
-  // Also get HR notifications count for combined badge
-  const { data: hrUnreadData } = trpc.hr.notifications.unreadCount.useQuery(undefined, {
-    refetchInterval: 30000,
-  });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const lastPanelFocus = useRef<HTMLElement | null>(null);
+  const focusDestinationOnNavigate = useRef(false);
+  const markAllPending = useRef(new Set<NoticeSource>());
+  const readPending = useRef(new Map<string, FeedItem>());
+  const retryPending = useRef(false);
+  const reducedMotion = useReducedMotion();
+  const [location, navigate] = useLocation();
+  const currentHref = useWorkspaceHref();
+  const hrOpeningLocation = useRef(currentHref);
+  const currentLocation = useRef(currentHref);
+  const lastRoute = useRef({ location, href: currentHref });
+  const hrFocusReturnAllowed = useRef(true);
+  currentLocation.current = currentHref;
+  const { canView } = usePermissions();
+  // Match the server's hrEmployeesView guard, including the unread badge.
+  const canSeeHr = canView("hrEmployees");
+  const includeHr = canSeeHr && (activeCategory === "all" || activeCategory === "hr");
 
   const utils = trpc.useUtils();
+  const { data: unreadData } = trpc.storeNotifications.unreadCount.useQuery(undefined, { refetchInterval: 30000 });
+  const { data: hrUnreadData } = trpc.hr.notifications.unreadCount.useQuery(undefined, {
+    refetchInterval: 30000,
+    enabled: canSeeHr,
+  });
+  const storeQuery = trpc.storeNotifications.list.useQuery(
+    { category: activeCategory === "all" ? undefined : activeCategory, limit: 50 },
+    { enabled: open },
+  );
+  const hrQuery = trpc.hr.notifications.list.useQuery(undefined, { enabled: open && includeHr });
 
+  const invalidateStore = () => {
+    utils.storeNotifications.unreadCount.invalidate();
+    utils.storeNotifications.list.invalidate();
+  };
+  const invalidateHr = () => {
+    utils.hr.notifications.unreadCount.invalidate();
+    utils.hr.notifications.list.invalidate();
+  };
+  const finishRead = (source: NoticeSource, id: string, failed: boolean) => {
+    const key = `${source}-${id}`;
+    const entry = readPending.current.get(key);
+    readPending.current.delete(key);
+    setReadErrors((previous) => {
+      const remaining = previous.filter((item) => item.source !== source || item.item.id !== id);
+      return failed && entry ? [...remaining, entry] : remaining;
+    });
+  };
   const markReadMutation = trpc.storeNotifications.markRead.useMutation({
-    onSuccess: () => {
-      utils.storeNotifications.unreadCount.invalidate();
-      utils.storeNotifications.list.invalidate();
-    },
+    onSuccess: (_data, variables) => { invalidateStore(); finishRead("store", variables.id, false); },
+    onError: (_error, variables) => finishRead("store", variables.id, true),
   });
-
-  const markAllReadMutation = trpc.storeNotifications.markAllRead.useMutation({
-    onSuccess: () => {
-      utils.storeNotifications.unreadCount.invalidate();
-      utils.storeNotifications.list.invalidate();
-    },
+  const markAllReadMutation = trpc.storeNotifications.markAllRead.useMutation({ onSuccess: invalidateStore });
+  const hrMarkReadMutation = trpc.hr.notifications.markRead.useMutation({
+    onSuccess: (_data, variables) => { invalidateHr(); variables.ids.forEach((id) => finishRead("hr", id, false)); },
+    onError: (_error, variables) => variables.ids.forEach((id) => finishRead("hr", id, true)),
   });
+  const hrMarkAllReadMutation = trpc.hr.notifications.markAllRead.useMutation({ onSuccess: invalidateHr });
 
-  const totalUnread = (unreadData?.count || 0) + (hrUnreadData?.count || 0);
+  const storeUnread = unreadData?.count || 0;
+  const hrUnread = canSeeHr ? hrUnreadData?.count || 0 : 0;
+  const totalUnread = storeUnread + hrUnread;
+  const markingAll = markAllState.store === "pending" || markAllState.hr === "pending"
+    || markAllReadMutation.isPending || hrMarkAllReadMutation.isPending;
+  const failedMarks = (["store", "hr"] as const).filter((source) => markAllState[source] === "failed" && (source !== "hr" || canSeeHr));
+  const partialMarkFailure = failedMarks.length > 0 && Object.values(markAllState).includes("done");
 
-  // Close dropdown on outside click
+  const feed = useMemo<FeedItem[]>(() => {
+    const items: FeedItem[] = ((storeQuery.data as StoreNotification[] | undefined) || []).map((item) => ({ source: "store", item }));
+    if (includeHr) {
+      for (const item of (hrQuery.data as HRNotificationRow[] | undefined) || []) items.push({ source: "hr", item });
+    }
+    return items.sort((a, b) => toTime(b.item.createdAt) - toTime(a.item.createdAt)).slice(0, 60);
+  }, [storeQuery.data, hrQuery.data, includeHr]);
+
+  const isLoading = storeQuery.isLoading || (includeHr && hrQuery.isLoading);
+  const storeFailed = Boolean(storeQuery.error);
+  const hrFailed = includeHr && Boolean(hrQuery.error);
+  const totalFeedFailure = storeFailed && (!includeHr || hrFailed);
+
+  const returnFocusToBell = () => {
+    // Called by HR's onCloseAutoFocus, after the detached feed row is gone.
+    // Never reclaim focus from outside-pointer dismissal or navigation.
+    if (hrFocusReturnAllowed.current && hrOpeningLocation.current === currentLocation.current && triggerRef.current?.isConnected) {
+      triggerRef.current.focus({ preventScroll: true });
+    }
+  };
+
+  useLayoutEffect(() => {
+    const previous = lastRoute.current;
+    lastRoute.current = { location, href: currentHref };
+    if (previous.location === location && previous.href === currentHref) return;
+    const active = document.activeElement;
+    const focusInsidePanel = !!active && !!panelRef.current?.contains(active);
+    const requestedDestinationFocus = focusDestinationOnNavigate.current;
+    focusDestinationOnNavigate.current = false;
+    hrFocusReturnAllowed.current = false;
+    setOpen(false);
+    setSelectedHr(null);
+    lastPanelFocus.current = null;
+    // Native Back/Forward must not leave focus in an exiting panel. Do not
+    // reclaim pointer focus from elsewhere or from a newly mounted destination.
+    if (focusInsidePanel || (requestedDestinationFocus && (active === document.body || active === document.documentElement))) document.getElementById("milon-workspace-content")?.focus({ preventScroll: true });
+  }, [location, currentHref]);
+
+  useEffect(() => {
+    if (!selectedHr) return;
+    const onPointer = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest('[role="dialog"]')) {
+        hrFocusReturnAllowed.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("mousedown", onPointer, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("mousedown", onPointer, true);
+    };
+  }, [selectedHr]);
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleMarkAllRead = () => {
-    markAllReadMutation.mutate();
-  };
-
-  const handleNotificationClick = (notification: Notification) => {
-    if (!notification.isRead) {
-      markReadMutation.mutate({ id: notification.id });
-    }
-    if (notification.actionUrl) {
-      navigate(notification.actionUrl);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="dialog"]:not([data-state="closed"]), [role="alertdialog"], dialog[open]')) return;
+      const focusWasInside = ref.current?.contains(document.activeElement);
+      event.preventDefault();
       setOpen(false);
+      if (focusWasInside) {
+        triggerRef.current?.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  useLayoutEffect(() => {
+    // Exiting controls must not remain in the tab order during the short fade.
+    panelRef.current?.toggleAttribute("inert", !open);
+    const previous = lastPanelFocus.current;
+    if (!open || !previous || previous.isConnected) return;
+    if (document.activeElement !== document.body && document.activeElement !== previous) return;
+    const next = panelRef.current?.querySelector<HTMLButtonElement>('.xm-notice-filter[aria-pressed="true"]')
+      ?? triggerRef.current;
+    next?.focus({ preventScroll: true });
+    lastPanelFocus.current = next;
+  });
+
+  const finishMarkAll = (source: NoticeSource, failed: boolean) => {
+    markAllPending.current.delete(source);
+    setMarkAllState((previous) => ({ ...previous, [source]: failed ? "failed" : "done" }));
+  };
+  const handleMarkAllRead = (retryFailed = false) => {
+    // A synchronous lock covers a second click before React renders disabled.
+    if (markAllPending.current.size > 0 || markingAll) return;
+    const targets = retryFailed ? failedMarks : (["store", "hr"] as const).filter((source) =>
+      source === "store" ? storeUnread > 0 : canSeeHr && hrUnread > 0);
+    if (targets.length === 0) return;
+    markAllPending.current = new Set(targets);
+    setMarkAllState((previous) => {
+      const next: MarkAllState = retryFailed ? { ...previous } : {};
+      targets.forEach((source) => { next[source] = "pending"; });
+      return next;
+    });
+    // Global mark-all remains independent of the currently selected category.
+    targets.forEach((source) => {
+      const mutation = source === "store" ? markAllReadMutation : hrMarkAllReadMutation;
+      mutation.mutate(undefined, {
+        onSuccess: () => finishMarkAll(source, false),
+        onError: () => finishMarkAll(source, true),
+      });
+    });
+  };
+
+  const markEntryRead = (entry: FeedItem) => {
+    if (entry.item.isRead || (entry.source === "hr" && !canSeeHr)) return;
+    const key = `${entry.source}-${entry.item.id}`;
+    if (readPending.current.has(key)) return;
+    readPending.current.set(key, entry);
+    if (entry.source === "hr") hrMarkReadMutation.mutate({ ids: [entry.item.id] });
+    else markReadMutation.mutate({ id: entry.item.id });
+  };
+
+  const openFeedItem = (entry: FeedItem, keyboardActivation = false) => {
+    const destination = entry.source === "store" && entry.item.actionUrl ? internalWorkspaceHref(entry.item.actionUrl) : null;
+    // These feed rows are buttons, not native anchors. Check before either
+    // route navigation or marking read when the user chooses to stay.
+    if (destination && !confirmWorkspaceLeave(currentHref, destination)) return;
+    markEntryRead(entry);
+    if (entry.source === "hr") {
+      // HR financial/leave notices open in place — never navigate away.
+      hrOpeningLocation.current = currentHref;
+      hrFocusReturnAllowed.current = true;
+      setOpen(false);
+      setSelectedHr(entry.item);
+      return;
+    }
+    const notification = entry.item;
+    if (notification.actionUrl) {
+      focusDestinationOnNavigate.current = keyboardActivation && destination !== currentHref && !!panelRef.current?.contains(document.activeElement);
+      if (destination !== currentHref) navigate(notification.actionUrl);
+      setOpen(false);
+      if (destination === currentHref) triggerRef.current?.focus({ preventScroll: true });
     }
   };
 
-  const getTimeAgo = (dateStr: string | Date) => {
-    const date = typeof dateStr === "string" ? new Date(dateStr) : dateStr;
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMin = Math.floor(diffMs / 60000);
-    if (diffMin < 1) return "الآن";
-    if (diffMin < 60) return `منذ ${diffMin} د`;
-    const diffHours = Math.floor(diffMin / 60);
-    if (diffHours < 24) return `منذ ${diffHours} س`;
-    const diffDays = Math.floor(diffHours / 24);
-    return `منذ ${diffDays} ي`;
-  };
-
-  const getTypeIcon = (type: string) => {
-    switch (type) {
-      case "installment_overdue": return "💳";
-      case "low_stock": return "📦";
-      case "warranty_expiring": return "🛡️";
-      case "maintenance_ready": return "🔧";
-      case "debt_overdue": return "💰";
-      case "subscription_expiring": return "⏰";
-      case "support_reply": return "💬";
-      case "daily_summary": return "📊";
-      case "leave_approved": return "✅";
-      case "leave_rejected": return "❌";
-      case "advance_approved": return "💵";
-      case "advance_rejected": return "🚫";
-      case "attendance_alert": return "⚠️";
-      default: return "🔔";
-    }
-  };
-
-  const getPriorityColor = (priority: string) => {
-    switch (priority) {
-      case "urgent": return "border-l-red-500";
-      case "high": return "border-l-orange-500";
-      case "normal": return "border-l-blue-500";
-      case "low": return "border-l-gray-300";
-      default: return "border-l-transparent";
+  const retryUnresolved = async () => {
+    if (retryPending.current) return;
+    retryPending.current = true;
+    setRetrying(true);
+    try {
+      const requests = [];
+      if (storeFailed) requests.push(storeQuery.refetch());
+      if (hrFailed) requests.push(hrQuery.refetch());
+      await Promise.allSettled(requests);
+    } finally {
+      retryPending.current = false;
+      setRetrying(false);
     }
   };
 
   return (
-    <div ref={ref} className="relative">
-      <motion.button
-        whileHover={{ scale: 1.05 }}
-        whileTap={{ scale: 0.95 }}
-        onClick={() => setOpen(!open)}
-        className={`relative flex items-center ${collapsed ? "justify-center" : ""} gap-3 ${position === "header" ? "px-2 py-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10" : "px-3 py-2.5 rounded-xl hover:bg-sidebar-active/8 w-full"} transition-all duration-200`}
+    <div
+      ref={ref}
+      data-notification-anchor={position}
+      dir={position === "header" ? (workspace.isRtl ? "rtl" : "ltr") : undefined}
+      lang={position === "header" ? workspace.language : undefined}
+      className="relative"
+      onFocusCapture={(event) => {
+        if (panelRef.current?.contains(event.target)) lastPanelFocus.current = event.target as HTMLElement;
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((previous) => !previous)}
+        aria-label={totalUnread > 0 ? text(uiCopy`الإشعارات، ${totalUnread} غير مقروء`, `Notifications, ${totalUnread} unread`) : text("الإشعارات", "Notifications")}
+        aria-expanded={open}
+        aria-controls="milon-notification-panel"
+        data-notification-trigger=""
+        className={`xm-notice-trigger relative flex items-center ${collapsed ? "justify-center" : ""} gap-3 ${position === "header" ? "rounded-full px-2 py-2" : "w-full rounded-xl px-3 py-2.5"}`}
       >
-        <div className="w-7 h-7 rounded-lg flex items-center justify-center relative">
-          <Bell className={`w-[18px] h-[18px] ${position === "header" ? "text-foreground/70" : "text-sidebar-foreground/70"}`} strokeWidth={1.75} />
+        <span className="relative flex h-7 w-7 items-center justify-center rounded-lg">
+          <Bell className={`h-[1.125rem] w-[1.125rem] ${position === "header" ? "text-foreground/70" : "text-sidebar-foreground/70"}`} strokeWidth={1.75} aria-hidden="true" />
           {totalUnread > 0 && (
-            <motion.span
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center"
-            >
+            <span className="xm-notice-badge absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[0.75rem] font-bold" aria-hidden="true">
               {totalUnread > 9 ? "9+" : totalUnread}
-            </motion.span>
+            </span>
           )}
-        </div>
-        {!collapsed && position !== "header" && <span className="text-[13px] font-medium text-sidebar-foreground/70">الإشعارات</span>}
-      </motion.button>
+        </span>
+        {!collapsed && position !== "header" && <span className="text-[0.8125rem] font-medium text-sidebar-foreground/70">{uiCopy("الإشعارات")}</span>}
+      </button>
 
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
-            className={`absolute ${position === "header" ? "top-full mt-2 left-0" : "bottom-full mb-2 left-0"} w-[420px] max-h-[600px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-2xl overflow-hidden z-50`}
+            ref={panelRef}
+            initial={{ opacity: reducedMotion ? 1 : 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.13 }}
+            id="milon-notification-panel"
+            data-notification-panel={open ? "open" : "closed"}
+            role="region"
+            aria-label={text("قائمة الإشعارات", "Notification list")}
+            className={`xm-notice-panel ${position === "header" ? "absolute inset-x-3 top-full mt-2 sm:inset-x-auto sm:left-0 text-start" : "absolute bottom-full mb-2 left-0"} z-50 sm:w-[420px] overflow-hidden rounded-2xl`}
           >
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-                <Bell className="w-4 h-4" />
-                الإشعارات
+            <div className="xm-notice-header flex items-center justify-between gap-3 px-4 py-3">
+              <h3 className="xm-notice-title flex items-center gap-2 text-sm font-semibold">
+                <Bell className="h-4 w-4" aria-hidden="true" />
+                {text("الإشعارات", "Notifications")}
                 {totalUnread > 0 && (
-                  <span className="text-[11px] bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 px-1.5 py-0.5 rounded-full font-bold">
-                    {totalUnread}
+                  <span className="xm-notice-count rounded-full px-1.5 py-0.5 text-[0.75rem] font-bold" aria-label={text(uiCopy`${totalUnread} غير مقروء`, `${totalUnread} unread`)}>
+                    <bdi dir="ltr">{totalUnread}</bdi>
                   </span>
                 )}
               </h3>
-              {(unreadData?.count || 0) > 0 && (
+              {totalUnread > 0 && (
                 <button
-                  onClick={handleMarkAllRead}
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                  type="button"
+                  onClick={() => handleMarkAllRead()}
+                  disabled={Boolean(markingAll)}
+                  aria-busy={Boolean(markingAll)}
+                  aria-description={text("يشمل جميع الإشعارات المتاحة لك في كل الفئات.", "Applies to all notifications available to you across every category.")}
+                  title={text("تحديد إشعارات كل الفئات كمقروءة", "Mark notifications in all categories as read")}
+                  className="xm-notice-mark flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium"
                 >
-                  <CheckCheck className="w-3 h-3" />
-                  قراءة الكل
+                  {markingAll ? <Spinner className="xm-notice-spinner h-3.5 w-3.5" aria-hidden="true" /> : <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+                  {markingAll ? text("جارٍ تحديد الكل كمقروء...", "Marking all as read...") : text("قراءة الكل", "Mark all as read")}
                 </button>
               )}
             </div>
 
-            {/* Category Filters */}
-            <div className="flex items-center gap-1 px-3 py-2 border-b border-gray-100 dark:border-gray-800 overflow-x-auto scrollbar-hide">
+            <div className="xm-notice-filters flex items-center gap-1 overflow-x-auto px-3 py-2 scrollbar-hide" role="group" aria-label={text("تصفية الإشعارات", "Filter notifications")}>
               {CATEGORY_FILTERS.map((cat) => (
                 <button
                   key={cat.key}
+                  type="button"
                   onClick={() => setActiveCategory(cat.key)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium whitespace-nowrap transition-all ${
-                    activeCategory === cat.key
-                      ? "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
-                      : "text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
-                  }`}
+                  aria-pressed={activeCategory === cat.key}
+                  className="xm-notice-filter flex items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-[0.75rem] font-medium"
                 >
-                  {cat.label}
+                  {activeCategory === cat.key && <Check className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                  {text(cat.label, cat.englishLabel)}
                 </button>
               ))}
             </div>
 
-            {/* Notifications List */}
-            <div className="overflow-y-auto max-h-[460px]">
-              {notificationsLoading ? (
-                <div className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                  <div className="animate-spin w-5 h-5 border-2 border-gray-300 border-t-blue-500 rounded-full mx-auto mb-2" />
-                  جاري التحميل...
+            <div className="xm-notice-scroll max-h-[min(460px,60vh)] overflow-y-auto">
+              {failedMarks.length > 0 && (
+                <div className="xm-notice-alert px-4 py-3 text-sm" role="alert" data-partial={partialMarkFailure}>
+                  <p>{partialMarkFailure
+                    ? text("تمت قراءة بعض الإشعارات، وتعذر تحديث البقية", "Some notifications were marked as read; the rest could not be updated")
+                    : text("تعذر تحديد الإشعارات كمقروءة", "Unable to mark notifications as read")}</p>
+                  <p className="xm-notice-desc text-xs">{failedMarks.map((source) => source === "store" ? text("إشعارات المتجر", "Store notifications") : text("إشعارات الموظفين", "Employee notifications")).join(text("، ", ", "))}</p>
+                  <button type="button" className="xm-notice-retry text-xs font-medium" disabled={Boolean(markingAll)} onClick={() => handleMarkAllRead(true)}>{text("إعادة المحاولة", "Retry")}</button>
                 </div>
-              ) : notificationsError ? (
-                <div className="px-4 py-6 text-center">
-                  <p className="text-sm text-red-500 mb-2">حدث خطأ</p>
-                  <button onClick={() => refetchNotifications()} className="text-xs text-blue-600 hover:underline">إعادة المحاولة</button>
+              )}
+              {readErrors.some((entry) => entry.source === "store" || canSeeHr) && (
+                <div className="xm-notice-alert px-4 py-3 text-sm" role="alert">
+                  <p>{text("تعذر تحديد الإشعار كمقروء", "Unable to mark the notification as read")}</p>
+                  <button type="button" className="xm-notice-retry text-xs font-medium" onClick={() => readErrors.forEach(markEntryRead)}>{text("إعادة المحاولة", "Retry")}</button>
                 </div>
-              ) : !notifications || notifications.length === 0 ? (
-                <div className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                  <div className="text-3xl mb-2">🔔</div>
-                  لا توجد إشعارات
+              )}
+              {(storeFailed || hrFailed) && (
+                <div className="xm-notice-alert px-4 py-3 text-sm" role="alert" data-partial={!totalFeedFailure}>
+                  <p>{totalFeedFailure || storeFailed
+                    ? text("تعذر تحميل الإشعارات", "Unable to load notifications")
+                    : text("تعذر تحميل إشعارات الموظفين", "Unable to load employee notifications")}</p>
+                  {includeHr && <p className="xm-notice-desc text-xs">{totalFeedFailure
+                    ? text("تعذر تحميل إشعارات المتجر والموظفين. أعد المحاولة.", "Store and employee notifications are unavailable. Please retry.")
+                    : storeFailed
+                      ? text("إشعارات الموظفين المتاحة لا تزال ظاهرة.", "Available employee notifications are still shown.")
+                      : text("إشعارات المتجر المتاحة لا تزال ظاهرة.", "Available store notifications are still shown.")}</p>}
+                  <button type="button" onClick={retryUnresolved} disabled={retrying} aria-busy={retrying} className="xm-notice-retry text-xs font-medium">{retrying ? text("جارٍ إعادة المحاولة...", "Retrying...") : text("إعادة المحاولة", "Retry")}</button>
+                </div>
+              )}
+              {isLoading && (
+                <div className="xm-notice-state px-4 py-8 text-center text-sm" role="status">
+                  <Spinner className="xm-notice-spinner mx-auto mb-2 h-5 w-5" aria-hidden="true" />
+                  {text("جارٍ التحميل...", "Loading...")}
+                </div>
+              )}
+              {feed.length === 0 ? (
+                !isLoading && !storeFailed && !hrFailed && <div className="xm-notice-state px-4 py-8 text-center text-sm" role="status">
+                  <Bell className="mx-auto mb-2 h-6 w-6" aria-hidden="true" />
+                  {text("لا توجد إشعارات", "No notifications")}
                 </div>
               ) : (
-                notifications.map((notification: Notification) => (
-                  <div
-                    key={notification.id}
-                    onClick={() => handleNotificationClick(notification)}
-                    className={`px-4 py-3 border-b border-gray-50 dark:border-gray-800 cursor-pointer transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50 border-l-[3px] ${getPriorityColor(notification.priority)} ${
-                      !notification.isRead ? "bg-blue-50/50 dark:bg-blue-900/10" : ""
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      <span className="text-base mt-0.5 flex-shrink-0">{getTypeIcon(notification.type)}</span>
-                      <div className="flex-1 min-w-0">
-                        <p className={`text-[13px] ${!notification.isRead ? "font-semibold" : "font-medium"} text-gray-900 dark:text-white leading-tight`}>
-                          {notification.title}
-                        </p>
-                        {notification.message && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 line-clamp-2 leading-relaxed">
-                            {notification.message}
-                          </p>
-                        )}
-                        <div className="flex items-center gap-2 mt-1">
-                          <p className="text-[11px] text-gray-400 dark:text-gray-500">
-                            {getTimeAgo(notification.createdAt)}
-                          </p>
-                          {notification.actionUrl && (
-                            <span className="text-[10px] text-blue-500 flex items-center gap-0.5">
-                              <ExternalLink className="w-2.5 h-2.5" />
-                              عرض
+                <ul>
+                  {feed.map((entry, index) => {
+                    const notification = entry.item;
+                    const Icon = TYPE_ICON[notification.type] || Bell;
+                    const priority = entry.source === "store" ? priorityOf(entry.item.priority) : undefined;
+                    const priorityLabel = priority ? text(PRIORITY_LABELS[priority].ar, PRIORITY_LABELS[priority].en) : null;
+                    const hasTarget = entry.source === "hr" || Boolean(entry.item.actionUrl);
+                    const descriptionId = `milon-notice-${position}-description-${index}`;
+                    return (
+                      <li key={`${entry.source}-${notification.id}`}>
+                        <button
+                          type="button"
+                          onClick={event => openFeedItem(entry, event.detail === 0)}
+                          data-unread={String(!notification.isRead)}
+                          data-priority={priority}
+                          aria-label={[notification.title, notification.isRead ? text("مقروء", "Read") : text("غير مقروء", "Unread"), priorityLabel].filter(Boolean).join(text("، ", ", "))}
+                          aria-describedby={notification.message ? descriptionId : undefined}
+                          className={`xm-notice-row flex w-full items-start gap-2.5 px-4 py-3 ${position === "header" ? "text-start" : "text-right"}`}
+                        >
+                          <span className="xm-notice-icon mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg">
+                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="xm-notice-copy min-w-0 flex-1">
+                            <span className={`xm-notice-heading block text-[0.8125rem] leading-tight ${notification.isRead ? "font-medium" : "font-semibold"}`}>
+                              {notification.title}
                             </span>
-                          )}
-                        </div>
-                      </div>
-                      {!notification.isRead && (
-                        <div className="w-2 h-2 bg-blue-500 rounded-full mt-2 flex-shrink-0" />
-                      )}
-                    </div>
-                  </div>
-                ))
+                            {notification.message && (
+                              <span id={descriptionId} className="xm-notice-desc mt-0.5 line-clamp-2 block text-xs leading-relaxed">{notification.message}</span>
+                            )}
+                            <span className="xm-notice-meta mt-1 flex flex-wrap items-center gap-2 text-[0.75rem]">
+                              {timeAgo(notification.createdAt, position === "header" ? workspace.language : "ar")}
+                              {(priority === "urgent" || priority === "high") && <span className="xm-notice-priority rounded px-1.5 py-px text-[0.75rem] font-semibold">{priorityLabel}</span>}
+                              {entry.source === "hr" && <span className="xm-notice-source rounded px-1.5 py-px text-[0.75rem] font-semibold">{text("موظفين", "Employees")}</span>}
+                              {hasTarget && (
+                                <span className="xm-notice-link flex items-center gap-0.5 text-[0.75rem] font-medium">
+                                  {entry.source === "store" && <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />}
+                                  {entry.source === "hr" ? text("التفاصيل", "Details") : text("عرض", "View")}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          {!notification.isRead && <span className="xm-notice-dot mt-2 h-2 w-2 shrink-0 rounded-full" aria-label={text("غير مقروء", "Unread")} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <HRNotificationDetailDialog
+        notification={selectedHr}
+        onOpenChange={(next) => { if (!next) setSelectedHr(null); }}
+        onReturnFocus={returnFocusToBell}
+      />
     </div>
   );
 }

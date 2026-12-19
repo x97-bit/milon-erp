@@ -30,6 +30,7 @@ export interface InventoryItem {
   color?: string;
   imei?: string; // Only for phones
   quantity?: number; // phones=1, others can be >1
+  reservedQuantity?: number; // stock reserved for approved maintenance work
   minQuantity?: number; // Low stock threshold
   purchasePriceDinar?: number;
   purchasePriceUSD?: number;
@@ -41,6 +42,7 @@ export interface InventoryItem {
   sku?: string;
   category?: string;
   status: 'in_stock' | 'sold' | 'reserved';
+  itemStatus?: string; // Source operational state (for example in_maintenance).
   saleId?: string; // Reference to sale entry when sold
   purchaseDate?: string;
   notes?: string;
@@ -48,4 +50,4 @@ export interface InventoryItem {
 }
 
 export type NewSupplier = Omit<Supplier, 'id' | 'createdAt'>;
-export type NewInventoryItem = Omit<InventoryItem, 'id' | 'createdAt' | 'status' | 'saleId'>;
+export type NewInventoryItem = Omit<InventoryItem, 'id' | 'createdAt' | 'status' | 'saleId' | 'reservedQuantity'>;

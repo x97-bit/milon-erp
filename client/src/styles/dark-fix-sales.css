@@ -1,0 +1,60 @@
+/* Sales/POS dark-only repair. Actual DOM: SalesForm.tsx, PosDialog.tsx,
+ * SaleStockBalance.tsx and SalesTillBar.tsx. No imports or print changes.
+ * The real workspace body marker also scopes Radix portals outside AppLayout.
+ * Keep brand solids/charcoal and semantic hues in their existing token owners. */
+@media screen {
+  /* POS --warning is text, not the shared solid warning-control background. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is(.milon-pos[data-milon-page="NewSale"], .milon-pos-dialog[data-milon-page="NewSale"]) {
+    --warning: var(--milon-warning);
+  }
+
+  /* Pearl stock labels otherwise keep light-only #25634a/#9c3542/#815800
+   * while the final identity cascade already makes their panel charcoal. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is(.milon-pos[data-milon-page="NewSale"], .milon-pos-dialog[data-milon-page="NewSale"])
+    .pearl-stock.pearl-stock-success {
+    color: var(--milon-success);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is(.milon-pos[data-milon-page="NewSale"], .milon-pos-dialog[data-milon-page="NewSale"])
+    .pearl-stock.pearl-stock-danger {
+    color: var(--milon-danger);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    :is(.milon-pos[data-milon-page="NewSale"], .milon-pos-dialog[data-milon-page="NewSale"])
+    .pearl-stock-warning {
+    color: var(--milon-warning);
+  }
+
+  /* These are outline quantity/discount controls, never the solid checkout.
+   * Use the existing dark focus tint rather than unreadable brand-solid red. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .milon-pos[data-milon-page="NewSale"] .btn.t-navy:not(:disabled) {
+    color: var(--milon-focus);
+  }
+
+  /* The actual till strip still paints near-white Pearl washes in dark mode.
+   * Preserve its open/blocked/error semantics with existing dark tokens. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .milon-pos[data-milon-page="NewSale"] .pearl-till[data-testid="sales-till-bar"] {
+    color: var(--milon-muted);
+    border-color: var(--milon-line);
+    background: var(--milon-surface);
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .milon-pos[data-milon-page="NewSale"] .pearl-till.pearl-till-open[data-testid="sales-till-bar"] {
+    color: var(--milon-success);
+    background: color-mix(in srgb, var(--milon-success) 6%, var(--milon-surface));
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .milon-pos[data-milon-page="NewSale"] .pearl-till.pearl-till-blocked[data-testid="sales-till-bar"] {
+    color: var(--milon-danger);
+    background: color-mix(in srgb, var(--milon-danger) 6%, var(--milon-surface));
+  }
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .milon-pos[data-milon-page="NewSale"] .pearl-till.pearl-till-warning[data-testid="sales-till-bar"] {
+    color: var(--milon-warning);
+    background: color-mix(in srgb, var(--milon-warning) 6%, var(--milon-surface));
+  }
+}

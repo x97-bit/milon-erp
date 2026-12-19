@@ -1,0 +1,24 @@
+/* Static server-rendered/link branding is the default; no changes to form, layout or focus. */
+@media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-header .public-brand[data-xm-fold="active"]::before {
+    opacity: 0 !important;
+  }
+  html body.milon-unified-screen.milon-counter-active .counter-page.milon-public.milon-login .public-header .public-brand[data-xm-fold="active"]::after {
+    content: "";
+    display: block;
+    position: absolute;
+    inset: auto 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 100%;
+    height: auto;
+    aspect-ratio: 336 / 70;
+    pointer-events: none;
+    background: url("/milon-brand/v3/login-satin-fold-v1.webp") 50% 0% / 100% 2400% no-repeat;
+    animation: xm-login-satin-frames 800ms steps(23, end) 1 both;
+  }
+  @keyframes xm-login-satin-frames {
+    from { background-position-y: 0%; }
+    to { background-position-y: 100%; }
+  }
+}

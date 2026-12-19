@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * Color Selection Combobox with Search
  * Searchable dropdown with color options and manual input
@@ -63,6 +64,7 @@ export function ColorCombobox({
   disabled = false,
   className,
 }: ColorComboboxProps) {
+  const uiCopy = useDisplayCopy();
   const [open, setOpen] = useState(false);
   const [isManual, setIsManual] = useState(false);
   const [manualValue, setManualValue] = useState("");
@@ -80,7 +82,7 @@ export function ColorCombobox({
             aria-expanded={open}
             disabled={disabled}
             className={cn(
-              "w-full justify-between bg-background border-border/60 text-foreground rounded-lg h-11 text-[13px] font-normal hover:bg-muted/50",
+              "w-full justify-between bg-background border-border/60 text-foreground rounded-lg h-11 text-[0.8125rem] font-normal hover:bg-muted/50",
               !value && "text-muted-foreground",
               className
             )}
@@ -96,7 +98,7 @@ export function ColorCombobox({
             ) : isManual ? (
               <div className="flex items-center gap-2 min-w-0">
                 <PenLine className="w-4 h-4 text-amber-500 shrink-0" />
-                <span className="truncate font-medium text-amber-600">إدخال يدوي</span>
+                <span className="truncate font-medium text-amber-600">{uiCopy("إدخال يدوي")}</span>
               </div>
             ) : (
               <span>{placeholder}</span>
@@ -106,11 +108,9 @@ export function ColorCombobox({
         </PopoverTrigger>
         <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0 bg-card border-border/50 max-h-[300px]" align="start">
           <Command className="bg-card" dir="rtl">
-            <CommandInput placeholder="ابحث عن لون..." className="text-[13px] text-foreground" />
+            <CommandInput placeholder={uiCopy("ابحث عن لون...")} className="text-[0.8125rem] text-foreground" />
             <CommandList className="max-h-[250px]">
-              <CommandEmpty className="text-muted-foreground text-[13px] py-4 text-center">
-                لا يوجد لون مطابق
-              </CommandEmpty>
+              <CommandEmpty className="text-muted-foreground text-[0.8125rem] py-4 text-center">{uiCopy("لا يوجد لون مطابق")}</CommandEmpty>
               <CommandGroup heading="الألوان">
                 {colors.map((color) => (
                   <CommandItem
@@ -127,7 +127,7 @@ export function ColorCombobox({
                       className="w-5 h-5 rounded-full border border-border/40 shrink-0"
                       style={{ backgroundColor: COLOR_MAP[color] || "#888" }}
                     />
-                    <span className="text-[13px] font-medium text-foreground flex-1">{color}</span>
+                    <span className="text-[0.8125rem] font-medium text-foreground flex-1">{color}</span>
                     <Check
                       className={cn(
                         "h-4 w-4 shrink-0",
@@ -149,7 +149,7 @@ export function ColorCombobox({
                   className="flex items-center gap-2 py-2 px-3 cursor-pointer rounded-lg text-amber-600"
                 >
                   <PenLine className="w-4 h-4 text-amber-500 shrink-0" />
-                  <span className="text-[13px] font-medium">إدخال يدوي</span>
+                  <span className="text-[0.8125rem] font-medium">{uiCopy("إدخال يدوي")}</span>
                 </CommandItem>
               </CommandGroup>
             </CommandList>
@@ -158,7 +158,7 @@ export function ColorCombobox({
       </Popover>
       {(isManual || value === "manual") && (
         <Input
-          placeholder="أدخل اللون يدوياً"
+          placeholder={uiCopy("أدخل اللون يدوياً")}
           value={manualValue}
           onChange={(e) => {
             setManualValue(e.target.value);

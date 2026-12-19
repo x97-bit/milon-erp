@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 
+import { RESTRICTED_EMPLOYEE_PERMISSIONS } from "../shared/employeePermissions";
+
 /**
  * Permission Security Tests
  * Verifies that the permission enforcement middleware correctly blocks unauthorized access
@@ -8,57 +10,9 @@ import { describe, it, expect } from "vitest";
 
 describe("Permission Security System", () => {
   describe("Permission Middleware Logic", () => {
-    // Simulate the permission check logic from permissionMiddleware.ts
-    const restrictedByDefault = [
-      "salesDelete",
-      "suppliersManage",
-      "accountingManage",
-      "accessoriesManage",
-      "returnsManage",
-      "debtsManage",
-      "installmentsManage",
-      "loyaltyManage",
-      "gamesManage",
-      "usersView",
-      "usersManage",
-      "settingsAccess",
-      "trashAccess",
-      "backupAccess",
-    ];
-
+    // Simulate the explicit-grant check in permissionMiddleware.ts.
     const defaultPermissions: Record<string, boolean> = {
-      salesView: true,
-      salesAdd: true,
-      salesEdit: true,
-      salesDelete: false,
-      inventoryView: true,
-      inventoryManage: true,
-      purchasesView: true,
-      purchasesManage: true,
-      suppliersView: true,
-      suppliersManage: false,
-      maintenanceView: true,
-      maintenanceManage: true,
-      reportsView: true,
-      accountingView: true,
-      accountingManage: false,
-      accessoriesView: true,
-      accessoriesManage: false,
-      returnsView: true,
-      returnsManage: false,
-      debtsView: true,
-      debtsManage: false,
-      installmentsView: true,
-      installmentsManage: false,
-      loyaltyView: true,
-      loyaltyManage: false,
-      gamesView: true,
-      gamesManage: false,
-      usersView: false,
-      usersManage: false,
-      settingsAccess: false,
-      trashAccess: false,
-      backupAccess: false,
+      ...RESTRICTED_EMPLOYEE_PERMISSIONS,
     };
 
     function checkPermission(
@@ -76,13 +30,7 @@ describe("Permission Security System", () => {
         return defaultPermissions[requiredPermission] ?? false;
       }
 
-      // For restricted-by-default fields, explicitly check for true
-      if (restrictedByDefault.includes(requiredPermission)) {
-        return userPermissions[requiredPermission] === true;
-      }
-
-      // For other fields, check that it's not explicitly false
-      return userPermissions[requiredPermission] !== false;
+      return userPermissions[requiredPermission] === true;
     }
 
     it("should allow admin to access any route regardless of permissions", () => {
@@ -105,22 +53,52 @@ describe("Permission Security System", () => {
       expect(checkPermission("store_admin", null, "gamesManage")).toBe(true);
     });
 
+    it("should apply the restricted sales profile to a newly created employee", () => {
+      const newEmployeePermissions: Record<string, boolean> = {
+        salesView: true,
+        salesAdd: true,
+        salesEdit: false,
+        salesDelete: false,
+        inventoryView: true,
+        inventoryManage: false,
+        reportsView: false,
+        accountingView: false,
+        settingsAccess: false,
+        usersManage: false,
+        backupAccess: false,
+      };
+
+      expect(checkPermission("user", newEmployeePermissions, "salesView")).toBe(true);
+      expect(checkPermission("user", newEmployeePermissions, "salesAdd")).toBe(true);
+      expect(checkPermission("user", newEmployeePermissions, "salesEdit")).toBe(false);
+      expect(checkPermission("user", newEmployeePermissions, "inventoryManage")).toBe(false);
+      expect(checkPermission("user", newEmployeePermissions, "accountingView")).toBe(false);
+      expect(checkPermission("user", newEmployeePermissions, "backupAccess")).toBe(false);
+    });
+
     it("should allow root user to access any route regardless of permissions", () => {
       expect(checkPermission("root", null, "salesView")).toBe(true);
       expect(checkPermission("root", null, "backupAccess")).toBe(true);
       expect(checkPermission("root", null, "usersManage")).toBe(true);
     });
 
-    it("should use defaults when permissions record is null for regular user", () => {
-      // Default true permissions
-      expect(checkPermission("user", null, "salesView")).toBe(true);
-      expect(checkPermission("user", null, "inventoryView")).toBe(true);
-      expect(checkPermission("user", null, "installmentsView")).toBe(true);
-      expect(checkPermission("user", null, "loyaltyView")).toBe(true);
-      expect(checkPermission("user", null, "gamesView")).toBe(true);
-      expect(checkPermission("user", null, "debtsView")).toBe(true);
+    it("should keep settings disabled by default for a regular employee", () => {
+      expect(checkPermission("user", null, "settingsAccess")).toBe(false);
+    });
 
-      // Default false permissions
+    it("denies missing columns in a stored permissions row, including HR views", () => {
+      expect(checkPermission("user", { salesView: true }, "hrEmployeesView")).toBe(false);
+      expect(checkPermission("user", { salesView: true }, "inventoryView")).toBe(false);
+      expect(checkPermission("user", { salesView: true }, "salesView")).toBe(true);
+    });
+
+    it("should use the restricted baseline when an existing employee has no permissions record", () => {
+      expect(checkPermission("user", null, "salesView")).toBe(true);
+      expect(checkPermission("user", null, "salesAdd")).toBe(true);
+      expect(checkPermission("user", null, "inventoryView")).toBe(true);
+      expect(checkPermission("user", null, "purchasesView")).toBe(false);
+      expect(checkPermission("user", null, "reportsView")).toBe(false);
+      expect(checkPermission("user", null, "accountingView")).toBe(false);
       expect(checkPermission("user", null, "salesDelete")).toBe(false);
       expect(checkPermission("user", null, "trashAccess")).toBe(false);
       expect(checkPermission("user", null, "backupAccess")).toBe(false);
@@ -234,6 +212,14 @@ describe("Permission Security System", () => {
       "suppliersManage",
       "maintenanceView",
       "maintenanceManage",
+      "maintenanceReceive",
+      "maintenanceDiagnose",
+      "maintenanceParts",
+      "maintenancePrice",
+      "maintenanceComplete",
+      "maintenanceQa",
+      "maintenanceFinancialDelivery",
+      "maintenanceCancel",
       "accessoriesView",
       "accessoriesManage",
       "accountingView",
@@ -256,8 +242,8 @@ describe("Permission Security System", () => {
       "backupAccess",
     ];
 
-    it("should have all 32 permission fields defined", () => {
-      expect(allPermissionFields.length).toBe(32);
+    it("should have all 40 core permission fields defined", () => {
+      expect(allPermissionFields.length).toBe(40);
     });
 
     it("should have view/manage pairs for all modules", () => {
@@ -311,71 +297,15 @@ describe("Permission Security System", () => {
   });
 
   describe("Default Permissions for New Users", () => {
-    const defaultPermissions = {
-      salesView: true,
-      salesAdd: true,
-      salesEdit: true,
-      salesDelete: false,
-      inventoryView: true,
-      inventoryManage: true,
-      purchasesView: true,
-      purchasesManage: true,
-      suppliersView: true,
-      suppliersManage: false,
-      maintenanceView: true,
-      maintenanceManage: true,
-      accessoriesView: true,
-      accessoriesManage: false,
-      accountingView: true,
-      accountingManage: false,
-      returnsView: true,
-      returnsManage: false,
-      debtsView: true,
-      debtsManage: false,
-      installmentsView: true,
-      installmentsManage: false,
-      loyaltyView: true,
-      loyaltyManage: false,
-      gamesView: true,
-      gamesManage: false,
-      usersView: false,
-      usersManage: false,
-      reportsView: true,
-      settingsAccess: false,
-      trashAccess: false,
-      backupAccess: false,
-    };
-
-    it("should allow new users to view most pages by default", () => {
-      expect(defaultPermissions.salesView).toBe(true);
-      expect(defaultPermissions.inventoryView).toBe(true);
-      expect(defaultPermissions.purchasesView).toBe(true);
-      expect(defaultPermissions.suppliersView).toBe(true);
-      expect(defaultPermissions.maintenanceView).toBe(true);
-      expect(defaultPermissions.accessoriesView).toBe(true);
-      expect(defaultPermissions.accountingView).toBe(true);
-      expect(defaultPermissions.returnsView).toBe(true);
-      expect(defaultPermissions.debtsView).toBe(true);
-      expect(defaultPermissions.installmentsView).toBe(true);
-      expect(defaultPermissions.loyaltyView).toBe(true);
-      expect(defaultPermissions.gamesView).toBe(true);
-      expect(defaultPermissions.reportsView).toBe(true);
-    });
-
-    it("should restrict dangerous operations by default", () => {
-      expect(defaultPermissions.salesDelete).toBe(false);
-      expect(defaultPermissions.suppliersManage).toBe(false);
-      expect(defaultPermissions.accountingManage).toBe(false);
-      expect(defaultPermissions.returnsManage).toBe(false);
-      expect(defaultPermissions.debtsManage).toBe(false);
-      expect(defaultPermissions.installmentsManage).toBe(false);
-      expect(defaultPermissions.loyaltyManage).toBe(false);
-      expect(defaultPermissions.gamesManage).toBe(false);
-      expect(defaultPermissions.usersView).toBe(false);
-      expect(defaultPermissions.usersManage).toBe(false);
-      expect(defaultPermissions.trashAccess).toBe(false);
-      expect(defaultPermissions.backupAccess).toBe(false);
-      expect(defaultPermissions.settingsAccess).toBe(false);
+    it("starts with selling and inventory viewing, not broad finance access", () => {
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.salesView).toBe(true);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.salesAdd).toBe(true);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.inventoryView).toBe(true);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.salesDelete).toBe(false);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.accountingView).toBe(false);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.hrPayrollView).toBe(false);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.usersManage).toBe(false);
+      expect(RESTRICTED_EMPLOYEE_PERMISSIONS.backupAccess).toBe(false);
     });
   });
 

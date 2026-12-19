@@ -1,0 +1,15 @@
+/**
+ * Milon v3 central screen-only brand entrypoint.
+ * Loaded once by main.tsx after index.css; leave existing lazy route CSS in place.
+ * Namespaced tokens are inert until an explicitly scoped screen component uses them.
+ * Never override existing --milon-*, currency/status tokens, print or export styles here.
+ * Detached print/PDF documents intentionally do not import this stylesheet.
+ * Future v3 selectors must stay inside @media screen and use an explicit v3 scope.
+ */
+@media screen {
+  :root {
+    --milon-v3-brand-accent: #c72534;
+    --milon-v3-brand-on-accent: #ffffff;
+    --milon-v3-brand-surface: #ffffff;
+  }
+}

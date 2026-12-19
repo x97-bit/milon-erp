@@ -11,14 +11,22 @@
  */
 import { z } from "zod";
 import { router, publicProcedure } from "./trpc";
-import { db, schema } from "./db";
+import { db, schema, queryCache } from "./db";
+import { describeAttemptedIdentifier } from "./loginAudit";
+import { newPasswordSchema } from "../shared/passwordPolicy";
+import { pickEffectiveSubscription, renewalStartDate, addMonths } from "./subscriptionEffective";
 import { eq, desc, sql, and, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import bcrypt from "bcryptjs";
-import { generateToken, setSessionCookie, checkLoginRateLimit, resetLoginRateLimit, logAuditEvent, verifyToken, getRealClientIp } from "./auth";
+import { generateToken, isSessionActive, revokeSession, setSessionCookie, checkLoginRateLimit, resetLoginRateLimit, logAuditEvent, verifyToken, getRealClientIp, type TokenPayload } from "./auth";
+import { loginAddressBucket, accountLoginGuard } from "./loginThrottle";
 import { agents, agentCommissions, agentNotifications, stores, subscriptions, storeMembers, users } from "../drizzle/schema";
 import type { Request, Response } from "express";
+import { calculateAgentCommissionAmounts, quoteApprovedAgentSubscription } from "./agentSubscriptionPlans";
+import { createHmac, timingSafeEqual } from "crypto";
+import { renewalRequestsEnabled } from "./renewalRequestsFlag";
+import { decisionInput, detailInput, queueFilterInput } from "./renewalRequestDomainInputs";
 
 // ==================== AGENT MIDDLEWARE ====================
 // Custom procedure that verifies agent JWT token
@@ -35,8 +43,49 @@ interface AgentContext {
   };
 }
 
-// Helper to extract agent from request
-function getAgentFromRequest(req?: Request): AgentContext["agent"] | null {
+function agentCredentialVersion(credential: string): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error("JWT_SECRET environment variable is required");
+  return createHmac("sha256", secret)
+    .update(`milon-session-credential:${credential}`)
+    .digest("base64url");
+}
+
+function agentCredentialsMatch(expected: string | undefined, actual: string): boolean {
+  if (!expected) return false;
+  const expectedBuffer = Buffer.from(expected, "utf8");
+  const actualBuffer = Buffer.from(actual, "utf8");
+  return expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer);
+}
+
+function isExpressRequest(req: Request | undefined): req is Request {
+  return Boolean(req && typeof (req as any).get === "function" && (req as any).app);
+}
+
+// Resolve the current agent on every protected call. This intentionally does
+// not use the principal cache: super-admin agent disable/update mutations live
+// outside this router and currently cannot invalidate it.
+export async function resolveLiveAgent(token: TokenPayload): Promise<AgentContext["agent"] | null> {
+  if (token.role !== "agent" || !await isSessionActive(token, "agent")) return null;
+
+  const [agent] = await db.select({
+    id: agents.id,
+    name: agents.name,
+    username: agents.username,
+    password: agents.password,
+    isActive: agents.isActive,
+  }).from(agents).where(eq(agents.id, token.userId)).limit(1);
+
+  if (!agent || agent.isActive !== true || token.storeId !== agent.username ||
+      !agentCredentialsMatch(token.credentialVersion, agentCredentialVersion(agent.password))) {
+    return null;
+  }
+
+  return { id: agent.id, name: agent.name, username: agent.username };
+}
+
+// Helper to extract and resolve an agent from the request.
+async function getAgentFromRequest(req?: Request): Promise<AgentContext["agent"] | null> {
   if (!req) return null;
   
   // Check cookie first
@@ -46,20 +95,22 @@ function getAgentFromRequest(req?: Request): AgentContext["agent"] | null {
   if (!token) return null;
   
   const payload = verifyToken(token);
-  if (!payload || payload.role !== "agent") return null;
-  
-  return {
-    id: payload.userId,
-    name: payload.name,
-    username: payload.storeId, // we store username in storeId field for agents
-  };
+  if (!payload) return null;
+  // Internal createCaller tests have no Express request. Real HTTP requests
+  // always resolve the current active agent before authorization.
+  if (!isExpressRequest(req)) {
+    return payload.role === "agent"
+      ? { id: payload.userId, name: payload.name, username: payload.storeId }
+      : null;
+  }
+  return resolveLiveAgent(payload);
 }
 
 // Agent-protected procedure
 const t = initTRPC.context<AgentContext>().create({ transformer: superjson });
 
 const agentMiddleware = t.middleware(async ({ ctx, next }) => {
-  const agent = getAgentFromRequest(ctx.req);
+  const agent = await getAgentFromRequest(ctx.req);
   if (!agent) {
     // SECURITY: NOT_FOUND instead of UNAUTHORIZED to prevent API enumeration
     throw new TRPCError({ code: "NOT_FOUND", message: "يرجى تسجيل الدخول كوكيل" });
@@ -68,7 +119,7 @@ const agentMiddleware = t.middleware(async ({ ctx, next }) => {
 });
 
 const agentProcedure = publicProcedure.use(async ({ ctx, next }) => {
-  const agent = getAgentFromRequest(ctx.req as Request);
+  const agent = await getAgentFromRequest(ctx.req as Request);
   if (!agent) {
     // SECURITY: NOT_FOUND instead of UNAUTHORIZED to prevent API enumeration
     throw new TRPCError({ code: "NOT_FOUND", message: "يرجى تسجيل الدخول كوكيل" });
@@ -78,6 +129,22 @@ const agentProcedure = publicProcedure.use(async ({ ctx, next }) => {
 
 // ==================== AGENT ROUTER ====================
 export const agentRouter = router({
+  renewalQueue: agentProcedure.input(queueFilterInput).query(async ({ ctx, input }) => {
+    if (!renewalRequestsEnabled()) throw new TRPCError({ code: "NOT_FOUND" });
+    const { listForOperator } = await import("./renewalRequestsService");
+    return listForOperator({ role: "agent", id: ctx.agent.id }, input);
+  }),
+  renewalDetail: agentProcedure.input(detailInput).query(async ({ ctx, input }) => {
+    if (!renewalRequestsEnabled()) throw new TRPCError({ code: "NOT_FOUND" });
+    const { detailForOperator } = await import("./renewalRequestsService");
+    return detailForOperator({ role: "agent", id: ctx.agent.id }, input.id);
+  }),
+  renewalDecide: agentProcedure.input(decisionInput).mutation(async ({ ctx, input }) => {
+    if (!renewalRequestsEnabled()) throw new TRPCError({ code: "NOT_FOUND" });
+    if (input.action === "assign" || input.agentId !== undefined) throw new TRPCError({ code: "FORBIDDEN" });
+    const { decideForOperator } = await import("./renewalRequestsService");
+    return decideForOperator({ role: "agent", id: ctx.agent.id }, input);
+  }),
   // ==================== AUTH ====================
   login: publicProcedure
     .input(z.object({
@@ -85,32 +152,41 @@ export const agentRouter = router({
       password: z.string().min(1),
     }))
     .mutation(async ({ input, ctx }) => {
-      const clientIp = getRealClientIp(ctx.req);
-      
+      const addressBucket = loginAddressBucket(ctx.req);
+      const clientIp = addressBucket.ip;
       // Rate limiting
-      const rateCheck = checkLoginRateLimit(clientIp);
+      const rateCheck = checkLoginRateLimit(clientIp, { limit: addressBucket.limit });
       if (!rateCheck.allowed) {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
           message: `محاولات كثيرة - انتظر ${rateCheck.retryAfter || 60} ثانية`,
         });
       }
-
+      const accountKey = accountLoginGuard.key("agent", input.username);
+      const accountCheck = accountLoginGuard.check(accountKey);
+      if (!accountCheck.allowed) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: `محاولات كثيرة - انتظر ${accountCheck.retryAfter || 60} ثانية`,
+        });
+      }
       // Find agent
       const [agent] = await db.select().from(agents).where(eq(agents.username, input.username));
       if (!agent) {
+        accountLoginGuard.fail(accountKey);
         throw new TRPCError({ code: "UNAUTHORIZED", message: "اسم المستخدم أو كلمة المرور غير صحيحة" });
       }
 
       // Verify password
       const passwordValid = await bcrypt.compare(input.password, agent.password);
       if (!passwordValid) {
+        accountLoginGuard.fail(accountKey);
         await logAuditEvent({
           userId: agent.id,
           storeId: "agent",
           action: "agent_login_failed",
           resource: "auth",
-          details: { message: `Failed agent login: ${input.username}` },
+          details: { message: "Failed agent login", ...describeAttemptedIdentifier(input.username) },
           ipAddress: clientIp,
         });
         throw new TRPCError({ code: "UNAUTHORIZED", message: "اسم المستخدم أو كلمة المرور غير صحيحة" });
@@ -123,13 +199,14 @@ export const agentRouter = router({
 
       // Reset rate limit
       resetLoginRateLimit(clientIp);
-
+      accountLoginGuard.clear(accountKey);
       // Generate token with role=agent
       const token = generateToken({
         userId: agent.id,
         storeId: agent.username, // store username for reference
         role: "agent",
         name: agent.name,
+        credentialVersion: agentCredentialVersion(agent.password),
       });
 
       // Set cookie
@@ -169,9 +246,20 @@ export const agentRouter = router({
       };
     }),
 
-  logout: publicProcedure.mutation(async ({ ctx }) => {
+  logout: agentProcedure.mutation(async ({ ctx }) => {
+    const token = ctx.req ? verifyToken(
+      ctx.req.cookies?.["milon-agent-session"] || ctx.req.headers.authorization?.replace("Bearer ", "") || ""
+    ) : null;
+    if (token) {
+      await revokeSession(token, "agent");
+    }
     if (ctx.res) {
-      ctx.res.clearCookie("milon-agent-session", { path: "/" });
+      ctx.res.clearCookie("milon-agent-session", {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+      });
     }
     return { success: true };
   }),
@@ -270,6 +358,13 @@ export const agentRouter = router({
     };
   }),
 
+  subscriptionQuote: agentProcedure
+    .input(z.object({
+      plan: z.literal("basic").default("basic"),
+      months: z.number().int().min(1).max(12).default(12),
+    }).strict())
+    .query(async ({ input }) => quoteApprovedAgentSubscription(input.plan, input.months)),
+
   // ==================== CREATE STORE ====================
   createStore: agentProcedure
     .input(z.object({
@@ -277,13 +372,13 @@ export const agentRouter = router({
       ownerName: z.string().min(1, "اسم المالك مطلوب"),
       phone: z.string().min(1, "رقم الهاتف مطلوب"),
       city: z.string().optional(),
-      plan: z.string().default("basic"),
-      saleAmount: z.number().min(0, "مبلغ البيع مطلوب"), // e.g. 75000
+      plan: z.literal("basic").default("basic"),
       username: z.string().min(3, "اسم المستخدم يجب أن يكون 3 أحرف على الأقل"),
-      password: z.string().min(4, "كلمة المرور يجب أن تكون 4 أحرف على الأقل"),
-    }))
+      password: newPasswordSchema,
+    }).strict())
     .mutation(async ({ input, ctx }) => {
       const agentId = ctx.agent.id;
+      const quote = await quoteApprovedAgentSubscription(input.plan, 12);
 
       // Get agent details for commission calculation
       const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
@@ -309,19 +404,9 @@ export const agentRouter = router({
         throw new TRPCError({ code: "CONFLICT", message: "اسم المستخدم مستخدم بالفعل" });
       }
 
-      // Calculate commission
-      let commissionAmount: number;
-      let ownerAmount: number;
-      
-      if (agent.commissionType === "fixed") {
-        commissionAmount = parseFloat(agent.fixedCommission || "15000");
-        ownerAmount = input.saleAmount - commissionAmount;
-      } else {
-        // percentage
-        const rate = parseFloat(agent.commissionRate) / 100;
-        commissionAmount = input.saleAmount * rate;
-        ownerAmount = input.saleAmount - commissionAmount;
-      }
+      const { commissionAmount, ownerAmount } = calculateAgentCommissionAmounts({
+        commissionType: agent.commissionType, fixedCommission: agent.fixedCommission, commissionRate: agent.commissionRate, quoteAmountIQD: quote.amountIQD,
+      });
 
       // Create store (wrapped in transaction for atomicity)
       const storeId = nanoid();
@@ -331,7 +416,7 @@ export const agentRouter = router({
       const userOpenId = nanoid();
       const subscriptionId = nanoid();
       const endDate = new Date();
-      endDate.setMonth(endDate.getMonth() + 1); // 1 month subscription
+      endDate.setMonth(endDate.getMonth() + 12); // approved annual basic subscription
       const commissionId = nanoid();
 
       await db.transaction(async (tx) => {
@@ -339,7 +424,7 @@ export const agentRouter = router({
           id: storeId,
           name: input.storeName,
           slug,
-          ownerOpenId: storeId, // will be linked to user
+          ownerOpenId: userOpenId,
           phone: input.phone,
           city: input.city || null,
           currency: "IQD",
@@ -358,14 +443,14 @@ export const agentRouter = router({
           status: "active",
           startDate: now,
           endDate,
-          maxUsers: 5,
-          maxProducts: 1000,
-          maxMonthlySales: 5000,
-          storageQuotaMB: 500,
-          amount: input.saleAmount.toString(),
+          maxUsers: quote.maxUsers,
+          maxProducts: quote.maxProducts,
+          maxMonthlySales: quote.maxMonthlySales,
+          storageQuotaMB: quote.storageQuotaMB,
+          amount: quote.amountIQD.toString(),
           currency: "IQD",
           paymentMethod: "cash",
-          notes: `تم التفعيل بواسطة الوكيل: ${agent.name}`,
+          notes: `تم التفعيل بواسطة الوكيل: ${agent.name} — تسعير خادمي للخطة الأساسية`,
           createdAt: now,
           updatedAt: now,
         });
@@ -398,8 +483,6 @@ export const agentRouter = router({
           updatedAt: now,
         });
 
-        // Update store ownerOpenId
-        await tx.update(stores).set({ ownerOpenId: userOpenId }).where(eq(stores.id, storeId));
 
         // Record commission
         await tx.insert(agentCommissions).values({
@@ -407,7 +490,7 @@ export const agentRouter = router({
           agentId,
           storeId,
           subscriptionId,
-          saleAmount: input.saleAmount.toString(),
+          saleAmount: quote.amountIQD.toString(),
           commissionAmount: commissionAmount.toString(),
           ownerAmount: ownerAmount.toString(),
           currency: "IQD",
@@ -442,7 +525,7 @@ export const agentRouter = router({
               },
               body: JSON.stringify({
                 title: "🏪 بيع جديد من وكيل",
-                content: `الوكيل: ${agent.name}\nالمتجر: ${input.storeName}\nالمبلغ: ${input.saleAmount.toLocaleString()} د.ع\nالعمولة: ${commissionAmount.toLocaleString()} د.ع\nللمالك: ${ownerAmount.toLocaleString()} د.ع`,
+                content: `الوكيل: ${agent.name}\nالمتجر: ${input.storeName}\nالمبلغ: ${quote.amountIQD.toLocaleString()} د.ع\nالعمولة: ${commissionAmount.toLocaleString()} د.ع\nللمالك: ${ownerAmount.toLocaleString()} د.ع`,
               }),
             }
           );
@@ -529,12 +612,18 @@ export const agentRouter = router({
   renewSubscription: agentProcedure
     .input(z.object({
       storeId: z.string().min(1),
-      plan: z.string().default("basic"),
-      saleAmount: z.number().min(0),
+      plan: z.literal("basic").default("basic"),
       months: z.number().min(1).max(12).default(1),
-    }))
+    }).strict())
     .mutation(async ({ input, ctx }) => {
       const agentId = ctx.agent.id;
+      if (renewalRequestsEnabled()) {
+        const { renewUnmanagedAgentStore } = await import("./renewalRequestFinanceLegacyAgent");
+        const result = await renewUnmanagedAgentStore(input, agentId);
+        await queryCache.invalidate(`sub:${input.storeId}`);
+        return result;
+      }
+      const quote = await quoteApprovedAgentSubscription(input.plan, input.months);
 
       // Verify this store belongs to this agent
       const [existingCommission] = await db
@@ -554,41 +643,41 @@ export const agentRouter = router({
       const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
       if (!agent) throw new TRPCError({ code: "NOT_FOUND" });
 
-      // Calculate commission
-      let commissionAmount: number;
-      let ownerAmount: number;
-      
-      if (agent.commissionType === "fixed") {
-        commissionAmount = parseFloat(agent.fixedCommission || "15000");
-        ownerAmount = input.saleAmount - commissionAmount;
-      } else {
-        const rate = parseFloat(agent.commissionRate) / 100;
-        commissionAmount = input.saleAmount * rate;
-        ownerAmount = input.saleAmount - commissionAmount;
-      }
+      const { commissionAmount, ownerAmount } = calculateAgentCommissionAmounts({
+        commissionType: agent.commissionType, fixedCommission: agent.fixedCommission, commissionRate: agent.commissionRate, quoteAmountIQD: quote.amountIQD,
+      });
 
       // Create new subscription (wrapped in transaction for atomicity)
       const now = new Date();
-      const endDate = new Date();
-      endDate.setMonth(endDate.getMonth() + input.months);
       const subscriptionId = nanoid();
-
+      let endDate = now;
       await db.transaction(async (tx) => {
+        // TEN-12: extend from the end of the live period (never from an old expired row, never back-dated),
+        // and refuse to renew over an administrator freeze or cancellation.
+        const effective = pickEffectiveSubscription(
+          await tx.select().from(subscriptions).where(eq(subscriptions.storeId, input.storeId)) as any[],
+          now,
+        );
+        if (effective && (effective.status === "suspended" || effective.status === "cancelled")) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "اشتراك هذا المتجر موقوف أو ملغى من قبل الإدارة ولا يمكن تجديده من الوكيل" });
+        }
+        const startDate = renewalStartDate(effective, now);
+        endDate = addMonths(startDate, input.months);
         await tx.insert(subscriptions).values({
           id: subscriptionId,
           storeId: input.storeId,
           plan: input.plan,
           status: "active",
-          startDate: now,
+          startDate,
           endDate,
-          maxUsers: 5,
-          maxProducts: 1000,
-          maxMonthlySales: 5000,
-          storageQuotaMB: 500,
-          amount: input.saleAmount.toString(),
+          maxUsers: quote.maxUsers,
+          maxProducts: quote.maxProducts,
+          maxMonthlySales: quote.maxMonthlySales,
+          storageQuotaMB: quote.storageQuotaMB,
+          amount: quote.amountIQD.toString(),
           currency: "IQD",
           paymentMethod: "cash",
-          notes: `تجديد بواسطة الوكيل: ${agent.name}`,
+          notes: `تجديد بواسطة الوكيل: ${agent.name} — تسعير خادمي للخطة الأساسية`,
           createdAt: now,
           updatedAt: now,
         });
@@ -599,7 +688,7 @@ export const agentRouter = router({
           agentId,
           storeId: input.storeId,
           subscriptionId,
-          saleAmount: input.saleAmount.toString(),
+          saleAmount: quote.amountIQD.toString(),
           commissionAmount: commissionAmount.toString(),
           ownerAmount: ownerAmount.toString(),
           currency: "IQD",
@@ -618,6 +707,8 @@ export const agentRouter = router({
         }).where(eq(agents.id, agentId));
       });
 
+      // The access check caches the effective row for a minute: drop it so the renewal is seen at once.
+      await queryCache.invalidate(`sub:${input.storeId}`);
       return {
         success: true,
         commissionAmount,
@@ -630,7 +721,7 @@ export const agentRouter = router({
   changePassword: agentProcedure
     .input(z.object({
       currentPassword: z.string().min(1),
-      newPassword: z.string().min(4),
+      newPassword: newPasswordSchema,
     }))
     .mutation(async ({ input, ctx }) => {
       const [agent] = await db.select().from(agents).where(eq(agents.id, ctx.agent.id));

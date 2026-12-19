@@ -1,0 +1,51 @@
+/* Maintenance dark-screen repairs only.
+ * External detail statuses: pearl-06 retained white-based washes beside dark
+ * semantic text. Internal notes retained bg-yellow-50 beside light text.
+ * Secondary text-primary actions/headings use the existing dark focus token;
+ * solid brand-red confirmation actions and semantic status colors stay intact.
+ * Body workspace/pearl flags are from AppLayout; detached internal dialogs lack
+ * a page attribute, so their gate also requires the mounted real internal page.
+ */
+@media screen {
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active
+    [data-slot="dialog-content"][role="dialog"][data-milon-page="ExternalMaintenanceTab"].pearl-device-dialog
+    .pearl-maintenance-status[data-status="completed"] {
+    background: color-mix(in srgb, var(--maintenance-success) 8%, var(--maintenance-surface));
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active
+    [data-slot="dialog-content"][role="dialog"][data-milon-page="ExternalMaintenanceTab"].pearl-device-dialog
+    .pearl-maintenance-status[data-status="cancelled"] {
+    background: color-mix(in srgb, var(--maintenance-danger) 8%, var(--maintenance-surface));
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active
+    .store-workspace [data-milon-page="InternalMaintenanceTab"]
+    [data-slot="button"][data-variant="outline"].text-primary,
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active
+    .store-workspace [data-milon-page="InternalMaintenanceTab"]
+    [data-slot="button"][data-variant="ghost"].text-primary {
+    color: var(--v3-system-focus);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active:has(.store-workspace [data-milon-page="InternalMaintenanceTab"])
+    [data-slot="dialog-content"][role="dialog"][class~="sm:max-w-2xl"]
+    > .milon-v8-dialog-body .bg-primary\/5 > span.text-primary,
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active:has(.store-workspace [data-milon-page="InternalMaintenanceTab"])
+    [data-slot="dialog-content"][role="dialog"][class~="sm:max-w-2xl"]
+    [data-slot="dialog-title"] [data-slot="button"][data-variant="outline"].text-primary {
+    color: var(--v3-system-focus);
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active:has(.store-workspace [data-milon-page="InternalMaintenanceTab"])
+    [data-slot="dialog-content"][role="dialog"][class~="sm:max-w-2xl"]
+    > .milon-v8-dialog-body .bg-yellow-50 {
+    background: color-mix(in srgb, var(--milon-warning) 8%, var(--milon-surface));
+  }
+
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active.milon-pearl-active:has(.store-workspace [data-milon-page="InternalMaintenanceTab"])
+    [data-slot="dialog-content"][role="dialog"][class~="sm:max-w-2xl"]
+    > .milon-v8-dialog-body .bg-yellow-50 > span.text-yellow-600 {
+    color: var(--milon-warning);
+  }
+}

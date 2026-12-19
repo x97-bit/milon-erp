@@ -12,8 +12,29 @@
  * All procedures use superAdminProcedure (requires super_admin or root role)
  */
 import { z } from "zod";
-import { router, superAdminProcedure } from "./trpc";
-import { db } from "./db";
+import { superAdminHomeProcedures } from "./superAdminHomeProcedures";
+import { subscriptionPlanReadProcedures } from "./subscriptionPlanReads";
+import { auditB4Procedures } from "./auditReadB4";
+import { auditActionB4Procedures } from "./auditActionStateB4";
+import { superAdminDecisionProcedures } from "./superAdminDecisionReads";
+import { planApprovalV2Enabled } from "./platformFinance";
+import net from "node:net";
+import { TRPCError } from "@trpc/server";
+import { router, superAdminProcedure, clearPrincipalCache } from "./trpc";
+import { platformFinanceRoutes } from "./platformFinanceRoutes";
+import { guardLegacyPlan, guardLegacySettlement } from "./platformFinance";
+import { db, queryCache } from "./db";
+import { logAuditEvent, revokePrincipalSessions } from "./auth";
+import { getTrustedClientIp } from "./clientAddress";
+import { blockIP, getBlockedIPs, rescanRecordedRequest, unblockIP } from "./middleware/security";
+import {
+  AUDIT_CATEGORIES,
+  SECURITY_ACTIONS,
+  actionsForCategory,
+  classifySeverity,
+  parseDetailsObject,
+  parseUserAgent,
+} from "../shared/securityEventInsight";
 import {
   stores,
   users,
@@ -29,9 +50,13 @@ import {
   agents,
   agentCommissions,
   agentNotifications,
+  subscriptionPlans,
+  subscriptionPlanRevisions,
 } from "../drizzle/schema";
-import { eq, desc, sql, and, gte, lte, like, count, sum, inArray } from "drizzle-orm";
+import { eq, desc, sql, and, gte, lt, lte, like, count, sum, inArray, isNull } from "drizzle-orm";
 import bcrypt from "bcryptjs";
+import { businessDate, addBusinessDays, businessDayStartUtc, businessDayEndUtcExclusive } from "../shared/businessDate";
+import { guardedPlatformAccountChange } from "./platformAccountGuard";
 
 // Notification helper
 async function notifyOwner({ title, content }: { title: string; content: string }): Promise<boolean> {
@@ -57,261 +82,188 @@ async function notifyOwner({ title, content }: { title: string; content: string 
   }
 }
 import { nanoid } from "nanoid";
+import { newPasswordSchema, newOwnerPasswordSchema } from "../shared/passwordPolicy";
+import { quoteApprovedAgentSubscription } from "./agentSubscriptionPlans";
+import { backupMonitoringProcedures } from "./backupMonitoringRouter";
+import { hardDeleteStoreData } from "./storeHardDelete";
+import { lockStoreFinance } from "./storeFinanceLock";
+import { renewalRequestsEnabled } from "./renewalRequestsFlag";
+import { adjustedSubscriptionEndDate, createUnmanagedAdminSubscription, mutateLegacyAdminSubscription } from "./renewalRequestFinanceLegacyAdmin";
+import { assertNoManagedRenewalRequest, legacyStoreTransaction } from "./renewalRequestFinanceFence";
+import { addMonths } from "./subscriptionEffective";
+import { storeReadProcedures } from "./superAdminStores";
+import { superAdminAgentsReadProcedures } from "./superAdminAgentsReadProcedures";
+import { usageInput, readUsagePage, readUsageDetails } from "./superAdminUsage";
+
+async function invalidateStoreAccess(storeId: string) {
+  await Promise.all([
+    clearPrincipalCache(),
+    queryCache.invalidate(`sub:${storeId}`),
+  ]);
+}
+
+// Deletion has already committed when cache invalidation runs. A cache outage must not turn a
+// completed data operation into a reported deletion failure, or stop invalidation of later targets.
+async function invalidateDeletedStoreAccess(storeId: string) {
+  try {
+    await invalidateStoreAccess(storeId);
+  } catch {
+    console.warn("Store deletion committed, but access cache invalidation failed");
+  }
+}
+
+function storeDeletionAudit(storeId: string, actor: { userId: string; name?: string | null }, hardDelete: boolean) {
+  return {
+    id: nanoid(),
+    storeId: "system",
+    userId: actor.userId,
+    action: hardDelete ? "store_permanently_deleted" : "store_deactivated",
+    resource: "stores",
+    resourceId: storeId,
+    details: JSON.stringify({ deletedBy: actor.name, hardDelete }),
+    createdAt: new Date(),
+  };
+}
+
+function subscriptionPlanSnapshot(plan: {
+  planKey: string;
+  name: string;
+  status: string;
+  annualAmountIQD: number;
+  maxUsers: number;
+  maxProducts: number;
+  maxMonthlySales: number;
+  storageQuotaMB: number;
+  effectiveFrom: Date;
+  effectiveUntil: Date | null;
+}) {
+  return JSON.stringify({
+    planKey: plan.planKey,
+    name: plan.name,
+    status: plan.status,
+    annualAmountIQD: plan.annualAmountIQD,
+    maxUsers: plan.maxUsers,
+    maxProducts: plan.maxProducts,
+    maxMonthlySales: plan.maxMonthlySales,
+    storageQuotaMB: plan.storageQuotaMB,
+    effectiveFrom: plan.effectiveFrom.toISOString(),
+    effectiveUntil: plan.effectiveUntil?.toISOString() ?? null,
+  });
+}
+
+// ==================== SECURITY LOG HELPERS ====================
+const SUMMARY_RESCAN_LIMIT = 2000;
+const THREAT_ACTION_SET = new Set(["security_blocked", "scanner_blocked", "ddos_blocked", "possible_exfiltration", "ip_auto_blocked"]);
+
+export type SecuritySummary = {
+  startDate: string;
+  endDate: string | null;
+  defaultedStart: boolean;
+  /** Anonymous rejections the current rules still reject: scanners, probes. */
+  attacks: number;
+  /** Rejected requests from signed-in users (usually odd input, not attackers). */
+  userRejected: number;
+  /** Recorded by an older rule; today's filter accepts the same request. */
+  falsePositives: number;
+  signinFailures: number;
+  signinSuccesses: number;
+  adminActions: number;
+  /** True when the false-positive re-check covered only the newest rows. */
+  rescanPartial: boolean;
+};
+
+export function buildSecuritySummary(
+  rows: Array<{ action: string; signedIn: number | string; count: number | string }>,
+  blockedSample: Array<{ userId: string | null; details: string | null }>,
+  range: { startDate: string; endDate: string | null; defaultedStart: boolean },
+): SecuritySummary {
+  let anonymousThreats = 0;
+  let signedInThreats = 0;
+  let signinFailures = 0;
+  let signinSuccesses = 0;
+  let adminActions = 0;
+  let blockedTotal = 0;
+  for (const row of rows) {
+    const n = Number(row.count) || 0;
+    const signedIn = Number(row.signedIn) === 1;
+    if (row.action === "security_blocked") blockedTotal += n;
+    if (THREAT_ACTION_SET.has(row.action)) {
+      // A scanner user-agent is an attack signal even with a session.
+      if (signedIn && row.action !== "scanner_blocked") signedInThreats += n;
+      else anonymousThreats += n;
+    } else if (row.action === "login_failed" || row.action === "login_rate_limited") signinFailures += n;
+    else if (row.action === "login_success") signinSuccesses += n;
+    else if (row.action === "ip_manual_blocked" || row.action === "ip_unblocked" || row.action === "sessions_revoked") adminActions += n;
+  }
+  let anonymousFalse = 0;
+  let signedInFalse = 0;
+  for (const row of blockedSample) {
+    const details = parseDetailsObject(row.details);
+    if (rescanRecordedRequest(details) !== "now_allowed") continue;
+    if (row.userId || details.signedIn === true) signedInFalse++;
+    else anonymousFalse++;
+  }
+  return {
+    ...range,
+    attacks: Math.max(0, anonymousThreats - anonymousFalse),
+    userRejected: Math.max(0, signedInThreats - signedInFalse),
+    falsePositives: anonymousFalse + signedInFalse,
+    signinFailures,
+    signinSuccesses,
+    adminActions,
+    rescanPartial: blockedTotal > blockedSample.length,
+  };
+}
+
+function emptyAuditPage(page: number, limit: number) {
+  return {
+    logs: [] as any[],
+    total: 0,
+    page,
+    limit,
+    actions: [] as string[],
+    summary: null as SecuritySummary | null,
+  };
+}
+
+/** Canonical form of a single client address, or "" when it is not one. */
+export function normalizeBlockableIp(value: string | null | undefined): string {
+  let v = String(value ?? "").trim();
+  if (v.toLowerCase().startsWith("::ffff:") && net.isIPv4(v.slice(7))) v = v.slice(7);
+  return net.isIP(v) ? v.toLowerCase() : "";
+}
+
+/** Loopback, private, link-local and unspecified addresses are never blocked from the panel. */
+export function isNonPublicIp(ip: string): boolean {
+  const list = new net.BlockList();
+  list.addSubnet("0.0.0.0", 8, "ipv4");
+  list.addSubnet("10.0.0.0", 8, "ipv4");
+  list.addSubnet("100.64.0.0", 10, "ipv4");
+  list.addSubnet("127.0.0.0", 8, "ipv4");
+  list.addSubnet("169.254.0.0", 16, "ipv4");
+  list.addSubnet("172.16.0.0", 12, "ipv4");
+  list.addSubnet("192.168.0.0", 16, "ipv4");
+  list.addAddress("::", "ipv6");
+  list.addAddress("::1", "ipv6");
+  list.addSubnet("fc00::", 7, "ipv6");
+  list.addSubnet("fe80::", 10, "ipv6");
+  return list.check(ip, net.isIPv6(ip) ? "ipv6" : "ipv4");
+}
 
 export const superAdminRouter = router({
+  finance: platformFinanceRoutes,
+  ...superAdminDecisionProcedures(db, superAdminProcedure, planApprovalV2Enabled),
   // ==================== OVERVIEW ====================
-  overview: superAdminProcedure.query(async () => {
-    const [storesCount] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(stores);
+  overview: superAdminHomeProcedures.overview,
 
-    const [usersCount] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(users);
-
-    const [activeStoresCount] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(stores)
-      .where(eq(stores.isActive, true));
-
-    const [totalSalesCount] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(sales);
-
-    const [totalRevenueDinar] = await db
-      .select({ total: sql<number>`COALESCE(SUM(totalPriceDinar), 0)` })
-      .from(sales);
-
-    const [totalRevenueUSD] = await db
-      .select({ total: sql<number>`COALESCE(SUM(totalPriceUSD), 0)` })
-      .from(sales);
-
-    const [activeSubscriptions] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(subscriptions)
-      .where(eq(subscriptions.status, "active"));
-
-    const [inventoryCount] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(inventory);
-
-    // Recent activity - last 7 days sales count
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const [recentSales] = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(sales)
-      .where(gte(sales.createdAt, sevenDaysAgo));
-
-    return {
-      totalStores: storesCount?.count || 0,
-      activeStores: activeStoresCount?.count || 0,
-      totalUsers: usersCount?.count || 0,
-      totalSales: totalSalesCount?.count || 0,
-      totalRevenueDinar: totalRevenueDinar?.total || 0,
-      totalRevenueUSD: totalRevenueUSD?.total || 0,
-      activeSubscriptions: activeSubscriptions?.count || 0,
-      totalInventory: inventoryCount?.count || 0,
-      recentSalesWeek: recentSales?.count || 0,
-    };
-  }),
+  // ==================== BACKUP MONITORING ====================
+  ...backupMonitoringProcedures,
 
   // ==================== SALES TREND ====================
-  salesTrend: superAdminProcedure
-    .input(
-      z.object({
-        days: z.number().default(30),
-      }).optional()
-    )
-    .query(async ({ input }) => {
-      const days = input?.days || 30;
-      const startDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-      const startDateStr = startDate.toISOString().split('T')[0];
-
-      // Get daily sales aggregation
-      const dailySales = await db
-        .select({
-          date: sales.saleDate,
-          count: sql<number>`COUNT(*)`,
-          totalDinar: sql<number>`COALESCE(SUM(totalPriceDinar), 0)`,
-          totalUSD: sql<number>`COALESCE(SUM(totalPriceUSD), 0)`,
-        })
-        .from(sales)
-        .where(gte(sales.saleDate, startDateStr))
-        .groupBy(sales.saleDate)
-        .orderBy(sales.saleDate);
-
-      // Get new stores registered in the period
-      const newStores = await db
-        .select({
-          date: sql<string>`DATE(created_at)`,
-          count: sql<number>`COUNT(*)`,
-        })
-        .from(stores)
-        .where(gte(stores.createdAt, startDate))
-        .groupBy(sql`DATE(created_at)`)
-        .orderBy(sql`DATE(created_at)`);
-
-      return {
-        dailySales: dailySales.map(d => ({
-          date: d.date,
-          count: Number(d.count),
-          totalDinar: Number(d.totalDinar),
-          totalUSD: Number(d.totalUSD),
-        })),
-        newStores: newStores.map(s => ({
-          date: String(s.date),
-          count: Number(s.count),
-        })),
-      };
-    }),
+  salesTrend: superAdminHomeProcedures.salesTrend,
 
   // ==================== STORES ====================
-  listStores: superAdminProcedure
-    .input(
-      z.object({
-        search: z.string().optional(),
-        status: z.enum(["all", "active", "inactive"]).default("all"),
-        page: z.number().default(1),
-        limit: z.number().default(20),
-      }).optional()
-    )
-    .query(async ({ input }) => {
-      const { search, status, page, limit } = input || { search: undefined, status: "all", page: 1, limit: 20 };
-      const offset = ((page || 1) - 1) * (limit || 20);
-
-      let conditions: any[] = [];
-      if (status === "active") conditions.push(eq(stores.isActive, true));
-      if (status === "inactive") conditions.push(eq(stores.isActive, false));
-      if (search) conditions.push(like(stores.name, `%${search}%`));
-
-      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-
-      const storesList = await db
-        .select()
-        .from(stores)
-        .where(whereClause)
-        .orderBy(desc(stores.createdAt))
-        .limit(limit || 20)
-        .offset(offset);
-
-      // Get member count and subscription for each store
-      const storesWithDetails = await Promise.all(
-        storesList.map(async (store) => {
-          const [memberCount] = await db
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(storeMembers)
-            .where(eq(storeMembers.storeId, store.id));
-
-          const [userCount] = await db
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(users)
-            .where(eq(users.storeId, store.id));
-
-          const subscription = await db
-            .select()
-            .from(subscriptions)
-            .where(eq(subscriptions.storeId, store.id))
-            .orderBy(desc(subscriptions.createdAt))
-            .limit(1);
-
-          const [salesCount] = await db
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(sales)
-            .where(eq(sales.storeId, store.id));
-
-          return {
-            ...store,
-            memberCount: memberCount?.count || 0,
-            userCount: userCount?.count || 0,
-            salesCount: salesCount?.count || 0,
-            subscription: subscription[0] || null,
-          };
-        })
-      );
-
-      const [totalCount] = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(stores)
-        .where(whereClause);
-
-      return {
-        stores: storesWithDetails,
-        total: totalCount?.count || 0,
-        page: page || 1,
-        limit: limit || 20,
-      };
-    }),
-
-  getStoreDetails: superAdminProcedure
-    .input(z.object({ storeId: z.string() }))
-    .query(async ({ input }) => {
-      const store = await db
-        .select()
-        .from(stores)
-        .where(eq(stores.id, input.storeId))
-        .limit(1);
-
-      if (!store[0]) {
-        throw new Error("Store not found");
-      }
-
-      // Get members
-      const members = await db
-        .select()
-        .from(storeMembers)
-        .where(eq(storeMembers.storeId, input.storeId));
-
-      // Get users
-      const storeUsers = await db
-        .select()
-        .from(users)
-        .where(eq(users.storeId, input.storeId));
-
-      // Get subscription
-      const subscription = await db
-        .select()
-        .from(subscriptions)
-        .where(eq(subscriptions.storeId, input.storeId))
-        .orderBy(desc(subscriptions.createdAt))
-        .limit(1);
-
-      // Get usage stats
-      const [salesCount] = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(sales)
-        .where(eq(sales.storeId, input.storeId));
-
-      const [inventoryCount] = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(inventory)
-        .where(eq(inventory.storeId, input.storeId));
-
-      const [suppliersCount] = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(suppliers)
-        .where(eq(suppliers.storeId, input.storeId));
-
-      // Recent audit log
-      const recentAudit = await db
-        .select()
-        .from(auditLog)
-        .where(eq(auditLog.storeId, input.storeId))
-        .orderBy(desc(auditLog.createdAt))
-        .limit(10);
-
-      return {
-        store: store[0],
-        members,
-        users: storeUsers,
-        subscription: subscription[0] || null,
-        usage: {
-          sales: salesCount?.count || 0,
-          inventory: inventoryCount?.count || 0,
-          suppliers: suppliersCount?.count || 0,
-        },
-        recentAudit,
-      };
-    }),
+  ...storeReadProcedures,
 
   updateStoreStatus: superAdminProcedure
     .input(
@@ -321,6 +273,18 @@ export const superAdminRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        // Toggling the administrative store flag does not create a subscription
+        // or extend a date. A prior disable already sent open work to admin review.
+        await legacyStoreTransaction(input.storeId, input.isActive ? "metadata" : "negative", ctx.user.userId, async (tx, now) => {
+          await tx.update(stores).set({ isActive: input.isActive, updatedAt: now }).where(eq(stores.id, input.storeId));
+          await tx.insert(auditLog).values({ id: nanoid(), storeId: input.storeId, userId: ctx.user.userId,
+            action: input.isActive ? "store_enabled" : "store_disabled", resource: "stores", resourceId: input.storeId,
+            details: JSON.stringify({ changedBy: ctx.user.name }), createdAt: now });
+        });
+        await invalidateStoreAccess(input.storeId);
+        return { success: true };
+      }
       await db
         .update(stores)
         .set({
@@ -328,6 +292,7 @@ export const superAdminRouter = router({
           updatedAt: new Date(),
         })
         .where(eq(stores.id, input.storeId));
+      await invalidateStoreAccess(input.storeId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -416,17 +381,21 @@ export const superAdminRouter = router({
     .input(
       z.object({
         userId: z.string(),
-        role: z.string(),
+        role: z.enum(["admin", "store_admin", "user"]),
       })
     )
     .mutation(async ({ input, ctx }) => {
-      await db
+      await guardedPlatformAccountChange(db, ctx.user, input.userId, { role: input.role }, "super_admin_role_change", async tx => {
+      await tx
         .update(users)
         .set({
           role: input.role,
           updatedAt: new Date(),
         })
         .where(eq(users.openId, input.userId));
+      });
+      await revokePrincipalSessions(input.userId);
+      await clearPrincipalCache(input.userId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -496,47 +465,45 @@ export const superAdminRouter = router({
     }),
 
   createSubscription: superAdminProcedure
-    .input(
-      z.object({
-        storeId: z.string(),
-        plan: z.enum(["free", "basic", "pro", "enterprise"]),
-        status: z.enum(["active", "expired", "suspended", "cancelled"]).default("active"),
-        endDate: z.string().optional(), // ISO date string
-        maxUsers: z.number().optional(),
-        maxProducts: z.number().optional(),
-        maxMonthlySales: z.number().optional(),
-        storageQuotaMB: z.number().optional(),
-        features: z.string().optional(), // JSON array
-        amount: z.string().optional(),
-        currency: z.string().optional(),
-        paymentMethod: z.string().optional(),
-        notes: z.string().optional(),
-      })
-    )
+    .input(z.object({
+      storeId: z.string().min(1),
+      plan: z.literal("basic").default("basic"),
+      months: z.number().int().min(1).max(12).default(12),
+      paymentMethod: z.string().max(50).optional(),
+      notes: z.string().max(1_000).optional(),
+    }).strict())
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await createUnmanagedAdminSubscription(input, ctx.user);
+        await queryCache.invalidate(`sub:${input.storeId}`);
+        return result;
+      }
       const id = nanoid();
       const now = new Date();
+      const quote = await quoteApprovedAgentSubscription(input.plan, input.months);
+      const endDate = addMonths(now, input.months);
 
       await db.insert(subscriptions).values({
         id,
         storeId: input.storeId,
         plan: input.plan,
-        status: input.status,
+        status: "active",
         startDate: now,
-        endDate: input.endDate ? new Date(input.endDate) : null,
-        maxUsers: input.maxUsers || (input.plan === "free" ? 3 : input.plan === "basic" ? 10 : input.plan === "pro" ? 25 : 100),
-        maxProducts: input.maxProducts || (input.plan === "free" ? 100 : input.plan === "basic" ? 500 : input.plan === "pro" ? 2000 : 10000),
-        maxMonthlySales: input.maxMonthlySales || (input.plan === "free" ? 500 : input.plan === "basic" ? 2000 : input.plan === "pro" ? 10000 : 50000),
-        storageQuotaMB: input.storageQuotaMB || (input.plan === "free" ? 100 : input.plan === "basic" ? 500 : input.plan === "pro" ? 2000 : 10000),
-        features: input.features || null,
-        amount: input.amount || "0",
-        currency: input.currency || "USD",
+        endDate,
+        maxUsers: quote.maxUsers,
+        maxProducts: quote.maxProducts,
+        maxMonthlySales: quote.maxMonthlySales,
+        storageQuotaMB: quote.storageQuotaMB,
+        amount: quote.amountIQD.toString(),
+        currency: "IQD",
         paymentMethod: input.paymentMethod || null,
-        notes: input.notes || null,
+        notes: input.notes ? `${input.notes} — تسعير الخطة الخادمي المعتمد` : "تسعير الخطة الخادمي المعتمد",
         createdAt: now,
         updatedAt: now,
       });
 
+      // A new subscription must immediately replace a cached expired/no-row entitlement.
+      await queryCache.invalidate(`sub:${input.storeId}`);
       // Log the action
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -553,35 +520,20 @@ export const superAdminRouter = router({
     }),
 
   updateSubscription: superAdminProcedure
-    .input(
-      z.object({
-        id: z.string(),
-        plan: z.enum(["free", "basic", "pro", "enterprise"]).optional(),
-        status: z.enum(["active", "expired", "suspended", "cancelled"]).optional(),
-        endDate: z.string().optional(),
-        maxUsers: z.number().optional(),
-        maxProducts: z.number().optional(),
-        maxMonthlySales: z.number().optional(),
-        storageQuotaMB: z.number().optional(),
-        features: z.string().optional(),
-        amount: z.string().optional(),
-        currency: z.string().optional(),
-        paymentMethod: z.string().optional(),
-        notes: z.string().optional(),
-      })
-    )
+    .input(z.object({
+      id: z.string().min(1),
+      status: z.enum(["active", "expired", "suspended", "cancelled"]).optional(),
+      paymentMethod: z.string().max(50).optional(),
+      notes: z.string().max(1_000).optional(),
+    }).strict())
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await mutateLegacyAdminSubscription({ kind: "update", ...input }, ctx.user);
+        await invalidateStoreAccess(result.storeId);
+        return { success: true };
+      }
       const updateData: any = { updatedAt: new Date() };
-      if (input.plan !== undefined) updateData.plan = input.plan;
       if (input.status !== undefined) updateData.status = input.status;
-      if (input.endDate !== undefined) updateData.endDate = new Date(input.endDate);
-      if (input.maxUsers !== undefined) updateData.maxUsers = input.maxUsers;
-      if (input.maxProducts !== undefined) updateData.maxProducts = input.maxProducts;
-      if (input.maxMonthlySales !== undefined) updateData.maxMonthlySales = input.maxMonthlySales;
-      if (input.storageQuotaMB !== undefined) updateData.storageQuotaMB = input.storageQuotaMB;
-      if (input.features !== undefined) updateData.features = input.features;
-      if (input.amount !== undefined) updateData.amount = input.amount;
-      if (input.currency !== undefined) updateData.currency = input.currency;
       if (input.paymentMethod !== undefined) updateData.paymentMethod = input.paymentMethod;
       if (input.notes !== undefined) updateData.notes = input.notes;
 
@@ -589,6 +541,12 @@ export const superAdminRouter = router({
         .update(subscriptions)
         .set(updateData)
         .where(eq(subscriptions.id, input.id));
+
+      // A freeze, cancellation or reactivation must apply on the store's next request, not after the
+      // cached subscription row expires (same invalidation as extend / set end date).
+      const [changed] = await db.select({ storeId: subscriptions.storeId }).from(subscriptions)
+        .where(eq(subscriptions.id, input.id)).limit(1);
+      if (changed?.storeId) await invalidateStoreAccess(changed.storeId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -614,11 +572,16 @@ export const superAdminRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await mutateLegacyAdminSubscription({ kind: "adjust", ...input }, ctx.user);
+        await invalidateStoreAccess(result.storeId);
+        return { success: true, newEndDate: result.newEndDate! };
+      }
       const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.id, input.id)).limit(1);
       if (!sub) throw new Error("الاشتراك غير موجود");
 
       const currentEnd = sub.endDate ? new Date(sub.endDate) : new Date();
-      const newEnd = new Date(currentEnd.getTime() + input.days * 24 * 60 * 60 * 1000);
+      const newEnd = adjustedSubscriptionEndDate(currentEnd, input.days);
 
       // If extending and subscription was expired, reactivate it
       const now = new Date();
@@ -633,6 +596,7 @@ export const superAdminRouter = router({
       if (shouldReactivate) {
         await db.update(stores).set({ isActive: true }).where(eq(stores.id, sub.storeId));
       }
+      await invalidateStoreAccess(sub.storeId);
 
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -664,6 +628,11 @@ export const superAdminRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await mutateLegacyAdminSubscription({ kind: "endDate", ...input }, ctx.user);
+        await invalidateStoreAccess(result.storeId);
+        return { success: true, newEndDate: result.newEndDate! };
+      }
       const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.id, input.id)).limit(1);
       if (!sub) throw new Error("الاشتراك غير موجود");
 
@@ -679,6 +648,7 @@ export const superAdminRouter = router({
       if (shouldReactivate) {
         await db.update(stores).set({ isActive: true }).where(eq(stores.id, sub.storeId));
       }
+      await invalidateStoreAccess(sub.storeId);
 
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -707,6 +677,11 @@ export const superAdminRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await mutateLegacyAdminSubscription({ kind: "freeze", ...input }, ctx.user);
+        await invalidateStoreAccess(result.storeId);
+        return { success: true };
+      }
       await db
         .update(subscriptions)
         .set({ status: "suspended", updatedAt: new Date(), notes: input.reason || "تم التجميد من قبل مدير النظام" })
@@ -715,6 +690,7 @@ export const superAdminRouter = router({
       const sub = await db.select().from(subscriptions).where(eq(subscriptions.id, input.id)).limit(1);
       if (sub[0]) {
         await db.update(stores).set({ isActive: false }).where(eq(stores.id, sub[0].storeId));
+        await invalidateStoreAccess(sub[0].storeId);
       }
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -736,6 +712,11 @@ export const superAdminRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await mutateLegacyAdminSubscription({ kind: "unfreeze", ...input }, ctx.user);
+        await invalidateStoreAccess(result.storeId);
+        return { success: true };
+      }
       await db
         .update(subscriptions)
         .set({ status: "active", updatedAt: new Date(), notes: null })
@@ -744,6 +725,7 @@ export const superAdminRouter = router({
       const sub = await db.select().from(subscriptions).where(eq(subscriptions.id, input.id)).limit(1);
       if (sub[0]) {
         await db.update(stores).set({ isActive: true }).where(eq(stores.id, sub[0].storeId));
+        await invalidateStoreAccess(sub[0].storeId);
       }
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -766,6 +748,11 @@ export const superAdminRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (renewalRequestsEnabled()) {
+        const result = await mutateLegacyAdminSubscription({ kind: "cancel", ...input }, ctx.user);
+        await invalidateStoreAccess(result.storeId);
+        return { success: true };
+      }
       const sub = await db.select().from(subscriptions).where(eq(subscriptions.id, input.id)).limit(1);
       // Mark as cancelled (soft delete)
       await db
@@ -775,6 +762,7 @@ export const superAdminRouter = router({
       // Deactivate the store
       if (sub[0]) {
         await db.update(stores).set({ isActive: false }).where(eq(stores.id, sub[0].storeId));
+        await invalidateStoreAccess(sub[0].storeId);
       }
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -795,7 +783,9 @@ export const superAdminRouter = router({
       z.object({
         name: z.string().min(1),
         slug: z.string().min(1),
-        ownerOpenId: z.string().min(1),
+        ownerUsername: z.string().trim().toLowerCase().min(3).max(100)
+          .regex(/^[a-zA-Z0-9_]+$/, "اسم المستخدم يجب أن يحتوي على أحرف إنجليزية وأرقام فقط"),
+        ownerPassword: newOwnerPasswordSchema,
         phone: z.string().optional(),
         email: z.string().optional(),
         address: z.string().optional(),
@@ -805,53 +795,23 @@ export const superAdminRouter = router({
         secondaryCurrency: z.string().default("USD"),
         exchangeRate: z.string().default("1480"),
         taxNumber: z.string().optional(),
-      })
+      }).strict()
     )
     .mutation(async ({ input, ctx }) => {
-      const id = nanoid();
-      const now = new Date();
+      const { createNewStoreOwner } = await import("./newStoreOwner");
+      const result = await createNewStoreOwner(db, input, ctx.user);
 
-      await db.insert(stores).values({
-        id,
-        name: input.name,
-        slug: input.slug,
-        ownerOpenId: input.ownerOpenId,
-        phone: input.phone || null,
-        email: input.email || null,
-        address: input.address || null,
-        city: input.city || null,
-        country: input.country || null,
-        currency: input.currency,
-        secondaryCurrency: input.secondaryCurrency,
-        exchangeRate: input.exchangeRate,
-        taxNumber: input.taxNumber || null,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      // Log the action
-      await db.insert(auditLog).values({
-        id: nanoid(),
-        storeId: id,
-        userId: ctx.user.userId,
-        action: "store_created",
-        resource: "stores",
-        resourceId: id,
-        details: JSON.stringify({ name: input.name, createdBy: ctx.user.name }),
-        createdAt: now,
-      });
-
-            // Notify admin about new store creation
+      // The store, new owner, membership and audit have committed. No credentials
+      // belong in notifications or diagnostic errors, including driver causes.
       try {
         await notifyOwner({
           title: "🏪 إنشاء متجر جديد (بواسطة الأدمن)",
-          content: `متجر: ${input.name}\nالمالك: ${input.ownerOpenId}\nالهاتف: ${input.phone || "غير محدد"}\nالبريد: ${input.email || "غير محدد"}\nأنشأه: ${ctx.user.name}`,
+          content: `متجر: ${input.name}\nالهاتف: ${input.phone || "غير محدد"}\nالبريد: ${input.email || "غير محدد"}\nأنشأه: ${ctx.user.name}`,
         });
-      } catch (e) {
-        console.error("[SuperAdmin] Failed to notify about new store:", e);
+      } catch {
+        // Notification failure must not turn a committed creation into a retry.
       }
-      return { id, success: true };
+      return result;
     }),
   updateStore: superAdminProcedure
     .input(
@@ -888,6 +848,17 @@ export const superAdminRouter = router({
       if (input.logoUrl !== undefined) updateData.logoUrl = input.logoUrl;
       if (input.isActive !== undefined) updateData.isActive = input.isActive;
 
+      if (renewalRequestsEnabled()) {
+        const mode = input.isActive === false ? "negative" : "metadata";
+        await legacyStoreTransaction(input.storeId, mode, ctx.user.userId, async (tx, now) => {
+          await tx.update(stores).set({ ...updateData, updatedAt: now }).where(eq(stores.id, input.storeId));
+          await tx.insert(auditLog).values({ id: nanoid(), storeId: input.storeId, userId: ctx.user.userId,
+            action: "store_updated", resource: "stores", resourceId: input.storeId,
+            details: JSON.stringify({ changes: Object.keys(updateData), changedBy: ctx.user.name }), createdAt: now });
+        });
+        await invalidateStoreAccess(input.storeId);
+        return { success: true };
+      }
       await db.update(stores).set(updateData).where(eq(stores.id, input.storeId));
 
       // Log the action
@@ -911,92 +882,33 @@ export const superAdminRouter = router({
       const storeId = input.storeId;
 
       if (input.hardDelete) {
-        // Hard delete: remove all store data permanently (wrapped in transaction)
+        // Hard delete: remove all store data permanently, as one transaction, using the shared
+        // reviewed deletion graph (TEN-09/TEN-10). Same code path as the bulk delete.
         await db.transaction(async (tx) => {
-          // Delete maintenance_parts via maintenance_id (no store_id column)
-          await tx.execute(sql`DELETE FROM maintenance_parts WHERE maintenance_id IN (SELECT id FROM maintenance WHERE store_id = ${storeId})`);
-          await tx.execute(sql`DELETE FROM external_maintenance_parts WHERE external_maintenance_id IN (SELECT id FROM external_maintenance WHERE store_id = ${storeId})`);
-          // Tables with store_id
-          await tx.execute(sql`DELETE FROM sale_items WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM sales WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM inventory WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM maintenance WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM suppliers WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM supplier_purchases WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM supplier_payments WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM returns WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM exchanges WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM external_maintenance WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM settings WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM trash WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM user_permissions WHERE user_id IN (SELECT openId FROM users WHERE store_id = ${storeId})`);
-          await tx.execute(sql`DELETE FROM product_categories WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM expenses WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM debt_payments WHERE debt_id IN (SELECT id FROM debts WHERE store_id = ${storeId})`);
-          await tx.execute(sql`DELETE FROM debts WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM installment_payments WHERE installment_id IN (SELECT id FROM installments WHERE store_id = ${storeId})`);
-          await tx.execute(sql`DELETE FROM installments WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM accessories_categories WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM accessories_inventory WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM accessories_sales WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM inventory_movements WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM loyalty_settings WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM loyalty_customers WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM points_transactions WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM spin_log WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM wheel_prizes WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM raffles WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM prediction_contests WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM prediction_entries WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM warranties WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM warranty_claims WHERE store_id = ${storeId}`);
-          // Support tickets and replies
-          await tx.execute(sql`DELETE FROM support_replies WHERE ticket_id IN (SELECT id FROM support_tickets WHERE store_id = ${storeId})`);
-          await tx.execute(sql`DELETE FROM support_tickets WHERE store_id = ${storeId}`);
-          // HR tables
-          await tx.execute(sql`DELETE FROM hr_notifications WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_rewards_penalties WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_payroll WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_advances WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_leave_balances WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_leave_applications WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_leave_types WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_attendance WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_shifts WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_holidays WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_employees WHERE store_id = ${storeId}`);
-          await tx.execute(sql`DELETE FROM hr_departments WHERE store_id = ${storeId}`);
-          // Agent commissions
-          await tx.execute(sql`DELETE FROM agent_commissions WHERE store_id = ${storeId}`);
-          // Users, members, subscriptions
-          await tx.delete(users).where(eq(users.storeId, storeId));
-          await tx.delete(storeMembers).where(eq(storeMembers.storeId, storeId));
-          await tx.delete(subscriptions).where(eq(subscriptions.storeId, storeId));
-          // Audit logs
-          await tx.execute(sql`DELETE FROM audit_log WHERE store_id = ${storeId}`);
-          // Finally delete the store itself
-          await tx.delete(stores).where(eq(stores.id, storeId));
+          await lockStoreFinance(storeId, tx);
+          // A hard delete would destroy effect evidence. No deletion policy for
+          // managed receipts was approved in Batch 2: use deactivation instead.
+          await assertNoManagedRenewalRequest(tx, storeId);
+          await hardDeleteStoreData(tx, storeId);
+          // Keep the surviving system audit atomic with deletion. An audit failure rolls back data.
+          await tx.insert(auditLog).values(storeDeletionAudit(storeId, ctx.user, true));
+        });
+      } else if (renewalRequestsEnabled()) {
+        await legacyStoreTransaction(storeId, "negative", ctx.user.userId, async (tx, now) => {
+          await tx.update(stores).set({ isActive: false, updatedAt: now }).where(eq(stores.id, storeId));
+          await tx.insert(auditLog).values(storeDeletionAudit(storeId, ctx.user, false));
         });
       } else {
         // Soft delete: just deactivate
         await db.update(stores).set({ isActive: false, updatedAt: new Date() }).where(eq(stores.id, storeId));
+        // Preserve best-effort soft-delete auditing, after a successful data operation only.
+        try {
+          await db.insert(auditLog).values(storeDeletionAudit(storeId, ctx.user, false));
+        } catch {
+          // Audit log failure shouldn't block soft deactivation.
+        }
       }
-
-      // Log the action (in a different store context since this store may be deleted)
-      try {
-        await db.insert(auditLog).values({
-          id: nanoid(),
-          storeId: "system",
-          userId: ctx.user.userId,
-          action: input.hardDelete ? "store_permanently_deleted" : "store_deactivated",
-          resource: "stores",
-          resourceId: storeId,
-          details: JSON.stringify({ deletedBy: ctx.user.name, hardDelete: input.hardDelete }),
-          createdAt: new Date(),
-        });
-      } catch (e) {
-        // Audit log failure shouldn't block the operation
-      }
+      await invalidateDeletedStoreAccess(storeId);
 
       return { success: true };
     }),
@@ -1006,77 +918,57 @@ export const superAdminRouter = router({
     .input(z.object({ storeIds: z.array(z.string()).min(1).max(100), hardDelete: z.boolean().default(false) }))
     .mutation(async ({ input, ctx }) => {
       const { storeIds, hardDelete } = input;
-      let deletedCount = 0;
+      const successfulStoreIds: string[] = [];
       const failedStoreIds: string[] = [];
 
-      for (const storeId of storeIds) {
+      for (const storeId of new Set(storeIds)) {
         try {
           if (hardDelete) {
-            // Hard delete cascade - same as single deleteStore
-            await db.execute(sql`DELETE FROM maintenance_parts WHERE maintenance_id IN (SELECT id FROM maintenance WHERE store_id = ${storeId})`);
-            await db.execute(sql`DELETE FROM external_maintenance_parts WHERE external_maintenance_id IN (SELECT id FROM external_maintenance WHERE store_id = ${storeId})`);
-            await db.execute(sql`DELETE FROM sale_items WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM sales WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM inventory WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM maintenance WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM suppliers WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM supplier_purchases WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM supplier_payments WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM returns WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM exchanges WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM external_maintenance WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM settings WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM trash WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM user_permissions WHERE user_id IN (SELECT openId FROM users WHERE store_id = ${storeId})`);
-            await db.execute(sql`DELETE FROM product_categories WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM expenses WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM debt_payments WHERE debt_id IN (SELECT id FROM debts WHERE store_id = ${storeId})`);
-            await db.execute(sql`DELETE FROM debts WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM installment_payments WHERE installment_id IN (SELECT id FROM installments WHERE store_id = ${storeId})`);
-            await db.execute(sql`DELETE FROM installments WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM accessories_categories WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM accessories_inventory WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM accessories_sales WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM inventory_movements WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM loyalty_settings WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM loyalty_customers WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM points_transactions WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM spin_log WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM wheel_prizes WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM raffles WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM prediction_contests WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM prediction_entries WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM warranties WHERE store_id = ${storeId}`);
-            await db.execute(sql`DELETE FROM warranty_claims WHERE store_id = ${storeId}`);
-            await db.delete(users).where(eq(users.storeId, storeId));
-            await db.delete(storeMembers).where(eq(storeMembers.storeId, storeId));
-            await db.delete(subscriptions).where(eq(subscriptions.storeId, storeId));
-            await db.execute(sql`DELETE FROM audit_log WHERE store_id = ${storeId}`);
-            await db.delete(stores).where(eq(stores.id, storeId));
+            // One transaction per store, same graph as the single delete. A failure rolls this store
+            // back completely and the store is reported in failedStoreIds.
+            await db.transaction(async (tx) => {
+              await lockStoreFinance(storeId, tx);
+              await assertNoManagedRenewalRequest(tx, storeId);
+              await hardDeleteStoreData(tx, storeId);
+              await tx.insert(auditLog).values(storeDeletionAudit(storeId, ctx.user, true));
+            });
+          } else if (renewalRequestsEnabled()) {
+            await legacyStoreTransaction(storeId, "negative", ctx.user.userId, async (tx, now) => {
+              await tx.update(stores).set({ isActive: false, updatedAt: now }).where(eq(stores.id, storeId));
+              await tx.insert(auditLog).values(storeDeletionAudit(storeId, ctx.user, false));
+            });
           } else {
             await db.update(stores).set({ isActive: false, updatedAt: new Date() }).where(eq(stores.id, storeId));
           }
-          deletedCount++;
+          // Only publish success after the transaction (including its audit) has committed.
+          successfulStoreIds.push(storeId);
         } catch (e) {
           // Continue with other stores even if one fails
           console.error(`Failed to delete store ${storeId}:`, e);
           failedStoreIds.push(storeId);
         }
       }
+      for (const storeId of successfulStoreIds) {
+        await invalidateDeletedStoreAccess(storeId);
+      }
 
-      // Log bulk action
-      try {
-        await db.insert(auditLog).values({
-          id: nanoid(),
-          storeId: "system",
-          userId: ctx.user.userId,
-          action: hardDelete ? "stores_bulk_permanently_deleted" : "stores_bulk_deactivated",
-          resource: "stores",
-          resourceId: storeIds.join(","),
-          details: JSON.stringify({ deletedBy: ctx.user.name, count: deletedCount, hardDelete }),
-          createdAt: new Date(),
-        });
-      } catch (e) { /* audit log failure shouldn't block */ }
+      const deletedCount = successfulStoreIds.length;
+      // Hard deletes already have a truthful per-store transactional audit. Preserve the soft bulk
+      // summary, but never describe failed targets (or an all-failed batch) as successful deactivations.
+      if (!hardDelete && deletedCount > 0) {
+        try {
+          await db.insert(auditLog).values({
+            id: nanoid(),
+            storeId: "system",
+            userId: ctx.user.userId,
+            action: "stores_bulk_deactivated",
+            resource: "stores",
+            resourceId: successfulStoreIds.join(","),
+            details: JSON.stringify({ deletedBy: ctx.user.name, count: deletedCount, hardDelete }),
+            createdAt: new Date(),
+          });
+        } catch { /* audit log failure shouldn't block soft deactivation */ }
+      }
 
       return { success: true, deletedCount, failedStoreIds };
     }),
@@ -1086,7 +978,7 @@ export const superAdminRouter = router({
     .input(
       z.object({
         username: z.string().min(1),
-        password: z.string().min(4),
+        password: newPasswordSchema,
         displayName: z.string().optional(),
         role: z.enum(["admin", "store_admin", "user"]).default("user"),
         storeId: z.string(),
@@ -1151,7 +1043,11 @@ export const superAdminRouter = router({
       if (input.email !== undefined) updateData.email = input.email;
       if (input.isActive !== undefined) updateData.isActive = input.isActive;
 
-      await db.update(users).set(updateData).where(eq(users.openId, input.userId));
+      await guardedPlatformAccountChange(db, ctx.user, input.userId, updateData, "super_admin_identity_update", async tx => {
+        await tx.update(users).set(updateData).where(eq(users.openId, input.userId));
+      });
+      await revokePrincipalSessions(input.userId);
+      await clearPrincipalCache(input.userId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -1176,7 +1072,11 @@ export const superAdminRouter = router({
       if (targetUser && targetUser.role === "admin") {
         throw new Error("لا يمكن تعطيل حساب مدير النظام");
       }
-      await db.update(users).set({ isActive: false, updatedAt: new Date() }).where(eq(users.openId, input.userId));
+      await guardedPlatformAccountChange(db, ctx.user, input.userId, { isActive: false }, "super_admin_deactivate", async tx => {
+        await tx.update(users).set({ isActive: false, updatedAt: new Date() }).where(eq(users.openId, input.userId));
+      });
+      await revokePrincipalSessions(input.userId);
+      await clearPrincipalCache(input.userId);
 
       await db.insert(auditLog).values({
         id: nanoid(),
@@ -1210,10 +1110,13 @@ export const superAdminRouter = router({
       }
 
       // Delete related data
-      await db.delete(storeMembers).where(eq(storeMembers.userOpenId, input.userId));
-
-      // Delete the user permanently
-      await db.delete(users).where(eq(users.openId, input.userId));
+      if (!input.confirmDelete) throw new TRPCError({ code: "BAD_REQUEST", message: "DELETE_CONFIRMATION_REQUIRED" });
+      await guardedPlatformAccountChange(db, ctx.user, input.userId, { delete: true }, "super_admin_confirmed_delete", async tx => {
+        await tx.delete(storeMembers).where(eq(storeMembers.userOpenId, input.userId));
+        await tx.delete(users).where(eq(users.openId, input.userId));
+      });
+      await revokePrincipalSessions(input.userId);
+      await clearPrincipalCache(input.userId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -1237,14 +1140,18 @@ export const superAdminRouter = router({
     .input(
       z.object({
         userId: z.string(), // openId
-        newPassword: z.string().min(4),
+        newPassword: newPasswordSchema,
       })
     )
     .mutation(async ({ input, ctx }) => {
       const bcrypt = await import("bcryptjs");
       const hashedPassword = await bcrypt.default.hash(input.newPassword, 12);
 
-      await db.update(users).set({ password: hashedPassword, updatedAt: new Date() }).where(eq(users.openId, input.userId));
+      await guardedPlatformAccountChange(db, ctx.user, input.userId, { password: hashedPassword }, "super_admin_password_reset", async tx => {
+        await tx.update(users).set({ password: hashedPassword, updatedAt: new Date() }).where(eq(users.openId, input.userId));
+      });
+      await revokePrincipalSessions(input.userId);
+      await clearPrincipalCache(input.userId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -1273,7 +1180,11 @@ export const superAdminRouter = router({
       if (targetUser && targetUser.role === "admin" && !input.isActive) {
         throw new Error("لا يمكن تعطيل حساب مدير النظام");
       }
-      await db.update(users).set({ isActive: input.isActive, updatedAt: new Date() }).where(eq(users.openId, input.userId));
+      await guardedPlatformAccountChange(db, ctx.user, input.userId, { isActive: input.isActive }, "super_admin_status_toggle", async tx => {
+        await tx.update(users).set({ isActive: input.isActive, updatedAt: new Date() }).where(eq(users.openId, input.userId));
+      });
+      await revokePrincipalSessions(input.userId);
+      await clearPrincipalCache(input.userId);
 
       // Log the action
       await db.insert(auditLog).values({
@@ -1290,168 +1201,238 @@ export const superAdminRouter = router({
     }),
 
   // ==================== AUDIT LOG ====================
-  getAuditLog: superAdminProcedure
+  ...auditB4Procedures,
+  ...auditActionB4Procedures,
+
+  // ==================== SECURITY ACTIONS ====================
+  /** Addresses currently blocked in this server process (manual and automatic). */
+  listBlockedIps: superAdminProcedure.query(() => {
+    return getBlockedIPs()
+      .filter((entry) => net.isIP(entry.ip) !== 0)
+      .map((entry) => ({
+        ip: entry.ip,
+        reason: entry.reason,
+        manual: entry.manual,
+        blockedAt: entry.blockedAt,
+        expiresAt: entry.expiresAt,
+      }));
+  }),
+
+  blockIpAddress: superAdminProcedure
     .input(
       z.object({
-        storeId: z.string().optional(),
-        action: z.string().optional(),
-        startDate: z.string().optional(),
-        endDate: z.string().optional(),
-        page: z.number().default(1),
-        limit: z.number().default(50),
-      }).optional()
+        ip: z.string().trim().max(45),
+        hours: z.union([z.literal(1), z.literal(24), z.literal(168)]),
+        reason: z.string().trim().max(200).optional(),
+      })
     )
-    .query(async ({ input }) => {
-      const { storeId, action, startDate, endDate, page, limit } = input || { storeId: undefined, action: undefined, startDate: undefined, endDate: undefined, page: 1, limit: 50 };
-      const offset = ((page || 1) - 1) * (limit || 50);
-
-      let conditions: any[] = [];
-      if (storeId) conditions.push(eq(auditLog.storeId, storeId));
-      if (action) conditions.push(eq(auditLog.action, action));
-      if (startDate) conditions.push(gte(auditLog.createdAt, new Date(startDate)));
-      if (endDate) conditions.push(lte(auditLog.createdAt, new Date(endDate)));
-
-      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-
-      const logs = await db
-        .select()
-        .from(auditLog)
-        .where(whereClause)
-        .orderBy(desc(auditLog.createdAt))
-        .limit(limit || 50)
-        .offset(offset);
-
-      const [totalCount] = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(auditLog)
-        .where(whereClause);
-
-      return {
-        logs,
-        total: totalCount?.count || 0,
-        page: page || 1,
-        limit: limit || 50,
-      };
+    .mutation(async ({ ctx, input }) => {
+      const ip = normalizeBlockableIp(input.ip);
+      if (!ip) throw new TRPCError({ code: "BAD_REQUEST", message: "عنوان IP غير صالح" });
+      const callerIp = normalizeBlockableIp(getTrustedClientIp(ctx.req));
+      if (!callerIp) throw new TRPCError({ code: "BAD_REQUEST", message: "تعذر التحقق من عنوان المنفذ — لا إجراء قبل التحقق" });
+      if (getBlockedIPs().some(entry => normalizeBlockableIp(entry.ip) === ip))
+        throw new TRPCError({ code: "CONFLICT", message: "حالة الحظر تغيرت — أعد التحقق" });
+      if (callerIp && callerIp === ip) {
+        // A manual block applies to every request, including this admin's own.
+        throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن حظر عنوانك الحالي — ستفقد الوصول للوحة" });
+      }
+      if (isNonPublicIp(ip)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "هذا عنوان داخلي أو محلي ولا يمكن حظره" });
+      }
+      const reason = input.reason || "Manual block from the super-admin security log";
+      blockIP(ip, reason, input.hours * 60 * 60 * 1000, { manual: true });
+      await logAuditEvent({
+        action: "ip_manual_blocked",
+        userId: ctx.user.userId,
+        details: { ip, reason, hours: input.hours, source: "super_admin_log", changedBy: ctx.user.name },
+        ipAddress: callerIp || undefined,
+      });
+      return { success: true, ip, expiresAt: Date.now() + input.hours * 60 * 60 * 1000 };
     }),
 
+  unblockIpAddress: superAdminProcedure
+    .input(z.object({ ip: z.string().trim().max(45) }))
+    .mutation(async ({ ctx, input }) => {
+      const ip = normalizeBlockableIp(input.ip);
+      if (!ip) throw new TRPCError({ code: "BAD_REQUEST", message: "عنوان IP غير صالح" });
+      if (!normalizeBlockableIp(getTrustedClientIp(ctx.req)))
+        throw new TRPCError({ code: "BAD_REQUEST", message: "تعذر التحقق من عنوان المنفذ — لا إجراء قبل التحقق" });
+      if (!getBlockedIPs().some(entry => normalizeBlockableIp(entry.ip) === ip))
+        throw new TRPCError({ code: "CONFLICT", message: "حالة الحظر تغيرت — أعد التحقق" });
+      const removed = unblockIP(ip);
+      await logAuditEvent({
+        action: "ip_unblocked",
+        userId: ctx.user.userId,
+        details: { ip, removed, source: "super_admin_log", changedBy: ctx.user.name },
+        ipAddress: normalizeBlockableIp(getTrustedClientIp(ctx.req)) || undefined,
+      });
+      return { success: true, removed };
+    }),
+
+  /** Sign a user out everywhere (every device and browser). */
+  revokeUserSessions: superAdminProcedure
+    .input(z.object({ userId: z.string().min(1).max(64) }))
+    .mutation(async ({ ctx, input }) => {
+      const [target] = await db
+        .select({ openId: users.openId, username: users.username, storeId: users.storeId })
+        .from(users)
+        .where(eq(users.openId, input.userId))
+        .limit(1);
+      if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "المستخدم غير موجود" });
+      if (target.openId === ctx.user.userId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن إنهاء جلساتك من هنا — استخدم تسجيل الخروج" });
+      }
+      if (target.username === "root") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "حساب root محمي ولا تُنهى جلساته من السجل" });
+      }
+      await revokePrincipalSessions(target.openId);
+      await clearPrincipalCache(target.openId);
+      await logAuditEvent({
+        action: "sessions_revoked",
+        userId: ctx.user.userId,
+        storeId: target.storeId || undefined,
+        resource: "users",
+        resourceId: target.openId,
+        details: { target: target.username, source: "super_admin_log", changedBy: ctx.user.name },
+        ipAddress: normalizeBlockableIp(getTrustedClientIp(ctx.req)) || undefined,
+      });
+      return { success: true };
+    }),
   // ==================== USAGE STATS ====================
   getUsageStats: superAdminProcedure
-    .input(
-      z.object({
-        storeId: z.string().optional(),
-      }).optional()
-    )
+    .input(usageInput)
     .query(async ({ input }) => {
-      const storeId = input?.storeId;
+      const execute = (statement: Parameters<typeof db.execute>[0]) => db.execute(statement);
+      return input?.storeId
+        ? readUsageDetails(execute, input.storeId)
+        : readUsagePage(execute, input);
+    }),
 
-      if (storeId) {
-        // Get specific store usage
-        const [salesCount] = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(sales)
-          .where(eq(sales.storeId, storeId));
+  // ==================== SUBSCRIPTION PLAN GOVERNANCE ====================
+  ...subscriptionPlanReadProcedures(db, superAdminProcedure, planApprovalV2Enabled),
+  listSubscriptionPlans: superAdminProcedure.query(async () => {
+    const plans = await db.select().from(subscriptionPlans).orderBy(desc(subscriptionPlans.updatedAt));
+    const revisions = await db.select().from(subscriptionPlanRevisions).orderBy(desc(subscriptionPlanRevisions.createdAt));
+    return { plans, revisions };
+  }),
 
-        const [inventoryCount] = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(inventory)
-          .where(eq(inventory.storeId, storeId));
+  proposeSubscriptionPlanUpdate: superAdminProcedure
+    .input(z.object({
+      planId: z.string().min(1),
+      name: z.string().min(1).max(100),
+      annualAmountIQD: z.number().int().positive(),
+      maxUsers: z.number().int().positive(),
+      maxProducts: z.number().int().positive(),
+      maxMonthlySales: z.number().int().positive(),
+      storageQuotaMB: z.number().int().positive(),
+      reason: z.string().min(4).max(1_000),
+    }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const [plan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.id, input.planId)).limit(1);
+      if (!plan) throw new Error("خطة الاشتراك غير موجودة");
+      const now = new Date();
+      const revisedPlan = {
+        ...plan,
+        name: input.name,
+        status: "draft",
+        annualAmountIQD: input.annualAmountIQD,
+        maxUsers: input.maxUsers,
+        maxProducts: input.maxProducts,
+        maxMonthlySales: input.maxMonthlySales,
+        storageQuotaMB: input.storageQuotaMB,
+        effectiveFrom: now,
+        effectiveUntil: null,
+      };
+      await db.transaction(async (tx) => {
+        await guardLegacyPlan(tx, input.planId);
+        await tx.insert(subscriptionPlanRevisions).values({
+          id: nanoid(), planId: plan.id, action: "proposed", snapshot: subscriptionPlanSnapshot(revisedPlan), reason: input.reason,
+          changedBy: ctx.user.userId, createdAt: now,
+        });
+        await tx.insert(auditLog).values({
+          id: nanoid(), userId: ctx.user.userId, action: "subscription_plan_proposed", resource: "subscription_plans", resourceId: plan.id,
+          details: JSON.stringify({ planKey: plan.planKey, reason: input.reason }), createdAt: now,
+        });
+      });
+      return { success: true, status: "draft" as const };
+    }),
 
-        const [usersCount] = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(users)
-          .where(eq(users.storeId, storeId));
-
-        const [suppliersCount] = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(suppliers)
-          .where(eq(suppliers.storeId, storeId));
-
-        const [maintenanceCount] = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(maintenance)
-          .where(eq(maintenance.storeId, storeId));
-
-        return {
-          storeId,
-          sales: salesCount?.count || 0,
-          inventory: inventoryCount?.count || 0,
-          users: usersCount?.count || 0,
-          suppliers: suppliersCount?.count || 0,
-          maintenance: maintenanceCount?.count || 0,
-        };
+  approveSubscriptionPlan: superAdminProcedure
+    .input(z.object({ revisionId: z.string().min(1), reason: z.string().min(4).max(1_000) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const [proposal] = await db.select().from(subscriptionPlanRevisions).where(eq(subscriptionPlanRevisions.id, input.revisionId)).limit(1);
+      if (!proposal || proposal.action !== "proposed" || proposal.processedAt) throw new Error("اقتراح تعديل الخطة غير موجود أو تمت معالجته");
+      const [plan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.id, proposal.planId)).limit(1);
+      if (!plan) throw new Error("خطة الاشتراك غير موجودة");
+      let proposed: unknown;
+      try {
+        proposed = JSON.parse(proposal.snapshot);
+      } catch {
+        throw new Error("بيانات اقتراح الخطة غير صالحة");
       }
-
-      // Get all stores usage summary
-      const allStores = await db.select({ id: stores.id, name: stores.name }).from(stores);
-
-      const storeUsage = await Promise.all(
-        allStores.map(async (store) => {
-          const [salesCount] = await db
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(sales)
-            .where(eq(sales.storeId, store.id));
-
-          const [inventoryCount] = await db
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(inventory)
-            .where(eq(inventory.storeId, store.id));
-
-          const [usersCount] = await db
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(users)
-            .where(eq(users.storeId, store.id));
-
-          return {
-            storeId: store.id,
-            storeName: store.name,
-            sales: salesCount?.count || 0,
-            inventory: inventoryCount?.count || 0,
-            users: usersCount?.count || 0,
-          };
+      const proposedPlan = z.object({
+        planKey: z.string().min(1), name: z.string().min(1).max(100), annualAmountIQD: z.number().int().positive(),
+        maxUsers: z.number().int().positive(), maxProducts: z.number().int().positive(),
+        maxMonthlySales: z.number().int().positive(), storageQuotaMB: z.number().int().positive(),
+      }).safeParse(proposed);
+      if (!proposedPlan.success || proposedPlan.data.planKey !== plan.planKey) throw new Error("بيانات اقتراح الخطة غير صالحة");
+      const now = new Date();
+      const approvedPlan = { ...plan, ...proposedPlan.data, status: "approved", effectiveFrom: now, effectiveUntil: null };
+      await db.transaction(async (tx) => {
+        await guardLegacyPlan(tx, plan.id);
+        const processed: any = await tx.update(subscriptionPlanRevisions).set({ processedBy: ctx.user.userId, processedAt: now })
+          .where(and(eq(subscriptionPlanRevisions.id, proposal.id), eq(subscriptionPlanRevisions.action, "proposed"), isNull(subscriptionPlanRevisions.processedAt)));
+        const affectedRows = Array.isArray(processed) ? processed[0]?.affectedRows : processed?.affectedRows;
+        if (affectedRows !== 1) throw new Error("تمت معالجة اقتراح الخطة بالفعل");
+        await tx.update(subscriptionPlans).set({
+          name: proposedPlan.data.name, annualAmountIQD: proposedPlan.data.annualAmountIQD, maxUsers: proposedPlan.data.maxUsers,
+          maxProducts: proposedPlan.data.maxProducts, maxMonthlySales: proposedPlan.data.maxMonthlySales, storageQuotaMB: proposedPlan.data.storageQuotaMB,
+          status: "approved", effectiveFrom: now, effectiveUntil: null, approvedBy: ctx.user.userId, approvedAt: now, updatedAt: now,
         })
-      );
+          .where(eq(subscriptionPlans.id, plan.id));
+        await tx.insert(subscriptionPlanRevisions).values({
+          id: nanoid(), planId: plan.id, action: "approved", snapshot: subscriptionPlanSnapshot(approvedPlan), reason: input.reason,
+          changedBy: ctx.user.userId, createdAt: now,
+        });
+        await tx.insert(auditLog).values({
+          id: nanoid(), userId: ctx.user.userId, action: "subscription_plan_approved", resource: "subscription_plans", resourceId: plan.id,
+          details: JSON.stringify({ planKey: plan.planKey, reason: input.reason }), createdAt: now,
+        });
+      });
+      return { success: true, status: "approved" as const };
+    }),
 
-      return { stores: storeUsage };
+  retireSubscriptionPlan: superAdminProcedure
+    .input(z.object({ planId: z.string().min(1), reason: z.string().min(4).max(1_000) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const [plan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.id, input.planId)).limit(1);
+      if (!plan) throw new Error("خطة الاشتراك غير موجودة");
+      const now = new Date();
+      const retiredPlan = { ...plan, status: "retired", effectiveUntil: now };
+      await db.transaction(async (tx) => {
+        await guardLegacyPlan(tx, plan.id);
+        await tx.update(subscriptionPlans).set({ status: "retired", effectiveUntil: now, updatedAt: now }).where(eq(subscriptionPlans.id, plan.id));
+        await tx.insert(subscriptionPlanRevisions).values({
+          id: nanoid(), planId: plan.id, action: "retired", snapshot: subscriptionPlanSnapshot(retiredPlan), reason: input.reason,
+          changedBy: ctx.user.userId, createdAt: now,
+        });
+        await tx.insert(auditLog).values({
+          id: nanoid(), userId: ctx.user.userId, action: "subscription_plan_retired", resource: "subscription_plans", resourceId: plan.id,
+          details: JSON.stringify({ planKey: plan.planKey, reason: input.reason }), createdAt: now,
+        });
+      });
+      return { success: true, status: "retired" as const };
     }),
 
   // ==================== AGENTS MANAGEMENT ====================
-  listAgents: superAdminProcedure.query(async () => {
-    const agentsList = await db.select().from(agents).orderBy(desc(agents.createdAt));
-    const agentsWithDetails = await Promise.all(
-      agentsList.map(async (agent) => {
-        const [clientCount] = await db
-          .select({ count: sql<number>`COUNT(*)` })
-          .from(agentCommissions)
-          .where(eq(agentCommissions.agentId, agent.id));
-        // Exclude password hash from response (security)
-        const { password: _pwd, ...agentWithoutPassword } = agent;
-        return {
-          ...agentWithoutPassword,
-          clientCount: clientCount?.count || 0,
-        };
-      })
-    );
-    return agentsWithDetails;
-  }),
-
-  agentStats: superAdminProcedure.query(async () => {
-    const [totalAgents] = await db.select({ count: sql<number>`COUNT(*)` }).from(agents);
-    const [activeAgents] = await db.select({ count: sql<number>`COUNT(*)` }).from(agents).where(eq(agents.isActive, true));
-    const [totalPending] = await db.select({ total: sql<number>`COALESCE(SUM(pending_balance), 0)` }).from(agents);
-    const [totalSales] = await db.select({ total: sql<number>`COALESCE(SUM(sale_amount), 0)` }).from(agentCommissions);
-    return {
-      totalAgents: totalAgents?.count || 0,
-      activeAgents: activeAgents?.count || 0,
-      totalPendingCommissions: totalPending?.total || 0,
-      totalSalesAmount: totalSales?.total || 0,
-    };
-  }),
+  ...superAdminAgentsReadProcedures,
 
   createAgent: superAdminProcedure
     .input(z.object({
       name: z.string().min(1),
       username: z.string().min(3),
-      password: z.string().min(4),
+      password: newPasswordSchema,
       phone: z.string().min(1),
       city: z.string().optional(),
       commissionRate: z.number().default(20),
@@ -1529,17 +1510,6 @@ export const superAdminRouter = router({
       return { isActive: newStatus };
     }),
 
-  agentDetails: superAdminProcedure
-    .input(z.object({ agentId: z.string() }))
-    .query(async ({ input }) => {
-      const commissions = await db
-        .select()
-        .from(agentCommissions)
-        .where(eq(agentCommissions.agentId, input.agentId))
-        .orderBy(desc(agentCommissions.createdAt));
-      return { commissions };
-    }),
-
   settleCommission: superAdminProcedure
     .input(z.object({
       agentId: z.string(),
@@ -1547,7 +1517,9 @@ export const superAdminRouter = router({
       notes: z.string().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const agent = await db.select().from(agents).where(eq(agents.id, input.agentId)).limit(1);
+      return db.transaction(async (tx) => {
+      await guardLegacySettlement(tx, input.agentId);
+      const agent = await tx.select().from(agents).where(eq(agents.id, input.agentId)).limit(1);
       if (!agent[0]) throw new Error("الوكيل غير موجود");
 
       const currentPending = Number(agent[0].pendingBalance);
@@ -1556,14 +1528,14 @@ export const superAdminRouter = router({
 
       // Update agent balance - only decrease pendingBalance (what agent owes admin)
       // totalEarnings is already set correctly when the commission is created (on createStore)
-      await db.update(agents).set({
+      await tx.update(agents).set({
         pendingBalance: String(currentPending - input.amount),
         updatedAt: new Date(),
       }).where(eq(agents.id, input.agentId));
 
       // Mark pending commissions as settled (up to the amount)
       // Compare ownerAmount (what agent owes admin per commission), not commissionAmount (agent's cut)
-      const pendingComms = await db
+      const pendingComms = await tx
         .select()
         .from(agentCommissions)
         .where(and(eq(agentCommissions.agentId, input.agentId), eq(agentCommissions.status, "pending")))
@@ -1574,7 +1546,7 @@ export const superAdminRouter = router({
         if (remaining <= 0) break;
         const ownerAmt = Number(comm.ownerAmount);
         if (ownerAmt <= remaining) {
-          await db.update(agentCommissions).set({
+          await tx.update(agentCommissions).set({
             status: "settled",
             settledAt: new Date(),
             settledBy: ctx.user.userId,
@@ -1585,7 +1557,7 @@ export const superAdminRouter = router({
       }
 
       // Create notification for the agent
-      await db.insert(agentNotifications).values({
+      await tx.insert(agentNotifications).values({
         id: nanoid(),
         agentId: input.agentId,
         type: "commission_settled",
@@ -1597,5 +1569,6 @@ export const superAdminRouter = router({
       });
 
       return { success: true, newPendingBalance: currentPending - input.amount };
+      });
     }),
 });

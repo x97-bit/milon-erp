@@ -1,31 +1,17 @@
-# Milon ERP documentation
+# X-Milon | فهرس الوثائق
 
-[English overview](../README.md) · [نظرة عامة بالعربية](../README.ar.md)
+[الدليل العربي](../README.ar.md) · [English](../README.md) · [الفروع والمساهمة](../CONTRIBUTING.md)
 
-## Start here
+| المطلوب | المرجع |
+| --- | --- |
+| معرفة النسخة المنشورة ومعرّفها في GitHub | [سجل الإصدارات](RELEASES.md) |
+| تتبع إصلاحات التطبيق | [سجل التغييرات](../CHANGELOG.md) و[جرد ملفات RC2](RC2_FILES.md) |
+| مراجعة نتائج المختبر قبل النشر | [تقرير RC2](RC2_AR.md) و[الأدلة الرقمية](RC2_EVIDENCE.json) |
+| إعداد مختبر MySQL منفصل | [دليل التشغيل](RC_RUNBOOK_AR.md) و[حدود الترقية والتراجع](R0_SCHEMA_UPGRADE_AND_ROLLBACK.md) |
+| فهم الربط بين الوحدات | [خريطة التكامل](ERP_INTEGRATION_MAP.md) و[منطق المخزون](architecture/INVENTORY_LOGIC.md) |
 
-| Guide                                     | Purpose                                                                                                                 |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [Product walkthrough](PORTFOLIO.md)       | A source-linked journey from purchase to invoice and collection, engineering tradeoffs, and an Arabic interview outline |
-| [Architecture](ARCHITECTURE.md)           | Active request flow, store/role boundaries, data relationships and transaction scope                                    |
-| [Local development](LOCAL_DEVELOPMENT.md) | Pinned tools, safe environment configuration, commands and operational cautions                                         |
-| [Validation](VALIDATION.md)               | Recorded results, exact service-free test selection, exclusions and remaining evidence gaps                             |
-| [Contributing](../CONTRIBUTING.md)        | Focused changes, testing requirements and review expectations                                                           |
-| [Security policy](../SECURITY.md)         | Private reporting and existing project policy                                                                           |
+## Historical references
 
-## Retained reference material
+The [architecture](architecture/), [audit](audits/), [operations](operations/) and [history](history/) folders preserve earlier design decisions and measurements. Check their dates and source references before applying them to a newer version. For a release decision, start with the [release register](RELEASES.md).
 
-The following directories are preserved for traceability. Their contents include design proposals, historical investigations and point-in-time reports. **Do not treat a historical claim, checklist or success count as proof of the current implementation or a live deployment.** Resolve differences by following the active imports and collecting fresh test evidence.
-
-| Directory                      | Contents and reading guidance                                                                                                 |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| [architecture/](architecture/) | Earlier inventory and infrastructure design references; some proposed status names or service wiring differ from current code |
-| [audits/](audits/)             | Prior security, accounting and system audit records; not a current certification                                              |
-| [operations/](operations/)     | Verification notes, feature reports and performance plans; claims require independent reproduction                            |
-| [history/](history/)           | Historical debugging and refactoring notes retained without rewriting their original context                                  |
-
-Maintenance utilities live in [scripts/maintenance/](../scripts/maintenance/). They are operational tools, **not onboarding steps**. Review each script, its target and data provenance before any separately approved use. Database-changing work requires a disposable development target or an explicitly authorized operational plan and backup; none of these utilities was run during repository polishing.
-
-## دليل القراءة بالعربية
-
-ابدأ بالجولة لفهم المشكلة ومسار العمل، ثم المعمارية لتتبع التنفيذ الفعلي، ودليل الإعداد للفصل بين الفحوصات الآمنة والتشغيل المرتبط بقاعدة البيانات. ملف التحقق يوضح ما نجح وما لم يُشغّل. احتُفظ بالوثائق القديمة كما هي للرجوع التاريخي، ولا ينبغي تقديمها بوصفها ضمانًا لحالة النظام الحالية.
+[Maintenance utilities](../scripts/maintenance/) can change data. They are not setup steps. Review each script and use a separate authorized environment, never a live store for testing.

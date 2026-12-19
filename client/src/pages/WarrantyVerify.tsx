@@ -2,24 +2,29 @@
  * Public Warranty Verification Page
  * Accessible without login - customers scan QR code to verify warranty
  */
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { Spinner } from "@/components/ui/spinner";
+import "@/styles/public-secondary.css";
+import { useEffect, useRef, useState } from "react";
 import {
   ShieldCheck,
   ShieldX,
   Search,
   Calendar,
-  Smartphone,
   Clock,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
-  Phone,
-  MapPin,
   Store,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MilonBrand } from "@/components/branding/MilonBrand";
+import { PublicLocaleProvider, usePublicLocale } from "@/components/public/PublicLocale";
+import { LanguageChoice } from "@/components/LanguageChoice";
+import {
+  CounterPage,
+  CounterPageHeader,
+  CounterToolbar,
+} from "@/components/counter/CounterPage";
 
 interface VerifyResult {
   success: boolean;
@@ -28,249 +33,259 @@ interface VerifyResult {
   warranty?: {
     warrantyNumber: string;
     status: string;
-    deviceName: string;
-    deviceModel: string | null;
-    deviceColor: string | null;
     warrantyType: string;
     startDate: string;
     endDate: string;
     durationDays: number;
     daysRemaining: number;
     isActive: boolean;
-    conditions: string | null;
-    exclusions: string | null;
   };
   store?: {
     name: string;
-    phone: string | null;
-    address: string | null;
   } | null;
 }
 
-const WARRANTY_TYPE_AR: Record<string, string> = {
-  comprehensive: "شاملة",
-  screen: "شاشة فقط",
-  battery: "بطارية فقط",
-  software: "سوفتوير",
-  custom: "مخصصة",
+const WARRANTY_TYPES: Record<string, readonly [string, string]> = {
+  comprehensive: ["شاملة", "Comprehensive"],
+  screen: ["شاشة فقط", "Screen only"],
+  battery: ["بطارية فقط", "Battery only"],
+  software: ["سوفتوير", "Software"],
+  custom: ["مخصصة", "Custom"],
 };
 
-export default function WarrantyVerify() {
+function WarrantyVerifyContent() {
+  const { language, locale, isRtl, setLanguage, text } = usePublicLocale();
   const [warrantyNumber, setWarrantyNumber] = useState("");
   const [result, setResult] = useState<VerifyResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [checkedNumber, setCheckedNumber] = useState("");
+  const [connectionError, setConnectionError] = useState(false);
+  // Synchronous guard covers repeated Enter presses before React renders pending.
+  const requestPending = useRef(false);
+  const qr = useRef<{ number: string; key?: string } | null>(null);
 
-  // Check URL params for auto-verify
-  useState(() => {
+  // Preserve the wn QR deep link, but start its read outside render.
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const wn = params.get("wn");
     if (wn) {
+      qr.current = { number: wn.trim(), key: params.get("k") || undefined };
       setWarrantyNumber(wn);
-      verifyWarranty(wn);
+      void verifyWarranty(wn);
     }
-  });
+  }, []);
 
   async function verifyWarranty(number?: string) {
-    const wn = number || warrantyNumber.trim();
-    if (!wn) return;
+    const wn = (number || warrantyNumber).trim();
+    const verifyKey = qr.current?.number === wn ? qr.current.key : undefined;
+    if (!wn || requestPending.current) return;
+    requestPending.current = true;
     setLoading(true);
     setSearched(true);
+    setCheckedNumber(wn);
+    setConnectionError(false);
+    setResult(null);
     try {
-      const res = await fetch(`/api/public/warranty/verify/${encodeURIComponent(wn)}`);
-      const data = await res.json();
+      const res = await fetch(`/api/public/warranty/verify/${encodeURIComponent(wn)}${verifyKey ? `?k=${encodeURIComponent(verifyKey)}` : ""}`);
+      if (!res.ok) throw new Error("Warranty verification unavailable");
+      const data: VerifyResult = await res.json();
       setResult(data);
     } catch {
-      setResult({ success: false, verified: false, error: "حدث خطأ في الاتصال" });
+      // Transport failure is not a server verdict about the warranty.
+      setConnectionError(true);
     } finally {
+      requestPending.current = false;
       setLoading(false);
     }
   }
 
+  const previousResult = searched && !loading && warrantyNumber.trim() !== checkedNumber.trim();
+  const warrantyType = result?.warranty ? WARRANTY_TYPES[result.warranty.warrantyType] : undefined;
+  const serverError = result?.error === "تعذر التحقق من رقم الضمان"
+    ? text("تعذر التحقق من رقم الضمان", "Unable to verify this warranty number")
+    : result?.error;
+
   return (
-    <div className="min-h-screen bg-[#f5f5f7] dark:bg-[#0a0a0f]" dir="rtl">
-      {/* Header */}
-      <div className="bg-gradient-to-b from-emerald-600/10 to-transparent py-12 px-4">
-        <div className="max-w-lg mx-auto text-center">
-          <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.3 }}
-            className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-primary/10 flex items-center justify-center"
-          >
-            <ShieldCheck className="w-8 h-8 text-blue-500" />
-          </motion.div>
-          <h1 className="text-2xl font-bold text-foreground mb-2">التحقق من الضمان</h1>
-          <p className="text-sm text-muted-foreground">أدخل رقم الضمان للتحقق من صلاحيتها</p>
-        </div>
-      </div>
-
-      {/* Search */}
-      <div className="max-w-lg mx-auto px-4 -mt-4">
-        <div className="bg-card rounded-2xl border border-border/50 shadow-lg p-6">
-          <div className="flex gap-2">
-            <Input
-              value={warrantyNumber}
-              onChange={(e) => setWarrantyNumber(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && verifyWarranty()}
-              placeholder="WR-2026-XXXX"
-              className="h-12 rounded-xl text-center font-mono text-lg tracking-wider"
-              dir="ltr"
-            />
-            <Button
-              onClick={() => verifyWarranty()}
-              disabled={loading || !warrantyNumber.trim()}
-              className="h-12 px-6 rounded-xl bg-blue-600 hover:bg-primary/90 text-white"
-            >
-              {loading ? (
-                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <Search className="w-5 h-5" />
-              )}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Result */}
-      {searched && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-lg mx-auto px-4 mt-6"
-        >
-          {loading ? (
-            <div className="bg-card rounded-2xl border border-border/50 p-8 text-center">
-              <div className="w-10 h-10 border-3 border-primary/30 border-t-blue-500 rounded-full animate-spin mx-auto mb-3" />
-              <p className="text-sm text-muted-foreground">جاري التحقق...</p>
+    <div data-milon-page="WarrantyVerify" lang={locale} dir={isRtl ? "rtl" : "ltr"} className="milon-v8-page min-h-dvh bg-[var(--milon-ground)] text-[var(--milon-ink)]">
+      <CounterPage page="warranty-verify" className="min-h-dvh">
+        <main className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-6 px-4 py-4 sm:px-6 sm:py-6" style={{ paddingTop: "max(1rem, env(safe-area-inset-top))", paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
+          <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-[var(--milon-line)] bg-[var(--milon-header)] px-3 sm:px-4">
+            <MilonBrand compact />
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm font-bold text-[var(--milon-muted)]">{text("خدمة الضمان", "Warranty service")}</span>
+              <LanguageChoice locale={locale} onChange={setLanguage} className="counter-action-secondary min-h-11 rounded-md border border-input bg-background px-3 text-sm font-medium" label={text("لغة الموقع", "Site language")} />
             </div>
-          ) : result?.verified && result.warranty ? (
-            <div className="bg-card rounded-2xl border border-border/50 shadow-lg overflow-hidden">
-              {/* Status Banner */}
-              <div className={`p-5 text-center ${
-                result.warranty.isActive
-                  ? "bg-gradient-to-r from-emerald-500/10 to-emerald-600/10 border-b border-primary/20"
-                  : "bg-gradient-to-r from-amber-500/10 to-amber-600/10 border-b border-amber-500/20"
-              }`}>
-                {result.warranty.isActive ? (
-                  <>
-                    <CheckCircle2 className="w-12 h-12 mx-auto mb-2 text-primary" />
-                    <h2 className="text-lg font-bold text-primary dark:text-primary">الضمان سارية</h2>
-                    <p className="text-sm text-primary/80 dark:text-primary/80 mt-1">
-                      متبقي {result.warranty.daysRemaining} يوم
+          </div>
+
+          <CounterPageHeader
+            className="milon-v8-title"
+            eyebrow={text("خدمة ما بعد البيع", "After-sales service")}
+            title={text("تحقق من الضمان", "Verify your warranty")}
+            subtitle={text("أدخل رقم الضمان المطبوع على البطاقة للتحقق من صلاحيته.", "Enter the warranty number printed on your card to check its validity.")}
+            icon={ShieldCheck}
+          />
+
+          <section className="counter-panel milon-v8-panel min-w-0" aria-label={text("البحث عن الضمان", "Warranty search")}>
+            <CounterToolbar label={text("البحث عن الضمان", "Warranty search")} className="milon-v8-toolbar border-0 border-b border-[var(--milon-line)] bg-[var(--milon-header)] p-4 sm:p-5">
+              <label htmlFor="warranty-verify-number" className="min-w-0 flex-1 text-base font-bold text-[var(--milon-ink)]">
+                {text("رقم الضمان", "Warranty number")}
+              </label>
+              <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
+                <Input
+                  id="warranty-verify-number"
+                  value={warrantyNumber}
+                  onChange={(e) => setWarrantyNumber(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void verifyWarranty();
+                    }
+                  }}
+                  readOnly={loading}
+                  placeholder="WR-2026-XXXX"
+                  aria-describedby="warranty-verify-help"
+                  className="h-12 min-w-0 flex-1 border-[var(--milon-line)] bg-[var(--milon-surface)] px-4 text-center font-mono text-base font-bold tracking-wider text-[var(--milon-ink)] focus-visible:border-[var(--milon-focus)] focus-visible:ring-[var(--milon-focus)]/20"
+                  dir="ltr"
+                />
+                <Button
+                  onClick={() => void verifyWarranty()}
+                  disabled={loading || !warrantyNumber.trim()}
+                  aria-label={loading ? text("جارٍ التحقق من الضمان", "Verifying the warranty") : text("تحقق من الضمان", "Verify the warranty")}
+                  className="counter-action-primary h-12 shrink-0 px-5"
+                >
+                  {loading ? (
+                    <Spinner className="size-5" aria-hidden="true" />
+                  ) : (
+                    <Search className="size-5" aria-hidden="true" />
+                  )}
+                  <span>{loading ? text("جارٍ التحقق…", "Verifying…") : text("تحقق", "Verify")}</span>
+                </Button>
+              </div>
+            </CounterToolbar>
+            <p id="warranty-verify-help" className="p-4 text-base leading-7 text-[var(--milon-muted)] sm:p-5">
+              {text("أدخل الرقم كما يظهر على بطاقة الضمان، أو استخدم رابط رمز QR المرفق بها.", "Enter the number as shown on your warranty card, or use the QR code link on the card.")}
+            </p>
+          </section>
+
+          <div id="warranty-verify-result" role="status" aria-live="polite" aria-atomic="true" aria-busy={loading}>
+            {searched && (
+              <section className="counter-panel milon-v8-panel min-w-0" aria-label={text("نتيجة التحقق من الضمان", "Warranty verification result")}>
+                <div className="border-b border-[var(--milon-line)] p-4 sm:px-6">
+                  <p className="text-base font-bold text-[var(--milon-ink)]">
+                    {text("نتيجة الرقم:", "Result for number:")} <bdi dir="ltr" className="milon-v8-number font-mono [overflow-wrap:anywhere]">{checkedNumber}</bdi>
+                  </p>
+                  {previousResult && (
+                    <p className="milon-v8-status--warning mt-2 text-base leading-7">
+                      {text("هذه نتيجة الرقم السابق، وليست للرقم المعدّل. اضغط تحقق لفحص الرقم الحالي.", "This result belongs to the previous number, not your edited number. Select Verify to check the current number.")}
                     </p>
+                  )}
+                </div>
+                {loading ? (
+                  <div className="milon-v8-state p-6 text-center sm:p-8">
+                    <Spinner className="mx-auto mb-3 size-10" aria-hidden="true" />
+                    <p className="text-base font-bold text-[var(--milon-ink)]">{text("جارٍ التحقق…", "Verifying…")}</p>
+                  </div>
+                ) : connectionError ? (
+                  <div className="milon-v8-state p-6 text-center sm:p-8">
+                    <ShieldX className="mx-auto mb-3 size-11 text-[var(--milon-warning)]" aria-hidden="true" />
+                    <h2 className="milon-v8-section-title mb-2 text-xl font-extrabold text-[var(--milon-ink)]">{text("تعذر التحقق الآن", "Unable to verify right now")}</h2>
+                    <p className="text-base leading-7 text-[var(--milon-muted)]">
+                      {text("تعذر الاتصال بخدمة التحقق. لم يتم تأكيد حالة الضمان. احتفظ بالرقم وحاول مجددًا باستخدام زر تحقق.", "The verification service could not be reached. The warranty status has not been confirmed. Keep the number and try again using Verify.")}
+                    </p>
+                  </div>
+                ) : result?.verified && result.warranty ? (
+                  <>
+                    <div className="border-b border-[var(--milon-line)] bg-[var(--milon-surface)] px-5 py-6 text-center sm:px-6">
+                      {result.warranty.isActive ? (
+                        <>
+                          <CheckCircle2 className="mx-auto mb-2 size-11 text-[var(--milon-success)]" aria-hidden="true" />
+                          <h2 className="milon-v8-section-title text-xl font-extrabold text-[var(--milon-success)]">{text("الضمان ساري", "Warranty active")}</h2>
+                          <p className="mt-1 text-base font-bold text-[var(--milon-success)]">
+                            {text("متبقي", "Remaining:")} <bdi dir="ltr" className="milon-v8-number">{result.warranty.daysRemaining}</bdi> {text("يوم", result.warranty.daysRemaining === 1 ? "day" : "days")}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <XCircle className="mx-auto mb-2 size-11 text-[var(--milon-danger)]" aria-hidden="true" />
+                          <h2 className="milon-v8-section-title text-xl font-extrabold text-[var(--milon-danger)]">
+                            {result.warranty.status === "voided" ? text("الضمان ملغى", "Warranty voided") : text("الضمان منتهٍ", "Warranty expired")}
+                          </h2>
+                        </>
+                      )}
+                    </div>
+
+                    <dl className="divide-y divide-[var(--milon-line)]">
+                      <div className="grid min-w-0 gap-1 px-5 py-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center sm:gap-4 sm:px-6">
+                        <dt className="flex items-center gap-2 text-base font-bold text-[var(--milon-muted)]">
+                          <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+                          {text("رقم الضمان", "Warranty number")}
+                        </dt>
+                        <dd className="milon-v8-number min-w-0 font-mono text-base font-extrabold text-[var(--milon-ink)] [overflow-wrap:anywhere]" dir="ltr">
+                          {result.warranty.warrantyNumber}
+                        </dd>
+                      </div>
+
+                      <div className="grid grid-cols-1 divide-y divide-[var(--milon-line)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                        <div className="grid min-w-0 gap-1 px-5 py-4 sm:px-6">
+                          <dt className="flex items-center gap-2 text-base font-bold text-[var(--milon-muted)]">
+                            <Calendar className="size-4 shrink-0" aria-hidden="true" />
+                            {text("تاريخ البدء", "Start date")}
+                          </dt>
+                          <dd className="milon-v8-number min-w-0 text-base font-bold text-[var(--milon-ink)] [overflow-wrap:anywhere]" dir="ltr">
+                            {result.warranty.startDate}
+                          </dd>
+                        </div>
+                        <div className="grid min-w-0 gap-1 px-5 py-4 sm:px-6">
+                          <dt className="flex items-center gap-2 text-base font-bold text-[var(--milon-muted)]">
+                            <Clock className="size-4 shrink-0" aria-hidden="true" />
+                            {text("تاريخ الانتهاء", "End date")}
+                          </dt>
+                          <dd className="milon-v8-number min-w-0 text-base font-bold text-[var(--milon-ink)] [overflow-wrap:anywhere]" dir="ltr">
+                            {result.warranty.endDate}
+                          </dd>
+                        </div>
+                      </div>
+
+                      <div className="grid min-w-0 gap-1 px-5 py-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center sm:gap-4 sm:px-6">
+                        <dt className="flex items-center gap-2 text-base font-bold text-[var(--milon-muted)]">
+                          <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+                          {text("نوع الضمان", "Warranty type")}
+                        </dt>
+                        <dd className="min-w-0 text-base font-bold text-[var(--milon-ink)] [overflow-wrap:anywhere]" dir="auto">
+                          {warrantyType ? text(warrantyType[0], warrantyType[1]) : result.warranty.warrantyType}
+                        </dd>
+                      </div>
+
+                      {result.store && (
+                        <div className="grid min-w-0 gap-1 px-5 py-4 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center sm:gap-4 sm:px-6">
+                          <dt className="flex items-center gap-2 text-base font-bold text-[var(--milon-muted)]">
+                            <Store className="size-4 shrink-0" aria-hidden="true" />
+                            {text("معلومات المحل", "Store information")}
+                          </dt>
+                          <dd className="min-w-0 text-base font-bold text-[var(--milon-ink)] [overflow-wrap:anywhere]"><bdi dir="auto">{result.store.name}</bdi></dd>
+                        </div>
+                      )}
+                    </dl>
                   </>
                 ) : (
-                  <>
-                    <XCircle className="w-12 h-12 mx-auto mb-2 text-red-500" />
-                    <h2 className="text-lg font-bold text-red-600 dark:text-red-400">
-                      {result.warranty.status === "voided" ? "الضمان ملغاة" : "الضمان منتهية"}
-                    </h2>
-                  </>
-                )}
-              </div>
-
-              {/* Warranty Details */}
-              <div className="p-5 space-y-4">
-                <div className="flex items-center gap-3 p-3 bg-muted/30 rounded-xl">
-                  <ShieldCheck className="w-5 h-5 text-blue-500 shrink-0" />
-                  <div>
-                    <p className="text-xs text-muted-foreground">رقم الضمان</p>
-                    <p className="font-mono font-bold text-sm" dir="ltr">{result.warranty.warrantyNumber}</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 p-3 bg-muted/30 rounded-xl">
-                  <Smartphone className="w-5 h-5 text-purple-500 shrink-0" />
-                  <div>
-                    <p className="text-xs text-muted-foreground">الجهاز</p>
-                    <p className="font-semibold text-sm">
-                      {result.warranty.deviceName}
-                      {result.warranty.deviceModel && ` - ${result.warranty.deviceModel}`}
-                      {result.warranty.deviceColor && ` (${result.warranty.deviceColor})`}
+                  <div className="milon-v8-state p-6 text-center sm:p-8">
+                    <ShieldX className="mx-auto mb-3 size-11 text-[var(--milon-danger)]" aria-hidden="true" />
+                    <h2 className="milon-v8-section-title mb-2 text-xl font-extrabold text-[var(--milon-ink)]">{text("لم يتم تأكيد الضمان", "Warranty not confirmed")}</h2>
+                    <p className="text-base leading-7 text-[var(--milon-muted)]" dir="auto">
+                      {serverError || text("تأكد من رقم الضمان وحاول مرة أخرى", "Check the warranty number and try again")}
                     </p>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="flex items-center gap-2 p-3 bg-muted/30 rounded-xl">
-                    <Calendar className="w-4 h-4 text-primary shrink-0" />
-                    <div>
-                      <p className="text-[10px] text-muted-foreground">تاريخ البدء</p>
-                      <p className="font-medium text-xs">{result.warranty.startDate}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 p-3 bg-muted/30 rounded-xl">
-                    <Clock className="w-4 h-4 text-red-500 shrink-0" />
-                    <div>
-                      <p className="text-[10px] text-muted-foreground">تاريخ الانتهاء</p>
-                      <p className="font-medium text-xs">{result.warranty.endDate}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 p-3 bg-muted/30 rounded-xl">
-                  <ShieldCheck className="w-5 h-5 text-amber-500 shrink-0" />
-                  <div>
-                    <p className="text-xs text-muted-foreground">نوع الضمان</p>
-                    <p className="font-semibold text-sm">{WARRANTY_TYPE_AR[result.warranty.warrantyType] || result.warranty.warrantyType}</p>
-                  </div>
-                </div>
-
-                {result.warranty.conditions && (
-                  <div className="p-3 bg-primary/5 border border-primary/20 rounded-xl">
-                    <p className="text-xs font-medium text-primary dark:text-primary mb-1">ما تشمله الضمان:</p>
-                    <p className="text-xs text-muted-foreground">{result.warranty.conditions}</p>
-                  </div>
                 )}
-
-                {result.warranty.exclusions && (
-                  <div className="p-3 bg-red-500/5 border border-amber-500/20 rounded-xl">
-                    <p className="text-xs font-medium text-red-600 dark:text-red-400 mb-1">الاستثناءات:</p>
-                    <p className="text-xs text-muted-foreground">{result.warranty.exclusions}</p>
-                  </div>
-                )}
-
-                {/* Store Info */}
-                {result.store && (
-                  <div className="border-t border-border/50 pt-4 mt-4">
-                    <div className="flex items-center gap-3 mb-2">
-                      <Store className="w-4 h-4 text-muted-foreground" />
-                      <p className="text-xs font-medium text-muted-foreground">معلومات المحل</p>
-                    </div>
-                    <p className="font-semibold text-sm">{result.store.name}</p>
-                    {result.store.phone && (
-                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-                        <Phone className="w-3 h-3" /> {result.store.phone}
-                      </p>
-                    )}
-                    {result.store.address && (
-                      <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-                        <MapPin className="w-3 h-3" /> {result.store.address}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="bg-card rounded-2xl border border-red-500/30 p-8 text-center">
-              <ShieldX className="w-12 h-12 mx-auto mb-3 text-red-500 opacity-60" />
-              <h2 className="text-lg font-bold text-foreground mb-1">لم يتم العثور على الضمان</h2>
-              <p className="text-sm text-muted-foreground">
-                {result?.error || "تأكد من رقم الضمان وحاول مرة أخرى"}
-              </p>
-            </div>
-          )}
-        </motion.div>
-      )}
-
-      {/* Footer */}
-      <div className="max-w-lg mx-auto px-4 mt-8 pb-8 text-center">
-        <p className="text-xs text-muted-foreground">
-          يمكنك التحقق من ضمانك عن طريق مسح رمز QR الموجود على بطاقة الضمان
-        </p>
-      </div>
+              </section>
+            )}
+          </div>
+        </main>
+      </CounterPage>
     </div>
   );
+}
+
+export default function WarrantyVerify() {
+  return <PublicLocaleProvider><WarrantyVerifyContent /></PublicLocaleProvider>;
 }

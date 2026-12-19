@@ -9,6 +9,7 @@
  */
 import crypto from "crypto";
 import { Request } from "express";
+import { getTrustedClientIp } from "../clientAddress";
 
 // Active sessions tracking
 const activeSessions: Map<string, {
@@ -82,7 +83,7 @@ export function registerSession(
     fingerprint,
     createdAt: Date.now(),
     lastActivity: Date.now(),
-    ip: (req.headers["cf-connecting-ip"] as string) || req.socket.remoteAddress || "unknown",
+    ip: getTrustedClientIp(req),
     userAgent: (req.headers["user-agent"] || "").slice(0, 200),
   });
 }
@@ -118,7 +119,7 @@ export function validateSession(
   
   // Update last activity
   session.lastActivity = now;
-  session.ip = (req.headers["cf-connecting-ip"] as string) || req.socket.remoteAddress || "unknown";
+  session.ip = getTrustedClientIp(req);
   
   return { valid: true };
 }

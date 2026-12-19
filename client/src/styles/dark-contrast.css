@@ -1,0 +1,14 @@
+@import "./dark-fix-admin.css";
+@import "./dark-fix-branch.css";
+@import "./dark-fix-hr.css";
+@import "./dark-fix-maintenance.css";
+@import "./dark-fix-money.css";
+@import "./dark-fix-purchases.css";
+@import "./dark-fix-sales.css";
+@import "./dark-fix-shared.css";
+@import "./dark-fix-stock.css";
+
+/* Shared only by authenticated layouts. Keep public, light and print independent. */
+@media screen {
+  html.dark :is(.store-workspace, .milon-admin-shell) { --xm-dark-release: 1; }
+}

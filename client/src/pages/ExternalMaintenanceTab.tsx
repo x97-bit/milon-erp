@@ -1,21 +1,46 @@
-import { formatDate } from "@/lib/formatDate";
-/**
- * ExternalMaintenanceTab - Customer Device Reception (استلام أجهزة)
- * Repair services for external customers (Profit Center)
- */
-import React, { useState, useMemo, useEffect } from "react";
-import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
-import { UnsavedChangesDialog } from "@/components/UnsavedChangesDialog";
-import { Link } from "wouter";
-import { playPageFlipOpenSound, playPageFlipCloseSound } from "@/lib/scanSounds";
-import { motion, AnimatePresence } from "framer-motion";
-import { ModalPortal } from "@/components/ModalPortal";
-import { TableSkeleton } from "@/components/TableSkeleton";
-import { SortableHeader, useTableSort } from "@/components/SortableHeader";
+import { useDisplayCopy } from "@/lib/displayCopy";
+import React, {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../server/routers";
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Edit3,
+  Eye,
+  Plus,
+  Printer,
+  Search,
+  Smartphone,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
 import {
   Select,
   SelectContent,
@@ -23,1653 +48,1875 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SimpleMaintenanceForm } from "@/components/maintenance/SimpleMaintenanceForm";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  MaintenanceCustomerIdentity,
+  MaintenanceIntakeIdentity,
+} from "@/components/maintenance/MaintenanceIntakeIdentity";
+import type { PosCustomerProfile } from "@/components/sales/pos/customerDirectoryContract";
+import { MaintenanceCreditIdentity } from "@/components/maintenance/MaintenanceCreditIdentity";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { trpc } from "@/lib/trpc";
-import { toast } from "sonner";
-import {
-  Wrench,
-  Package,
-  Search,
-  CheckCircle,
-  Clock,
-  RotateCcw,
-  Eye,
-  Edit,
-  Calendar,
-  User,
-  FileText,
-  DollarSign,
-  ChevronDown,
-  ChevronUp,
-  Smartphone,
-  Hash,
-  Building2,
-  X,
-  Save,
-  AlertCircle,
-  Plus,
-  Truck,
-  TrendingUp,
-  Phone,
-  Trash2,
-  Printer,
-  Receipt,
-  LayoutGrid,
-  LayoutList,
-  CheckCheck,
-  ExternalLink,
-} from "lucide-react";
-import { useBusinessSettings } from "@/hooks/useBusinessSettings";
-import {
-  generateIntakeReceipt,
-  generateGroupedIntakeReceipt,
-  generateDeliveryReceipt,
-  generateGroupedDeliveryReceipt,
-  generateInternalInvoice,
-} from "@/utils/maintenanceInvoiceTemplates";
+  MaintenanceCustomerAccountWorkspace,
+  type MaintenanceCustomerInvoiceRequest,
+} from "@/components/maintenance/MaintenanceCustomerAccountWorkspace";
+import { MaintenanceListState } from "@/components/maintenance/MaintenanceWorkspaceUi";
+import { ExistingDebtAccountPicker } from "@/components/debts/ExistingDebtAccountPicker";
 import { DataPagination } from "@/components/DataPagination";
-import { CustomerAutocomplete } from "@/components/CustomerAutocomplete";
+import { ServiceUnsavedChangesDialog as UnsavedChangesDialog } from "@/components/maintenance/ServiceUnsavedChangesDialog";
+import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useBusinessSettings } from "@/hooks/useBusinessSettings";
+import { formatDate } from "@/lib/formatDate";
+import { trpc } from "@/lib/trpc";
+import {
+  buildSimpleRepairPricing,
+  emptySimpleRepairForm,
+  simpleRepairFormFromRecord,
+  repairStockSelectionError,
+  type SimpleRepairForm,
+} from "@/lib/simpleMaintenanceForm";
+import { readSimpleMaintenanceSnapshot } from "@shared/simpleMaintenance";
+import { generateSimpleMaintenanceReceipt } from "@/utils/maintenanceInvoiceTemplates";
+import {
+  collectMaintenanceCustomerInvoicePages,
+  exportMaintenanceCustomerInvoicePdf,
+  printMaintenanceCustomerInvoice,
+} from "@/utils/maintenanceCustomerInvoiceExports";
+import type { MaintenanceCustomerAccountKey } from "@shared/maintenanceCustomerAccount";
+import { Link } from "wouter";
+import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
+import {
+  ServiceAlertDialogContent as AlertDialogContent,
+  serviceRepairStatus,
+  validServiceRecordId,
+  warrantyClaimsHref,
+} from "@/components/maintenance/ServiceNavigation";
+import {
+  useMaintenanceLocalDraft,
+  useMaintenanceLocalLeave,
+} from "@/components/maintenance/MaintenanceLocalLeaveGuard";
+import { toast } from "sonner";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import "@/styles/pearl-06-maintenance.css";
 
-export default function ExternalMaintenanceTab() {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [viewMode, setViewMode] = useState<"table" | "grouped">("grouped");
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const extFormUnsaved = useUnsavedChanges();
-  const [completeId, setCompleteId] = useState<string | null>(null);
-  const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [deliverAllConfirm, setDeliverAllConfirm] = useState<{ ids: string[]; count: number; totalAmount: number; customerName: string } | null>(null);
-  const [deliverPaymentMethod, setDeliverPaymentMethod] = useState<"cash" | "card" | "credit">("cash");
-  const [deliverSingleConfirm, setDeliverSingleConfirm] = useState<{ id: string; deviceModel: string; chargeAmount: number } | null>(null);
-  const [statsMonth, setStatsMonth] = useState<string>(""); // "" = all time, "YYYY-MM" = specific month
-  const [extPage, setExtPage] = useState(1);
-  const [extPageLimit] = useState(50);
+const LegacyExternalMaintenanceTab = lazy(
+  () => import("./LegacyExternalMaintenanceTab"),
+);
+type Repair = inferRouterOutputs<AppRouter>["externalMaintenance"]["getById"];
+type ActionTarget = { kind: "complete" | "deliver" | "cancel"; record: Repair };
+const paymentLabels: Record<string, string> = {
+  cash: "نقدي",
+  card: "بطاقة",
+  credit: "آجل / دين لنا",
+};
+const paymentEnglishLabels: Record<string, string> = {
+  cash: "Cash",
+  card: "Card",
+  credit: "Credit / receivable",
+};
 
-  const [formData, setFormData] = useState({
-    customerName: "",
-    customerPhone: "",
-    deviceModel: "",
-    deviceColor: "",
-    deviceImei: "",
-    issueDescription: "",
-    receivedDate: new Date().toISOString().split("T")[0],
-    technicianName: "",
-    notes: "",
-  });
-
-  // Multi-device support: list of devices to submit together
-  const [multiDevices, setMultiDevices] = useState<Array<{
-    deviceModel: string;
-    deviceColor: string;
-    deviceImei: string;
-    issueDescription: string;
-    notes: string;
-  }>>([]); 
-  const [multiMode, setMultiMode] = useState(false);
-
-  // Helper: print HTML content using a hidden iframe (matches sales invoice approach)
-  const printViaIframe = (htmlContent: string) => {
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'absolute';
-    iframe.style.left = '-9999px';
-    iframe.style.top = '0';
-    iframe.style.width = '210mm';
-    iframe.style.height = '350mm';
-    iframe.style.border = 'none';
-    document.body.appendChild(iframe);
-
-    iframe.contentDocument?.open();
-    iframe.contentDocument?.write(htmlContent);
-    iframe.contentDocument?.close();
-
-    iframe.onload = () => {
-      setTimeout(() => {
-        iframe.contentWindow?.print();
-        setTimeout(() => {
-          document.body.removeChild(iframe);
-        }, 1000);
-      }, 500);
-    };
-  };
-
-  const [completeForm, setCompleteForm] = useState({
-    partsCost: 0,
-    laborCost: 0,
-    chargeAmount: 0,
-    completedDate: new Date().toISOString().split("T")[0],
-  });
-
-  // Escape key handler to close any open modal
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (showForm) { extFormUnsaved.confirmClose(() => { resetForm(); extFormUnsaved.resetDirty(); playPageFlipCloseSound(); }); }
-        else if (completeId) { setCompleteId(null); playPageFlipCloseSound(); }
-        else if (deleteId) { setDeleteId(null); playPageFlipCloseSound(); }
-      }
-    };
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, [showForm, completeId, deleteId]);
-
-  // Queries
-  const { data: extData, isLoading: extLoading, refetch } = trpc.externalMaintenance.list.useQuery({
-    page: extPage,
-    limit: extPageLimit,
-    search: searchQuery || undefined,
-    status: statusFilter !== "all" ? statusFilter : undefined,
-  });
-  const items = extData?.items || [];
-  const extPagination = extData?.pagination;
-  const { data: profitStats, refetch: refetchProfitStats } = trpc.externalMaintenance.profitStats.useQuery(statsMonth ? { month: statsMonth } : undefined);
-
-  // Mutations
-  const createMutation = trpc.externalMaintenance.create.useMutation({
-    onSuccess: () => {
-      toast.success("تم إضافة طلب الصيانة بنجاح");
-      refetch();
-      resetForm();
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const updateMutation = trpc.externalMaintenance.update.useMutation({
-    onSuccess: () => {
-      toast.success("تم تحديث طلب الصيانة بنجاح");
-      refetch();
-      resetForm();
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const completeMutation = trpc.externalMaintenance.complete.useMutation({
-    onSuccess: () => {
-      toast.success("تم إكمال الصيانة بنجاح");
-      refetch();
-      refetchProfitStats();
-      setCompleteId(null);
-      setCompleteForm({ partsCost: 0, laborCost: 0, chargeAmount: 0, completedDate: new Date().toISOString().split("T")[0] });
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const deliverMutation = trpc.externalMaintenance.deliver.useMutation({
-    onSuccess: () => {
-      toast.success("تم تسليم الجهاز للزبون");
-      refetch();
-      refetchProfitStats();
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const deliverAllMutation = trpc.externalMaintenance.deliverAll.useMutation({
-    onSuccess: (data) => {
-      toast.success(`تم تسليم جميع الأجهزة المكتملة للزبون (${data.count} جهاز)`);
-      refetch();
-      refetchProfitStats();
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const deleteMutation = trpc.externalMaintenance.delete.useMutation({
-    onSuccess: () => {
-      toast.success("تم حذف طلب الصيانة");
-      refetch();
-      setDeleteId(null);
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const resetForm = () => {
-    setFormData({
-      customerName: "",
-      customerPhone: "",
-      deviceModel: "",
-      deviceColor: "",
-      deviceImei: "",
-      issueDescription: "",
-      receivedDate: new Date().toISOString().split("T")[0],
-      technicianName: "",
-      notes: "",
-    });
-    setMultiDevices([]);
-    setMultiMode(false);
-    setShowForm(false);
-    setEditingId(null);
-    extFormUnsaved.resetDirty();
-  };
-
-  // Add current device to multi-device list
-  const addDeviceToList = () => {
-    if (!formData.deviceModel) {
-      toast.error("يرجى إدخال موديل الجهاز");
-      return;
-    }
-    setMultiDevices(prev => [...prev, {
-      deviceModel: formData.deviceModel,
-      deviceColor: formData.deviceColor,
-      deviceImei: formData.deviceImei,
-      issueDescription: formData.issueDescription,
-      notes: formData.notes,
-    }]);
-    // Clear device fields but keep customer info
-    setFormData(prev => ({
-      ...prev,
-      deviceModel: "",
-      deviceColor: "",
-      deviceImei: "",
-      issueDescription: "",
-      notes: "",
-    }));
-    toast.success("تم إضافة الجهاز للقائمة");
-  };
-
-  // Remove device from multi-device list
-  const removeDeviceFromList = (index: number) => {
-    setMultiDevices(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (editingId) {
-      // Edit mode - single device
-      if (!formData.customerName || !formData.deviceModel) {
-        toast.error("يرجى إدخال اسم الزبون وموديل الجهاز");
-        return;
-      }
-      updateMutation.mutate({ id: editingId, data: formData });
-    } else if (multiMode && multiDevices.length > 0) {
-      // Multi-device mode - submit all devices in the list
-      // If there's also a current device filled in, add it first
-      const devicesToSubmit = [...multiDevices];
-      if (formData.deviceModel) {
-        devicesToSubmit.push({
-          deviceModel: formData.deviceModel,
-          deviceColor: formData.deviceColor,
-          deviceImei: formData.deviceImei,
-          issueDescription: formData.issueDescription,
-          notes: formData.notes,
-        });
-      }
-      // Submit each device with the same customer info
-      for (const device of devicesToSubmit) {
-        createMutation.mutate({
-          customerName: formData.customerName,
-          customerPhone: formData.customerPhone,
-          receivedDate: formData.receivedDate,
-          technicianName: formData.technicianName,
-          deviceModel: device.deviceModel,
-          deviceColor: device.deviceColor,
-          deviceImei: device.deviceImei,
-          issueDescription: device.issueDescription,
-          notes: device.notes,
-        });
-      }
-      toast.success(`تم استلام ${devicesToSubmit.length} جهاز بنجاح`);
-      // Print grouped receipt for all devices
-      printGroupedReceipt({
-        customerName: formData.customerName,
-        customerPhone: formData.customerPhone,
-        receivedDate: formData.receivedDate,
-        technicianName: formData.technicianName,
-        devices: devicesToSubmit,
-      });
-      resetForm();
-    } else {
-      // Single device mode
-      if (!formData.customerName || !formData.deviceModel) {
-        toast.error("يرجى إدخال اسم الزبون وموديل الجهاز");
-        return;
-      }
-      createMutation.mutate(formData);
-    }
-  };
-
-  const handleEdit = (item: any) => {
-    setFormData({
-      customerName: item.customerName,
-      customerPhone: item.customerPhone || "",
-      deviceModel: item.deviceModel,
-      deviceColor: item.deviceColor || "",
-      deviceImei: item.deviceImei || "",
-      issueDescription: item.issueDescription || "",
-      receivedDate: item.receivedDate,
-      technicianName: item.technicianName || "",
-      notes: item.notes || "",
-    });
-    setEditingId(item.id);
-    setShowForm(true);
-  };
-
-  const handleComplete = () => {
-    if (!completeId) return;
-    completeMutation.mutate({
-      id: completeId,
-      ...completeForm,
-    });
-  };
-
-  // Filter items
-  const filteredItems = useMemo(() => {
-    let result = items;
-    
-    if (statusFilter !== "all") {
-      result = result.filter((item: any) => item.status === statusFilter);
-    }
-    
-    if (searchQuery) {
-      result = result.filter((item: any) =>
-        item.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.deviceModel.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.customerPhone && item.customerPhone.includes(searchQuery))
-      );
-    }
-    
-    return result;
-  }, [items, statusFilter, searchQuery]);
-
-  const { sortField, sortDirection, handleSort, sortedData: sortedItems } = useTableSort(filteredItems, "receivedDate", "desc");
-
-  // Stats
-  const extStats = useMemo(() => {
-    const received = items.filter((i: any) => i.status === "received").length;
-    const inProgress = items.filter((i: any) => i.status === "in_progress").length;
-    const completed = items.filter((i: any) => i.status === "completed").length;
-    const delivered = items.filter((i: any) => i.status === "delivered").length;
-    return { received, inProgress, completed, delivered };
-  }, [items]);
-
-  // Group items by customer name + phone + receivedDate for grouped view
-  const groupedItems = useMemo(() => {
-    const groups: Record<string, { key: string; customerName: string; customerPhone: string; receivedDate: string; devices: any[] }> = {};
-    filteredItems.forEach((item: any) => {
-      const groupKey = `${item.customerName}_${item.customerPhone || ''}_${formatDate(item.receivedDate)}`;
-      if (!groups[groupKey]) {
-        groups[groupKey] = {
-          key: groupKey,
-          customerName: item.customerName,
-          customerPhone: item.customerPhone || '',
-          receivedDate: item.receivedDate,
-          devices: [],
-        };
-      }
-      groups[groupKey].devices.push(item);
-    });
-    // Sort groups by most recent date first
-    return Object.values(groups).sort((a, b) => new Date(b.receivedDate).getTime() - new Date(a.receivedDate).getTime());
-  }, [filteredItems]);
-
-  const toggleGroup = (key: string) => {
-    setExpandedGroups(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const getGroupProgress = (devices: any[]) => {
-    const delivered = devices.filter(d => d.status === 'delivered').length;
-    const completed = devices.filter(d => d.status === 'completed').length;
-    const inProgress = devices.filter(d => d.status === 'in_progress').length;
-    const received = devices.filter(d => d.status === 'received').length;
-    return { delivered, completed, inProgress, received, total: devices.length };
-  };
-
-  const { settings: businessSettings } = useBusinessSettings();
-
-  const getPaymentMethodLabel = (method: string | null | undefined) => {
-    switch (method) {
-      case "cash": return "💵 نقدي";
-      case "card": return "💳 بطاقة";
-      case "credit": return "📋 آجل";
-      default: return null;
-    }
-  };
-
-  const getStatusBadge = (status: string, paymentMethod?: string | null) => {
-    switch (status) {
-      case "received":
-        return <span className="px-2 py-1 text-xs rounded-full bg-primary/20 text-primary">مستلم</span>;
-      case "in_progress":
-        return <span className="px-2 py-1 text-xs rounded-full bg-yellow-100 text-yellow-700">قيد العمل</span>;
-      case "completed":
-        return <span className="px-2 py-1 text-xs rounded-full bg-green-500/20 text-green-700">مكتمل</span>;
-      case "delivered":
-        return (
-          <span className="flex items-center gap-1">
-            <span className="px-2 py-1 text-xs rounded-full bg-muted text-foreground">تم التسليم</span>
-            {paymentMethod && <span className="px-2 py-1 text-xs rounded-full bg-primary/10 text-primary">{getPaymentMethodLabel(paymentMethod)}</span>}
-          </span>
-        );
-      default:
-        return <span className="px-2 py-1 text-xs rounded-full bg-muted text-foreground">{status}</span>;
-    }
-  };
-
-  // Grouped receipt for multi-device intake
-  const printGroupedReceipt = (data: {
-    customerName: string;
-    customerPhone: string;
-    receivedDate: string;
-    technicianName: string;
-    devices: Array<{ deviceModel: string; deviceColor: string; deviceImei: string; issueDescription: string; notes: string }>;
-  }) => {
-    const htmlContent = generateGroupedIntakeReceipt(data, businessSettings);
-    printViaIframe(htmlContent);
-  };
-
-  const printGroupedDeliveryReceipt = (group: { customerName: string; customerPhone: string; receivedDate: string; devices: any[] }) => {
-    const completedDevices = group.devices.filter((d: any) => d.status === 'completed' || d.status === 'delivered');
-    if (completedDevices.length === 0) {
-      toast.error("لا توجد أجهزة مكتملة للتسليم");
-      return;
-    }
-    const htmlContent = generateGroupedDeliveryReceipt(group, businessSettings);
-    printViaIframe(htmlContent);
-  };
-
-  const printReceipt = (item: any) => {
-    const htmlContent = generateIntakeReceipt(item, businessSettings);
-    printViaIframe(htmlContent);
-  };
-
-  const printDeliveryReceipt = (item: any) => {
-    const htmlContent = generateDeliveryReceipt(item, businessSettings);
-    printViaIframe(htmlContent);
-  };
-
-  // Internal detailed invoice (shows all costs and profit)
-  const printInternalInvoice = (item: any) => {
-    const htmlContent = generateInternalInvoice(item, businessSettings);
-    printViaIframe(htmlContent);
-  };
-
-  if (extLoading) {
-    return <TableSkeleton rows={6} columns={7} />;
-  }
-
+function RepairStockSummary({
+  record,
+  confirmation = false,
+}: {
+  record: Repair;
+  confirmation?: boolean;
+}) {
+  const { text } = useWorkspaceLanguage();
+  const pricing = readSimpleMaintenanceSnapshot(
+    record.workflowTemplateSnapshot,
+  )?.pricing;
+  if (pricing?.partSource !== "inventory") return null;
   return (
-    <>
-      {/* Header with Add Button */}
-      <div className="flex items-center justify-between mb-6">
-        <div></div>
-        <Button
-          onClick={() => { setShowForm(true); playPageFlipOpenSound(); }}
-          className="btn-primary"
-        >
-          <Plus className="w-4 h-4 ml-1.5" />
-          استلام جهاز
-        </Button>
-      </div>
-
-      {/* Profit Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-4">
-        <Card className="bg-card border border-border">
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary/20 flex items-center justify-center">
-                <Clock className="w-5 h-5 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">مستلم</p>
-                <p className="text-xl font-bold text-foreground">{extStats.received}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border border-border">
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-yellow-100 flex items-center justify-center">
-                <Wrench className="w-5 h-5 text-yellow-600" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">قيد العمل</p>
-                <p className="text-xl font-bold text-foreground">{extStats.inProgress}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border border-border">
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-green-500/20 flex items-center justify-center">
-                <CheckCircle className="w-5 h-5 text-green-600" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">تم التسليم</p>
-                <p className="text-xl font-bold text-foreground">{extStats.delivered}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Monthly Filter for Revenue Cards */}
-      <div className="flex items-center gap-3 mb-4">
-        <label className="text-sm font-medium text-muted-foreground">فلتر الشهر:</label>
-        <input
-          type="month"
-          value={statsMonth}
-          onChange={(e) => setStatsMonth(e.target.value)}
-          className="h-9 px-3 rounded-lg border border-border bg-card text-foreground text-sm"
-        />
-        {statsMonth && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setStatsMonth("")}
-            className="text-xs text-muted-foreground hover:text-foreground"
-          >
-            عرض الكل
-          </Button>
-        )}
-        <span className="text-xs text-muted-foreground">
-          {statsMonth ? `عرض: ${statsMonth}` : "عرض: كل الفترات"}
-        </span>
-      </div>
-
-      {/* Revenue Cards - Separated: Completed vs Delivered + Total */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-        {/* Completed (Pending Collection) Card */}
-        <Link href="/stats?tab=maintenance">
-          <Card className="bg-amber-500 text-white border-0 cursor-pointer hover:shadow-lg hover:scale-[1.02] transition-all group">
-            <CardContent className="p-5">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm opacity-90 font-medium">مكتملة (بانتظار التسليم)</p>
-                  <p className="text-xs opacity-70">{profitStats?.completed?.count || 0} جهاز</p>
-                </div>
-                <ExternalLink className="w-4 h-4 opacity-0 group-hover:opacity-70 transition-opacity" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-white/10 rounded-lg p-2.5">
-                  <p className="text-xs opacity-80">الإيرادات</p>
-                  <p className="text-lg font-bold">{(profitStats?.completed?.revenue || 0).toLocaleString()}</p>
-                </div>
-                <div className="bg-white/10 rounded-lg p-2.5">
-                  <p className="text-xs opacity-80">الأرباح</p>
-                  <p className="text-lg font-bold">{(profitStats?.completed?.profit || 0).toLocaleString()}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-
-        {/* Delivered (Collected) Card */}
-        <Link href="/stats?tab=maintenance">
-          <Card className="bg-primary text-white border-0 cursor-pointer hover:shadow-lg hover:scale-[1.02] transition-all group">
-            <CardContent className="p-5">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                  <CheckCircle className="w-5 h-5" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm opacity-90 font-medium">مسلّمة (تم القبض)</p>
-                  <p className="text-xs opacity-70">{profitStats?.delivered?.count || 0} جهاز</p>
-                </div>
-                <ExternalLink className="w-4 h-4 opacity-0 group-hover:opacity-70 transition-opacity" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-white/10 rounded-lg p-2.5">
-                  <p className="text-xs opacity-80">الإيرادات</p>
-                  <p className="text-lg font-bold">{(profitStats?.delivered?.revenue || 0).toLocaleString()}</p>
-                </div>
-                <div className="bg-white/10 rounded-lg p-2.5">
-                  <p className="text-xs opacity-80">الأرباح</p>
-                  <p className="text-lg font-bold">{(profitStats?.delivered?.profit || 0).toLocaleString()}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-
-        {/* Total Card */}
-        <Link href="/stats?tab=maintenance">
-          <Card className="bg-primary text-white border-0 cursor-pointer hover:shadow-lg hover:scale-[1.02] transition-all group">
-            <CardContent className="p-5">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
-                  <TrendingUp className="w-5 h-5" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm opacity-90 font-medium">الإجمالي</p>
-                  <p className="text-xs opacity-70">{profitStats?.completedCount || 0} جهاز</p>
-                </div>
-                <ExternalLink className="w-4 h-4 opacity-0 group-hover:opacity-70 transition-opacity" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-white/10 rounded-lg p-2.5">
-                  <p className="text-xs opacity-80">الإيرادات</p>
-                  <p className="text-lg font-bold">{(profitStats?.totalRevenue || 0).toLocaleString()}</p>
-                </div>
-                <div className="bg-white/10 rounded-lg p-2.5">
-                  <p className="text-xs opacity-80">الأرباح</p>
-                  <p className="text-lg font-bold">{(profitStats?.totalProfit || 0).toLocaleString()}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </Link>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-4 mb-6">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
-          <Input
-            placeholder="بحث باسم الزبون أو الموديل أو الهاتف..."
-            value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setExtPage(1); }}
-            className="pl-10 h-12 bg-card border-border rounded-xl"
-          />
-        </div>
-        <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setExtPage(1); }}>
-          <SelectTrigger className="w-full sm:w-48 h-12 bg-card border-border rounded-xl">
-            <SelectValue placeholder="الحالة" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">الكل</SelectItem>
-            <SelectItem value="received">مستلم</SelectItem>
-            <SelectItem value="in_progress">قيد العمل</SelectItem>
-            <SelectItem value="completed">مكتمل</SelectItem>
-            <SelectItem value="delivered">تم التسليم</SelectItem>
-          </SelectContent>
-        </Select>
-        {/* View mode toggle */}
-        <div className="flex items-center bg-card border border-border rounded-xl overflow-hidden">
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`h-12 px-4 rounded-none ${viewMode === 'grouped' ? 'bg-primary/10 text-primary dark:bg-teal-900/30 dark:text-teal-300' : 'text-muted-foreground'}`}
-            onClick={() => setViewMode('grouped')}
-            title="عرض مجمّع"
-          >
-            <LayoutGrid className="w-5 h-5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`h-12 px-4 rounded-none ${viewMode === 'table' ? 'bg-primary/10 text-primary dark:bg-teal-900/30 dark:text-teal-300' : 'text-muted-foreground'}`}
-            onClick={() => setViewMode('table')}
-            title="عرض جدولي"
-          >
-            <LayoutList className="w-5 h-5" />
-          </Button>
-        </div>
-      </div>
-
-      {/* Grouped View */}
-      {viewMode === 'grouped' && (
-        <div className="space-y-4">
-          {groupedItems.length === 0 ? (
-            <Card className="bg-card border border-border rounded-2xl p-12 text-center text-muted-foreground">
-              لا توجد طلبات صيانة
-            </Card>
-          ) : (
-            groupedItems.map((group) => {
-              const progress = getGroupProgress(group.devices);
-              const isExpanded = expandedGroups.has(group.key);
-              const allDelivered = progress.delivered === progress.total;
-              const allCompleted = progress.completed + progress.delivered === progress.total;
-              return (
-                <Card key={group.key} className={`bg-card border rounded-2xl overflow-hidden transition-all ${
-                  allDelivered ? 'border-muted opacity-70' : allCompleted ? 'border-green-300 dark:border-green-800' : 'border-border'
-                }`}>
-                  {/* Group Header */}
-                  <div
-                    className="p-4 cursor-pointer hover:bg-background/50 transition-colors"
-                    onClick={() => toggleGroup(group.key)}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-xl bg-primary/10 dark:bg-teal-900/30 flex items-center justify-center">
-                          <User className="w-6 h-6 text-primary" />
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-foreground text-lg">{group.customerName}</h3>
-                          <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                            {group.customerPhone && (
-                              <span className="flex items-center gap-1">
-                                <Phone className="w-3.5 h-3.5" />
-                                {group.customerPhone}
-                              </span>
-                            )}
-                            <span className="flex items-center gap-1">
-                              <Calendar className="w-3.5 h-3.5" />
-                              {formatDate(group.receivedDate)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-4">
-                        {/* Progress indicator */}
-                        <div className="flex items-center gap-2">
-                          <div className="flex items-center gap-1 text-sm">
-                            <span className="font-bold text-foreground">{progress.delivered + progress.completed}</span>
-                            <span className="text-muted-foreground">/ {progress.total}</span>
-                          </div>
-                          <div className="w-24 h-2 bg-muted rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-gradient-to-r from-green-500 to-emerald-500 rounded-full transition-all"
-                              style={{ width: `${((progress.delivered + progress.completed) / progress.total) * 100}%` }}
-                            />
-                          </div>
-                        </div>
-                        {/* Device count badge */}
-                        <span className="px-3 py-1 text-xs font-semibold rounded-full bg-primary/10 text-primary dark:bg-teal-900/30 dark:text-teal-300">
-                          {progress.total} {progress.total > 1 ? 'أجهزة' : 'جهاز'}
-                        </span>
-                        {/* Expand/collapse icon */}
-                        <ChevronDown className={`w-5 h-5 text-muted-foreground transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Expanded devices list */}
-                  {isExpanded && (
-                    <div className="border-t border-border">
-                      {/* Group-level action buttons */}
-                      <div className="p-3 bg-muted/30 border-b border-border flex items-center gap-2 flex-wrap">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-primary border-teal-200 hover:bg-primary/5"
-                          onClick={(e) => { e.stopPropagation(); printGroupedReceipt({
-                            customerName: group.customerName,
-                            customerPhone: group.customerPhone,
-                            receivedDate: group.receivedDate,
-                            technicianName: group.devices[0]?.technicianName || '',
-                            devices: group.devices.map((d: any) => ({
-                              deviceModel: d.deviceModel,
-                              deviceColor: d.deviceColor,
-                              deviceImei: d.deviceImei,
-                              issueDescription: d.issueDescription,
-                              notes: d.notes || ''
-                            }))
-                          }); }}
-                          title="طباعة إيصال استلام جماعي"
-                        >
-                          <Printer className="w-4 h-4 ml-1" />
-                          إيصال استلام جماعي
-                        </Button>
-                        {group.devices.some((d: any) => d.status === 'completed' || d.status === 'delivered') && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-green-600 border-green-200 hover:bg-green-50"
-                            onClick={(e) => { e.stopPropagation(); printGroupedDeliveryReceipt(group); }}
-                            title="طباعة فاتورة تسليم جماعية"
-                          >
-                            <Receipt className="w-4 h-4 ml-1" />
-                            فاتورة تسليم جماعية
-                          </Button>
-                        )}
-                        {group.devices.some((d: any) => d.status === 'completed') && (
-                          <Button
-                            size="sm"
-                            variant="default"
-                            className="bg-primary hover:bg-primary/90 text-white"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const completedDevices = group.devices.filter((d: any) => d.status === 'completed');
-                              const completedIds = completedDevices.map((d: any) => d.id);
-                              const totalAmount = completedDevices.reduce((sum: number, d: any) => sum + (d.chargeAmount || 0), 0);
-                              setDeliverAllConfirm({
-                                ids: completedIds,
-                                count: completedIds.length,
-                                totalAmount,
-                                customerName: group.customerName,
-                              });
-                            }}
-                            disabled={deliverAllMutation.isPending}
-                            title="تسليم جميع الأجهزة المكتملة لهذا الزبون"
-                          >
-                            <CheckCheck className="w-4 h-4 ml-1" />
-                            {deliverAllMutation.isPending ? 'جاري التسليم...' : 'تسليم الكل'}
-                          </Button>
-                        )}
-                      </div>
-                      {group.devices.map((device: any, idx: number) => {
-                        const totalCost = (device.partsCost || 0) + (device.laborCost || 0);
-                        const profit = (device.chargeAmount || 0) - totalCost;
-                        return (
-                          <div
-                            key={device.id}
-                            className={`p-4 flex items-center gap-4 ${idx > 0 ? 'border-t border-border/50' : ''} hover:bg-background/30 transition-colors`}
-                          >
-                            {/* Device number */}
-                            <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center text-sm font-bold text-muted-foreground">
-                              {idx + 1}
-                            </div>
-
-                            {/* Device info */}
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <Smartphone className="w-4 h-4 text-muted-foreground" />
-                                <span className="font-semibold text-foreground">{device.deviceModel}</span>
-                                {device.deviceColor && (
-                                  <span className="text-sm text-muted-foreground">({device.deviceColor})</span>
-                                )}
-                              </div>
-                              {device.issueDescription && (
-                                <p className="text-sm text-muted-foreground mt-1 truncate max-w-md">{device.issueDescription}</p>
-                              )}
-                              {device.deviceImei && (
-                                <p className="text-xs text-muted-foreground font-mono mt-0.5">IMEI: {device.deviceImei}</p>
-                              )}
-                            </div>
-
-                            {/* Status badge */}
-                            <div className="flex-shrink-0">
-                              {getStatusBadge(device.status, device.paymentMethod)}
-                            </div>
-
-                            {/* Cost info (only for completed/delivered) */}
-                            {(device.status === 'completed' || device.status === 'delivered') && (
-                              <div className="hidden lg:flex flex-col items-end text-sm">
-                                <span className="text-foreground font-medium">{device.chargeAmount?.toLocaleString() || 0} IQD</span>
-                                <span className={`text-xs ${profit > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                  ربح: {profit.toLocaleString()} IQD
-                                </span>
-                              </div>
-                            )}
-
-                            {/* Actions */}
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              {device.status === 'received' && (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-8 w-8 p-0"
-                                    onClick={(e) => { e.stopPropagation(); handleEdit(device); }}
-                                    title="تعديل"
-                                  >
-                                    <Edit className="w-4 h-4" />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-8 w-8 p-0 text-yellow-600"
-                                    onClick={(e) => { e.stopPropagation(); updateMutation.mutate({ id: device.id, data: { status: 'in_progress' } }); }}
-                                    title="بدء العمل"
-                                  >
-                                    <Wrench className="w-4 h-4" />
-                                  </Button>
-                                </>
-                              )}
-                              {device.status === 'in_progress' && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 w-8 p-0 text-green-600"
-                                  onClick={(e) => { e.stopPropagation(); setCompleteId(device.id); }}
-                                  title="إكمال الصيانة"
-                                >
-                                  <CheckCircle className="w-4 h-4" />
-                                </Button>
-                              )}
-                              {device.status === 'completed' && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 w-8 p-0 text-primary"
-                                  onClick={(e) => { e.stopPropagation(); setDeliverSingleConfirm({ id: device.id, deviceModel: device.deviceModel, chargeAmount: device.chargeAmount || 0 }); }}
-                                  title="تسليم للزبون"
-                                >
-                                  <Truck className="w-4 h-4" />
-                                </Button>
-                              )}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-8 w-8 p-0 text-primary"
-                                onClick={(e) => { e.stopPropagation(); printReceipt(device); }}
-                                title="طباعة إيصال"
-                              >
-                                <Printer className="w-4 h-4" />
-                              </Button>
-                              {(device.status === 'completed' || device.status === 'delivered') && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 w-8 p-0 text-green-600"
-                                  onClick={(e) => { e.stopPropagation(); printDeliveryReceipt(device); }}
-                                  title="طباعة إيصال تسليم"
-                                >
-                                  <Receipt className="w-4 h-4" />
-                                </Button>
-                              )}
-                              {(device.status === 'completed' || device.status === 'delivered') && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 w-8 p-0 text-amber-600"
-                                  onClick={(e) => { e.stopPropagation(); printInternalInvoice(device); }}
-                                  title="فاتورة داخلية مفصلة"
-                                >
-                                  <FileText className="w-4 h-4" />
-                                </Button>
-                              )}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-8 w-8 p-0 text-red-600"
-                                onClick={(e) => { e.stopPropagation(); setDeleteId(device.id); }}
-                                title="حذف"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </Card>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {/* Table View */}
-      {viewMode === 'table' && (
-      <Card className="bg-card border border-border rounded-2xl overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-background">
-              <TableHead className="text-right"><SortableHeader label="الزبون" field="customerName" currentSortField={sortField} currentSortDirection={sortDirection} onSort={handleSort} /></TableHead>
-              <TableHead className="text-right"><SortableHeader label="الجهاز" field="deviceModel" currentSortField={sortField} currentSortDirection={sortDirection} onSort={handleSort} /></TableHead>
-              <TableHead className="hidden md:table-cell text-right font-semibold text-foreground">المشكلة</TableHead>
-              <TableHead className="hidden sm:table-cell text-right"><SortableHeader label="التاريخ" field="receivedDate" currentSortField={sortField} currentSortDirection={sortDirection} onSort={handleSort} /></TableHead>
-              <TableHead className="hidden lg:table-cell text-right"><SortableHeader label="التكلفة" field="partsCost" currentSortField={sortField} currentSortDirection={sortDirection} onSort={handleSort} /></TableHead>
-              <TableHead className="hidden lg:table-cell text-right"><SortableHeader label="السعر للزبون" field="customerPrice" currentSortField={sortField} currentSortDirection={sortDirection} onSort={handleSort} /></TableHead>
-              <TableHead className="hidden lg:table-cell text-right font-semibold text-foreground">الربح</TableHead>
-              <TableHead className="hidden sm:table-cell text-right"><SortableHeader label="الحالة" field="status" currentSortField={sortField} currentSortDirection={sortDirection} onSort={handleSort} /></TableHead>
-              <TableHead className="text-right font-semibold text-foreground">الإجراءات</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {sortedItems.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={9} className="text-center py-12 text-muted-foreground">
-                  لا توجد طلبات صيانة
-                </TableCell>
-              </TableRow>
-            ) : (
-              sortedItems.map((item: any) => {
-                const totalCost = (item.partsCost || 0) + (item.laborCost || 0);
-                const profit = (item.chargeAmount || 0) - totalCost;
-                return (
-                  <TableRow key={item.id} className="hover:bg-background/50">
-                    <TableCell>
-                      <div>
-                        <p className="font-medium text-foreground">{item.customerName}</p>
-                        {item.customerPhone && (
-                          <p className="text-sm text-muted-foreground">{item.customerPhone}</p>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div>
-                        <p className="font-medium text-foreground">{item.deviceModel}</p>
-                        {item.deviceColor && (
-                          <p className="text-sm text-muted-foreground">{item.deviceColor}</p>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell max-w-xs truncate text-muted-foreground">
-                      {item.issueDescription || "-"}
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell text-muted-foreground">{formatDate(item.receivedDate)}</TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      {item.status === "completed" || item.status === "delivered" ? (
-                        <div className="text-sm">
-                          <p>قطع: {(item.partsCost || 0).toLocaleString()}</p>
-                          <p>عمل: {(item.laborCost || 0).toLocaleString()}</p>
-                        </div>
-                      ) : "-"}
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell font-medium">
-                      {item.chargeAmount ? `${item.chargeAmount.toLocaleString()} IQD` : "-"}
-                    </TableCell>
-                    <TableCell className={`hidden lg:table-cell font-bold ${profit > 0 ? "text-green-600" : profit < 0 ? "text-red-600" : ""}`}>
-                      {item.status === "completed" || item.status === "delivered" 
-                        ? `${profit.toLocaleString()} IQD` 
-                        : "-"}
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">{getStatusBadge(item.status, item.paymentMethod)}</TableCell>
-                    <TableCell>
-                      <div className="flex gap-1">
-                        {item.status === "received" && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 w-8 p-0"
-                              onClick={() => handleEdit(item)}
-                            >
-                              <Edit className="w-4 h-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 w-8 p-0 text-yellow-600"
-                              onClick={() => updateMutation.mutate({ id: item.id, data: { status: "in_progress" } })}
-                            >
-                              <Wrench className="w-4 h-4" />
-                            </Button>
-                          </>
-                        )}
-                        {item.status === "in_progress" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0 text-green-600"
-                            onClick={() => setCompleteId(item.id)}
-                          >
-                            <CheckCircle className="w-4 h-4" />
-                          </Button>
-                        )}
-                        {item.status === "completed" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0 text-primary"
-                            onClick={() => setDeliverSingleConfirm({ id: item.id, deviceModel: item.deviceModel, chargeAmount: item.chargeAmount || 0 })}
-                          >
-                            <Truck className="w-4 h-4" />
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 w-8 p-0 text-primary"
-                          onClick={() => printReceipt(item)}
-                          title="طباعة إيصال استلام"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </Button>
-                        {(item.status === "completed" || item.status === "delivered") && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0 text-green-600"
-                            onClick={() => printDeliveryReceipt(item)}
-                            title="طباعة إيصال تسليم"
-                          >
-                            <Receipt className="w-4 h-4" />
-                          </Button>
-                        )}
-                        {(item.status === "completed" || item.status === "delivered") && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0 text-amber-600"
-                            onClick={() => printInternalInvoice(item)}
-                            title="فاتورة داخلية مفصلة"
-                          >
-                            <FileText className="w-4 h-4" />
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 w-8 p-0 text-red-600"
-                          onClick={() => setDeleteId(item.id)}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </Card>
-      )}
-
-      {/* Pagination */}
-      {extPagination && extPagination.totalPages > 1 && (
-        <div className="mt-6 flex justify-center">
-          <DataPagination
-            pagination={extPagination}
-            onPageChange={setExtPage}
-          />
-        </div>
-      )}
-
-      {/* Add/Edit Form Modal */}
-      <ModalPortal>
-      <AnimatePresence>
-        {showForm && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4"
-            onClick={() => extFormUnsaved.confirmClose(() => { resetForm(); })}
-          >
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className="bg-card rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="p-6 border-b border-border">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center">
-                      <Wrench className="w-5 h-5 text-primary" />
-                    </div>
-                    <div>
-                      <h2 className="text-lg font-semibold text-foreground">
-                        {editingId ? "تعديل طلب الصيانة" : "استلام جهاز للصيانة"}
-                      </h2>
-                      <p className="text-sm text-muted-foreground">صيانة خارجية</p>
-                    </div>
-                  </div>
-                  <Button variant="ghost" size="icon" onClick={() => extFormUnsaved.confirmClose(() => { resetForm(); })}>
-                    <X className="w-5 h-5" />
-                  </Button>
-                </div>
-              </div>
-
-              <form onSubmit={handleSubmit} onChange={() => extFormUnsaved.markDirty()} className="p-6 space-y-4">
-                {/* Customer Info Section */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="col-span-2">
-                    <Label>اسم الزبون *</Label>
-                    <div className="mt-1">
-                      <CustomerAutocomplete
-                        value={formData.customerName}
-                        onChange={(name, phone) => {
-                          setFormData((prev) => ({
-                            ...prev,
-                            customerName: name,
-                            ...(phone && !prev.customerPhone ? { customerPhone: phone } : {}),
-                          }));
-                        }}
-                        placeholder="ابدأ بكتابة اسم الزبون..."
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <Label>رقم الهاتف</Label>
-                    <Input
-                      value={formData.customerPhone}
-                      onChange={(e) => setFormData({ ...formData, customerPhone: e.target.value })}
-                      className="h-12 mt-1"
-                      placeholder="07xxxxxxxxx"
-                    />
-                  </div>
-
-                  <div>
-                    <Label>تاريخ الاستلام</Label>
-                    <Input
-                      type="date"
-                      value={formData.receivedDate}
-                      onChange={(e) => setFormData({ ...formData, receivedDate: e.target.value })}
-                      className="h-12 mt-1"
-                    />
-                  </div>
-
-                  <div>
-                    <Label>اسم الفني</Label>
-                    <Input
-                      value={formData.technicianName}
-                      onChange={(e) => setFormData({ ...formData, technicianName: e.target.value })}
-                      className="h-12 mt-1"
-                      placeholder="اسم الفني"
-                    />
-                  </div>
-
-                  {/* Multi-device toggle */}
-                  {!editingId && (
-                    <div className="col-span-2">
-                      <label className="flex items-center gap-2 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={multiMode}
-                          onChange={(e) => setMultiMode(e.target.checked)}
-                          className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-purple-500"
-                        />
-                        <span className="text-sm font-medium text-foreground">استلام أكثر من جهاز لنفس الزبون</span>
-                      </label>
-                    </div>
-                  )}
-                </div>
-
-                {/* Separator */}
-                <div className="border-t border-border pt-4">
-                  <p className="text-sm font-semibold text-foreground mb-3">معلومات الجهاز</p>
-                </div>
-
-                {/* Multi-device list */}
-                {multiMode && multiDevices.length > 0 && (
-                  <div className="space-y-2 mb-4">
-                    <p className="text-xs text-muted-foreground">الأجهزة المضافة ({multiDevices.length}):</p>
-                    {multiDevices.map((device, index) => (
-                      <div key={index} className="flex items-center justify-between bg-primary/5 dark:bg-teal-900/20 rounded-lg px-3 py-2 border border-teal-200 dark:border-purple-800">
-                        <div className="flex-1">
-                          <span className="text-sm font-medium text-foreground">{device.deviceModel}</span>
-                          {device.deviceColor && <span className="text-xs text-muted-foreground mr-2"> - {device.deviceColor}</span>}
-                          {device.issueDescription && <p className="text-xs text-muted-foreground mt-0.5 truncate max-w-[250px]">{device.issueDescription}</p>}
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50"
-                          onClick={() => removeDeviceFromList(index)}
-                        >
-                          <X className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
+    <div
+      className="rounded-xl border border-border bg-muted/30 p-4 text-sm"
+      data-maintenance-stock-summary
+    >
+      <p className="font-bold">
+        {text("قطعة من المخزون: ", "Inventory part: ")}
+        <bdi>
+          {pricing.partDescription ||
+            text("قطعة غيار مرتبطة", "Linked spare part")}
+        </bdi>
+      </p>
+      <p className="mt-2">
+        {confirmation
+          ? text("الكمية التي ستُسحب", "Quantity to issue")
+          : text("الكمية المرتبطة بالطلب", "Linked quantity")}
+        :{" "}
+        <bdi dir="ltr" className="milon-v8-number font-bold">
+          {pricing.quantity}
+        </bdi>
+      </p>
+      <p className="mt-2 leading-7 text-muted-foreground">
+        {confirmation
+          ? text(
+              "تأكيد الجاهزية يسحب هذه الكمية مرة واحدة، بعد التحقق من المتاح. تُحفظ حركة المخزون مرتبطة بالموظف المنفّذ ورقم هذا الطلب.",
+              "Confirming readiness issues this quantity once, after availability is checked. The stock movement records the employee and this request number.",
+            )
+          : ["completed", "delivered"].includes(record.status)
+            ? text(
+                "سُجّل استخدام القطعة عند إكمال الصيانة. حركة المخزون محفوظة برقم الطلب والموظف المنفّذ.",
+                "Part use was recorded on repair completion. The stock movement records the request number and employee.",
+              )
+            : record.status === "cancelled"
+              ? text(
+                  "الطلب ملغي. يمكن مراجعة الصرف والاستعادة من سجل حركات المخزون برقم الطلب.",
+                  "This request is cancelled. Review issue and return movements using the request number in the stock movement register.",
+                )
+              : text(
+                  "قطعة مختارة فقط؛ لم تُسحب أو تُحجز بعد. الاستخدام يتسجل عند جاهز للتسليم.",
+                  "The part is selected only; it has not been issued or reserved. Use is recorded at Ready for delivery.",
                 )}
-
-                {/* Device fields */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="col-span-2">
-                    <Label>موديل الجهاز {!multiMode && '*'}</Label>
-                    <Input
-                      value={formData.deviceModel}
-                      onChange={(e) => setFormData({ ...formData, deviceModel: e.target.value })}
-                      className="h-12 mt-1"
-                      placeholder="iPhone 15 Pro Max"
-                      required={!multiMode || multiDevices.length === 0}
-                    />
-                  </div>
-
-                  <div>
-                    <Label>اللون</Label>
-                    <Input
-                      value={formData.deviceColor}
-                      onChange={(e) => setFormData({ ...formData, deviceColor: e.target.value })}
-                      className="h-12 mt-1"
-                      placeholder="أسود"
-                    />
-                  </div>
-
-                  <div>
-                    <Label>IMEI</Label>
-                    <Input
-                      value={formData.deviceImei}
-                      onChange={(e) => setFormData({ ...formData, deviceImei: e.target.value })}
-                      className="h-12 mt-1 font-mono"
-                      placeholder="123456789012345"
-                    />
-                  </div>
-
-                  <div className="col-span-2">
-                    <Label>وصف المشكلة</Label>
-                    <Textarea
-                      value={formData.issueDescription}
-                      onChange={(e) => setFormData({ ...formData, issueDescription: e.target.value })}
-                      className="mt-1"
-                      placeholder="وصف المشكلة التي يعاني منها الجهاز..."
-                      rows={3}
-                    />
-                  </div>
-
-                  <div className="col-span-2">
-                    <Label>ملاحظات</Label>
-                    <Input
-                      value={formData.notes}
-                      onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                      className="h-12 mt-1"
-                      placeholder="ملاحظات إضافية..."
-                    />
-                  </div>
-                </div>
-
-                {/* Add device button (multi-mode only) */}
-                {multiMode && !editingId && (
-                  <div className="pt-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={addDeviceToList}
-                      className="w-full h-10 rounded-xl border-dashed border-purple-300 text-primary hover:bg-primary/5 hover:text-primary"
-                    >
-                      <Plus className="w-4 h-4 ml-1.5" />
-                      إضافة جهاز آخر
-                    </Button>
-                  </div>
-                )}
-
-                <div className="flex gap-3 pt-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={resetForm}
-                    className="flex-1 h-12 rounded-xl"
-                  >
-                    إلغاء
-                  </Button>
-                  <Button
-                    type="submit"
-                    className="flex-1 h-12 bg-teal-600 hover:bg-teal-700 rounded-xl"
-                    disabled={createMutation.isPending || updateMutation.isPending}
-                  >
-                    {editingId ? "تحديث" : multiMode && multiDevices.length > 0 ? `استلام ${multiDevices.length + (formData.deviceModel ? 1 : 0)} جهاز` : "استلام الجهاز"}
-                  </Button>
-                </div>
-              </form>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      </ModalPortal>
-
-      {/* Complete Maintenance Dialog */}
-      <AlertDialog open={!!completeId} onOpenChange={() => setCompleteId(null)}>
-        <AlertDialogContent className="bg-card rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-green-600" />
-              إكمال الصيانة
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              أدخل تكاليف الصيانة والسعر للزبون
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="py-4 space-y-4">
-            <div>
-              <Label className="text-sm font-medium text-muted-foreground">تكلفة قطع الغيار (IQD)</Label>
-              <Input
-                type="number"
-                value={completeForm.partsCost || ""}
-                onChange={(e) => setCompleteForm({ ...completeForm, partsCost: Number(e.target.value) })}
-                placeholder="0"
-                className="mt-2 h-11 bg-background border-0 rounded-xl"
-              />
-            </div>
-            <div>
-              <Label className="text-sm font-medium text-muted-foreground">تكلفة العمل/الصيانة (IQD)</Label>
-              <Input
-                type="number"
-                value={completeForm.laborCost || ""}
-                onChange={(e) => setCompleteForm({ ...completeForm, laborCost: Number(e.target.value) })}
-                placeholder="0"
-                className="mt-2 h-11 bg-background border-0 rounded-xl"
-              />
-            </div>
-            <div>
-              <Label className="text-sm font-medium text-muted-foreground">السعر للزبون (IQD)</Label>
-              <Input
-                type="number"
-                value={completeForm.chargeAmount || ""}
-                onChange={(e) => setCompleteForm({ ...completeForm, chargeAmount: Number(e.target.value) })}
-                placeholder="0"
-                className="mt-2 h-11 bg-background border-0 rounded-xl"
-              />
-            </div>
-            <div>
-              <Label className="text-sm font-medium text-muted-foreground">تاريخ الإكمال</Label>
-              <Input
-                type="date"
-                value={completeForm.completedDate}
-                onChange={(e) => setCompleteForm({ ...completeForm, completedDate: e.target.value })}
-                className="mt-2 h-11 bg-background border-0 rounded-xl"
-              />
-            </div>
-            <div className="p-3 bg-green-500/10 rounded-xl space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-green-700">إجمالي التكلفة:</span>
-                <span className="font-medium text-green-800">
-                  {(completeForm.partsCost + completeForm.laborCost).toLocaleString()} IQD
-                </span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-medium text-green-700">الربح المتوقع:</span>
-                <span className="text-lg font-bold text-green-800">
-                  {(completeForm.chargeAmount - completeForm.partsCost - completeForm.laborCost).toLocaleString()} IQD
-                </span>
-              </div>
-            </div>
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-xl">إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleComplete}
-              className="bg-green-600 hover:bg-green-700 text-white rounded-xl"
-            >
-              <CheckCircle className="w-4 h-4 mr-2" />
-              إكمال الصيانة
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)}>
-        <AlertDialogContent className="bg-card rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-red-600">
-              <Trash2 className="w-5 h-5" />
-              حذف طلب الصيانة
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              هل أنت متأكد من حذف هذا الطلب؟ لا يمكن التراجع عن هذا الإجراء.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-xl">إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deleteId && deleteMutation.mutate(deleteId)}
-              className="bg-red-600 hover:bg-red-700 text-white rounded-xl"
-            >
-              حذف
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Single Deliver Confirmation Dialog */}
-      <AlertDialog open={!!deliverSingleConfirm} onOpenChange={() => setDeliverSingleConfirm(null)}>
-        <AlertDialogContent className="bg-card rounded-2xl" dir="rtl">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-primary">
-              <Truck className="w-5 h-5" />
-              تسليم الجهاز
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-right space-y-3">
-              <span className="block text-base">هل تريد تسليم <strong className="text-foreground">{deliverSingleConfirm?.deviceModel}</strong> للزبون؟</span>
-              <span className="block p-3 bg-muted rounded-xl">
-                <span className="flex items-center justify-between">
-                  <span className="text-muted-foreground">المبلغ:</span>
-                  <span className="font-bold text-green-600 text-lg">{deliverSingleConfirm?.chargeAmount?.toLocaleString()} د.ع</span>
-                </span>
-              </span>
-              <span className="block mt-3">
-                <span className="block text-sm text-muted-foreground mb-2">طريقة الدفع:</span>
-                <span className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDeliverPaymentMethod("cash")}
-                    className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
-                      deliverPaymentMethod === "cash"
-                        ? "bg-green-100 border-green-500 text-green-700 dark:bg-green-900/30 dark:text-green-300"
-                        : "bg-card border-border text-muted-foreground hover:border-foreground/30"
-                    }`}
-                  >
-                    💵 نقدي
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliverPaymentMethod("card")}
-                    className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
-                      deliverPaymentMethod === "card"
-                        ? "bg-primary/10 border-primary text-primary dark:bg-emerald-900/30 dark:text-emerald-300"
-                        : "bg-card border-border text-muted-foreground hover:border-foreground/30"
-                    }`}
-                  >
-                    💳 بطاقة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliverPaymentMethod("credit")}
-                    className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
-                      deliverPaymentMethod === "credit"
-                        ? "bg-amber-100 border-amber-500 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                        : "bg-card border-border text-muted-foreground hover:border-foreground/30"
-                    }`}
-                  >
-                    📋 آجل
-                  </button>
-                </span>
-              </span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="flex gap-2 sm:gap-2">
-            <AlertDialogCancel className="rounded-xl">إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (deliverSingleConfirm) {
-                  deliverMutation.mutate({ id: deliverSingleConfirm.id, paymentMethod: deliverPaymentMethod });
-                  setDeliverSingleConfirm(null);
-                  setDeliverPaymentMethod("cash");
-                }
-              }}
-              className="bg-primary hover:bg-primary/90 text-white rounded-xl"
-            >
-              <Truck className="w-4 h-4 ml-1" />
-              تأكيد التسليم
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Deliver All Confirmation Dialog */}
-      <AlertDialog open={!!deliverAllConfirm} onOpenChange={() => setDeliverAllConfirm(null)}>
-        <AlertDialogContent className="bg-card rounded-2xl" dir="rtl">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-primary">
-              <CheckCheck className="w-5 h-5" />
-              تأكيد تسليم جميع الأجهزة
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-right space-y-3">
-              <span className="block text-base">هل تريد تسليم جميع الأجهزة المكتملة للزبون <strong className="text-foreground">{deliverAllConfirm?.customerName}</strong>؟</span>
-              <span className="block mt-3 p-3 bg-muted rounded-xl space-y-2">
-                <span className="flex items-center justify-between">
-                  <span className="text-muted-foreground">عدد الأجهزة:</span>
-                  <span className="font-bold text-foreground text-lg">{deliverAllConfirm?.count} جهاز</span>
-                </span>
-                <span className="flex items-center justify-between border-t border-border pt-2">
-                  <span className="text-muted-foreground">المبلغ الإجمالي:</span>
-                  <span className="font-bold text-green-600 text-lg">{deliverAllConfirm?.totalAmount?.toLocaleString()} د.ع</span>
-                </span>
-              </span>
-              <span className="block mt-3">
-                <span className="block text-sm text-muted-foreground mb-2">طريقة الدفع:</span>
-                <span className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDeliverPaymentMethod("cash")}
-                    className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
-                      deliverPaymentMethod === "cash"
-                        ? "bg-green-100 border-green-500 text-green-700 dark:bg-green-900/30 dark:text-green-300"
-                        : "bg-card border-border text-muted-foreground hover:border-foreground/30"
-                    }`}
-                  >
-                    💵 نقدي
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliverPaymentMethod("card")}
-                    className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
-                      deliverPaymentMethod === "card"
-                        ? "bg-primary/10 border-primary text-primary dark:bg-emerald-900/30 dark:text-emerald-300"
-                        : "bg-card border-border text-muted-foreground hover:border-foreground/30"
-                    }`}
-                  >
-                    💳 بطاقة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliverPaymentMethod("credit")}
-                    className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
-                      deliverPaymentMethod === "credit"
-                        ? "bg-amber-100 border-amber-500 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                        : "bg-card border-border text-muted-foreground hover:border-foreground/30"
-                    }`}
-                  >
-                    📋 آجل
-                  </button>
-                </span>
-              </span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="flex gap-2 sm:gap-2">
-            <AlertDialogCancel className="rounded-xl">إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (deliverAllConfirm) {
-                  deliverAllMutation.mutate({ ids: deliverAllConfirm.ids, paymentMethod: deliverPaymentMethod });
-                  setDeliverAllConfirm(null);
-                  setDeliverPaymentMethod("cash");
-                }
-              }}
-              className="bg-primary hover:bg-primary/90 text-white rounded-xl"
-            >
-              <CheckCheck className="w-4 h-4 ml-1" />
-              تأكيد التسليم
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-            </AlertDialog>
-
-      <UnsavedChangesDialog
-        open={extFormUnsaved.showDialog}
-        onConfirm={extFormUnsaved.handleConfirmClose}
-        onCancel={extFormUnsaved.handleCancelClose}
-      />
-    </>
+      </p>
+    </div>
   );
 }
-// ==========================================
-// MAIN MAINTENANCE PAGE WITH TABS
-// ==========================================
+
+export default function ExternalMaintenanceTab({
+  repairId = null,
+  fromClaim = false,
+  claimId = null,
+}: {
+  repairId?: string | null;
+  fromClaim?: boolean;
+  claimId?: string | null;
+}) {
+  const uiCopy = useDisplayCopy();
+  const { text, isRtl, locale } = useWorkspaceLanguage();
+  const identityCopy = (arabic: string, english: string, sorani: string) =>
+    locale === "ckb" ? sorani : text(arabic, english);
+  const money = (value: number) =>
+    `${value.toLocaleString("en-US")} ${text("د.ع", "IQD")}`;
+  const { permissions, canView } = usePermissions();
+  const { settings } = useBusinessSettings();
+  const utils = trpc.useUtils();
+  // The grouped route is supplied by the customer-account backend owner. This
+  // compatibility bridge keeps the established isolated simple-form mock usable
+  // while the deployed route renders only server-grouped customer accounts.
+  const customerAccounts = (
+    trpc.externalMaintenance as unknown as {
+      customerAccounts?: unknown;
+    }
+  ).customerAccounts;
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("active");
+  const [page, setPage] = useState(1);
+  const [form, setForm] = useState<SimpleRepairForm>(emptySimpleRepairForm);
+  const [formOpen, setFormOpen] = useState(
+    () => !customerAccounts && repairId === null,
+  );
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [selectedProfile, setSelectedProfile] =
+    useState<PosCustomerProfile | null>(null);
+  const [lockedCustomerProfileId, setLockedCustomerProfileId] = useState<
+    string | null
+  >(null);
+  const [customerPanelOpen, setCustomerPanelOpen] = useState(false);
+  const identityGeneration = useRef(0);
+  const [target, setTarget] = useState<ActionTarget | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<
+    "cash" | "card" | "credit"
+  >("cash");
+  const [deliveryProfile, setDeliveryProfile] =
+    useState<PosCustomerProfile | null>(null);
+  const [deliveryPanelOpen, setDeliveryPanelOpen] = useState(false);
+  const deliveryIdentityGeneration = useRef(0);
+  const creditLinkContext =
+    target?.kind === "deliver" &&
+    !target.record.customerProfileId &&
+    paymentMethod === "credit";
+  const canLinkDelivery = Boolean(
+    creditLinkContext &&
+    permissions.maintenanceReceive &&
+    permissions.maintenanceFinancialDelivery,
+  );
+  const clearDeliveryIdentity = () => {
+    deliveryIdentityGeneration.current++;
+    setDeliveryProfile(null);
+    setDeliveryPanelOpen(false);
+  };
+  const canLinkCustomer =
+    permissions.maintenanceReceive &&
+    (!editingId || permissions.maintenanceDiagnose);
+  const customerWorkflow =
+    trpc.customerDirectory?.workflowAvailability?.useQuery(
+      { scope: "maintenance" },
+      {
+        enabled:
+          (formOpen && canLinkCustomer && !lockedCustomerProfileId) ||
+          canLinkDelivery,
+        staleTime: 0,
+        refetchOnWindowFocus: true,
+      },
+    );
+  const customerDirectoryReady = Boolean(
+    customerWorkflow?.data?.enabled &&
+    !customerWorkflow.isError &&
+    !customerWorkflow.isLoading &&
+    !customerWorkflow.isFetching,
+  );
+  const [partSearch, setPartSearch] = useState("");
+  const [debouncedPartSearch, setDebouncedPartSearch] = useState("");
+  const [legacyRecordId, setLegacyRecordId] = useState<string | null>(null);
+  const [legacySearch, setLegacySearch] = useState<string | null>(null);
+  const [details, setDetails] = useState<Repair | null>(null);
+  const [existingDebtId, setExistingDebtId] = useState("");
+  const [existingDebtSelectionValid, setExistingDebtSelectionValid] =
+    useState(true);
+  const [reason, setReason] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadingDeviceId, setLoadingDeviceId] = useState<string | null>(null);
+  const actionLock = useRef(false);
+  const submitLock = useRef(false);
+  const unsaved = useUnsavedChanges();
+  const dailyReturnRef = useRef<HTMLDivElement>(null);
+  const returningFromLegacy = useRef(false);
+  useWorkspaceLeaveGuard(
+    unsaved.isDirty,
+    text(
+      "لديك تغييرات صيانة غير محفوظة. مغادرة الصفحة؟",
+      "You have unsaved maintenance changes. Leave this page?",
+    ),
+  );
+  const requestedRepair = trpc.externalMaintenance.getById.useQuery(
+    { id: repairId || "" },
+    {
+      enabled: permissions.maintenanceView && validServiceRecordId(repairId),
+      retry: false,
+    },
+  );
+  useEffect(() => {
+    setDetails(null);
+    setLegacySearch(null);
+    setLegacyRecordId(null);
+    clearDeliveryIdentity();
+    setTarget(null);
+    if (repairId !== null) {
+      identityGeneration.current++;
+      setSelectedProfile(null);
+      setLockedCustomerProfileId(null);
+      setCustomerPanelOpen(false);
+      setFormOpen(false);
+    }
+  }, [repairId]);
+  useEffect(() => {
+    if (repairId === null) return;
+    setDetails(
+      permissions.maintenanceView &&
+        !requestedRepair.isError &&
+        requestedRepair.data?.id === repairId
+        ? requestedRepair.data
+        : null,
+    );
+  }, [
+    repairId,
+    permissions.maintenanceView,
+    requestedRepair.data,
+    requestedRepair.isError,
+  ]);
+  useEffect(() => {
+    if (legacySearch === null && returningFromLegacy.current) {
+      returningFromLegacy.current = false;
+      dailyReturnRef.current?.focus();
+    }
+  }, [legacySearch]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setDebouncedPartSearch(partSearch.trim()),
+      250,
+    );
+    return () => clearTimeout(timer);
+  }, [partSearch]);
+  const list = trpc.externalMaintenance.list.useQuery(
+    {
+      page,
+      limit: 50,
+      search: debouncedSearch || undefined,
+      status: statusFilter === "all" ? undefined : statusFilter,
+    },
+    { enabled: permissions.maintenanceView && !customerAccounts },
+  );
+  const parts = trpc.externalMaintenance.partInventoryOptions.useQuery(
+    {
+      search: debouncedPartSearch || undefined,
+      selectedId:
+        form.partSource === "inventory" && form.inventoryId
+          ? form.inventoryId
+          : undefined,
+    },
+    {
+      enabled:
+        permissions.maintenanceParts &&
+        permissions.maintenancePrice &&
+        formOpen &&
+        form.partSource === "inventory",
+      staleTime: 0,
+    },
+  );
+  const spareParts = useMemo(
+    () =>
+      (parts.data || []).filter((part) => part.productType === "spare_part"),
+    [parts.data],
+  );
+  const receive = trpc.externalMaintenance.simpleReceive.useMutation();
+  const update = trpc.externalMaintenance.simpleUpdate.useMutation();
+  const start = trpc.externalMaintenance.simpleStart.useMutation();
+  const complete = trpc.externalMaintenance.simpleComplete.useMutation();
+  const cancel = trpc.externalMaintenance.simpleCancel.useMutation();
+  const deliver = trpc.externalMaintenance.deliver.useMutation();
+  const formPending = receive.isPending || update.isPending;
+  const localLeave = useMaintenanceLocalLeave();
+  useMaintenanceLocalDraft(
+    unsaved.isDirty,
+    text(
+      "لديك تغييرات صيانة غير محفوظة. تبديل القسم يتجاهلها؟",
+      "You have unsaved maintenance changes. Discard them and switch workspace?",
+    ),
+    formPending || Boolean(busyId),
+  );
+  const clearForm = () => {
+    identityGeneration.current++;
+    setSelectedProfile(null);
+    setLockedCustomerProfileId(null);
+    setCustomerPanelOpen(false);
+    setForm(emptySimpleRepairForm());
+    setEditingId(null);
+    setRequestId(crypto.randomUUID());
+    setPartSearch("");
+    setDebouncedPartSearch("");
+    unsaved.resetDirty();
+  };
+  const refresh = async (includeDebts = false) => {
+    try {
+      await Promise.all([
+        utils.externalMaintenance.invalidate(),
+        utils.inventory.invalidate(),
+        utils.customerView?.invalidate?.(),
+        utils.accounting?.statements?.invalidate?.(),
+      ]);
+      if (includeDebts && canView("debts")) await utils.debts.invalidate();
+    } catch {
+      toast.warning(
+        text(
+          "تم حفظ العملية، لكن تعذر تحديث العرض. حدّث الصفحة لعرض النتيجة.",
+          "The operation was saved, but the view could not refresh. Refresh the page to see the result.",
+        ),
+      );
+    }
+  };
+  const invalidateCustomerAccountEffects = async () => {
+    const typedUtils = utils as any;
+    try {
+      await Promise.all(
+        [
+          typedUtils.externalMaintenance.customerAccounts?.invalidate?.(),
+          typedUtils.externalMaintenance.invalidate(),
+          typedUtils.debts?.invalidate?.(),
+          typedUtils.customerView?.invalidate?.(),
+          typedUtils.accounting?.statements?.invalidate?.(),
+          typedUtils.cashRegister?.invalidate?.(),
+          typedUtils.accounting?.overview?.invalidate?.(),
+          typedUtils.accounting?.reports?.invalidate?.(),
+          typedUtils.accounting?.receivables?.invalidate?.(),
+        ].filter(Boolean),
+      );
+    } catch {
+      toast.warning(
+        text(
+          "تم حفظ الإيصال، لكن تعذر تحديث بعض العروض. حدّث الصفحة قبل عملية جديدة.",
+          "The receipt was saved, but some views could not refresh. Refresh the page before a new operation.",
+        ),
+      );
+    }
+  };
+  const fetchCustomerInvoice = async (
+    customerKey: MaintenanceCustomerAccountKey,
+    request?: MaintenanceCustomerInvoiceRequest,
+  ) => {
+    const invoice = (utils as any).externalMaintenance.customerAccounts
+      ?.invoice;
+    if (!invoice?.fetch)
+      throw new Error(
+        text(
+          "خدمة الفاتورة المجمعة غير متاحة حالياً.",
+          "The grouped invoice service is currently unavailable.",
+        ),
+      );
+    return collectMaintenanceCustomerInvoicePages(invoice.fetch, {
+      customerKey,
+      ...(request?.maintenanceIds
+        ? { maintenanceIds: request.maintenanceIds }
+        : {}),
+      ...(request?.receiptId ? { receiptId: request.receiptId } : {}),
+      lineLimit: 100,
+    });
+  };
+  const exportCustomerInvoice = async (
+    customerKey: MaintenanceCustomerAccountKey,
+    request?: MaintenanceCustomerInvoiceRequest,
+  ) => {
+    const invoice = await fetchCustomerInvoice(customerKey, request);
+    await exportMaintenanceCustomerInvoicePdf(invoice, settings);
+  };
+  const printCustomerInvoice = async (
+    customerKey: MaintenanceCustomerAccountKey,
+    request?: MaintenanceCustomerInvoiceRequest,
+  ) => {
+    const invoice = await fetchCustomerInvoice(customerKey, request);
+    await printMaintenanceCustomerInvoice(invoice, settings);
+  };
+  const openCustomerDevice = async (id: string) => {
+    if (loadingDeviceId || !permissions.maintenanceView) return;
+    setLoadingDeviceId(id);
+    try {
+      const record = await utils.externalMaintenance.getById.fetch({ id });
+      if (!record || record.id !== id)
+        throw new Error(
+          text("طلب الصيانة غير موجود.", "Repair request not found."),
+        );
+      setDetails(record);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : text("تعذر تحميل تفاصيل الجهاز.", "Could not load device details."),
+      );
+    } finally {
+      setLoadingDeviceId(null);
+    }
+  };
+  const onChange = (patch: Partial<SimpleRepairForm>) => {
+    // An existing linked identity and its historical snapshots cannot be edited.
+    const nextPatch = { ...patch };
+    if (lockedCustomerProfileId) {
+      delete nextPatch.customerName;
+      delete nextPatch.customerPhone;
+    } else if (
+      (patch.customerName !== undefined &&
+        patch.customerName !== form.customerName) ||
+      (patch.customerPhone !== undefined &&
+        patch.customerPhone !== form.customerPhone)
+    ) {
+      identityGeneration.current++;
+      setSelectedProfile(null);
+      setCustomerPanelOpen(false);
+    }
+    setForm((previous) => ({ ...previous, ...nextPatch }));
+    unsaved.markDirty();
+  };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (
+      submitLock.current ||
+      formPending ||
+      (editingId
+        ? !permissions.maintenanceDiagnose
+        : !permissions.maintenanceReceive)
+    )
+      return;
+    if (
+      customerPanelOpen ||
+      (selectedProfile &&
+        (!canLinkCustomer ||
+          !customerDirectoryReady ||
+          selectedProfile.name !== form.customerName ||
+          (selectedProfile.phone || "") !== form.customerPhone))
+    ) {
+      toast.error(
+        identityCopy(
+          "أكمل اختيار ملف الزبون أو تابع بدون ملف باختيار صريح؛ لم يتم الحفظ.",
+          "Finish selecting a customer profile or explicitly continue without a profile; nothing was saved.",
+          "هەڵبژاردنی پەڕگەی کڕیار تەواو بکە یان بە هەڵبژاردنی ڕوون بێ پەڕگە بەردەوام بە؛ هیچ پاشەکەوت نەکراوە.",
+        ),
+      );
+      return;
+    }
+    if (
+      !form.customerName.trim() ||
+      !form.deviceModel.trim() ||
+      !form.issueDescription.trim()
+    ) {
+      toast.error(
+        text(
+          "أدخل اسم الزبون والجهاز والعطل المحتمل.",
+          "Enter the customer name, device and reported issue.",
+        ),
+      );
+      return;
+    }
+    if (!editingId && !form.privacyAcknowledged) {
+      toast.error(
+        uiCopy("وثّق إقرار الزبون على تعليمات النسخ والخصوصية قبل الاستلام."),
+      );
+      return;
+    }
+    if (permissions.maintenancePrice) {
+      const stockError = repairStockSelectionError(form, {
+        canParts: permissions.maintenanceParts,
+        busy:
+          parts.isLoading ||
+          parts.isFetching ||
+          partSearch.trim() !== debouncedPartSearch,
+        error: parts.isError,
+        options: spareParts,
+      });
+      if (stockError) {
+        toast.error(stockError);
+        return;
+      }
+    }
+    submitLock.current = true;
+    try {
+      const fields = {
+        customerName: form.customerName.trim(),
+        customerPhone: form.customerPhone.trim(),
+        deviceModel: form.deviceModel.trim(),
+        deviceColor: form.deviceColor.trim(),
+        deviceImei: form.deviceImei.trim(),
+        issueDescription: form.issueDescription.trim(),
+        notes: form.notes.trim(),
+      };
+      if (editingId)
+        await update.mutateAsync({
+          id: editingId,
+          ...fields,
+          ...(selectedProfile ? { customerProfileId: selectedProfile.id } : {}),
+          expectedCompletionDate: form.expectedCompletionDate || null,
+          ...(permissions.maintenancePrice
+            ? { pricing: buildSimpleRepairPricing(form) }
+            : {}),
+        });
+      else
+        await receive.mutateAsync({
+          clientRequestId: requestId,
+          ...fields,
+          ...(selectedProfile ? { customerProfileId: selectedProfile.id } : {}),
+          expectedCompletionDate: form.expectedCompletionDate || undefined,
+          privacyAcknowledged: true,
+          pricing: permissions.maintenancePrice
+            ? buildSimpleRepairPricing(form)
+            : {
+                partSource: "none",
+                quantity: 1,
+                partCharge: 0,
+                laborCharge: 0,
+                actualPartCost: null,
+                actualLaborCost: 0,
+              },
+        });
+      toast.success(
+        editingId
+          ? text("تم حفظ التعديل.", "Changes saved.")
+          : text(
+              "تم استلام الجهاز وحفظ المبلغ، دون تسجيل أي تحصيل.",
+              "Device received and charge saved, without recording a collection.",
+            ),
+      );
+      clearForm();
+      setFormOpen(!editingId);
+      await refresh();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : text(
+              "تعذر الحفظ. بيانات النموذج محفوظة، أعد المحاولة.",
+              "Could not save. Your draft is preserved; please retry.",
+            ),
+      );
+    } finally {
+      submitLock.current = false;
+    }
+  };
+  const edit = (record: Repair) =>
+    unsaved.confirmClose(() => {
+      identityGeneration.current++;
+      setSelectedProfile(null);
+      setLockedCustomerProfileId(record.customerProfileId || null);
+      setCustomerPanelOpen(false);
+      setRequestId(crypto.randomUUID());
+      setForm(simpleRepairFormFromRecord(record));
+      setDetails(null);
+      setEditingId(record.id);
+      setFormOpen(true);
+      setPartSearch("");
+      setDebouncedPartSearch("");
+      unsaved.resetDirty();
+    });
+  const runStart = async (record: Repair) => {
+    if (actionLock.current || !permissions.maintenanceDiagnose) return;
+    actionLock.current = true;
+    setBusyId(record.id);
+    try {
+      await start.mutateAsync({ id: record.id });
+      setDetails((previous) => (previous?.id === record.id ? null : previous));
+      toast.success(
+        text("الجهاز قيد العمل الآن.", "The device is now in progress."),
+      );
+      await refresh();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : text("تعذر بدء العمل.", "Could not start work."),
+      );
+    } finally {
+      actionLock.current = false;
+      setBusyId(null);
+    }
+  };
+  const runConfirmed = async () => {
+    if (!target || actionLock.current) return;
+    if (
+      target.kind === "complete" &&
+      !(permissions.maintenanceComplete && permissions.maintenancePrice)
+    )
+      return;
+    if (target.kind === "deliver" && !permissions.maintenanceFinancialDelivery)
+      return;
+    if (target.kind === "cancel" && !permissions.maintenanceCancel) return;
+    if (
+      target.kind === "deliver" &&
+      (deliveryPanelOpen ||
+        (deliveryProfile &&
+          (!canLinkDelivery || !customerDirectoryReady || existingDebtId)))
+    ) {
+      toast.error(
+        identityCopy(
+          "أكمل اختيار الملف أو امسح الاختيار صراحةً قبل التسليم؛ لم يتم الحفظ.",
+          "Finish selecting the profile or explicitly clear it before delivery; nothing was saved.",
+          "هەڵبژاردنی پەڕگە تەواو بکە یان پێش ڕادەستکردن بە ڕوونی بیسڕەوە؛ هیچ پاشەکەوت نەکراوە.",
+        ),
+      );
+      return;
+    }
+    if (
+      target.kind === "deliver" &&
+      paymentMethod === "credit" &&
+      !target.record.customerProfileId &&
+      !deliveryProfile &&
+      existingDebtId &&
+      !existingDebtSelectionValid
+    ) {
+      toast.error(
+        text(
+          "تعذر التحقق من حساب الدين القديم المختار؛ اختر حساباً جديداً أو أعد البحث قبل التسليم.",
+          "Could not verify the selected existing debt account. Choose a new account or search again before delivery.",
+        ),
+      );
+      return;
+    }
+    actionLock.current = true;
+    setBusyId(target.record.id);
+    try {
+      if (target.kind === "complete")
+        await complete.mutateAsync({ id: target.record.id });
+      else if (target.kind === "deliver")
+        await deliver.mutateAsync({
+          id: target.record.id,
+          paymentMethod,
+          ...(!target.record.customerProfileId &&
+          paymentMethod === "credit" &&
+          !deliveryProfile &&
+          existingDebtId
+            ? { existingDebtId }
+            : {}),
+          ...(creditLinkContext && deliveryProfile
+            ? { customerProfileId: deliveryProfile.id }
+            : {}),
+        });
+      else
+        await cancel.mutateAsync({
+          id: target.record.id,
+          reason: reason.trim(),
+        });
+      setDetails((previous) =>
+        previous?.id === target.record.id ? null : previous,
+      );
+      toast.success(
+        target.kind === "complete"
+          ? text(
+              "الجهاز جاهز للتسليم. التحصيل لم يسجّل بعد.",
+              "The device is ready for delivery. Collection has not been recorded yet.",
+            )
+          : target.kind === "deliver"
+            ? paymentMethod === "credit"
+              ? text(
+                  "تم التسليم وإضافة المبلغ إلى الديون لنا.",
+                  "Device delivered and charge added to receivables.",
+                )
+              : text(
+                  "تم التسليم وتسجيل التحصيل بنجاح.",
+                  "Device delivered and collection recorded successfully.",
+                )
+            : text(
+                "تم إلغاء الطلب وحفظ الأثر واستعادة قطعة المخزون إن وجدت.",
+                "Request cancelled, its effect recorded and any issued inventory part returned.",
+              ),
+      );
+      setTarget(null);
+      clearDeliveryIdentity();
+      setReason("");
+      setExistingDebtId("");
+      setExistingDebtSelectionValid(true);
+      await refresh(target.kind === "deliver" && paymentMethod === "credit");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : text(
+              "تعذرت العملية. لم يُغلق التأكيد؛ أعد المحاولة.",
+              "The operation failed. Confirmation remains open; please retry.",
+            ),
+      );
+    } finally {
+      actionLock.current = false;
+      setBusyId(null);
+    }
+  };
+  const print = (record: Repair, delivered = false) => {
+    const frame = document.createElement("iframe");
+    frame.style.position = "fixed";
+    frame.style.left = "-9999px";
+    frame.style.width = "210mm";
+    frame.title = "طباعة إيصال الصيانة";
+    const cleanup = () => frame.remove();
+    frame.onload = () => {
+      setTimeout(() => {
+        if (!frame.contentWindow) return cleanup();
+        frame.contentWindow.addEventListener("afterprint", cleanup, {
+          once: true,
+        });
+        frame.contentWindow.print();
+        setTimeout(cleanup, 60_000);
+      }, 350);
+    };
+    frame.srcdoc = generateSimpleMaintenanceReceipt(
+      record,
+      settings,
+      delivered,
+    );
+    document.body.appendChild(frame);
+  };
+  const renderIdentityGeneration = identityGeneration.current;
+  const renderDeliveryIdentityGeneration = deliveryIdentityGeneration.current;
+  const intakeForm = (
+    <div className="space-y-3">
+      <MaintenanceIntakeIdentity
+        key={`${editingId || "new"}:${requestId}:${renderIdentityGeneration}`}
+        selected={selectedProfile}
+        lockedCustomerProfileId={lockedCustomerProfileId}
+        editing={Boolean(editingId)}
+        canLink={canLinkCustomer}
+        available={customerDirectoryReady}
+        loading={
+          Boolean(
+            customerWorkflow &&
+            (customerWorkflow.isLoading ||
+              customerWorkflow.isFetching ||
+              !customerWorkflow.data),
+          ) && !customerWorkflow?.isError
+        }
+        error={Boolean(customerWorkflow?.isError)}
+        disabled={formPending}
+        onRetry={() => void customerWorkflow?.refetch()}
+        onOpenChange={setCustomerPanelOpen}
+        onDirtyChange={(dirty) => {
+          if (dirty) unsaved.markDirty();
+        }}
+        onSelect={(profile) => {
+          if (
+            identityGeneration.current !== renderIdentityGeneration ||
+            formPending ||
+            !canLinkCustomer ||
+            !customerDirectoryReady ||
+            lockedCustomerProfileId
+          )
+            return;
+          setSelectedProfile(profile);
+          setCustomerPanelOpen(false);
+          setForm((previous) => ({
+            ...previous,
+            customerName: profile.name,
+            customerPhone: profile.phone || "",
+          }));
+          unsaved.markDirty();
+        }}
+        onClear={() => {
+          if (
+            identityGeneration.current !== renderIdentityGeneration ||
+            formPending ||
+            lockedCustomerProfileId
+          )
+            return;
+          identityGeneration.current++;
+          setSelectedProfile(null);
+          setCustomerPanelOpen(false);
+          unsaved.markDirty();
+        }}
+      />
+      <SimpleMaintenanceForm
+        form={form}
+        customerIdentityLocked={Boolean(lockedCustomerProfileId)}
+        editing={Boolean(editingId)}
+        canPrice={permissions.maintenancePrice}
+        canParts={permissions.maintenanceParts}
+        pending={formPending}
+        partOptions={spareParts}
+        partsError={parts.isError}
+        partsLoading={parts.isLoading}
+        partsRefreshing={
+          parts.isFetching || partSearch.trim() !== debouncedPartSearch
+        }
+        partSearch={partSearch}
+        onPartSearch={setPartSearch}
+        onPartsRetry={() => void parts.refetch()}
+        onChange={onChange}
+        onSubmit={submit}
+        onClose={() =>
+          unsaved.confirmClose(() => {
+            clearForm();
+            setFormOpen(false);
+          })
+        }
+      />
+    </div>
+  );
+  if (legacySearch !== null)
+    return (
+      <section
+        className="milon-v8-page space-y-4"
+        data-milon-page="ExternalMaintenanceTab"
+        dir={isRtl ? "rtl" : "ltr"}
+      >
+        {fromClaim && (
+          <Button asChild variant="outline">
+            <Link href={warrantyClaimsHref(claimId)}>
+              {text("العودة إلى مطالبات الضمان", "Back to warranty claims")}
+            </Link>
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          className="min-h-12"
+          onClick={() => {
+            if (localLeave && !localLeave.confirm()) return;
+            returningFromLegacy.current = true;
+            setDetails(null);
+            setLegacyRecordId(null);
+            setLegacySearch(null);
+          }}
+        >
+          <ArrowRight className="pearl-icon-gap h-4 w-4" />
+          {text("العودة إلى الصيانة البسيطة", "Back to daily maintenance")}
+        </Button>
+        <p className="text-sm text-muted-foreground">
+          {text(
+            "طلبات سابقة محفوظة بمراحلها الأصلية. الاستلام الجديد يتم من الشاشة البسيطة فقط.",
+            "Previous requests retain their original stages. Receive new devices using the daily maintenance screen only.",
+          )}
+        </p>
+        <Suspense
+          fallback={
+            <p className="milon-v8-state" role="status">
+              {text("جاري تحميل السجل السابق…", "Loading previous requests…")}
+            </p>
+          }
+        >
+          <LegacyExternalMaintenanceTab
+            initialSearch={legacySearch}
+            initialRecordId={legacyRecordId}
+          />
+        </Suspense>
+      </section>
+    );
+  return (
+    <div
+      ref={dailyReturnRef}
+      tabIndex={-1}
+      aria-label={text("الصيانة اليومية", "Daily maintenance")}
+      className="pearl-maintenance-external milon-v8-page space-y-6"
+      data-milon-page="ExternalMaintenanceTab"
+      dir={isRtl ? "rtl" : "ltr"}
+    >
+      {repairId !== null && (
+        <section
+          aria-label={text("طلب الصيانة المرتبط", "Linked repair request")}
+          className="milon-v8-panel space-y-3 p-4"
+        >
+          {fromClaim && (
+            <Button asChild variant="outline">
+              <Link href={warrantyClaimsHref(claimId)}>
+                {text("العودة إلى مطالبات الضمان", "Back to warranty claims")}
+              </Link>
+            </Button>
+          )}
+          {!permissions.maintenanceView ? (
+            <p role="alert">
+              {text(
+                "لا تملك صلاحية عرض الصيانة.",
+                "You do not have permission to view maintenance.",
+              )}
+            </p>
+          ) : !validServiceRecordId(repairId) ? (
+            <p role="alert">
+              {text(
+                "معرّف طلب الصيانة غير صالح.",
+                "Invalid repair request identifier.",
+              )}
+            </p>
+          ) : requestedRepair.isError ? (
+            <div role="alert">
+              <p>
+                {text(
+                  "تعذر تحميل طلب الصيانة المرتبط.",
+                  "Could not load the linked repair request.",
+                )}
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => void requestedRepair.refetch()}
+              >
+                {text("إعادة المحاولة", "Retry")}
+              </Button>
+            </div>
+          ) : requestedRepair.isLoading ? (
+            <p role="status">
+              {text(
+                "جاري تحميل طلب الصيانة المرتبط…",
+                "Loading linked repair request…",
+              )}
+            </p>
+          ) : !requestedRepair.data || requestedRepair.data.id !== repairId ? (
+            <p role="status">
+              {text(
+                "طلب الصيانة غير موجود أو غير متاح.",
+                "Repair request not found or unavailable.",
+              )}
+            </p>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => setDetails(requestedRepair.data)}
+            >
+              {text("فتح تفاصيل الطلب المرتبط", "Open linked repair details")} ·{" "}
+              <bdi>{repairId}</bdi>
+            </Button>
+          )}
+        </section>
+      )}
+      {formOpen &&
+      (editingId
+        ? permissions.maintenanceDiagnose
+        : permissions.maintenanceReceive) ? (
+        customerAccounts ? (
+          <Dialog
+            open={formOpen}
+            onOpenChange={(open) => {
+              if (!open && !formPending && !submitLock.current)
+                unsaved.confirmClose(() => {
+                  clearForm();
+                  setFormOpen(false);
+                });
+            }}
+          >
+            <DialogContent
+              className="pearl-maintenance-dialog pearl-intake-dialog sm:max-w-5xl"
+              data-milon-page="ExternalMaintenanceTab"
+              showCloseButton={false}
+              dir={isRtl ? "rtl" : "ltr"}
+            >
+              <DialogHeader className="sr-only">
+                <DialogTitle>
+                  {text(
+                    "استلام جهاز جديد أو تعديل طلب",
+                    "Receive a device or edit a repair",
+                  )}
+                </DialogTitle>
+                <DialogDescription>
+                  {text(
+                    "بيانات العميل والجهاز والتسعير. الاستلام لا يسجل تحصيلاً.",
+                    "Customer, device and pricing details. Reception does not record a collection.",
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              {intakeForm}
+            </DialogContent>
+          </Dialog>
+        ) : (
+          intakeForm
+        )
+      ) : permissions.maintenanceReceive ? (
+        <div className="flex justify-end">
+          <Button
+            className="h-12 rounded-xl px-5 text-base"
+            onClick={() => {
+              clearForm();
+              setFormOpen(true);
+            }}
+          >
+            <Plus className="pearl-icon-gap h-4 w-4" />
+            {text("استلام جهاز جديد", "Receive a device")}
+          </Button>
+        </div>
+      ) : null}
+      {customerAccounts ? (
+        <MaintenanceCustomerAccountWorkspace
+          api={customerAccounts as any}
+          canView={permissions.maintenanceView}
+          canSettle={permissions.maintenanceFinancialDelivery}
+          canCollectDebt={
+            permissions.maintenanceFinancialDelivery && permissions.debtsManage
+          }
+          loadingDeviceId={loadingDeviceId}
+          onOpenDevice={(id) => void openCustomerDevice(id)}
+          onInvalidateFinancialEffects={invalidateCustomerAccountEffects}
+          onExportInvoice={exportCustomerInvoice}
+          onPrintInvoice={printCustomerInvoice}
+        />
+      ) : (
+        <section
+          aria-labelledby="simple-repair-register-title"
+          className="counter-panel milon-v8-panel space-y-4 p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2
+              id="simple-repair-register-title"
+              className="milon-v8-section-title text-xl font-extrabold text-foreground"
+            >
+              {text("سجل الصيانة", "Maintenance register")}
+            </h2>
+            <span className="text-sm text-muted-foreground">
+              {list.data
+                ? text(
+                    uiCopy`${list.data.pagination.total} طلب ضمن العرض`,
+                    `${list.data.pagination.total} requests in this view`,
+                  )
+                : ""}
+            </span>
+          </div>
+          <div className="counter-toolbar milon-v8-toolbar flex-col justify-between lg:flex-row lg:items-center">
+            <div className="xm-torino-control-group flex flex-wrap gap-2">
+              {(
+                [
+                  ["active", "النشطة"],
+                  ["completed", "جاهزة للتسليم"],
+                  ["delivered", "تم التسليم"],
+                  ["all", "الكل"],
+                ] as const
+              ).map(([value, label]) => (
+                <Button
+                  key={value}
+                  variant={statusFilter === value ? "default" : "outline"}
+                  aria-pressed={statusFilter === value}
+                  className="min-h-11 rounded-xl px-4"
+                  onClick={() => {
+                    setStatusFilter(value);
+                    setPage(1);
+                  }}
+                >
+                  {text(
+                    label,
+                    {
+                      active: "Active",
+                      completed: "Ready for delivery",
+                      delivered: "Delivered",
+                      all: "All",
+                    }[value],
+                  )}
+                </Button>
+              ))}
+            </div>
+            <div className="relative lg:w-80">
+              <Search
+                className="pearl-search-icon pointer-events-none absolute h-5 w-5 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                name="externalMaintenanceSearch"
+                aria-label={text(
+                  "بحث في طلبات الصيانة",
+                  "Search repair requests",
+                )}
+                placeholder={text(
+                  "بحث باسم الزبون أو الجهاز أو الهاتف…",
+                  "Search customer, device or phone\u2026",
+                )}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="pearl-search-input h-12 rounded-xl bg-card"
+              />
+            </div>
+          </div>
+          {list.isError ? (
+            <MaintenanceListState
+              state="error"
+              title={text(
+                "تعذر تحميل سجل الصيانة",
+                "Could not load maintenance register",
+              )}
+              description={
+                list.error?.message ||
+                text(
+                  "أعد المحاولة دون عرض بيانات ناقصة.",
+                  "Retry without displaying incomplete data.",
+                )
+              }
+              onRetry={() => void list.refetch()}
+            />
+          ) : list.isLoading ? (
+            <MaintenanceListState
+              state="loading"
+              title={text(
+                "جاري تحميل سجل الصيانة",
+                "Loading maintenance register",
+              )}
+              description={text(
+                "نحمّل الطلبات ومبالغها من المتجر.",
+                "Loading requests and their charges from the store.",
+              )}
+            />
+          ) : !list.data?.items.length ? (
+            <MaintenanceListState
+              state="empty"
+              title={text(
+                "لا توجد طلبات ضمن هذا العرض",
+                "No requests in this view",
+              )}
+              description={text(
+                "غيّر الفلتر أو امسح البحث. استلام جهاز جديد يتم من النموذج أعلاه.",
+                "Change the filter or clear search. Receive a new device using the form above.",
+              )}
+            />
+          ) : (
+            <>
+              <div
+                className="counter-table-wrap milon-v8-scroll hidden md:block"
+                role="region"
+                tabIndex={0}
+                aria-label={text(
+                  "جدول سجل الصيانة — مرّر لعرض كل الأعمدة",
+                  "Maintenance register table — scroll to view all columns",
+                )}
+              >
+                <table className="pearl-maintenance-table w-full text-base">
+                  <caption className="sr-only">
+                    {text(
+                      "طلبات الصيانة ومبالغها وحالاتها ضمن العرض الحالي",
+                      "Repair requests, charges and statuses in the current view",
+                    )}
+                  </caption>
+                  <thead className="bg-muted/60 text-sm text-muted-foreground">
+                    <tr>
+                      {[
+                        "الزبون / الجهاز",
+                        "العطل المحتمل",
+                        "سعر القطعة",
+                        "أجرة العمل",
+                        "الإجمالي",
+                        "الحالة / الإجراء",
+                      ].map((title) => (
+                        <th
+                          key={title}
+                          scope="col"
+                          className="whitespace-nowrap px-4 py-4 font-bold"
+                        >
+                          {text(
+                            title,
+                            {
+                              "الزبون / الجهاز": "Customer / device",
+                              "العطل المحتمل": "Reported issue",
+                              "سعر القطعة": "Part charge",
+                              "أجرة العمل": "Labor charge",
+                              الإجمالي: "Total",
+                              "الحالة / الإجراء": "Status / action",
+                            }[title] || title,
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.data.items.map((record) => {
+                      const pricing = readSimpleMaintenanceSnapshot(
+                        record.workflowTemplateSnapshot,
+                      )?.pricing;
+                      return (
+                        <tr
+                          key={record.id}
+                          className="border-t border-border align-top"
+                        >
+                          <td className="min-w-48 px-4 py-5">
+                            <p className="font-bold text-foreground">
+                              {record.customerName}
+                            </p>
+                            <MaintenanceCustomerIdentity
+                              customerProfileId={record.customerProfileId}
+                            />
+                            <p className="mt-1 text-sm text-foreground">
+                              {record.deviceModel}
+                            </p>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                              {record.customerPhone ||
+                                formatDate(record.receivedDate)}
+                            </p>
+                          </td>
+                          <td className="max-w-64 px-4 py-5">
+                            <p className="break-words">
+                              {record.issueDescription || "—"}
+                            </p>
+                            {pricing?.partDescription ? (
+                              <p className="mt-1 text-sm text-muted-foreground">
+                                {uiCopy("القطعة: ")}
+                                {pricing.partDescription}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-5 tabular-nums">
+                            {pricing
+                              ? money(pricing.partCharge)
+                              : text("غير مفصّل", "Not itemized")}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-5 tabular-nums">
+                            {pricing
+                              ? money(pricing.laborCharge)
+                              : text("غير مفصّل", "Not itemized")}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-5 font-extrabold tabular-nums">
+                            {money(Number(record.chargeAmount || 0))}
+                          </td>
+                          <td className="min-w-56 px-4 py-4">
+                            {renderStatus(record)}
+                            <div className="mt-3">{renderActions(record)}</div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-3 md:hidden">
+                {list.data.items.map((record) => {
+                  const pricing = readSimpleMaintenanceSnapshot(
+                    record.workflowTemplateSnapshot,
+                  )?.pricing;
+                  return (
+                    <article
+                      key={record.id}
+                      className="pearl-maintenance-register-row p-4"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="break-words text-lg font-extrabold">
+                            {record.customerName}
+                          </h3>
+                          <MaintenanceCustomerIdentity
+                            customerProfileId={record.customerProfileId}
+                          />
+                          <p className="mt-1 flex items-center gap-2 text-sm">
+                            <Smartphone className="h-4 w-4 shrink-0" />
+                            {record.deviceModel}
+                          </p>
+                        </div>
+                        {renderStatus(record)}
+                      </div>
+                      <p className="mt-4 break-words text-base">
+                        {record.issueDescription || "—"}
+                      </p>
+                      {pricing?.partDescription ? (
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {uiCopy("القطعة: ")}
+                          {pricing.partDescription}
+                        </p>
+                      ) : null}
+                      <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-muted/50 p-3 text-sm">
+                        <div>
+                          <p className="text-muted-foreground">
+                            {uiCopy("سعر القطعة")}
+                          </p>
+                          <strong>
+                            {pricing
+                              ? money(pricing.partCharge)
+                              : text("غير مفصّل", "Not itemized")}
+                          </strong>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground">
+                            {uiCopy("أجرة العمل")}
+                          </p>
+                          <strong>
+                            {pricing
+                              ? money(pricing.laborCharge)
+                              : text("غير مفصّل", "Not itemized")}
+                          </strong>
+                        </div>
+                        <div className="col-span-2 mt-2 flex justify-between border-t border-border pt-2">
+                          <span>{uiCopy("الإجمالي المطلوب")}</span>
+                          <strong className="text-lg">
+                            {money(Number(record.chargeAmount || 0))}
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="mt-3">{renderActions(record)}</div>
+                    </article>
+                  );
+                })}
+              </div>
+              <DataPagination
+                pagination={list.data.pagination}
+                onPageChange={setPage}
+                showLimitSelector={false}
+              />
+            </>
+          )}
+          <button
+            type="button"
+            className="min-h-11 text-sm font-semibold text-muted-foreground underline underline-offset-4"
+            onClick={() =>
+              unsaved.confirmClose(() => {
+                setDetails(null);
+                setLegacyRecordId(null);
+                setLegacySearch("");
+              })
+            }
+          >
+            {text(
+              "عرض وإدارة الطلبات السابقة",
+              "View and manage previous requests",
+            )}
+          </button>
+        </section>
+      )}
+      <AlertDialog
+        open={Boolean(target)}
+        onOpenChange={(open) => {
+          if (!open && !actionLock.current && !deliveryPanelOpen) {
+            setTarget(null);
+            clearDeliveryIdentity();
+            setReason("");
+            setExistingDebtId("");
+            setExistingDebtSelectionValid(true);
+          }
+        }}
+      >
+        <AlertDialogContent
+          className="pearl-maintenance-dialog pearl-maintenance-confirmation"
+          data-milon-page="ExternalMaintenanceTab"
+          aria-busy={Boolean(busyId)}
+          dir={isRtl ? "rtl" : "ltr"}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {target?.kind === "complete"
+                ? text(
+                    "الجهاز جاهز للتسليم؟",
+                    "Is the device ready for delivery?",
+                  )
+                : target?.kind === "deliver"
+                  ? text(
+                      "تسليم الجهاز وتسجيل المبلغ",
+                      "Deliver device and record payment",
+                    )
+                  : text("إلغاء طلب الصيانة", "Cancel repair request")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {target?.record.deviceModel} — {target?.record.customerName}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {target?.kind === "cancel" ? (
+            <div>
+              <Label htmlFor="simple-repair-cancel-reason">
+                {text("سبب الإلغاء", "Cancellation reason")}
+              </Label>
+              <Input
+                id="simple-repair-cancel-reason"
+                disabled={Boolean(busyId)}
+                className="mt-2 h-12"
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                maxLength={500}
+                placeholder={text(
+                  "مثلاً: الزبون لا يرغب بالإصلاح",
+                  "For example: customer declined the repair",
+                )}
+                aria-invalid={reason.length > 0 && reason.trim().length < 5}
+                aria-describedby="simple-repair-cancel-help simple-repair-cancel-effect"
+              />
+              <p
+                id="simple-repair-cancel-help"
+                className="mt-2 text-sm text-muted-foreground"
+              >
+                {text(
+                  "اكتب سبباً من خمسة محارف على الأقل بعد إزالة المسافات الطرفية (الحد الأقصى 500).",
+                  "Enter at least five characters after trimming surrounding spaces (maximum 500).",
+                )}
+              </p>
+              <p
+                id="simple-repair-cancel-effect"
+                className="mt-2 text-sm text-muted-foreground"
+              >
+                {text(
+                  "الطلب يبقى مؤرشفاً كملغي؛ قطعة المخزون المصروفة تُستعاد مرة واحدة. الجهاز المسلّم لا يمكن إلغاؤه هنا.",
+                  "The request remains archived as cancelled; an issued inventory part is returned once. Delivered devices cannot be cancelled here.",
+                )}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="rounded-xl bg-muted p-4">
+                <p className="text-sm text-muted-foreground">
+                  {text("المبلغ المطلوب من الزبون", "Customer charge")}
+                </p>
+                <p
+                  className="milon-v8-number mt-1 overflow-x-auto whitespace-nowrap text-2xl font-extrabold"
+                  dir="ltr"
+                >
+                  {money(Number(target?.record.chargeAmount || 0))}
+                </p>
+              </div>
+              {target?.kind === "complete" ? (
+                <RepairStockSummary record={target.record} confirmation />
+              ) : null}
+              {target?.kind === "deliver" ? (
+                <div>
+                  <Label htmlFor="simple-repair-payment">
+                    {text("طريقة الدفع", "Payment method")}
+                  </Label>
+                  <Select
+                    value={paymentMethod}
+                    disabled={Boolean(busyId)}
+                    onValueChange={(value) => {
+                      if (actionLock.current) return;
+                      clearDeliveryIdentity();
+                      setPaymentMethod(value as typeof paymentMethod);
+                      setExistingDebtId("");
+                      setExistingDebtSelectionValid(true);
+                    }}
+                  >
+                    <SelectTrigger
+                      id="simple-repair-payment"
+                      className="mt-2 h-12"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(paymentLabels).map(([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {text(label, paymentEnglishLabels[value] || value)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-3 text-sm leading-7 text-muted-foreground">
+                    {paymentMethod === "credit"
+                      ? text(
+                          "سيُضاف المبلغ إلى الديون لنا على الزبون، دون تحصيل نقدي الآن.",
+                          "The amount will be added to customer receivables; no cash is collected now.",
+                        )
+                      : text(
+                          "سيُسجل التحصيل مرة واحدة في حسابات المتجر. يلزم فتح القاصة للمبلغ النقدي أو البطاقة.",
+                          "Collection is recorded once in store accounts. An open cash register is required for cash or card.",
+                        )}
+                  </p>
+                  {paymentMethod === "credit" &&
+                  target?.record.customerProfileId ? (
+                    <div className="mt-3">
+                      <MaintenanceCustomerIdentity
+                        customerProfileId={target.record.customerProfileId}
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        {identityCopy(
+                          "يُضاف الدين إلى حساب هذا الملف فقط بواسطة الخادم؛ لا نختار حساباً بالاسم أو الهاتف.",
+                          "The server adds the debt only to this profile's account; no account is chosen by name or phone.",
+                          "ڕاژەکار قەرزەکە تەنها بۆ هەژماری ئەم پەڕگەیە زیاد دەکات؛ بە ناو یان ژمارە هەژمار هەڵنابژێرین.",
+                        )}
+                      </p>
+                    </div>
+                  ) : paymentMethod === "credit" && target ? (
+                    <>
+                      {(canLinkDelivery && customerDirectoryReady) ||
+                      deliveryProfile ? (
+                        <MaintenanceCreditIdentity
+                          key={`${target.record.id}:${renderDeliveryIdentityGeneration}`}
+                          selected={deliveryProfile}
+                          available={canLinkDelivery && customerDirectoryReady}
+                          disabled={Boolean(busyId)}
+                          onOpenChange={setDeliveryPanelOpen}
+                          onDirtyChange={() => {}}
+                          onSelect={(profile) => {
+                            if (
+                              deliveryIdentityGeneration.current !==
+                                renderDeliveryIdentityGeneration ||
+                              actionLock.current ||
+                              !canLinkDelivery ||
+                              !customerDirectoryReady
+                            )
+                              return;
+                            setDeliveryProfile(profile);
+                            setDeliveryPanelOpen(false);
+                            setExistingDebtId("");
+                            setExistingDebtSelectionValid(true);
+                          }}
+                          onClear={() => {
+                            if (
+                              deliveryIdentityGeneration.current !==
+                                renderDeliveryIdentityGeneration ||
+                              actionLock.current
+                            )
+                              return;
+                            clearDeliveryIdentity();
+                            setExistingDebtId("");
+                            setExistingDebtSelectionValid(true);
+                          }}
+                        />
+                      ) : null}
+                      {!deliveryProfile && !deliveryPanelOpen && (
+                        <ExistingDebtAccountPicker
+                          value={existingDebtId}
+                          direction="receivable"
+                          currency="IQD"
+                          customerName={target.record.customerName}
+                          customerPhone={target.record.customerPhone || ""}
+                          disabled={Boolean(busyId)}
+                          onValidityChange={setExistingDebtSelectionValid}
+                          onChange={(id) => {
+                            if (actionLock.current) return;
+                            clearDeliveryIdentity();
+                            setExistingDebtId(id);
+                            setExistingDebtSelectionValid(true);
+                          }}
+                        />
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-sm leading-7 text-muted-foreground">
+                  {target &&
+                  readSimpleMaintenanceSnapshot(
+                    target.record.workflowTemplateSnapshot,
+                  )?.pricing.partSource === "manual" &&
+                  readSimpleMaintenanceSnapshot(
+                    target.record.workflowTemplateSnapshot,
+                  )?.costRecorded === false
+                    ? text(
+                        "تنبيه: كلفة القطعة الفعلية غير مسجلة، فالربح يبقى تقديرياً. يمكنك الرجوع وتسجيلها قبل تثبيت الجاهزية. ",
+                        "Warning: the actual part cost is not recorded, so profit remains estimated. You may go back and record it before confirming readiness. ",
+                      )
+                    : ""}
+                  {text(
+                    "تعتمد المبالغ المحفوظة وتُخصم قطعة المخزون إن كانت مرتبطة. هذا الإجراء لا يسجّل تحصيلاً؛ التسليم خطوة مستقلة.",
+                    "Saved charges are applied and any linked inventory part is issued. This action does not record collection; delivery is a separate step.",
+                  )}
+                </p>
+              )}
+            </>
+          )}
+          <AlertDialogFooter className="milon-v8-dialog-footer">
+            <AlertDialogCancel disabled={Boolean(busyId) || deliveryPanelOpen}>
+              {text("رجوع", "Back")}
+            </AlertDialogCancel>
+            <Button
+              onClick={() => void runConfirmed()}
+              disabled={
+                Boolean(busyId) ||
+                deliveryPanelOpen ||
+                Boolean(
+                  deliveryProfile &&
+                  (!canLinkDelivery || !customerDirectoryReady),
+                ) ||
+                (target?.kind === "cancel" && reason.trim().length < 5) ||
+                (target?.kind === "deliver" &&
+                  paymentMethod === "credit" &&
+                  !target.record.customerProfileId &&
+                  !deliveryProfile &&
+                  Boolean(existingDebtId) &&
+                  !existingDebtSelectionValid)
+              }
+              className={`min-h-12 ${target?.kind === "cancel" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : ""}`}
+            >
+              {busyId
+                ? text("جاري التنفيذ…", "Applying…")
+                : target?.kind === "complete"
+                  ? text("نعم، جاهز للتسليم", "Yes, ready for delivery")
+                  : target?.kind === "deliver"
+                    ? text("تأكيد التسليم", "Confirm delivery")
+                    : text("تأكيد الإلغاء", "Confirm cancellation")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <Dialog
+        open={Boolean(details)}
+        onOpenChange={(open) => !open && setDetails(null)}
+      >
+        <DialogContent
+          className="pearl-maintenance-dialog pearl-device-dialog sm:max-w-xl"
+          data-milon-page="ExternalMaintenanceTab"
+          dir={isRtl ? "rtl" : "ltr"}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {text("تفاصيل طلب الصيانة", "Repair request details")}
+            </DialogTitle>
+            <DialogDescription>
+              {details?.customerName} — {details?.deviceModel}
+            </DialogDescription>
+          </DialogHeader>
+          {repairId !== null && fromClaim && (
+            <Button asChild variant="outline">
+              <Link href={warrantyClaimsHref(claimId)}>
+                {text("العودة إلى مطالبات الضمان", "Back to warranty claims")}
+              </Link>
+            </Button>
+          )}
+          {details ? (
+            <div className="pearl-device-detail milon-v8-dialog-body space-y-4 text-base">
+              <MaintenanceCustomerIdentity
+                customerProfileId={details.customerProfileId}
+              />
+              <div className="pearl-device-detail-state">
+                <span>{text("حالة الإصلاح", "Repair status")}</span>
+                {renderStatus(details)}
+              </div>
+              <p>
+                <span className="text-muted-foreground">
+                  {text("رقم الطلب: ", "Request number: ")}
+                </span>
+                <span dir="ltr" className="font-mono text-sm">
+                  {details.id}
+                </span>
+              </p>
+              <p>
+                <span className="text-muted-foreground">
+                  {text("العطل المحتمل: ", "Reported issue: ")}
+                </span>
+                {details.issueDescription || "—"}
+              </p>
+              <p>
+                <span className="text-muted-foreground">
+                  {text("تاريخ الاستلام: ", "Received on: ")}
+                </span>
+                {formatDate(details.receivedDate)}
+              </p>
+              <p>
+                <span className="text-muted-foreground">
+                  {text("موعد التسليم المتوقع:", "Expected delivery:")}{" "}
+                </span>
+                {details.expectedCompletionDate
+                  ? formatDate(details.expectedCompletionDate)
+                  : text("غير محدد", "Not specified")}
+              </p>
+              <p>
+                <span className="text-muted-foreground">
+                  {text("الهاتف / IMEI: ", "Phone / IMEI: ")}
+                </span>
+                <bdi dir="ltr">{details.customerPhone || "—"}</bdi> /{" "}
+                <bdi dir="ltr">{details.deviceImei || "—"}</bdi>
+              </p>
+              {details.notes ? (
+                <p className="break-words whitespace-pre-wrap">
+                  {details.notes}
+                </p>
+              ) : null}
+              {details.cancellationReason ? (
+                <p className="text-destructive">
+                  {text("سبب الإلغاء: ", "Cancellation reason: ")}
+                  <bdi>{details.cancellationReason}</bdi>
+                </p>
+              ) : null}
+              <RepairStockSummary record={details} />
+              <p className="rounded-xl bg-muted p-4 text-xl font-extrabold">
+                {text("الإجمالي: ", "Total: ")}
+                <bdi
+                  dir="ltr"
+                  className="milon-v8-number inline-block max-w-full overflow-x-auto whitespace-nowrap align-bottom"
+                >
+                  {money(Number(details.chargeAmount || 0))}
+                </bdi>
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {details.status === "delivered" ? (
+                  <>
+                    {text("تم التسليم — ", "Delivered — ")}
+                    {text(
+                      paymentLabels[details.paymentMethod || ""] ||
+                        "طريقة دفع محفوظة",
+                      paymentEnglishLabels[details.paymentMethod || ""] ||
+                        "Recorded payment method",
+                    )}
+                  </>
+                ) : (
+                  text(
+                    "هذا مبلغ الطلب، وليس تحصيلاً قبل التسليم.",
+                    "This is the repair charge, not a collection before delivery.",
+                  )
+                )}
+              </p>
+              <Button
+                variant="outline"
+                className="min-h-12 w-full"
+                onClick={() => print(details, details.status === "delivered")}
+              >
+                <Printer className="pearl-icon-gap h-4 w-4" />
+                {details.status === "delivered"
+                  ? text("طباعة إيصال التسليم", "Print delivery receipt")
+                  : text("طباعة إيصال الاستلام", "Print reception receipt")}
+              </Button>
+              <div className="border-t border-border pt-4">
+                <p className="mb-2 text-sm font-semibold text-muted-foreground">
+                  {text("إجراءات هذا الجهاز", "Device actions")}
+                </p>
+                {renderActions(details)}
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+      <UnsavedChangesDialog
+        open={unsaved.showDialog}
+        onConfirm={unsaved.handleConfirmClose}
+        onCancel={unsaved.handleCancelClose}
+      />
+    </div>
+  );
+  function renderStatus(record: Repair) {
+    const simple = Boolean(
+      readSimpleMaintenanceSnapshot(record.workflowTemplateSnapshot),
+    );
+    const [label, english] = serviceRepairStatus(record.status);
+    return (
+      <div className="space-y-1">
+        <span
+          data-status={record.status}
+          className={`pearl-maintenance-status inline-flex rounded-lg px-2 py-1 text-sm font-semibold ${record.status === "completed" ? "bg-primary/10 text-primary" : record.status === "cancelled" ? "bg-destructive/10 text-destructive" : "bg-muted text-foreground"}`}
+        >
+          {text(label, english)}
+        </span>
+        {!simple ? (
+          <p className="text-sm text-muted-foreground">
+            {text("طلب سابق", "Previous request")}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+  function renderActions(record: Repair) {
+    const snapshot = readSimpleMaintenanceSnapshot(
+      record.workflowTemplateSnapshot,
+    );
+    const active = ["received", "in_progress"].includes(record.status);
+    const canComplete =
+      permissions.maintenanceComplete &&
+      permissions.maintenancePrice &&
+      (snapshot?.pricing.partSource !== "inventory" ||
+        permissions.maintenanceParts);
+    return (
+      <div className="flex flex-wrap gap-2">
+        {snapshot &&
+        record.status === "received" &&
+        permissions.maintenanceDiagnose ? (
+          <Button
+            disabled={Boolean(busyId)}
+            onClick={() => void runStart(record)}
+            className="min-h-11 rounded-xl"
+          >
+            <Wrench className="pearl-icon-gap h-4 w-4" />
+            {text("بدء العمل", "Start work")}
+          </Button>
+        ) : null}
+        {snapshot && record.status === "in_progress" && canComplete ? (
+          <Button
+            disabled={Boolean(busyId)}
+            onClick={() => setTarget({ kind: "complete", record })}
+            className="min-h-11 rounded-xl"
+          >
+            <CheckCircle2 className="pearl-icon-gap h-4 w-4" />
+            {text("جاهز للتسليم", "Ready for delivery")}
+          </Button>
+        ) : null}
+        {record.status === "completed" &&
+        permissions.maintenanceFinancialDelivery ? (
+          <Button
+            disabled={Boolean(busyId)}
+            onClick={() => {
+              clearDeliveryIdentity();
+              setPaymentMethod("cash");
+              setExistingDebtId("");
+              setExistingDebtSelectionValid(true);
+              setTarget({ kind: "deliver", record });
+            }}
+            className="min-h-11 rounded-xl"
+          >
+            <Check className="pearl-icon-gap h-4 w-4" />
+            {text("تسليم وتحصيل", "Deliver & settle")}
+          </Button>
+        ) : null}
+        {!snapshot &&
+        !["completed", "delivered", "cancelled"].includes(record.status) ? (
+          <Button
+            variant="outline"
+            className="min-h-11 rounded-xl"
+            onClick={() =>
+              unsaved.confirmClose(() => {
+                setDetails(null);
+                setLegacyRecordId(record.id);
+                setLegacySearch("");
+              })
+            }
+          >
+            {text("متابعة الطلب السابق", "Continue previous request")}
+          </Button>
+        ) : null}
+        {snapshot && active && permissions.maintenanceDiagnose ? (
+          <Button
+            variant="outline"
+            onClick={() => edit(record)}
+            className="min-h-11 rounded-xl"
+            disabled={formPending}
+          >
+            <Edit3 className="pearl-icon-gap h-4 w-4" />
+            {text("تعديل", "Edit")}
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          onClick={() => setDetails(record)}
+          className="min-h-11 rounded-xl"
+        >
+          <Eye className="pearl-icon-gap h-4 w-4" />
+          {text("التفاصيل / الإيصال", "Details / receipt")}
+        </Button>
+        {snapshot &&
+        !["delivered", "cancelled"].includes(record.status) &&
+        permissions.maintenanceCancel ? (
+          <Button
+            variant="ghost"
+            className="h-11 w-11 text-destructive"
+            aria-label={text(
+              uiCopy`إلغاء صيانة ${record.deviceModel}`,
+              `Cancel repair for ${record.deviceModel}`,
+            )}
+            disabled={Boolean(busyId)}
+            onClick={() => {
+              setReason("");
+              setTarget({ kind: "cancel", record });
+            }}
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+}

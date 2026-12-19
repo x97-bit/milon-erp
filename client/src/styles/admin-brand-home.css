@@ -1,0 +1,426 @@
+/* Approved offline home vocabulary, scoped to the full-admin home only.
+   The real overview, charts, filters, destination pages and shell remain untouched. */
+.xm-admin-home {
+  --xm-home-surface: #fff;
+  --xm-home-ink: #1d252d;
+  --xm-home-muted: #565e67;
+  --xm-home-line: #dedfdc;
+  --xm-home-line-soft: #ecece8;
+  --xm-home-wash: #f3f3f0;
+  --xm-home-red: #ae303a;
+  --xm-home-red-wash: #fae9e9;
+  --xm-home-shadow: 0 5px 20px #212b3706;
+  min-width: 0;
+  container: xm-admin-home / inline-size;
+}
+
+:is(.dark, [data-theme="dark"]) .xm-admin-home {
+  --xm-home-surface: #202730;
+  --xm-home-ink: #f2f2ef;
+  --xm-home-muted: #bec6cc;
+  --xm-home-line: #434c56;
+  --xm-home-line-soft: #303a44;
+  --xm-home-wash: #2a323b;
+  --xm-home-red: #ff9ca3;
+  --xm-home-red-wash: #462e36;
+  --xm-home-shadow: none;
+}
+
+.xm-admin-home .xm-admin-decisions,
+.xm-admin-home .xm-admin-apps {
+  min-width: 0;
+  margin-block: 0 25px;
+  color: var(--xm-home-ink);
+  font-family: var(--milon-type-sans, "Cairo", sans-serif);
+  overflow-wrap: anywhere;
+}
+
+.xm-admin-home .xm-admin-decisions {
+  padding: 16px 20px 0;
+  border: 1px solid var(--xm-home-line);
+  border-radius: 17px;
+  background: var(--xm-home-surface);
+  box-shadow: var(--xm-home-shadow);
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-heading {
+  margin: 0;
+  padding-block-end: 10px;
+  gap: 10px;
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-heading h2,
+.xm-admin-home .xm-admin-section-heading h2 {
+  margin: 0;
+  font-size: clamp(19px, 2vw, 24px);
+  font-weight: 770;
+  line-height: 1.45;
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 0 2px;
+  color: var(--xm-home-red);
+  font-size: 12px;
+  font-weight: 660;
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-eyebrow::before {
+  content: "";
+  inline-size: 19px;
+  block-size: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-muted {
+  color: var(--xm-home-muted);
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-heading p:not(.xm-b3-eyebrow) {
+  margin-block: 4px 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.xm-admin-home .xm-admin-decision-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.xm-admin-home .xm-admin-decision-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-block-size: 63px;
+  padding: 12px 0;
+  border: 0;
+  border-block-start: 1px solid var(--xm-home-line-soft);
+  border-radius: 0;
+}
+
+.xm-admin-home .xm-admin-decision-bullet {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 39px;
+  block-size: 39px;
+  border: 1px solid var(--xm-home-line-soft);
+  border-radius: 12px;
+  background: var(--xm-home-wash);
+  color: var(--xm-home-muted);
+}
+
+.xm-admin-home .xm-admin-decision-bullet svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.xm-admin-home .xm-admin-decision-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.xm-admin-home .xm-admin-decision-body h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.45;
+}
+
+.xm-admin-home .xm-admin-decision-body p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.xm-admin-home .xm-admin-decision-body p + p {
+  margin-block-start: 3px;
+}
+
+.xm-admin-home .xm-admin-decision-action {
+  flex: none;
+  max-inline-size: 35%;
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-control {
+  min-block-size: 44px;
+  padding: 5px 12px;
+  border: 1px solid var(--xm-home-line);
+  border-radius: 10px;
+  background: var(--xm-home-surface);
+  color: var(--xm-home-ink);
+  font-size: 13px;
+  font-weight: 680;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.xm-admin-home .xm-admin-decision-body .xm-b3-control {
+  margin-block-start: 8px;
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-control:hover {
+  background: var(--xm-home-wash);
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-control.xm-b3-primary {
+  /* The approved decision list uses outlined actions, not a grid of primary CTAs. */
+  border-color: var(--xm-home-line);
+  background: var(--xm-home-surface);
+  color: var(--xm-home-ink);
+}
+
+.xm-admin-home .xm-admin-decisions .xm-b3-control.xm-b3-primary:hover {
+  background: var(--xm-home-wash);
+}
+
+.xm-admin-home .xm-admin-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: 10px;
+}
+
+.xm-admin-home .xm-admin-app-groups {
+  display: grid;
+  grid-template-columns: 4fr 3fr 1.12fr;
+  padding: 15px 7px;
+  border: 1px solid var(--xm-home-line);
+  border-radius: 17px;
+  background: var(--xm-home-surface);
+  box-shadow: var(--xm-home-shadow);
+}
+
+.xm-admin-home .xm-admin-app-group {
+  min-width: 0;
+  padding-inline: 9px;
+}
+
+.xm-admin-home .xm-admin-app-group + .xm-admin-app-group {
+  border-inline-start: 1px solid var(--xm-home-line-soft);
+}
+
+.xm-admin-home .xm-admin-app-group-heading {
+  padding: 0 4px 5px;
+}
+
+.xm-admin-home .xm-admin-app-group-heading h3 {
+  margin: 0;
+  color: var(--xm-home-muted);
+  font-size: 12px;
+  font-weight: 730;
+  line-height: 1.6;
+}
+
+.xm-admin-home .xm-admin-app-tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--xm-admin-app-columns), minmax(0, 1fr));
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.xm-admin-home .xm-admin-app-tiles li {
+  min-width: 0;
+}
+
+.xm-admin-home .xm-admin-app-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 89px;
+  block-size: 100%;
+  padding: 8px 3px 4px;
+  border-radius: 11px;
+  color: var(--xm-home-ink);
+  font-size: 12px;
+  font-weight: 705;
+  line-height: 1.55;
+  text-align: center;
+  text-decoration: none;
+  transition: background .13s ease;
+}
+
+.xm-admin-home .xm-admin-app-tile img {
+  display: block;
+  inline-size: clamp(42px, 4.1vw, 59px);
+  block-size: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  transition: transform .14s ease;
+}
+
+.xm-admin-home .xm-admin-app-tile span {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.xm-admin-home .xm-admin-app-tile:hover {
+  background: var(--xm-home-wash);
+}
+
+.xm-admin-home .xm-admin-app-tile:hover img {
+  transform: translateY(-2px);
+}
+
+.xm-admin-home .xm-admin-decisions :focus-visible,
+.xm-admin-home .xm-admin-apps :focus-visible {
+  outline: 3px solid var(--xm-home-red);
+  outline-offset: 3px;
+}
+
+.xm-admin-home #admin-apps,
+.xm-admin-home #admin-metrics {
+  scroll-margin-block-start: 100px;
+}
+
+/* Match the existing overview header to the launcher; retain all overview actions. */
+.xm-admin-home #admin-metrics .counter-page-header {
+  background: var(--xm-home-surface);
+  border: 1px solid var(--xm-home-line);
+  border-radius: 16px;
+  padding: clamp(12px, 1.8vw, 22px);
+  box-shadow: var(--xm-home-shadow);
+}
+.xm-admin-home #admin-metrics .counter-heading-icon-frame {
+  color: var(--xm-home-red);
+  background: var(--xm-home-red-wash);
+  border-color: transparent;
+  border-radius: 10px;
+}
+.xm-admin-home #admin-metrics .counter-eyebrow { color: var(--xm-home-red); }
+.xm-admin-home #admin-metrics .counter-page-title { color: var(--xm-home-ink); font-size: clamp(20px, 2.1vw, 27px); }
+.xm-admin-home #admin-metrics .counter-page-subtitle { color: var(--xm-home-muted); }
+
+@container xm-admin-home (max-width: 800px) {
+  .xm-admin-home .xm-admin-app-groups {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 4px 10px;
+  }
+  .xm-admin-home .xm-admin-app-group {
+    padding: 9px 0;
+  }
+  .xm-admin-home .xm-admin-app-group + .xm-admin-app-group {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--xm-home-line-soft);
+  }
+  .xm-admin-home .xm-admin-app-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .xm-admin-home .xm-admin-app-tile {
+    min-block-size: 79px;
+  }
+  .xm-admin-home .xm-admin-app-tile img {
+    inline-size: 46px;
+  }
+}
+
+@media (max-width: 730px) {
+  .xm-admin-home .xm-admin-decisions {
+    padding: 13px 13px 0;
+  }
+  .xm-admin-home .xm-admin-decisions,
+  .xm-admin-home .xm-admin-apps {
+    margin-block-end: 19px;
+  }
+  .xm-admin-home .xm-admin-decision-row {
+    gap: 8px;
+  }
+  .xm-admin-home .xm-admin-decision-bullet {
+    inline-size: 31px;
+    block-size: 32px;
+    border-radius: 9px;
+  }
+  .xm-admin-home .xm-admin-decision-bullet svg {
+    inline-size: 17px;
+    block-size: 17px;
+  }
+  .xm-admin-home .xm-admin-decision-body h3 {
+    font-size: 14px;
+  }
+  .xm-admin-home .xm-admin-decisions .xm-b3-control {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .xm-admin-home .xm-admin-app-groups {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 4px 10px;
+  }
+  .xm-admin-home .xm-admin-app-group {
+    padding: 9px 0;
+  }
+  .xm-admin-home .xm-admin-app-group + .xm-admin-app-group {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--xm-home-line-soft);
+  }
+  .xm-admin-home .xm-admin-app-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .xm-admin-home .xm-admin-app-tile img {
+    inline-size: 46px;
+  }
+  .xm-admin-home #admin-apps,
+  .xm-admin-home #admin-metrics {
+    scroll-margin-block-start: 125px;
+  }
+}
+
+@container xm-admin-home (max-width: 480px) {
+  .xm-admin-home .xm-admin-decision-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .xm-admin-home .xm-admin-decision-action {
+    flex-basis: 100%;
+    max-inline-size: none;
+    padding-inline-start: 39px;
+  }
+  .xm-admin-home .xm-admin-decision-action .xm-b3-control {
+    inline-size: auto;
+  }
+}
+
+@media (max-width: 375px) {
+  .xm-admin-home .xm-admin-decision-bullet {
+    display: none;
+  }
+  .xm-admin-home .xm-admin-decision-action {
+    padding-inline-start: 0;
+  }
+  .xm-admin-home .xm-admin-app-tile {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xm-admin-home .xm-admin-app-tile,
+  .xm-admin-home .xm-admin-app-tile img {
+    transition: none;
+  }
+  .xm-admin-home .xm-admin-app-tile:hover img {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .xm-admin-home .xm-admin-decisions,
+  .xm-admin-home .xm-admin-app-groups,
+  .xm-admin-home .xm-admin-decision-bullet,
+  .xm-admin-home .xm-admin-app-tile,
+  .xm-admin-home .xm-admin-decisions .xm-b3-control {
+    border: 1px solid CanvasText;
+  }
+  .xm-admin-home .xm-admin-app-tile:hover,
+  .xm-admin-home .xm-admin-decisions :focus-visible,
+  .xm-admin-home .xm-admin-apps :focus-visible {
+    outline-color: Highlight;
+  }
+}

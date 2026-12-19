@@ -97,6 +97,19 @@ export function decrypt(ciphertext: string): string {
 }
 
 /**
+ * DBP-08: strict form of decrypt() for backup restore. It throws instead of
+ * returning the input when the value is malformed or fails authentication, so a
+ * tampered or foreign payload can never be mistaken for plaintext.
+ */
+export function decryptLegacyStrict(ciphertext: string): string {
+  const parts = ciphertext.split(":");
+  if (parts.length !== 3) throw new Error("legacy envelope malformed");
+  const decipher = crypto.createDecipheriv(ALGORITHM, getEncryptionKey(), Buffer.from(parts[0], "base64"));
+  decipher.setAuthTag(Buffer.from(parts[2], "base64"));
+  return decipher.update(parts[1], "base64", "utf8") + decipher.final("utf8");
+}
+
+/**
  * Hash a value (one-way, for comparison only)
  * Uses SHA-256 with HMAC for consistent hashing
  */

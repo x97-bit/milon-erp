@@ -1,3 +1,5 @@
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { useDisplayCopy } from "@/lib/displayCopy";
 /*
  * DESIGN: Xstate - Premium Enterprise Theme
  * Clean dashboard with charts, analytics, and profit report
@@ -23,6 +25,7 @@ import {
 import { StatsCard } from "@/components/StatsCard";
 import { useSalesStore } from "@/hooks/useSalesStore";
 import { trpc } from "@/lib/trpc";
+import { salesRegisterCustomerMetrics1218 } from "@shared/salesRegister1218";
 import {
   BarChart,
   Bar,
@@ -41,10 +44,15 @@ import {
 } from "recharts";
 
 export default function Dashboard() {
-  const { entries, totalRevenueDinar, totalRevenueUSD } = useSalesStore();
+  const uiCopy = useDisplayCopy();
+  const { text, locale } = useWorkspaceLanguage();
+  const copy = (arabic: string, english: string, kurdish: string) => locale === "ckb" ? kurdish : text(arabic, english);
+  const { entries, totalRevenueDinar, totalRevenueUSD, summary } = useSalesStore({ includeSummary: true });
+  const customers = salesRegisterCustomerMetrics1218(summary);
   const { data: inventoryItems = [] } = trpc.inventory.listAvailable.useQuery();
   const { data: paymentSummary } = trpc.sales.paymentSummary.useQuery();
   const { data: pendingBalances } = trpc.sales.pendingBalances.useQuery();
+  const { data: decisionToday } = trpc.accounting.decisionToday.useQuery(undefined, { retry: false });
 
   // Calculate profit data
   const profitData = useMemo(() => {
@@ -206,7 +214,6 @@ export default function Dashboard() {
 
     // Unique counts
     const uniqueSellers = new Set(entries.map((e) => e.sellerName)).size;
-    const uniqueCustomers = new Set(entries.map((e) => e.customerName)).size;
     const uniqueItems = new Set(entries.map((e) => e.item)).size;
 
     // Average sale value
@@ -219,7 +226,6 @@ export default function Dashboard() {
       salesByColor,
       dailyTrend,
       uniqueSellers,
-      uniqueCustomers,
       uniqueItems,
       avgDinar,
       avgUSD,
@@ -232,10 +238,10 @@ export default function Dashboard() {
     if (active && payload && payload.length) {
       return (
         <div className="bg-popover rounded-xl shadow-lg p-3 border border-border">
-          <p className="text-[13px] font-semibold text-foreground">{label}</p>
+          <p className="text-[0.8125rem] font-semibold text-foreground">{label}</p>
           {payload.map((entry: any, index: number) => (
-            <p key={index} className="text-[12px] text-muted-foreground">
-              {entry.name}: {typeof entry.value === "number" ? entry.value.toLocaleString() : entry.value}
+            <p key={index} className="text-[0.75rem] text-muted-foreground">
+              {entry.name}: {typeof entry.value === "number" ? entry.value.toLocaleString("en-US") : entry.value}
             </p>
           ))}
         </div>
@@ -248,29 +254,52 @@ export default function Dashboard() {
     <>
       {/* Page Header */}
       <div className="page-header">
-        <h1 className="page-title">لوحة التحكم</h1>
-        <p className="page-subtitle">التحليلات وتقارير الأرباح</p>
+        <h1 className="page-title">{uiCopy("لوحة التحكم")}</h1>
+        <p className="page-subtitle">{uiCopy("التحليلات وتقارير الأرباح")}</p>
       </div>
 
       {/* Main Content */}
       <div>
+        {decisionToday && (
+          <section className="mb-8 rounded-2xl border border-border bg-card p-5 shadow-sm">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-4">
+              <div><h2 className="text-[1.25rem] font-semibold text-foreground">{uiCopy("قرار اليوم")}</h2><p className="text-sm text-muted-foreground">{uiCopy("أولويات تشغيلية مباشرة من مصادر البيع والقاصة والذمم والمخزون.")}</p></div>
+              <span className="text-xs text-muted-foreground" dir="ltr">{decisionToday.date}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-100 p-4"><p className="text-xs text-emerald-700">{uiCopy("مبيعات اليوم")}</p><p className="mt-1 text-lg font-bold text-emerald-900">{Number(decisionToday.sales.total).toLocaleString("en-US")}{uiCopy(" د.ع")}</p><p className="mt-1 text-xs text-emerald-700">{decisionToday.sales.count}{uiCopy(" فاتورة")}</p></div>
+              <div className={`rounded-xl border p-4 ${decisionToday.cashRegister.readyForTransactions ? "bg-blue-50 border-blue-100" : "bg-amber-50 border-amber-100"}`}>
+                <p className={decisionToday.cashRegister.readyForTransactions ? "text-xs text-blue-700" : "text-xs text-amber-700"}>{text("القاصة", "Cash register")}</p>
+                <p className="mt-1 text-lg font-bold text-foreground">
+                  {decisionToday.cashRegister.state === "stale" ? text("جلسة سابقة — الجرد مطلوب", "Previous session — count required") : decisionToday.cashRegister.isOpen ? text("مفتوحة", "Open") : text("غير مفتوحة", "Closed")}
+                </p>
+                {decisionToday.cashRegister.state === "stale" && <p className="mt-1 text-xs text-amber-800" role="status">
+                  <bdi dir="ltr">{decisionToday.cashRegister.sessionDate}</bdi>{" "}
+                  {text("لا تُقبل حركات جديدة قبل جرد الجلسة وفتح قاصة اليوم.", "Count and close the old session, then open today's register before recording new movements.")}
+                </p>}
+                <p className="mt-1 text-xs text-muted-foreground">{text("متوقع: ", "Expected: ")}{Number(decisionToday.cashRegister.expectedBalance).toLocaleString("en-US")}{text(" د.ع", " IQD")}</p>
+              </div>
+              <div className="rounded-xl bg-red-50 border border-red-100 p-4"><p className="text-xs text-red-700">{uiCopy("ذمم متأخرة")}</p><p className="mt-1 text-lg font-bold text-red-900">{Number(decisionToday.receivables.overdueTotal).toLocaleString("en-US")}{uiCopy(" د.ع")}</p>{Number(decisionToday.receivables.overdueTotalUSD) > 0 && <p className="text-sm font-semibold text-red-800" dir="ltr">+ ${Number(decisionToday.receivables.overdueTotalUSD).toLocaleString("en-US", { maximumFractionDigits: 2 })}</p>}<p className="mt-1 text-xs text-red-700">{decisionToday.receivables.overdueCount}{uiCopy(" متابعة")}</p></div>
+              <div className="rounded-xl bg-violet-50 border border-violet-100 p-4"><p className="text-xs text-violet-700">{uiCopy("لدى التوصيل")}</p><p className="mt-1 text-lg font-bold text-violet-900">{Number(decisionToday.receivables.deliveryPending).toLocaleString("en-US")}{uiCopy(" د.ع")}</p><p className="mt-1 text-xs text-violet-700">{uiCopy("تحصيل قيد الانتظار")}</p></div>
+              <div className="rounded-xl bg-orange-50 border border-orange-100 p-4"><p className="text-xs text-orange-700">{uiCopy("تنبيهات تشغيلية")}</p><p className="mt-1 text-lg font-bold text-orange-900">{decisionToday.operations.lowStockCount + decisionToday.operations.readyMaintenanceCount}</p><p className="mt-1 text-xs text-orange-700">{decisionToday.operations.lowStockCount}{uiCopy(" مخزون منخفض · ")}{decisionToday.operations.readyMaintenanceCount}{uiCopy(" صيانة جاهزة")}</p></div>
+            </div>
+          </section>
+        )}
         {/* Profit Stats - NEW SECTION */}
         <div className="mb-8">
-          <h2 className="text-[20px] font-semibold text-foreground mb-4 flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-primary" />
-            تقرير الأرباح
-          </h2>
+          <h2 className="text-[1.25rem] font-semibold text-foreground mb-4 flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-primary" />{uiCopy("تقرير الأرباح")}</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <StatsCard
-              title="إجمالي الربح (دينار)"
-              value={`${profitData.totalProfitDinar.toLocaleString()} IQD`}
+              title={uiCopy("إجمالي الربح (دينار)")}
+              value={`${profitData.totalProfitDinar.toLocaleString("en-US")} IQD`}
               icon={Banknote}
               glow={profitData.totalProfitDinar >= 0 ? "emerald" : "red"}
               isText
               delay={0.1}
             />
             <StatsCard
-              title="إجمالي الربح (USD)"
+              title={uiCopy("إجمالي الربح (USD)")}
               value={`$${profitData.totalProfitUSD.toFixed(2)}`}
               icon={DollarSign}
               glow={profitData.totalProfitUSD >= 0 ? "emerald" : "red"}
@@ -278,15 +307,15 @@ export default function Dashboard() {
               delay={0.15}
             />
             <StatsCard
-              title="إجمالي التكلفة (دينار)"
-              value={`${profitData.totalCostDinar.toLocaleString()} IQD`}
+              title={uiCopy("إجمالي التكلفة (دينار)")}
+              value={`${profitData.totalCostDinar.toLocaleString("en-US")} IQD`}
               icon={ShoppingBag}
               glow="gold"
               isText
               delay={0.2}
             />
             <StatsCard
-              title="هامش الربح"
+              title={uiCopy("هامش الربح")}
               value={`${profitData.avgProfitMarginUSD.toFixed(1)}%`}
               icon={Percent}
               glow={profitData.avgProfitMarginUSD >= 20 ? "teal" : "gold"}
@@ -299,22 +328,22 @@ export default function Dashboard() {
         {/* Sales Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <StatsCard
-            title="إجمالي المبيعات"
+            title={uiCopy("إجمالي المبيعات")}
             value={entries.length}
             icon={ShoppingBag}
             glow="blue"
             delay={0.3}
           />
           <StatsCard
-            title="الإيرادات (دينار)"
-            value={`${totalRevenueDinar.toLocaleString()} IQD`}
+            title={uiCopy("الإيرادات (دينار)")}
+            value={`${totalRevenueDinar.toLocaleString("en-US")} IQD`}
             icon={Banknote}
             glow="gold"
             isText
             delay={0.35}
           />
           <StatsCard
-            title="الإيرادات (USD)"
+            title={uiCopy("الإيرادات (USD)")}
             value={`$${totalRevenueUSD.toFixed(2)}`}
             icon={DollarSign}
             glow="emerald"
@@ -322,7 +351,7 @@ export default function Dashboard() {
             delay={0.4}
           />
           <StatsCard
-            title="متوسط البيع (USD)"
+            title={uiCopy("متوسط البيع (USD)")}
             value={`$${analytics.avgUSD.toFixed(2)}`}
             icon={TrendingUp}
             glow="teal"
@@ -333,29 +362,35 @@ export default function Dashboard() {
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
           <StatsCard
-            title="البائعين"
+            title={uiCopy("البائعين")}
             value={analytics.uniqueSellers}
             icon={Users}
             glow="teal"
             delay={0.5}
           />
+          <div>
+            <StatsCard
+              title={copy("الزبائن المرتبطون · جميع الفواتير النشطة", "Linked customers · all active invoices", "کڕیارە بەستراوەکان · هەموو پسوڵە چالاکەکان")}
+              value={customers.uniqueCustomers ?? "—"}
+              icon={Users}
+              glow="red"
+              delay={0.55}
+            />
+            <p className="mt-2 text-xs text-muted-foreground" data-customer-identity-summary>
+              <span className="block" data-guest-invoice-count>{copy("فواتير ضيوف مؤكدة: ", "Confirmed guest invoices: ", "پسوڵەی میوانی پشتڕاستکراو: ")}<bdi dir="ltr">{customers.guestInvoiceCount?.toLocaleString("en-US") ?? "—"}</bdi></span>
+              <span className="block" data-unlinked-invoice-count>{copy("فواتير غير مرتبطة أخرى: ", "Other unlinked invoices: ", "پسوڵە نەبەستراوەکانی تر: ")}<bdi dir="ltr">{customers.unlinkedInvoiceCount?.toLocaleString("en-US") ?? "—"}</bdi></span>
+            </p>
+          </div>
           <StatsCard
-            title="الزبائن"
-            value={analytics.uniqueCustomers}
-            icon={Users}
-            glow="red"
-            delay={0.55}
-          />
-          <StatsCard
-            title="الأصناف"
+            title={uiCopy("الأصناف")}
             value={analytics.uniqueItems}
             icon={Package}
             glow="gold"
             delay={0.6}
           />
           <StatsCard
-            title="متوسط البيع (دينار)"
-            value={`${Math.round(analytics.avgDinar).toLocaleString()} IQD`}
+            title={uiCopy("متوسط البيع (دينار)")}
+            value={`${Math.round(analytics.avgDinar).toLocaleString("en-US")} IQD`}
             icon={Calendar}
             glow="blue"
             isText
@@ -367,44 +402,63 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
           {/* Payment Method Summary */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4 flex items-center gap-2">
-              <CreditCard className="w-4 h-4" />
-              ملخص طرق الدفع
-            </h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4 flex items-center gap-2">
+              <CreditCard className="w-4 h-4" />{uiCopy("ملخص طرق الدفع")}</h3>
+            <p className="text-xs text-muted-foreground mb-3" data-payment-summary-basis>
+              {copy("التحصيل عند البيع فقط؛ لا يشمل الدفعات اللاحقة أو صافي المرتجعات. قيم الفواتير ليست نقداً مستلماً.", "Upfront receipts only; excludes later payments and net refunds. Invoice values are not cash received.", "تەنها پارەی وەرگیراو لە کاتی فرۆشتن؛ قسطەکانی دواتر و گەڕاندنەوەی پارە ناگرێتەوە. بەهای پسوڵە پارەی وەرگیراو نییە.")}
+            </p>
             <div className="space-y-2">
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">نقد</span>
+                <span className="text-xs text-muted-foreground">{copy("نقد مستلم عند البيع", "Cash received upfront", "نەقدی وەرگیراو لە کاتی فرۆشتن")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.cash.total || 0).toLocaleString()} IQD</span>
-                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.cash.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.cash.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.cash.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">إلكتروني</span>
+                <span className="text-xs text-muted-foreground">{copy("إلكتروني مستلم عند البيع", "Non-cash received upfront", "پارەی نانەقدی وەرگیراو لە کاتی فرۆشتن")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.electronic.total || 0).toLocaleString()} IQD</span>
-                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.electronic.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.electronic.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.electronic.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">بالأجل</span>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير الأجل", "Credit invoice value", "بەهای پسوڵەکانی قەرز")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.credit.total || 0).toLocaleString()} IQD</span>
-                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.credit.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.credit.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.credit.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">أقساط</span>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير الأقساط", "Installment invoice value", "بەهای پسوڵەکانی قیست")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.installment.total || 0).toLocaleString()} IQD</span>
-                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.installment.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.installment.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.installment.count ?? "—"})</span>
                 </div>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
-                <span className="text-xs text-muted-foreground">توصيل</span>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير التوصيل", "Delivery invoice value", "بەهای پسوڵەکانی گەیاندن")}</span>
                 <div className="text-left">
-                  <span className="text-xs font-bold">{(paymentSummary?.delivery.total || 0).toLocaleString()} IQD</span>
-                  <span className="text-[10px] text-muted-foreground mr-1">({paymentSummary?.delivery.count || 0})</span>
+                  <span className="text-xs font-bold" dir="ltr">{paymentSummary?.delivery.total.toLocaleString("en-US") ?? "—"} IQD</span>
+                  <span className="text-[0.75rem] text-muted-foreground mr-1">({paymentSummary?.delivery.count ?? "—"})</span>
+                </div>
+              </div>
+              <div className="flex items-center justify-between p-2.5 bg-background rounded-lg" data-payment-partial-value>
+                <span className="text-xs text-muted-foreground">{copy("قيمة فواتير الدفع الجزئي", "Partial-payment invoice value", "بەهای پسوڵەکانی پارەدانی بەشەکی")}</span>
+                <span className="text-xs font-bold" dir="ltr">{paymentSummary ? (paymentSummary.partial?.total ?? 0).toLocaleString("en-US") : "—"} IQD</span>
+              </div>
+              <div className="border-t border-border pt-3 space-y-2 text-xs">
+                <div className="flex justify-between gap-2" data-payment-collections>
+                  <span>{copy("إجمالي التحصيل عند البيع", "Total upfront receipts", "کۆی پارەی وەرگیراو لە کاتی فرۆشتن")}</span>
+                  <bdi dir="ltr">{paymentSummary?.collections?.total.toLocaleString("en-US") ?? "—"} IQD</bdi>
+                </div>
+                <div className="flex justify-between gap-2" data-payment-revenue>
+                  <span>{copy("إيراد الفواتير قبل المرتجعات", "Invoice revenue before returns", "داهاتی پسوڵەکان پێش گەڕاندنەوە")}</span>
+                  <bdi dir="ltr">{paymentSummary?.revenue?.total.toLocaleString("en-US") ?? "—"} IQD</bdi>
+                </div>
+                <div className="flex justify-between gap-2" data-payment-receivables>
+                  <span>{copy("ذمم حسابات المتجر الحالية", "Current store account receivables", "قەرزی ئێستای هەژمارەکانی دوکان")}</span>
+                  <bdi dir="ltr">{paymentSummary?.receivables?.total.toLocaleString("en-US") ?? "—"} IQD{(paymentSummary?.receivables?.totalUSD ?? 0) > 0 && <span className="block">+ ${paymentSummary?.receivables?.totalUSD.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}</bdi>
                 </div>
               </div>
             </div>
@@ -412,41 +466,39 @@ export default function Dashboard() {
 
           {/* Pending Balances Report */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-orange-500" />
-              المبالغ المعلّقة
-            </h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-orange-500" />{uiCopy("المبالغ المعلّقة")}</h3>
             <div className="space-y-2">
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
                 <div className="flex items-center gap-2">
                   <Truck className="w-3.5 h-3.5 text-blue-500" />
-                  <span className="text-xs text-muted-foreground">شركات التوصيل</span>
+                  <span className="text-xs text-muted-foreground">{uiCopy("شركات التوصيل")}</span>
                 </div>
-                <span className="text-xs font-bold text-orange-600">{(pendingBalances?.delivery.total || 0).toLocaleString()} IQD</span>
+                <span className="text-xs font-bold text-orange-600">{(pendingBalances?.delivery.total || 0).toLocaleString("en-US")} IQD</span>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
                 <div className="flex items-center gap-2">
                   <CreditCard className="w-3.5 h-3.5 text-red-500" />
-                  <span className="text-xs text-muted-foreground">الديون ({pendingBalances?.debts.count || 0})</span>
+                  <span className="text-xs text-muted-foreground">{uiCopy("الديون (")}{pendingBalances?.debts.count || 0})</span>
                   {(pendingBalances?.debts.overdue || 0) > 0 && (
-                    <span className="text-[9px] bg-red-100 text-red-700 px-1 py-0.5 rounded">{pendingBalances?.debts.overdue} متأخر</span>
+                    <span className="text-[0.75rem] bg-red-100 text-red-700 px-1 py-0.5 rounded">{pendingBalances?.debts.overdue}{uiCopy(" متأخر")}</span>
                   )}
                 </div>
-                <span className="text-xs font-bold text-red-600">{(pendingBalances?.debts.total || 0).toLocaleString()} IQD</span>
+                <span className="text-xs font-bold text-red-600 text-left">{(pendingBalances?.debts.total || 0).toLocaleString("en-US")} IQD{(pendingBalances?.debts.totalUSD || 0) > 0 && <span className="block text-[0.75rem] font-semibold text-emerald-700" dir="ltr">+ ${(pendingBalances?.debts.totalUSD || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}</span>
               </div>
               <div className="flex items-center justify-between p-2.5 bg-background rounded-lg">
                 <div className="flex items-center gap-2">
                   <Calendar className="w-3.5 h-3.5 text-purple-500" />
-                  <span className="text-xs text-muted-foreground">الأقساط ({pendingBalances?.installments.count || 0})</span>
+                  <span className="text-xs text-muted-foreground">{uiCopy("الأقساط (")}{pendingBalances?.installments.count || 0})</span>
                   {(pendingBalances?.installments.overdue || 0) > 0 && (
-                    <span className="text-[9px] bg-red-100 text-red-700 px-1 py-0.5 rounded">{pendingBalances?.installments.overdue} متأخر</span>
+                    <span className="text-[0.75rem] bg-red-100 text-red-700 px-1 py-0.5 rounded">{pendingBalances?.installments.overdue}{uiCopy(" متأخر")}</span>
                   )}
                 </div>
-                <span className="text-xs font-bold text-purple-600">{(pendingBalances?.installments.total || 0).toLocaleString()} IQD</span>
+                <span className="text-xs font-bold text-purple-600 text-left">{(pendingBalances?.installments.total || 0).toLocaleString("en-US")} IQD{(pendingBalances?.installments.totalUSD || 0) > 0 && <span className="block text-[0.75rem] font-semibold text-emerald-700" dir="ltr">+ ${(pendingBalances?.installments.totalUSD || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}</span>
               </div>
               <div className="border-t border-border pt-2 mt-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">الإجمالي المعلّق</span>
-                <span className="text-sm font-bold text-orange-600">{(pendingBalances?.grandTotal || 0).toLocaleString()} IQD</span>
+                <span className="text-xs font-semibold text-foreground">{uiCopy("الإجمالي المعلّق")}</span>
+                <span className="text-sm font-bold text-orange-600 text-left">{(pendingBalances?.grandTotal || 0).toLocaleString("en-US")} IQD{(pendingBalances?.grandTotalUSD || 0) > 0 && <span className="block text-[0.75rem] font-semibold text-emerald-700" dir="ltr">+ ${(pendingBalances?.grandTotalUSD || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>}</span>
               </div>
             </div>
           </div>
@@ -454,17 +506,17 @@ export default function Dashboard() {
 
         {/* Profit Table - NEW SECTION */}
         <div className="unified-card p-5 mb-8">
-          <h3 className="text-[15px] font-semibold text-foreground mb-4">الربح لكل جهاز</h3>
+          <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("الربح لكل جهاز")}</h3>
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">العنصر</th>
-                  <th className="hidden sm:table-cell text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">الزبون</th>
-                  <th className="hidden md:table-cell text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">سعر الشراء (USD)</th>
-                  <th className="text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">سعر البيع (USD)</th>
-                  <th className="text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">الربح (USD)</th>
-                  <th className="hidden sm:table-cell text-right py-3 px-4 text-[12px] font-semibold text-muted-foreground uppercase tracking-wide">الهامش</th>
+                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("العنصر")}</th>
+                  <th className="hidden sm:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("الزبون")}</th>
+                  <th className="hidden md:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("سعر الشراء (USD)")}</th>
+                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("سعر البيع (USD)")}</th>
+                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("الربح (USD)")}</th>
+                  <th className="hidden sm:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("الهامش")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -472,19 +524,19 @@ export default function Dashboard() {
                   profitData.salesWithProfit.slice(0, 10).map((sale, index) => (
                     <tr key={sale.id} className="border-b border-border hover:bg-background/50 transition-colors">
                       <td className="py-3 px-4">
-                        <div className="text-[14px] font-medium text-foreground">{sale.item}</div>
-                        <div className="text-[12px] text-muted-foreground">{sale.color}</div>
+                        <div className="text-[0.875rem] font-medium text-foreground">{sale.item}</div>
+                        <div className="text-[0.75rem] text-muted-foreground">{sale.color}</div>
                       </td>
-                      <td className="hidden sm:table-cell py-3 px-4 text-[14px] text-foreground">{sale.customerName}</td>
-                      <td className="hidden md:table-cell py-3 px-4 text-right text-[14px] text-muted-foreground">
+                      <td className="hidden sm:table-cell py-3 px-4 text-[0.875rem] text-foreground">{sale.customerName}</td>
+                      <td className="hidden md:table-cell py-3 px-4 text-right text-[0.875rem] text-muted-foreground">
                         ${Number(sale.purchasePriceUSD).toFixed(2)}
                       </td>
-                      <td className="py-3 px-4 text-right text-[14px] text-foreground">
+                      <td className="py-3 px-4 text-right text-[0.875rem] text-foreground">
                         ${sale.priceUSD.toFixed(2)}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <span
-                          className={`inline-flex items-center gap-1 text-[14px] font-medium ${
+                          className={`inline-flex items-center gap-1 text-[0.875rem] font-medium ${
                             sale.profitUSD >= 0 ? "text-primary" : "text-destructive"
                           }`}
                         >
@@ -498,7 +550,7 @@ export default function Dashboard() {
                       </td>
                       <td className="hidden sm:table-cell py-3 px-4 text-right">
                         <span
-                          className={`inline-block px-2 py-1 rounded-full text-[12px] font-medium ${
+                          className={`inline-block px-2 py-1 rounded-full text-[0.75rem] font-medium ${
                             sale.profitMarginUSD >= 20
                               ? "bg-primary/10 text-primary"
                               : sale.profitMarginUSD >= 0
@@ -513,9 +565,7 @@ export default function Dashboard() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={6} className="py-12 text-center text-[14px] text-muted-foreground">
-                      لا توجد بيانات مبيعات
-                    </td>
+                    <td colSpan={6} className="py-12 text-center text-[0.875rem] text-muted-foreground">{uiCopy("لا توجد بيانات مبيعات")}</td>
                   </tr>
                 )}
               </tbody>
@@ -527,7 +577,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
           {/* Daily Profit Trend - NEW CHART */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">الربح اليومي (آخر 14 يوم)</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("الربح اليومي (آخر 14 يوم)")}</h3>
             <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={analytics.dailyTrend}>
@@ -537,9 +587,9 @@ export default function Dashboard() {
                       <stop offset="95%" stopColor="#ffffff" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                  <XAxis dataKey="date" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="date" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
                   <Tooltip content={<CustomTooltip />} />
                   <Area
                     type="monotone"
@@ -557,17 +607,17 @@ export default function Dashboard() {
 
           {/* Profit by Model - NEW CHART */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">الربح حسب الموديل (USD)</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("الربح حسب الموديل (USD)")}</h3>
             <div className="h-48 sm:h-64">
               {profitData.profitByModelArray.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={profitData.profitByModelArray} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis type="number" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis type="number" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
                     <YAxis
                       dataKey="model"
                       type="category"
-                      tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }}
+                      tick={{ fill: "var(--foreground)", fontSize: 11 }}
                       width={100}
                       axisLine={false}
                       tickLine={false}
@@ -577,16 +627,14 @@ export default function Dashboard() {
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
-                  لا توجد بيانات
-                </div>
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[0.875rem]">{uiCopy("لا توجد بيانات")}</div>
               )}
             </div>
           </div>
 
           {/* Daily Sales Trend */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">المبيعات اليومية (آخر 14 يوم)</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("المبيعات اليومية (آخر 14 يوم)")}</h3>
             <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={analytics.dailyTrend}>
@@ -596,9 +644,9 @@ export default function Dashboard() {
                       <stop offset="95%" stopColor="#e5e5e5" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                  <XAxis dataKey="date" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="date" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
                   <Tooltip content={<CustomTooltip />} />
                   <Area
                     type="monotone"
@@ -615,13 +663,13 @@ export default function Dashboard() {
 
           {/* Revenue Trend */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">اتجاه الإيرادات (USD)</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("اتجاه الإيرادات (USD)")}</h3>
             <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={analytics.dailyTrend}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                  <XAxis dataKey="date" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="date" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
                   <Tooltip content={<CustomTooltip />} />
                   <Line
                     type="monotone"
@@ -639,17 +687,17 @@ export default function Dashboard() {
 
           {/* Top Sellers */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">أفضل البائعين</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("أفضل البائعين")}</h3>
             <div className="h-48 sm:h-64">
               {analytics.salesBySeller.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={analytics.salesBySeller} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis type="number" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis type="number" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
                     <YAxis
                       dataKey="name"
                       type="category"
-                      tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }}
+                      tick={{ fill: "var(--foreground)", fontSize: 11 }}
                       width={100}
                       axisLine={false}
                       tickLine={false}
@@ -659,26 +707,24 @@ export default function Dashboard() {
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
-                  لا توجد بيانات
-                </div>
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[0.875rem]">{uiCopy("لا توجد بيانات")}</div>
               )}
             </div>
           </div>
 
           {/* Top Items */}
           <div className="unified-card p-5">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">أفضل الأصناف</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("أفضل الأصناف")}</h3>
             <div className="h-48 sm:h-64">
               {analytics.salesByItem.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={analytics.salesByItem} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis type="number" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis type="number" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
                     <YAxis
                       dataKey="name"
                       type="category"
-                      tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }}
+                      tick={{ fill: "var(--foreground)", fontSize: 11 }}
                       width={100}
                       axisLine={false}
                       tickLine={false}
@@ -688,16 +734,14 @@ export default function Dashboard() {
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
-                  لا توجد بيانات
-                </div>
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[0.875rem]">{uiCopy("لا توجد بيانات")}</div>
               )}
             </div>
           </div>
 
           {/* Color Distribution */}
           <div className="unified-card p-5 lg:col-span-2">
-            <h3 className="text-[15px] font-semibold text-foreground mb-4">توزيع الألوان</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("توزيع الألوان")}</h3>
             <div className="h-48 sm:h-64">
               {analytics.salesByColor.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
@@ -720,9 +764,7 @@ export default function Dashboard() {
                   </PieChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-full flex items-center justify-center text-muted-foreground text-[14px]">
-                  لا توجد بيانات
-                </div>
+                <div className="h-full flex items-center justify-center text-muted-foreground text-[0.875rem]">{uiCopy("لا توجد بيانات")}</div>
               )}
             </div>
           </div>

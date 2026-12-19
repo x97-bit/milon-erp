@@ -1,0 +1,132 @@
+/* Shared only by the notification anchor and its portalled HR detail. The launcher
+   does not activate the internal v3 body scope; its existing Milon aliases are the fallback. */
+@media screen {
+  :is([data-notification-anchor], .xm-notice-detail) {
+    --nt-surface: var(--v3-system-surface, var(--milon-surface, Canvas));
+    --nt-ink: var(--v3-system-ink, var(--milon-ink, CanvasText));
+    --nt-muted: var(--v3-system-muted, var(--milon-muted, CanvasText));
+    --nt-line: var(--v3-system-line, var(--milon-line, ButtonBorder));
+    --nt-hover: var(--v3-system-hover, var(--milon-hover, ButtonFace));
+    --nt-raised: var(--v3-system-raised, color-mix(in srgb, var(--nt-surface) 96%, var(--nt-ink)));
+    --nt-selected: var(--v3-system-selected, color-mix(in srgb, var(--nt-surface) 90%, var(--nt-ink)));
+    --nt-focus: var(--v3-system-focus, var(--milon-focus, Highlight));
+    --nt-action: var(--v3-system-action, var(--milon-action, Highlight));
+    --nt-on-action: var(--v3-system-on-action, var(--milon-action-ink, HighlightText));
+    --nt-shadow: var(--v3-system-popup-shadow, var(--milon-shadow-hover, none));
+    --nt-font: var(--v3-system-font, var(--milon-type-sans, inherit));
+  }
+  #milon-notification-panel.xm-notice-panel {
+    display: flex; flex-direction: column; min-inline-size: 0; max-inline-size: min(27rem, calc(100vw - 24px));
+    max-block-size: min(36rem, calc(100dvh - 5.75rem - env(safe-area-inset-bottom, 0px)));
+    isolation: isolate; overflow: hidden; border: 1px solid var(--nt-line); border-radius: 15px;
+    background: var(--nt-surface); color: var(--nt-ink); box-shadow: var(--nt-shadow);
+    font-family: var(--nt-font); line-height: 1.55; text-align: start;
+  }
+  #milon-notification-panel .xm-notice-header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; flex: none;
+    gap: 4px 10px; padding: 9px 14px; border-block-end: 1px solid var(--nt-line);
+  }
+  #milon-notification-panel .xm-notice-title {
+    display: inline-flex; align-items: center; gap: 7px; margin: 0; font-size: 1rem;
+    font-weight: 700; line-height: 1.5; color: var(--nt-ink);
+  }
+  #milon-notification-panel .xm-notice-count {
+    display: inline-flex; align-items: center; justify-content: center; min-inline-size: 1.3rem;
+    padding-inline: .32rem; border-radius: 99px; background: var(--nt-selected); color: var(--nt-ink);
+    font-size: .76rem; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  [data-notification-anchor] .xm-notice-badge { background: var(--nt-action); color: var(--nt-on-action); }
+  [data-notification-anchor] .xm-notice-trigger { color: var(--nt-ink); }
+  #milon-notification-panel :is(.xm-notice-mark, .xm-notice-retry) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-block-size: 38px;
+    color: var(--nt-ink); background: transparent; border: 0; border-radius: 8px;
+    padding: 4px 8px; font-size: .8125rem; line-height: 1.5; font-weight: 600;
+  }
+  #milon-notification-panel .xm-notice-retry { text-decoration: underline; text-underline-offset: .18em; }
+  #milon-notification-panel .xm-notice-mark:disabled { color: var(--nt-muted); cursor: wait; }
+  #milon-notification-panel .xm-notice-filters {
+    display: flex; align-items: center; flex: none; gap: 3px; overflow-x: auto;
+    padding: 6px 10px; border-block-end: 1px solid var(--nt-line); overscroll-behavior-inline: contain;
+    scrollbar-width: thin; scrollbar-color: var(--nt-line) transparent; scroll-padding-inline: 10px;
+  }
+  #milon-notification-panel .xm-notice-filter {
+    display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px;
+    min-block-size: 34px; padding: 4px 10px; border: 0; border-radius: 8px;
+    font-size: .8125rem; line-height: 1.45; font-weight: 550; white-space: nowrap;
+    color: var(--nt-muted); background: transparent;
+  }
+  #milon-notification-panel .xm-notice-filter[aria-pressed="true"] { background: var(--nt-selected); color: var(--nt-ink); font-weight: 700; }
+  #milon-notification-panel .xm-notice-scroll { min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--nt-line) transparent; }
+  #milon-notification-panel .xm-notice-row {
+    display: flex; align-items: flex-start; gap: 10px; inline-size: 100%; min-inline-size: 0;
+    padding: 12px 15px; color: var(--nt-ink); background: var(--nt-surface); border: 0;
+    border-block-end: 1px solid var(--nt-line); border-radius: 0; line-height: 1.55;
+  }
+  #milon-notification-panel li:last-child .xm-notice-row { border-block-end: 0; }
+  #milon-notification-panel .xm-notice-row[data-unread="true"] { background: var(--nt-raised); }
+  #milon-notification-panel .xm-notice-icon, .xm-notice-detail .xm-notice-detail-icon {
+    display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 32px; block-size: 32px;
+    border: 1px solid var(--nt-line); border-radius: 9px; background: var(--nt-surface); color: var(--nt-ink);
+  }
+  #milon-notification-panel .xm-notice-copy { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+  #milon-notification-panel .xm-notice-heading { display: block; font-size: .9375rem; line-height: 1.55; font-weight: 550; color: var(--nt-ink); }
+  #milon-notification-panel .xm-notice-row[data-unread="true"] .xm-notice-heading { font-weight: 700; }
+  #milon-notification-panel .xm-notice-desc { margin-block-start: 2px; font-size: .8125rem; line-height: 1.65; color: var(--nt-muted); }
+  #milon-notification-panel .xm-notice-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-block-start: 5px; font-size: .78rem; line-height: 1.5; color: var(--nt-muted); }
+  #milon-notification-panel :is(.xm-notice-source, .xm-notice-priority) { display: inline-flex; align-items: center; gap: 3px; border-radius: 5px; padding-inline: 5px; font-size: .75rem; font-weight: 650; }
+  #milon-notification-panel .xm-notice-source { background: var(--nt-selected); color: var(--nt-ink); }
+  #milon-notification-panel .xm-notice-priority { color: var(--milon-warning, var(--nt-ink)); }
+  #milon-notification-panel [data-priority="urgent"] .xm-notice-priority { color: var(--milon-danger, var(--nt-ink)); }
+  #milon-notification-panel .xm-notice-link { display: inline-flex; align-items: center; gap: 3px; font-weight: 650; color: var(--nt-ink); }
+  #milon-notification-panel .xm-notice-dot { display: inline-block; flex: none; inline-size: 7px; block-size: 7px; border-radius: 50%; margin-block-start: 9px; background: var(--nt-focus); }
+  #milon-notification-panel .xm-notice-state { padding: 22px 14px; color: var(--nt-muted); text-align: center; }
+  #milon-notification-panel .xm-notice-alert { padding: 9px 14px; background: var(--nt-raised); color: var(--nt-ink); font-size: .8125rem; }
+  #milon-notification-panel .xm-notice-alert svg { color: var(--milon-warning, var(--nt-ink)); }
+  #milon-notification-panel :is(.xm-notice-row, .xm-notice-mark, .xm-notice-filter, .xm-notice-retry) { transition: background-color 120ms ease-out, color 120ms ease-out; }
+  @media (hover: hover) {
+    [data-notification-anchor] .xm-notice-trigger:hover,
+    #milon-notification-panel :is(.xm-notice-row, .xm-notice-retry, .xm-notice-mark:not(:disabled), .xm-notice-filter:not([aria-pressed="true"])):hover { background: var(--nt-hover); color: var(--nt-ink); }
+  }
+  #milon-notification-panel :is(.xm-notice-mark:not(:disabled), .xm-notice-filter, .xm-notice-row, .xm-notice-retry):active { background: var(--nt-selected); color: var(--nt-ink); }
+  #milon-notification-panel button:focus-visible, [data-notification-anchor] .xm-notice-trigger:focus-visible,
+  .xm-notice-detail button:focus-visible { outline: 2px solid var(--nt-focus); outline-offset: -3px; }
+
+  /* Keep the existing Radix height, safe-area, IME, scrolling and focus contracts. */
+  [data-slot="dialog-content"].xm-notice-detail { background: var(--nt-surface); color: var(--nt-ink); border-color: var(--nt-line); font-family: var(--nt-font); }
+  .xm-notice-detail .xm-notice-detail-head { text-align: start; }
+  .xm-notice-detail .xm-notice-detail-title { color: var(--nt-ink); font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
+  .xm-notice-detail :is(.xm-notice-detail-desc, .xm-notice-field-label) { color: var(--nt-muted); font-size: .875rem; line-height: 1.65; }
+  .xm-notice-detail .xm-notice-detail-body { min-inline-size: 0; }
+  .xm-notice-detail .xm-notice-field { display: flex; align-items: baseline; justify-content: space-between; gap: 7px 16px; flex-wrap: wrap; padding-block: 8px; border-block-end: 1px solid var(--nt-line); }
+  .xm-notice-detail .xm-notice-field:last-child { border-block-end: 0; }
+  .xm-notice-detail .xm-notice-field-value { color: var(--nt-ink); font-size: .9375rem; font-weight: 650; overflow-wrap: anywhere; margin-inline-start: auto; text-align: end; }
+  .xm-notice-detail .xm-notice-detail-note { padding: 12px; border: 1px solid var(--nt-line); border-radius: 9px; color: var(--nt-ink); background: var(--nt-raised); }
+  .xm-notice-detail .xm-notice-detail-status { font-weight: 650; }
+  .xm-notice-detail .xm-notice-detail-retry { color: var(--nt-ink); background: var(--nt-surface); border: 1px solid var(--nt-line); font-weight: 600; }
+  .xm-notice-detail .xm-notice-detail-retry:hover { background: var(--nt-hover); }
+  .xm-notice-detail .xm-notice-detail-retry:active { background: var(--nt-selected); }
+  .xm-notice-detail :is(.xm-notice-detail-positive, [data-tone="positive"]) { color: var(--milon-success, var(--nt-ink)); }
+  .xm-notice-detail :is(.xm-notice-detail-negative, [data-tone="danger"]) { color: var(--milon-danger, var(--nt-ink)); }
+  .xm-notice-detail [data-tone="warning"] { color: var(--milon-warning, var(--nt-ink)); }
+  @media (pointer: coarse), (max-width: 639px) {
+    #milon-notification-panel :is(.xm-notice-mark, .xm-notice-filter, .xm-notice-retry) { min-block-size: 44px; }
+  }
+  @media (width < 640px) {
+    /* This absolute panel's containing block is the complete, possibly wrapped
+       topbar row. Subtract its actual height, the opening gap and safe areas. */
+    [data-notification-anchor="header"] > #milon-notification-panel.xm-notice-panel {
+      max-block-size: min(36rem, calc(100dvh - 100% - .5rem - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    }
+  }
+  @media (max-width: 380px) {
+    #milon-notification-panel .xm-notice-header { padding-inline: 10px; }
+    #milon-notification-panel .xm-notice-row { padding-inline: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #milon-notification-panel :is(button, .xm-notice-spinner), .xm-notice-detail[data-state] { animation: none; transition: none; }
+  }
+  @media (forced-colors: active) {
+    #milon-notification-panel .xm-notice-dot { background: CanvasText; forced-color-adjust: none; }
+    #milon-notification-panel .xm-notice-filter[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -3px; }
+  }
+}

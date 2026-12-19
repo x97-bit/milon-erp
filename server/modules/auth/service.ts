@@ -7,7 +7,7 @@
 import bcrypt from "bcryptjs";
 import { db, schema } from "../../db";
 import { eq } from "drizzle-orm";
-import { generateToken, setSessionCookie, clearSessionCookie, verifyToken } from "../../auth";
+import { credentialVersion, generateToken, setSessionCookie, clearSessionCookie, verifyToken } from "../../auth";
 import { SECURITY, RATE_LIMITS } from "../shared/constants";
 import {
   unauthorizedError,
@@ -126,6 +126,7 @@ export async function login(
         .update(schema.users)
         .set({ password: hashed })
         .where(eq(schema.users.openId, user.openId));
+      user.password = hashed;
     }
   }
 
@@ -147,6 +148,7 @@ export async function login(
     storeId: user.storeId || user.openId,
     role: user.role as string,
     name: user.displayName || user.username || "user",
+    credentialVersion: credentialVersion(user.password),
   });
 
   // Set secure HTTP-only cookie

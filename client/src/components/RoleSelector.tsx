@@ -1,10 +1,12 @@
 /**
- * Professional Role Selection Component
- * Only two roles: صاحب متجر (store_admin) and موظف (user)
- * No "مدير عام" - that's reserved for root/SuperAdmin only
+ * Only two roles: صاحب متجر (store_admin) and موظف (user).
+ * Branch manager remains an employee permission template, never a third role.
+ * Root/SuperAdmin is not offered by this component.
  */
-import { ShieldCheck, User } from "lucide-react";
+import { Check, ShieldCheck, User } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import "@/styles/pearl-11-branch.css";
 
 interface RoleSelectorProps {
   value: string;
@@ -15,96 +17,46 @@ interface RoleSelectorProps {
 const roles = [
   {
     id: "store_admin",
-    label: "صاحب متجر",
+    label: "صاحب متجر", labelEn: "Store owner",
     description: "يملك صلاحيات كاملة على متجره ويدير صلاحيات موظفيه",
+    descriptionEn: "Has full access to their store and manages staff permissions",
     icon: ShieldCheck,
-    color: "from-amber-500/20 to-orange-500/20",
-    borderColor: "border-amber-500/40",
-    textColor: "text-amber-400",
-    iconBg: "bg-amber-500/15",
-    capabilities: ["إدارة كاملة للمتجر", "تحكم بصلاحيات الموظفين", "التقارير والإحصائيات"],
+    capabilities: [
+      ["إدارة كاملة للمتجر", "Full store management"],
+      ["تحكم بصلاحيات الموظفين", "Staff permission control"],
+      ["التقارير والإحصائيات", "Reports and statistics"],
+    ],
   },
   {
     id: "user",
-    label: "موظف",
+    label: "موظف", labelEn: "Employee",
     description: "صلاحياته يحددها صاحب المتجر بالتفصيل",
+    descriptionEn: "The store owner explicitly selects their permissions",
     icon: User,
-    color: "from-emerald-500/20 to-emerald-600/20",
-    borderColor: "border-primary/40",
-    textColor: "text-primary",
-    iconBg: "bg-primary/15",
-    capabilities: ["صلاحيات مخصصة", "يحددها مدير المتجر"],
+    capabilities: [["صلاحيات مخصصة", "Custom permissions"], ["يحددها مدير المتجر", "Selected by the store owner"]],
   },
 ];
 
 export function RoleSelector({ value, onValueChange, className }: RoleSelectorProps) {
+  const { text, isRtl } = useWorkspaceLanguage();
   return (
-    <div className={cn("grid grid-cols-1 gap-2", className)} dir="rtl">
-      {roles.map((role) => {
+    <div className={cn("pearl-branch-role-selector", className)} dir={isRtl ? "rtl" : "ltr"} role="group" aria-label={text("نوع الحساب", "Account role")}>
+      {roles.map(role => {
         const isSelected = value === role.id;
         const Icon = role.icon;
         return (
-          <button
-            key={role.id}
-            type="button"
-            onClick={() => onValueChange(role.id)}
-            className={cn(
-              "relative flex items-center gap-3 p-3 rounded-xl border-2 transition-all duration-200 text-right",
-              isSelected
-                ? `bg-gradient-to-l ${role.color} ${role.borderColor} shadow-sm`
-                : "bg-muted/30 border-border/30 hover:border-border/60 hover:bg-muted/50"
-            )}
-          >
-            {/* Role Icon */}
-            <div className={cn(
-              "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all",
-              isSelected ? role.iconBg : "bg-muted"
-            )}>
-              <Icon className={cn(
-                "w-5 h-5 transition-colors",
-                isSelected ? role.textColor : "text-muted-foreground"
-              )} />
-            </div>
-
-            {/* Role Info */}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className={cn(
-                  "text-[13px] font-semibold transition-colors",
-                  isSelected ? "text-foreground" : "text-foreground/80"
-                )}>
-                  {role.label}
-                </span>
-                {isSelected && (
-                  <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-medium", role.iconBg, role.textColor)}>
-                    محدد
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-muted-foreground mt-0.5">{role.description}</p>
-              {isSelected && (
-                <div className="flex flex-wrap gap-1 mt-1.5">
-                  {role.capabilities.map((cap) => (
-                    <span key={cap} className="text-[10px] bg-background/50 text-muted-foreground px-1.5 py-0.5 rounded-md border border-border/30">
-                      {cap}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Selection Indicator */}
-            <div className={cn(
-              "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all",
-              isSelected ? `${role.borderColor} ${role.iconBg}` : "border-border/50"
-            )}>
-              {isSelected && (
-                <div className={cn("w-2.5 h-2.5 rounded-full", role.textColor.replace("text-", "bg-"))} />
-              )}
-            </div>
+          <button key={role.id} type="button" onClick={() => onValueChange(role.id)} aria-pressed={isSelected} className="pearl-branch-role-option" data-selected={isSelected}>
+            <span className="pearl-branch-icon"><Icon aria-hidden="true" /></span>
+            <span className="pearl-branch-role-info">
+              <span className="pearl-branch-role-title">{text(role.label, role.labelEn)}{isSelected && <span className="pearl-branch-status">{text("محدد", "Selected")}</span>}</span>
+              <span className="pearl-branch-role-description">{text(role.description, role.descriptionEn)}</span>
+              {isSelected && <span className="pearl-branch-role-capabilities">{role.capabilities.map(([ar, en]) => <span key={ar}>{text(ar, en)}</span>)}</span>}
+            </span>
+            <span className="pearl-branch-role-check" aria-hidden="true">{isSelected && <Check />}</span>
           </button>
         );
       })}
+      <p className="pearl-branch-role-note">{text("«مدير فرع» قالب صلاحيات لحساب موظف؛ اختياره لا يحوّل الموظف إلى صاحب متجر ولا يمنحه وصولاً تلقائياً.", "“Branch manager” is a permission template for an employee account; choosing it does not make them a store owner or grant automatic access.")}</p>
     </div>
   );
 }

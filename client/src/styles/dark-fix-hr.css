@@ -1,0 +1,32 @@
+/* Dark HR only. Replay: evidence/hr/replay.py.
+ * Keep brand/action and semantic hues intact; no light, print or document styles.
+ */
+@media screen {
+  /* HRAttendanceWorkspace: the small Today badge uses the light focus token as
+   * a solid fill. Preserve that fill; charcoal ink restores text contrast. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .store-workspace .counter-page.pearl-hr[data-counter-page="hr-management"]
+    .hr-attendance-results .hr-attendance-today {
+    color: var(--milon-ground);
+  }
+
+  /* AttendanceSetupGuide's completed state otherwise retains its light-only
+   * mint literal. Use the already-owned HR success ink and dark success wash. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active
+    .store-workspace .counter-page.pearl-hr[data-counter-page="hr-management"]
+    .hr-schedule-workspace .counter-status[role="status"][class~="bg-[#eef5f3]"] {
+    background-color: var(--pearl-hr-success-soft);
+    color: var(--pearl-hr-success);
+  }
+
+  /* HRShifts portals have no pearl-hr-dialog class. The real shift form IDs and
+   * active HR page ancestry exclude unrelated dialogs and public/auth screens.
+   * Replacing the legacy blue band with charcoal also makes the unchanged
+   * orange Banknote icon exceed 3:1 non-text contrast. */
+  html.dark body.milon-unified-screen.milon-counter-active.milon-workspace-active:has(
+    .store-workspace .counter-page.pearl-hr[data-counter-page="hr-management"])
+    [data-slot="dialog-content"]:has(#shift-name, #shift-deductions-help)
+    > div[class~="dark:bg-[#202847]"]:has(> [data-slot="dialog-header"]) {
+    background-color: var(--milon-header);
+  }
+}

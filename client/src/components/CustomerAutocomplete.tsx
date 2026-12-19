@@ -1,3 +1,4 @@
+import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * CustomerAutocomplete - Inline autocomplete for customer name fields
  * Shows suggestions from previous customers as user types (min 1 char)
@@ -15,6 +16,8 @@ interface CustomerAutocompleteProps {
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  id?: string;
+  name?: string;
 }
 
 export function CustomerAutocomplete({
@@ -23,7 +26,10 @@ export function CustomerAutocomplete({
   placeholder = "اسم الزبون",
   className,
   disabled = false,
+  id,
+  name,
 }: CustomerAutocompleteProps) {
+  const uiCopy = useDisplayCopy();
   const [isOpen, setIsOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -113,6 +119,8 @@ export function CustomerAutocomplete({
     <div ref={containerRef} className="relative">
       <Input
         ref={inputRef}
+        id={id}
+        name={name}
         value={value}
         onChange={(e) => handleInputChange(e.target.value)}
         onFocus={() => {
@@ -162,8 +170,8 @@ export function CustomerAutocomplete({
             ))}
           </div>
           <div className="border-t border-border/30 px-3 py-1.5 bg-muted/30">
-            <p className="text-[11px] text-muted-foreground text-center">
-              {isFetching ? "جاري البحث..." : `${suggestions.length} زبون سابق`}
+            <p className="text-[0.75rem] text-muted-foreground text-center">
+              {isFetching ? uiCopy("جاري البحث...") : uiCopy`${suggestions.length} زبون سابق`}
             </p>
           </div>
         </div>
