@@ -1,3 +1,4 @@
+import { businessDate } from "../shared/businessDate";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -55,6 +56,7 @@ vi.mock("./db", () => ({
     saleItems: { id: "id", storeId: "storeId", inventoryId: "inventoryId" },
     trash: { id: "id" },
     suppliers: { id: "id", storeId: "storeId" },
+    auditLog: { id: "audit.id", storeId: "audit.storeId", resource: "audit.resource", action: "audit.action", resourceId: "audit.resourceId" },
   },
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
@@ -72,7 +74,7 @@ vi.mock("drizzle-orm", () => ({
   sql: Object.assign(vi.fn(), { join: vi.fn() }),
 }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.periodGuard }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 vi.mock("./middleware/auditTrail", () => ({ auditPurchaseCreate: (opts: any) => opts.next(), auditPurchaseDelete: (opts: any) => opts.next() }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: vi.fn() }));
 vi.mock("./maintenanceWorkflow", () => ({ appendMaintenanceEvent: vi.fn() }));
@@ -102,16 +104,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.queue.length = 0;
   mocks.select.mockImplementation(chain);
-  mocks.values.mockResolvedValue({});
+  mocks.values.mockResolvedValue([{ affectedRows: 1 }]);
   mocks.insert.mockImplementation(() => ({ values: mocks.values }));
-  mocks.set.mockReturnValue({ where: vi.fn().mockResolvedValue({}) });
+  mocks.set.mockReturnValue({ where: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) });
   mocks.update.mockImplementation(() => ({ set: mocks.set }));
-  mocks.remove.mockImplementation(() => ({ where: vi.fn().mockResolvedValue({}) }));
+  mocks.remove.mockImplementation(() => ({ where: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) }));
   mocks.execute.mockResolvedValue([]);
   mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
   mocks.lock.mockImplementation(() => Promise.resolve(mocks.queue.shift() || []));
   mocks.periodGuard.mockResolvedValue(undefined);
-  mocks.cash.mockResolvedValue({ id: "cash-1" });
+  mocks.cash.mockResolvedValue({ id: "cash-1", sessionId: "session-a" });
   mocks.journal.mockResolvedValue({ id: "journal-1" });
 });
 
@@ -136,9 +138,12 @@ describe("legacy financial mutation containment", () => {
   });
 
   it("posts an IQD cash collection, lock and period validation with the transaction executor", async () => {
-    queue([{ id: "debt-1", storeId: "store-a", customerName: "عميل", currency: "IQD", totalAmount: "100000", paidAmount: "25000" }]);
+    queue(
+      [{ id: "debt-1", storeId: "store-a", customerName: "عميل", currency: "IQD", totalAmount: "100000", paidAmount: "25000" }],
+      [{ id: "session-a", storeId: "store-a", sessionDate: businessDate() }],
+    );
     await expect(debtRouter.createCaller(context).recordPayment({ debtId: "debt-1", amount: 25_000, paymentDate: "2026-09-18", paymentMethod: "cash" }))
-      .resolves.toMatchObject({ newStatus: "active", cashTransactionId: "cash-1", journalEntryId: "journal-1" });
+      .resolves.toMatchObject({ newStatus: "active", cashTransactionId: "cash-1", journalEntryId: "journal-1", effectiveDate: "2026-09-18", settlementDate: businessDate(), sessionId: "session-a" });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.periodGuard).toHaveBeenCalledWith({ storeId: "store-a", effectiveDate: "2026-09-18", executor: tx });
     expect(mocks.execute).not.toHaveBeenCalled();
@@ -150,7 +155,7 @@ describe("legacy financial mutation containment", () => {
   it("posts USD transfer collection to journal only and consistently passes the transaction executor", async () => {
     queue([{ id: "debt-usd", storeId: "store-a", customerName: "Customer", currency: "USD", totalAmount: "100", paidAmount: "0" }]);
     await expect(debtRouter.createCaller(context).recordPayment({ debtId: "debt-usd", amount: 40, paymentDate: "2026-09-18", paymentMethod: "transfer" }))
-      .resolves.toMatchObject({ newStatus: "active", cashTransactionId: null, journalEntryId: "journal-1" });
+      .resolves.toMatchObject({ newStatus: "active", cashTransactionId: null, journalEntryId: "journal-1", effectiveDate: "2026-09-18", settlementDate: null, sessionId: null });
     expect(mocks.cash).not.toHaveBeenCalled();
     expect(mocks.journal).toHaveBeenCalledWith(expect.objectContaining({ debitAmountIQD: 0, debitAmountUSD: 40, executor: tx }));
   });
@@ -193,8 +198,8 @@ describe("legacy financial mutation containment", () => {
   });
 
   it("rejects a sold purchase after its period guard and before destructive writes", async () => {
-    // Legacy purchases have no payment-terms row; exercise the real loader before the historical guard.
-    queue([], [{ id: "purchase-1", storeId: "store-a", purchaseDate: "2026-09-18", status: "sold" }], []);
+    // No dated corrections or payment-terms row; exercise both real evidence loaders before the historical guard.
+    queue([], [{ id: "purchase-1", storeId: "store-a", purchaseDate: "2026-09-18", status: "sold" }], [], []);
     await expect(supplierPurchasesRouter.createCaller(context).delete("purchase-1")).rejects.toMatchObject({ code: "BAD_REQUEST", message: "لا يمكن حذف شراء مباع. استخدم إجراء عكس موثق للحفاظ على التاريخ التشغيلي." });
     expect(mocks.periodGuard).toHaveBeenCalledWith({ storeId: "store-a", effectiveDate: "2026-09-18", executor: tx });
     expect(mocks.remove).not.toHaveBeenCalled();
@@ -202,21 +207,21 @@ describe("legacy financial mutation containment", () => {
   });
 
   it("rejects maintenance-linked, movement-linked, and sale-item-linked purchases instead of cascading history", async () => {
-    queue([], [{ id: "purchase-maint", storeId: "store-a", purchaseDate: "2026-09-18", status: "in_stock" }], [], [{ id: "maintenance-1" }]);
+    queue([], [{ id: "purchase-maint", storeId: "store-a", purchaseDate: "2026-09-18", status: "in_stock" }], [], [], [{ id: "maintenance-1" }]);
     await expect(supplierPurchasesRouter.createCaller(context).delete("purchase-maint")).rejects.toMatchObject({ code: "BAD_REQUEST", message: "لا يمكن حذف شراء مرتبط بسجل صيانة. استخدم إجراء عكس موثق للحفاظ على التاريخ التشغيلي." });
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.values).not.toHaveBeenCalled();
 
     vi.clearAllMocks(); mocks.queue.length = 0; mocks.select.mockImplementation(chain);
     mocks.periodGuard.mockResolvedValue(undefined); mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
-    queue([], [{ id: "purchase-move", storeId: "store-a", purchaseDate: "2026-09-18", status: "in_stock" }], [], [], [{ id: "move-1" }]);
+    queue([], [{ id: "purchase-move", storeId: "store-a", purchaseDate: "2026-09-18", status: "in_stock" }], [], [], [], [{ id: "move-1" }]);
     await expect(supplierPurchasesRouter.createCaller(context).delete("purchase-move")).rejects.toMatchObject({ code: "BAD_REQUEST", message: "لا يمكن حذف شراء مرتبط بحركات مخزون. استخدم إجراء عكس موثق للحفاظ على التاريخ التشغيلي." });
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.values).not.toHaveBeenCalled();
 
     vi.clearAllMocks(); mocks.queue.length = 0; mocks.select.mockImplementation(chain);
     mocks.periodGuard.mockResolvedValue(undefined); mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
-    queue([{ id: "inventory-1" }], [{ id: "purchase-sale", storeId: "store-a", purchaseDate: "2026-09-18", status: "in_stock" }], [], [], [], [{ id: "sale-item-1" }]);
+    queue([{ id: "inventory-1" }], [{ id: "purchase-sale", storeId: "store-a", purchaseDate: "2026-09-18", status: "in_stock" }], [], [], [], [], [{ id: "sale-item-1" }]);
     await expect(supplierPurchasesRouter.createCaller(context).delete("purchase-sale")).rejects.toMatchObject({ code: "BAD_REQUEST", message: "لا يمكن حذف شراء مرتبط بعنصر مبيعات. استخدم إجراء عكس موثق للحفاظ على التاريخ التشغيلي." });
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(mocks.values).not.toHaveBeenCalled();

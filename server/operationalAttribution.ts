@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { db, schema } from "./db";
+import type { ReadExecutor } from "./financePostingExecutor";
 
 export type OperationalAttribution = {
   userId: string;
@@ -14,8 +14,10 @@ export type OperationalAttribution = {
 export async function resolveOperationalAttribution(params: {
   storeId: string;
   userId: string;
-  executor?: any;
+  executor?: ReadExecutor;
 }): Promise<OperationalAttribution> {
+  // Importing the attribution contract alone needs no database/cache bootstrap.
+  const { db, schema } = await import("./db");
   const executor = params.executor || db;
   // Some isolated router tests supply a deliberately partial schema mock.
   // Production always has both tables; in a partial test executor the safe

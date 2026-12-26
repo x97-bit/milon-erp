@@ -47,6 +47,7 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   initialAccount?: DebtAccountSummary | null;
   initialDirection?: DebtDirection;
+  initialCurrency?: "IQD" | "USD";
   initialMovement?: {
     amount: string;
     description: string;
@@ -60,6 +61,7 @@ export function DebtAccountAdditionDialog({
   onOpenChange,
   initialAccount,
   initialDirection = "receivable",
+  initialCurrency = "IQD",
   initialMovement,
   onSaved,
 }: Props) {
@@ -72,7 +74,9 @@ export function DebtAccountAdditionDialog({
     initialAccount || null
   );
   const [direction, setDirection] = useState<DebtDirection>(initialDirection);
-  const [currency, setCurrency] = useState<"IQD" | "USD">("IQD");
+  const [currency, setCurrency] = useState<"IQD" | "USD">(
+    initialAccount ? initialAccount.currency === "USD" ? "USD" : "IQD" : initialCurrency
+  );
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [date, setDate] = useState(businessDate);
@@ -90,14 +94,14 @@ export function DebtAccountAdditionDialog({
         ? normalizeDebtDirection(initialAccount.direction)
         : initialDirection
     );
-    setCurrency(initialAccount?.currency === "USD" ? "USD" : "IQD");
+    setCurrency(initialAccount ? initialAccount.currency === "USD" ? "USD" : "IQD" : initialCurrency);
     setAmount(initialMovement?.amount || "");
     setDescription(initialMovement?.description || "");
     setNotes(initialMovement?.notes || "");
     setDate(businessDate());
     setRequestId(crypto.randomUUID());
     setError("");
-  }, [open, initialAccount?.id, initialAccount?.customerProfileId, initialDirection]);
+  }, [open, initialAccount?.id, initialAccount?.customerProfileId, initialAccount?.currency, initialAccount?.direction, initialDirection, initialCurrency]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

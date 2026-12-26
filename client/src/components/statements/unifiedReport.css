@@ -1,0 +1,384 @@
+.xm-unified-report {
+  --ur-border: var(--milon-line, #d8d4cd);
+  --ur-ink: var(--milon-ink, #303134);
+  --ur-muted: var(--milon-muted, #625e59);
+  --ur-surface: var(--milon-hover, #efede7);
+  color: var(--ur-ink);
+  font-size: 14px;
+  line-height: 1.65;
+  min-width: 0;
+  display: grid;
+  gap: 20px;
+  padding: 18px;
+  background: var(--background, #fff);
+  border: 1px solid var(--ur-border);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.xm-unified-report * {
+  box-sizing: border-box;
+}
+.xm-unified-report h2,
+.xm-unified-report h3,
+.xm-unified-report h4,
+.xm-unified-report p {
+  margin: 0;
+}
+.xm-unified-report h2 {
+  font-size: 23px;
+}
+.xm-unified-report h3 {
+  font-size: 17px;
+  margin-bottom: 8px;
+}
+.xm-unified-report h4 {
+  font-size: 18px;
+}
+.xm-unified-report button,
+.xm-unified-report input,
+.xm-unified-report__dialog button {
+  font: inherit;
+}
+.xm-unified-report button,
+.xm-unified-report__dialog button {
+  min-height: 42px;
+  border: 1px solid var(--ur-border, #d7e0ea);
+  border-radius: 9px;
+  padding: 8px 13px;
+  background: var(--background, #fff);
+  color: inherit;
+  cursor: pointer;
+}
+.xm-unified-report button:hover:not(:disabled) {
+  background: var(--ur-surface);
+}
+.xm-unified-report button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.xm-unified-report button:focus-visible,
+.xm-unified-report a:focus-visible,
+.xm-unified-report input:focus-visible,
+.xm-unified-report__scroll:focus-visible,
+.xm-unified-report summary:focus-visible,
+.xm-unified-report__dialog button:focus-visible {
+  outline: 3px solid var(--milon-focus, #ae303a);
+  outline-offset: 3px;
+}
+.xm-unified-report__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: start;
+}
+.xm-unified-report__header h3 {
+  margin-top: 8px;
+}
+.xm-unified-report__actions,
+.xm-unified-report__sections,
+.xm-unified-report__pagination,
+.xm-unified-report__roles {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.xm-unified-report__header p,
+.xm-unified-report__muted,
+.xm-unified-report__summary > p {
+  color: var(--ur-muted);
+}
+.xm-unified-report__profile {
+  padding: 14px;
+  background: var(--ur-surface);
+  border-radius: 12px;
+}
+.xm-unified-report dl,
+.xm-unified-report__dialog dl {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.xm-unified-report__profile dl {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.xm-unified-report dt,
+.xm-unified-report__dialog dt {
+  color: var(--ur-muted, #52657b);
+  font-size: 12px;
+}
+.xm-unified-report dd,
+.xm-unified-report__dialog dd {
+  margin: 0;
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.xm-unified-report__warning {
+  padding: 12px 15px;
+  border: 1px solid #e8c47d;
+  background: #fff8e7;
+  color: #79510c;
+  border-radius: 10px;
+}
+.xm-unified-report__warning p + p {
+  margin-top: 6px;
+}
+.xm-unified-report__currencies {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.xm-unified-report__currency {
+  border: 1px solid var(--ur-border);
+  border-radius: 12px;
+  padding: 15px;
+}
+.xm-unified-report__currency h4 {
+  margin-bottom: 12px;
+}
+.xm-unified-report__currency dl {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.xm-unified-report__currency dd {
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+}
+.xm-unified-report__additional {
+  margin-top: 12px;
+  border-top: 1px solid var(--ur-border);
+}
+.xm-unified-report__additional summary {
+  cursor: pointer;
+  padding-block: 10px;
+  color: var(--ur-muted);
+}
+.xm-unified-report__additional dd {
+  font-size: 14px;
+}
+.xm-unified-report__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.xm-unified-report__role {
+  border: 1px solid var(--ur-border);
+  border-radius: 9px;
+  padding: 9px 12px;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.xm-unified-report__role a {
+  color: #1554a1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.xm-unified-report__role small {
+  color: var(--ur-muted);
+}
+.xm-unified-report__sections {
+  border-block: 1px solid var(--ur-border);
+  padding-block: 12px;
+}
+.xm-unified-report__sections [aria-pressed="true"] {
+  background: var(--xm-torino-control-active, #303134);
+  border-color: var(--xm-torino-control-active-line, #303134);
+  color: #fff;
+}
+.xm-unified-report__filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.xm-unified-report__filters label {
+  display: grid;
+  gap: 5px;
+  min-width: 130px;
+  max-width: 100%;
+  font-weight: 600;
+}
+.xm-unified-report__filters input {
+  min-height: 42px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--ur-border);
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--background, #fff);
+  color: inherit;
+}
+.xm-unified-report__search {
+  flex: 1;
+  min-width: 190px !important;
+}
+.xm-unified-report__filters > .xm-unified-report__warning {
+  flex-basis: 100%;
+}
+.xm-unified-report__scope {
+  color: var(--ur-muted);
+  font-size: 12px;
+  padding-block: 8px;
+}
+.xm-unified-report__scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--ur-border);
+  border-radius: 10px;
+}
+.xm-unified-report table {
+  width: 100%;
+  min-width: 1380px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.xm-unified-report caption {
+  text-align: start;
+  background: var(--ur-surface);
+  padding: 8px 12px;
+}
+.xm-unified-report th,
+.xm-unified-report td {
+  text-align: start;
+  padding: 10px;
+  border-bottom: 1px solid var(--ur-border);
+  vertical-align: top;
+}
+.xm-unified-report th {
+  background: var(--ur-surface);
+  font-weight: 700;
+}
+.xm-unified-report td {
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+.xm-unified-report__description {
+  min-width: 170px;
+  max-width: 260px;
+}
+.xm-unified-report__pagination {
+  justify-content: center;
+  margin-top: 14px;
+}
+.xm-unified-report__pending {
+  text-align: center;
+  padding: 20px;
+  color: var(--ur-muted);
+}
+.xm-unified-report__pending button {
+  margin-top: 10px;
+}
+.xm-unified-report__dialog {
+  max-height: 85dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.xm-unified-report__dialog dl {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.xm-unified-report__dialog dd {
+  font-size: 14px;
+}
+@media (max-width: 640px) {
+  .xm-unified-report {
+    padding: 12px;
+    gap: 16px;
+    border-radius: 12px;
+  }
+  .xm-unified-report__header {
+    flex-direction: column;
+  }
+  .xm-unified-report__actions {
+    width: 100%;
+  }
+  .xm-unified-report__actions button {
+    flex: 1;
+  }
+  .xm-unified-report__currencies {
+    grid-template-columns: 1fr;
+  }
+  .xm-unified-report__filters label {
+    flex: 1;
+    min-width: 120px;
+  }
+  .xm-unified-report__filters button {
+    flex: 1;
+  }
+  .xm-unified-report__search {
+    flex-basis: 100% !important;
+  }
+  .xm-unified-report__sections button {
+    flex: 1 0 auto;
+  }
+  .xm-unified-report__profile dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .xm-unified-report__dialog dl {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .dark .xm-unified-report {
+    --ur-border: #3d4b5e;
+    --ur-ink: #e3eaf3;
+    --ur-muted: #b2c3d8;
+    --ur-surface: #1d2a3b;
+  }
+  .dark .xm-unified-report__role a {
+    color: #a2c8ff;
+  }
+}
+@media print {
+  .xm-unified-report__actions,
+  .xm-unified-report__filters,
+  .xm-unified-report__sections,
+  .xm-unified-report__pagination {
+    display: none !important;
+  }
+  .xm-unified-report__additional > dl {
+    display: grid !important;
+  }
+}
+
+.xm-unified-report {
+  grid-template-columns: minmax(0, 1fr);
+}
+.xm-unified-report > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.xm-unified-report__scroll {
+  min-width: 0;
+  width: 100%;
+  overscroll-behavior-inline: contain;
+}
+.xm-unified-report__filters select {
+  font: inherit;
+  color: inherit;
+  background: var(--background, #fff);
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--ur-border);
+  border-radius: 8px;
+  min-height: 42px;
+  padding: 7px;
+}
+.xm-unified-report__sections button {
+  max-width: 100%;
+  white-space: normal;
+}
+
+/* Four export actions remain readable without pushing the profile off-screen. */
+.xm-unified-report__actions {
+  max-width: 100%;
+}
+.xm-unified-report__actions button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -214,9 +214,10 @@ describe("Workspace v8 NewSale — presentation and protected sale flow", () => 
     expect(data).toMatchObject({ customerName: ACCOUNT.customerName, customerPhone: ACCOUNT.customerPhone, sellerName: "Synthetic operator", priceDinar: 25000, priceUSD: 0, saleType: "credit", paymentMethod: "cash", existingDebtId: ACCOUNT.id });
     expect(data.items?.[0]).toMatchObject({ inventoryId: ITEM.id, quantity: 1, priceDinar: 25000 });
     expect(data).not.toHaveProperty("existingDebtSummary"); expect(data).not.toHaveProperty("remainingAmount");
-    await act(async () => reject(new Error("Synthetic rejected response")));
+    await act(async () => reject(Object.assign(new Error("Synthetic rejected response"), { data: { code: "CONFLICT" } })));
     expect(draft()).toEqual(before); expect(q("[data-testid=pos-success-dialog]")).toBeNull();
     expect(dialog.textContent).toContain("your cart is preserved");
+    expect(q("[data-testid=pos-review-dialog]")).toBe(dialog); expect(q("[data-testid=pos-pending-recovery]")).toBeNull();
     await click(button("Return to edit", dialog)); await type("#pos-cust", "Different synthetic customer");
     expect(q<HTMLSelectElement>("#existing-debt-account-select")?.value).toBe("");
     await review(); expect(q("[data-testid=pos-review-debt-account]")?.textContent).not.toContain(ACCOUNT.id);

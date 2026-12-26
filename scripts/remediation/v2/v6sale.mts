@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {v2ledgerRouter} from '../../../server/v2ledgerRouter.ts';
+import {salesRouter} from '../../../server/salesRouter.ts';
+import {inventoryRouter} from '../../../server/inventoryRouter.ts';
+import {cashRegisterRouter} from '../../../server/cashRegisterRouter.ts';
+export default async function run({ctx,storeA,date,key,rows}:any){
+  process.env.XM_V2_DEVELOPMENT_GRANTS=JSON.stringify({[storeA]:['ledger']});
+  const api=v2ledgerRouter.createCaller(ctx()),sales=salesRouter.createCaller(ctx()),cash=cashRegisterRouter.createCaller(ctx());
+  const base=()=>({optIn:true as const,requestId:key(),approvalRef:'LAB-'+key()});
+  await api.configure({optIn:true,requestId:key(),cutoverDate:date,policyRef:'LAB-'+key(),seedDefaultChart:true});
+  await api.createPeriod({...base(),from:date,through:date});const cfg=await api.configuration({optIn:true});
+  const account=(code:string)=>cfg.accounts.find(a=>a.code===code&&a.currency==='IQD')!.id;
+  for(const [eventKey,dr,cr] of [['sale.cash','cash','sales'],['sale.cogs','cogs','inventory']])await api.map({...base(),currency:'IQD',eventKey,debitAccountId:account(dr),creditAccountId:account(cr)});
+  await cash.openSession({requestId:key(),openingBalanceIQD:500000});
+  const item=await inventoryRouter.createCaller(ctx()).create({requestId:key(),name:'ملحق اختبار الإلغاء',productType:'accessory',quantity:4,purchaseCurrency:'IQD',purchasePriceDinar:1000,purchasePricePerUnit:1000});
+  const sale=await sales.create({requestId:key(),sellerName:'Synthetic owner',customerName:'عميل عابر',guest:true,saleDate:date,saleType:'cash',paymentMethod:'cash',items:[{inventoryId:item.id,name:'ملحق اختبار الإلغاء',productType:'accessory',quantity:2,priceDinar:1500}]});
+  const original=await api.post({...base(),type:'sale',id:sale.id});
+  const lines=(id:string)=>rows('SELECT account_id a,currency c,debit_minor d,credit_minor k FROM xm_v2_ledger_lines WHERE store_id=? AND entry_id=? ORDER BY account_id',[storeA,id]);
+  const before=await lines(original.id);assert.equal(before.length,4);
+  const result=await sales.delete({id:sale.id,reason:'عكس موثق للبيع النقدي التجريبي'});assert.equal(result.cashRefund,3000);
+  const command={...base(),type:'sale_cancellation' as const,id:sale.id};const reversal=await api.post(command);assert.deepEqual(await api.post(command),reversal);
+  const inverse=await lines(reversal.id);assert.deepEqual(await lines(original.id),before);
+  assert.deepEqual(inverse,before.map((r:any)=>({...r,d:r.k,k:r.d})));
+  const [ref]=await rows('SELECT reversal_of original,effective_date dt FROM xm_v2_ledger_entries WHERE store_id=? AND id=?',[storeA,reversal.id]);assert.equal(ref.original,original.id);assert.equal(ref.dt,date);
+  const [balance]=await rows('SELECT quantity FROM inventory WHERE store_id=? AND id=?',[storeA,item.id]);assert.equal(balance.quantity,4);
+  const trial=await api.trialBalance({optIn:true,from:date,through:date});assert.ok(trial.totals.every(t=>t.differenceMinor==='0'));
+  const report=await api.reconciliation({optIn:true,from:date,through:date,types:['sale','sale_cancellation']});
+  assert.equal(report.independentSourceStatus,'MATCH');assert.equal(report.supportedPolicyStatus,'MATCH');assert.equal(report.checks.find((r:any)=>r.type==='reversal')?.verificationStatus,'MATCH');
+  return {originalLines:before.length,reversalLines:inverse.length,originalPreserved:true,inventory:4,refund:3000,cost:2000,difference:0,report:report.status,independent:report.independentSourceStatus,verified:report.supportedPolicyStatus,checks:report.checks.map((r:any)=>({type:r.type,status:r.status}))};
+}

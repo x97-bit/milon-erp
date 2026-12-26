@@ -4,10 +4,12 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  * Features: SVG wheel, smooth CSS animation, confetti particles, sound effects feel
  */
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Gift, X, Star, PartyPopper, Sparkles, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { trpc } from "@/lib/trpc";
+import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 
 interface Prize {
   id: number;
@@ -194,6 +196,10 @@ export function SpinWheelModal({
   invoiceTotal,
 }: SpinWheelModalProps) {
   const uiCopy = useDisplayCopy();
+  const { text } = useWorkspaceLanguage();
+  const utils = trpc.useUtils();
+  const spinLock = useRef(false);
+  const [error, setError] = useState("");
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState<SpinResult | null>(null);
   const [showResult, setShowResult] = useState(false);
@@ -221,7 +227,8 @@ export function SpinWheelModal({
   }, [spinning]);
 
   const handleSpin = useCallback(async () => {
-    if (spinning) return;
+    if (spinLock.current || spinning || error) return;
+    spinLock.current = true;
     setSpinning(true);
     setShowResult(false);
     setShowConfetti(false);
@@ -256,12 +263,34 @@ export function SpinWheelModal({
         }
       }, 5000);
     } catch (err: any) {
-      setSpinning(false);
-      console.error("Spin error:", err);
+      setResult(null);
+      setError(err?.message || text("تعذر تأكيد نتيجة الدوران", "Could not confirm the spin result"));
+      try {
+        // Reconcile reads, not mutations. Invoice eligibility cannot be verified
+        // by this modal, so a rejected invoice must not offer a stale retry.
+        const [freshPrizes] = await Promise.all([
+          utils.loyalty.wheel.prizes.fetch(),
+          utils.sales.invalidate(),
+          utils.inventory.invalidate(),
+        ]);
+        setPrizes(freshPrizes.map(prize => ({ id: prize.id, name: prize.nameAr, color: prize.color })));
+      } catch {
+        setError(`${err?.message || text("تعذر تأكيد نتيجة الدوران", "Could not confirm the spin result")} ${text("تعذر تحديث البيانات.", "Could not refresh the data.")}`);
+      } finally {
+        setSpinning(false);
+      }
     }
-  }, [spinning, rotation, displayPrizes, onSpin]);
+  }, [spinning, error, rotation, displayPrizes, onSpin, utils, text]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      spinLock.current = false;
+      setError("");
+    }
+  }, [isOpen]);
 
   const handleClose = () => {
+    if (spinning) return;
     setResult(null);
     setShowResult(false);
     setShowConfetti(false);
@@ -365,11 +394,16 @@ export function SpinWheelModal({
 
           {/* Action Area */}
           <div className="relative z-10 mt-2">
+            {error && <div role="alert" className="mb-3 rounded-lg border border-destructive p-3 text-destructive">
+              <p dir="auto">{error}</p>
+              <p>{text("لم تُؤكد أي جائزة. أغلق النافذة وتحقق من الفاتورة والمخزون قبل محاولة جديدة. لن يُعاد إرسال الدوران تلقائياً.", "No prize was confirmed. Close this window and verify the invoice and stock before a new attempt. The spin will not be resent automatically.")}</p>
+            </div>}
             {!showResult ? (
               <motion.div whileTap={{ scale: 0.97 }}>
                 <Button
                   onClick={handleSpin}
-                  disabled={spinning}
+                  disabled={spinning || !!error}
+                  aria-busy={spinning}
                   className="w-full h-14 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-600 hover:via-orange-600 hover:to-amber-600 text-white font-bold text-lg rounded-2xl shadow-[0_4px_20px_rgba(245,158,11,0.4)] disabled:opacity-50 disabled:shadow-none transition-all border border-amber-400/30"
                 >
                   {spinning ? (

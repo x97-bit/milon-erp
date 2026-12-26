@@ -1,53 +1,29 @@
+import DevelopmentPanels from "@/components/v2/DevelopmentPanels";
+import { CashWithdrawDialog } from "@/components/cash/CashWithdrawDialog";
+import { CashDepositDialog } from "@/components/cash/CashDepositDialog";
+import { CashCloseResultDialog } from "@/components/cash/CashCloseResultDialog";
+import { CashCloseDialog } from "@/components/cash/CashCloseDialog";
+import { CashOpenDialog } from "@/components/cash/CashOpenDialog";
+import { useCashRegisterData } from "@/components/cash/useCashRegisterData";
+import { useCashRegisterWorkflow } from "@/components/cash/useCashRegisterWorkflow";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
-import { useMemo, useState } from "react";
-import { trpc } from "@/lib/trpc";
-import { businessDate } from "@shared/businessDate";
+import { useMemo } from "react";
+
+
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+
+
+
 import { OperationalQueryState } from "@/components/OperationalQueryState";
 import { CounterPage, CounterPageHeader, CounterPanel, CounterToolbar } from "@/components/counter/CounterPage";
-import { CashCountFields } from "@/components/cash/CashCountFields";
+
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import "@/styles/pearl-07-cash.css";
-import {
-  cashCountNote,
-  cashCountTotals,
-  describeDifference,
-  emptyCashCount,
-  formatBaghdadTime,
-  formatIqd,
-  formatUsd,
-  openingGap,
-  type CashCount,
-} from "@/lib/cashCount";
-import { toast } from "sonner";
-import {
-  Wallet,
-  DollarSign,
-  ArrowDownCircle,
-  ArrowUpCircle,
-  Lock,
-  Unlock,
-  Clock,
-  TrendingUp,
-  TrendingDown,
-  History,
-  AlertTriangle,
-  CheckCircle2,
-  ShieldCheck,
-  ListChecks,
-} from "lucide-react";
+import { describeDifference, formatBaghdadTime, formatIqd, formatUsd } from "@/lib/cashCount";
+
+import { Wallet, DollarSign, ArrowDownCircle, ArrowUpCircle, Lock, Unlock, Clock, TrendingUp, TrendingDown, History, AlertTriangle, CheckCircle2, ShieldCheck, ListChecks } from "lucide-react";
 
 const TXN_TYPE_LABELS: Record<string, string> = {
   sale: "مبيعات",
@@ -167,17 +143,6 @@ const OPERATOR_STAFF_RULES_EN = [
   STAFF_RULES_EN[6],
 ] as const;
 
-type CloseResult = {
-  sessionDate: string;
-  actualIQD: number;
-  actualUSD: number;
-  // null when the server hides balances from a till operator (blind close).
-  expectedIQD: number | null;
-  expectedUSD: number | null;
-  differenceIQD: number | null;
-  differenceUSD: number | null;
-};
-
 function differenceTone(iqd: number, usd: number) {
   if (iqd === 0 && usd === 0) return "match" as const;
   if (iqd < 0 || usd < 0) return "short" as const;
@@ -196,7 +161,6 @@ export default function CashRegister() {
         .replace(/متطابق/g, "Matched")
         .replace(/ و/g, " and ")
     );
-  const utils = trpc.useUtils();
   const { isAdmin, permissions } = usePermissions();
   // Deposits/withdrawals and balances need accounting permissions. Opening and
   // closing by count is also open to an employee the owner allowed to operate
@@ -206,57 +170,7 @@ export default function CashRegister() {
   const canViewBalances = isAdmin || Boolean(permissions.accountingView);
   const canOperate = canManageCash || permissions.cashRegisterOperate === true;
   const operatorOnly = !canViewBalances;
-  const fullSessionQuery = trpc.cashRegister.activeSession.useQuery(undefined, {
-    enabled: canViewBalances,
-    refetchInterval: 60_000,
-    refetchOnWindowFocus: true,
-  });
-  const tillStatusQuery = trpc.cashRegister.tillStatus.useQuery(undefined, {
-    enabled: operatorOnly,
-    refetchInterval: 60_000,
-    refetchOnWindowFocus: true,
-  });
-  const sessionQuery = canViewBalances ? fullSessionQuery : tillStatusQuery;
-  const { isLoading: sessionLoading, isFetching: sessionRefreshing, isError: sessionError } = sessionQuery;
-  const retrySession = () => sessionQuery.refetch();
-  const session = canViewBalances ? fullSessionQuery.data : undefined;
-  const operatorSession = operatorOnly ? (tillStatusQuery.data?.session ?? null) : null;
-  const currentSession = canViewBalances ? (session ?? null) : operatorSession;
-  const {
-    data: transactions,
-    isLoading: transactionsLoading,
-    isFetching: transactionsRefreshing,
-    isError: transactionsError,
-    refetch: retryTransactions,
-  } = trpc.cashRegister.transactions.useQuery(undefined, {
-    enabled: canViewBalances && !!session && !sessionError,
-  });
-  const {
-    data: history,
-    isLoading: historyLoading,
-    isFetching: historyRefreshing,
-    isError: historyError,
-    refetch: retryHistory,
-  } = trpc.cashRegister.history.useQuery(undefined, {
-    enabled: canViewBalances,
-  });
-  const closedHistory = history?.filter(entry => entry.status === "closed");
-  const lastClosed = closedHistory?.[0] ?? null;
-  const operatorLastClose = tillStatusQuery.data?.lastClose ?? null;
-  const lastClose = canViewBalances
-    ? lastClosed && lastClosed.closingBalanceIQD != null
-      ? {
-          iqd: Number(lastClosed.closingBalanceIQD) || 0,
-          usd: Number(lastClosed.closingBalanceUSD) || 0,
-        }
-      : null
-    : operatorLastClose
-      ? { iqd: operatorLastClose.iqd, usd: operatorLastClose.usd }
-    : null;
-
-  const today = businessDate();
-  const isStale = Boolean(currentSession && currentSession.sessionDate !== today);
-  const canPostCash = canManageCash && Boolean(currentSession) && !isStale && !sessionRefreshing && !sessionError;
+  const { fullSessionQuery, tillStatusQuery, sessionQuery, sessionLoading, sessionRefreshing, sessionError, retrySession, session, operatorSession, currentSession, transactions, transactionsLoading, transactionsRefreshing, transactionsError, retryTransactions, history, historyLoading, historyRefreshing, historyError, retryHistory, closedHistory, lastClosed, operatorLastClose, lastClose, today, isStale, canPostCash } = useCashRegisterData({canViewBalances, canManageCash, operatorOnly});
   const staleNextStep = locale === "ckb"
     ? "پارەی نەقد بژمێرە و قاسەی پێشوو دابخە، پاشان قاسەی ئەمڕۆ بکەرەوە. تا ئەو کاتە هیچ وەرگرتن یان پێدانی پارەی نەقد تۆمار ناکرێت؛ بینین و ژماردن و داخستن بەردەستن."
     : text(
@@ -264,160 +178,7 @@ export default function CashRegister() {
         "Count cash and close the previous till, then open today's till. No new cash receipts or payouts until then; viewing, counting and closing remain available."
       );
 
-  // Open
-  const [showOpen, setShowOpen] = useState(false);
-  const [openCount, setOpenCount] = useState<CashCount>(() => emptyCashCount());
-  const [openNotes, setOpenNotes] = useState("");
-  const openResult = cashCountTotals(openCount);
-  const gap = openResult.touched && !openResult.error ? openingGap(openResult, lastClose) : null;
-  const openNeedsReason = Boolean(gap) && openNotes.trim().length < 3;
-
-  // Close (count first, result after)
-  const [showClose, setShowClose] = useState(false);
-  const [closeCount, setCloseCount] = useState<CashCount>(() => emptyCashCount());
-  const [closeNotes, setCloseNotes] = useState("");
-  const [closeConfirmed, setCloseConfirmed] = useState(false);
-  const [closeResult, setCloseResult] = useState<CloseResult | null>(null);
-  const closeTotals = cashCountTotals(closeCount);
-
-  // Keep each cash operation's draft independent when its dialog is dismissed.
-  const [txnIQD, setTxnIQD] = useState("");
-  const [txnUSD, setTxnUSD] = useState("");
-  const [txnDesc, setTxnDesc] = useState("");
-  const [withdrawIQD, setWithdrawIQD] = useState("");
-  const [withdrawUSD, setWithdrawUSD] = useState("");
-  const [withdrawDesc, setWithdrawDesc] = useState("");
-  const [showDeposit, setShowDeposit] = useState(false);
-  const [showWithdraw, setShowWithdraw] = useState(false);
-
-  const resetOpen = () => {
-    setOpenCount(emptyCashCount());
-    setOpenNotes("");
-  };
-  const resetClose = () => {
-    setCloseCount(emptyCashCount());
-    setCloseNotes("");
-    setCloseConfirmed(false);
-  };
-
-  const openMutation = trpc.cashRegister.openSession.useMutation({
-    onSuccess: () => {
-      toast.success(
-        text("تم فتح قاصة اليوم؛ يمكن الآن تسجيل المبيعات", "Today's till is open; sales can now be recorded")
-      );
-      utils.cashRegister.invalidate();
-      setShowOpen(false);
-      resetOpen();
-    },
-    onError: e => toast.error(e.message),
-  });
-
-  const closeMutation = trpc.cashRegister.closeSession.useMutation({
-    onSuccess: result => {
-      utils.cashRegister.invalidate();
-      setShowClose(false);
-      resetClose();
-      setCloseResult({
-        sessionDate: result.sessionDate,
-        expectedIQD: result.expectedIQD,
-        expectedUSD: result.expectedUSD,
-        actualIQD: result.actualIQD,
-        actualUSD: result.actualUSD,
-        differenceIQD: result.differenceIQD,
-        differenceUSD: result.differenceUSD,
-      });
-    },
-    onError: e => toast.error(e.message),
-  });
-
-  const depositMutation = trpc.cashRegister.deposit.useMutation({
-    onSuccess: () => {
-      toast.success(text("تم تسجيل الإيداع", "Deposit recorded"));
-      utils.cashRegister.invalidate();
-      setShowDeposit(false);
-      setTxnIQD("");
-      setTxnUSD("");
-      setTxnDesc("");
-    },
-    onError: e => toast.error(e.message),
-  });
-
-  const withdrawMutation = trpc.cashRegister.withdraw.useMutation({
-    onSuccess: () => {
-      toast.success(text("تم تسجيل السحب", "Withdrawal recorded"));
-      utils.cashRegister.invalidate();
-      setShowWithdraw(false);
-      setWithdrawIQD("");
-      setWithdrawUSD("");
-      setWithdrawDesc("");
-    },
-    onError: e => toast.error(e.message),
-  });
-
-  const submitOpen = () => {
-    if (sessionRefreshing || sessionError || !canOperate || currentSession || openMutation.isPending) return;
-    if (openResult.error) {
-      toast.error(openResult.error);
-      return;
-    }
-    if (!openResult.touched) {
-      toast.error(
-        text("عُدّ النقد الموجود وأدخله، حتى لو كان صفراً", "Count and enter the cash present, even if it is zero")
-      );
-      return;
-    }
-    if (openNeedsReason) {
-      toast.error(
-        text(
-          "الرصيد الافتتاحي يختلف عن آخر إغلاق؛ اكتب السبب",
-          "Opening cash differs from the previous close; enter a reason"
-        )
-      );
-      return;
-    }
-    openMutation.mutate({
-      openingBalanceIQD: openResult.iqd,
-      openingBalanceUSD: openResult.usd,
-      notes: cashCountNote("فتح", openResult, openNotes),
-    });
-  };
-
-  const submitClose = () => {
-    if (sessionRefreshing || sessionError || !canOperate || !currentSession || closeMutation.isPending) return;
-    if (closeTotals.error) {
-      toast.error(closeTotals.error);
-      return;
-    }
-    if (!closeTotals.touched) {
-      toast.error(text("عُدّ النقد الموجود وأدخله قبل الإغلاق", "Count and enter the cash present before closing"));
-      return;
-    }
-    if (!closeConfirmed) {
-      toast.error(text("أكّد أن العدّ تم ورقةً ورقة", "Confirm that cash was counted note by note"));
-      return;
-    }
-    closeMutation.mutate({
-      closingBalanceIQD: closeTotals.iqd,
-      closingBalanceUSD: closeTotals.usd,
-      notes: cashCountNote("إغلاق", closeTotals, closeNotes),
-    });
-  };
-
-  const txnAmountIQD = /^\d*$/.test(txnIQD.trim()) ? Number(txnIQD.trim() || 0) : NaN;
-  const txnAmountUSD = /^\d*(\.\d{1,2})?$/.test(txnUSD.trim()) ? Number(txnUSD.trim() || 0) : NaN;
-  const txnValid =
-    Number.isFinite(txnAmountIQD) &&
-    Number.isFinite(txnAmountUSD) &&
-    (txnAmountIQD > 0 || txnAmountUSD > 0) &&
-    txnDesc.trim().length >= 3;
-
-  const withdrawAmountIQD = /^\d*$/.test(withdrawIQD.trim()) ? Number(withdrawIQD.trim() || 0) : NaN;
-  const withdrawAmountUSD = /^\d*(\.\d{1,2})?$/.test(withdrawUSD.trim()) ? Number(withdrawUSD.trim() || 0) : NaN;
-  const withdrawValid =
-    Number.isFinite(withdrawAmountIQD) &&
-    Number.isFinite(withdrawAmountUSD) &&
-    (withdrawAmountIQD > 0 || withdrawAmountUSD > 0) &&
-    withdrawDesc.trim().length >= 3;
+  const { showOpen, setShowOpen, openCount, setOpenCount, openNotes, setOpenNotes, openResult, gap, openNeedsReason, showClose, setShowClose, closeCount, setCloseCount, closeNotes, setCloseNotes, closeConfirmed, setCloseConfirmed, closeResult, setCloseResult, closeTotals, txnIQD, setTxnIQD, txnUSD, setTxnUSD, txnDesc, setTxnDesc, withdrawIQD, setWithdrawIQD, withdrawUSD, setWithdrawUSD, withdrawDesc, setWithdrawDesc, showDeposit, setShowDeposit, showWithdraw, setShowWithdraw, resetOpen, resetClose, openMutation, closeMutation, depositMutation, withdrawMutation, submitOpen, submitClose, txnAmountIQD, txnAmountUSD, txnValid, withdrawAmountIQD, withdrawAmountUSD, withdrawValid } = useCashRegisterWorkflow({lastClose, sessionRefreshing, sessionError, currentSession, canOperate, text});
 
   const openingSummary = useMemo(() => {
     if (!lastClose) return null;
@@ -435,6 +196,7 @@ export default function CashRegister() {
           title={text("القاصة", "Cash register")}
           subtitle={text("جلسة النقد اليومية وحالة تشغيل البيع.", "Daily cash session and sales availability.")}
         />
+        {import.meta.env.MODE === 'development' && <DevelopmentPanels section="cash" />}
         <CounterPanel title={text("حالة الاتصال بالقاصة", "Till connection status")}>
           <OperationalQueryState
             kind="error"
@@ -814,6 +576,16 @@ export default function CashRegister() {
                   </p>
                 ) : (
                   <div className="counter-table-wrap">
+                    {transactions.length >= 50 && (
+                      <p role="note" className="mb-3 text-sm text-[var(--pearl-cash-muted)]">
+                        {locale === "ckb"
+                          ? "لیستەکە گەیشتووەتە سنووری داواکاری (50 جووڵە)؛ ڕەنگە هەموو جووڵەکانی ئەم قاسەیە نەگرێتەوە."
+                          : text(
+                              "بلغت القائمة حد الطلب (50 حركة)؛ قد لا تشمل جميع حركات هذه القاصة.",
+                              "The list reached the request limit (50 movements); it may not include every movement in this till."
+                            )}
+                      </p>
+                    )}
                     <div
                       className="pearl-cash-ledger"
                       role="table"
@@ -1077,475 +849,15 @@ export default function CashRegister() {
       ) : null}
 
       </div>
-      <Dialog
-        open={showOpen}
-        onOpenChange={open => {
-          if (openMutation.isPending) return;
-          setShowOpen(open);
-          if (!open) resetOpen();
-        }}
-      >
-        <DialogContent className="pearl-cash-dialog pearl-cash-count-dialog" dir={isRtl ? "rtl" : "ltr"}>
-          <DialogHeader className="pearl-cash-dialog-header">
-            <DialogTitle>{text("فتح قاصة اليوم", "Open today's till")}</DialogTitle>
-            <DialogDescription>
-              {text(
-                "عُدّ النقد الموجود في المحل الآن وأدخله. يبدأ البيع بعد الفتح مباشرة.",
-                "Count and enter the cash physically present in the store. Sales start after opening."
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="pearl-cash-dialog-body milon-v8-dialog-body">
-            {openingSummary ? (
-              <p className="border border-[var(--pearl-cash-ink)] bg-[var(--pearl-cash-ground)] px-3 py-2 text-sm">
-                {text("آخر إغلاق مسجّل:", "Last recorded closing count:")}{" "}
-                <bdi dir="ltr" className="counter-num font-bold">
-                  {openingSummary}
-                </bdi>
-              </p>
-            ) : null}
-            <CashCountFields
-              idPrefix="open"
-              count={openCount}
-              onChange={setOpenCount}
-              disabled={openMutation.isPending}
-            />
-            {gap ? (
-              <div
-                role="alert"
-                className="border border-[var(--pearl-cash-warning)] bg-[var(--pearl-cash-ground)] p-3 text-sm text-[var(--pearl-cash-ink)]"
-              >
-                <p className="font-bold">
-                  {text("العدّ يختلف عن آخر إغلاق:", "Count differs from previous close:")}{" "}
-                  {displayDifference(describeDifference(gap))}
-                </p>
-                <p className="mt-1 text-xs text-[var(--pearl-cash-muted)]">
-                  {text(
-                    "النقد يبقى في المحل بين الإغلاق والفتح؛ اكتب سبب الاختلاف (إلزامي).",
-                    "Cash remains in the store between close and open; record the reason for the discrepancy (required)."
-                  )}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {OPENING_GAP_REASONS.map((reason, index) => (
-                    <button
-                      key={reason}
-                      type="button"
-                      disabled={openMutation.isPending}
-                      onClick={() => setOpenNotes(reason)}
-                      className="min-h-11 border border-[var(--pearl-cash-warning)] bg-[var(--milon-surface)] px-2.5 py-1 text-xs font-bold text-[var(--pearl-cash-ink)] hover:bg-[var(--pearl-cash-ground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pearl-cash-warning)]"
-                    >
-                      {text(reason, OPENING_GAP_REASONS_EN[index])}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-            <div>
-              <label htmlFor="open-notes" className="mb-1 block text-sm font-bold">
-                {gap ? text("سبب الاختلاف *", "Discrepancy reason *") : text("ملاحظات", "Notes")}
-              </label>
-              <Textarea
-                id="open-notes"
-                name="open-notes"
-                rows={2}
-                value={openNotes}
-                disabled={openMutation.isPending}
-                aria-describedby={gap ? "open-reason-help" : undefined}
-                aria-invalid={Boolean(gap && openNotes.length > 0 && openNeedsReason)}
-                onChange={e => setOpenNotes(e.target.value)}
-                placeholder={
-                  gap
-                    ? text(
-                        "مثال: سحب المالك 100,000 بعد إغلاق الأمس",
-                        "Example: the owner withdrew 100,000 after yesterday’s close"
-                      )
-                    : text("ملاحظات اختيارية", "Optional notes")
-                }
-                className="rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-              {gap ? <p id="open-reason-help" className="milon-v8-muted mt-2">{text("اكتب سبباً من 3 أحرف على الأقل.", "Enter a reason of at least 3 characters.")}</p> : null}
-            </div>
-            {openMutation.error ? <p role="alert" className="milon-v8-status--danger">{openMutation.error.message}</p> : null}
-          </div>
-          <DialogFooter className="pearl-cash-dialog-footer milon-v8-dialog-footer">
-            <div className="w-full min-w-0" aria-label={text("العدّ المراد حفظه", "Count to be saved")}>
-              <p className="milon-v8-muted">{text("العدّ المراد حفظه", "Count to be saved")}</p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                <bdi dir="ltr" className="milon-v8-number font-bold">{formatIqd(openResult.iqd)}</bdi>
-                <bdi dir="ltr" className="milon-v8-number font-bold">{formatUsd(openResult.usd)}</bdi>
-              </div>
-            </div>
-            <Button
-              className="counter-action-primary w-full"
-              onClick={submitOpen}
-              disabled={sessionRefreshing || sessionError || Boolean(currentSession) || openMutation.isPending || Boolean(openResult.error) || openNeedsReason}
-            >
-              {openMutation.isPending
-                ? text("جارٍ الفتح...", "Opening...")
-                : text("فتح القاصة بـ IQD / USD", "Open till with IQD / USD")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CashOpenDialog {...{ openingSummary, showOpen, setShowOpen, openCount, setOpenCount, openNotes, setOpenNotes, openResult, gap, openNeedsReason, resetOpen, openMutation, submitOpen, sessionRefreshing, sessionError, currentSession, today, isRtl, text, displayDifference }} />
 
-      <Dialog
-        open={showClose}
-        onOpenChange={open => {
-          if (closeMutation.isPending) return;
-          setShowClose(open);
-          if (!open) resetClose();
-        }}
-      >
-        <DialogContent className="pearl-cash-dialog pearl-cash-count-dialog" dir={isRtl ? "rtl" : "ltr"}>
-          <DialogHeader className="pearl-cash-dialog-header">
-            <DialogTitle>
-              {isStale
-                ? text(
-                    uiCopy`إغلاق قاصة يوم ${currentSession?.sessionDate ?? uiCopy("سابق")}`,
-                    `Close till for ${currentSession?.sessionDate ?? "earlier day"}`
-                  )
-                : text("إغلاق القاصة", "Close till")}
-            </DialogTitle>
-            <DialogDescription>
-              {operatorOnly
-                ? text(
-                    "عُدّ النقد الموجود الآن وأدخله كما هو. يُحفظ عدّك ويراجع صاحب المتجر المطابقة.",
-                    "Count the cash physically present and enter it as it is. Your count is saved and the store owner reviews reconciliation."
-                  )
-                : text(
-                    "عُدّ النقد الموجود الآن قبل أي شيء. يظهر الرصيد المتوقع والفرق بعد تأكيد العدّ.",
-                    "Count the cash physically present first. Expected balance and difference appear only after confirming the count."
-                  )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="pearl-cash-dialog-body milon-v8-dialog-body">
-            <CashCountFields
-              idPrefix="close"
-              count={closeCount}
-              onChange={setCloseCount}
-              disabled={closeMutation.isPending}
-            />
-            <div>
-              <label htmlFor="close-notes" className="mb-1 block text-sm font-bold">
-                {text("ملاحظات", "Notes")}
-              </label>
-              <Textarea
-                id="close-notes"
-                name="close-notes"
-                rows={2}
-                value={closeNotes}
-                disabled={closeMutation.isPending}
-                onChange={e => setCloseNotes(e.target.value)}
-                placeholder={text(
-                  "اختيارية؛ اكتب هنا سبب أي فرق تعرفه",
-                  "Optional; record any known reason for a discrepancy"
-                )}
-                className="rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <label className="pearl-cash-count-confirm">
-              <input
-                type="checkbox"
-                className="pearl-cash-confirm-checkbox"
-                checked={closeConfirmed}
-                disabled={closeMutation.isPending}
-                onChange={e => setCloseConfirmed(e.target.checked)}
-              />
-              <span>
-                {text(
-                  "عددتُ النقد ورقةً ورقة، والمبلغ المدخل هو الموجود فعلاً.",
-                  "I counted the cash note by note, and the entered amount is physically present."
-                )}
-              </span>
-            </label>
-            {closeMutation.error ? <p role="alert" className="milon-v8-status--danger">{closeMutation.error.message}</p> : null}
-          </div>
-          <DialogFooter className="pearl-cash-dialog-footer milon-v8-dialog-footer">
-            <div className="w-full min-w-0" aria-label={text("العدّ المراد حفظه", "Count to be saved")}>
-              <p className="milon-v8-muted">{text("العدّ المراد حفظه", "Count to be saved")}</p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                <bdi dir="ltr" className="milon-v8-number font-bold">{formatIqd(closeTotals.iqd)}</bdi>
-                <bdi dir="ltr" className="milon-v8-number font-bold">{formatUsd(closeTotals.usd)}</bdi>
-              </div>
-            </div>
-            <Button
-              className="w-full !border-[var(--pearl-cash-danger)] !bg-[var(--pearl-cash-danger)] !text-white hover:!bg-[var(--pearl-cash-danger)]"
-              variant="destructive"
-              onClick={submitClose}
-              disabled={sessionRefreshing || sessionError || !currentSession || closeMutation.isPending || Boolean(closeTotals.error) || !closeConfirmed}
-            >
-              {closeMutation.isPending
-                ? text("جارٍ الإغلاق...", "Closing...")
-                : text("تأكيد العدّ وإغلاق القاصة", "Confirm count and close till")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CashCloseDialog {...{ operatorOnly, showClose, setShowClose, closeCount, setCloseCount, closeNotes, setCloseNotes, closeConfirmed, setCloseConfirmed, closeTotals, resetClose, closeMutation, submitClose, sessionRefreshing, sessionError, currentSession, isStale, isRtl, text }} />
 
-      <Dialog
-        open={Boolean(closeResult)}
-        onOpenChange={open => {
-          if (!open) setCloseResult(null);
-        }}
-      >
-        <DialogContent
-          className="pearl-cash-dialog pearl-cash-result-dialog"
-          dir={isRtl ? "rtl" : "ltr"}
-          data-testid="cash-close-result"
-        >
-          <DialogHeader className="text-start">
-            <DialogTitle className="flex items-center gap-2">
-              <ListChecks className="h-5 w-5 text-[var(--pearl-cash-ink)]" aria-hidden="true" />
-              {text("نتيجة إغلاق قاصة", "Till close result")} {closeResult ? formatDate(closeResult.sessionDate) : ""}
-            </DialogTitle>
-            <DialogDescription>
-              {text("تم الإغلاق وحُفظ العدّ في السجل.", "The till is closed and the count is saved in the record.")}
-            </DialogDescription>
-          </DialogHeader>
-          {closeResult ? (
-            <div className="space-y-3">
-              <div className="milon-v8-scroll overflow-x-auto border border-[var(--pearl-cash-line)]" role="region" tabIndex={0} aria-label={text("مراجعة نتيجة إغلاق القاصة بالعملتين", "Review till close result in both currencies")}>
-              <div role="table" aria-label={text("نتيجة إغلاق القاصة", "Till close result")} className="min-w-[28rem]">
-                <div role="row" className="grid grid-cols-3 bg-[var(--pearl-cash-ground)] px-3 py-2 text-xs font-extrabold text-[var(--pearl-cash-muted)]">
-                  <span role="columnheader">{text("البند", "Item")}</span>
-                  <span role="columnheader" className="text-center">IQD</span>
-                  <span role="columnheader" className="text-center">USD</span>
-                </div>
-                {(() => {
-                  const rows: Array<readonly [string, number, number]> = [
-                    ["المعدود", closeResult.actualIQD, closeResult.actualUSD],
-                  ];
-                  if (!resultHidden) {
-                    rows.push(["المتوقع", closeResult.expectedIQD ?? 0, closeResult.expectedUSD ?? 0]);
-                    rows.push(["الفرق", closeResult.differenceIQD ?? 0, closeResult.differenceUSD ?? 0]);
-                  }
-                  return rows;
-                })().map(([label, iqd, usd]) => (
-                  <div
-                    key={label}
-                    role="row"
-                    className="grid grid-cols-3 items-center border-t border-[var(--pearl-cash-line)] px-3 py-2 text-sm"
-                  >
-                    <span role="rowheader" className="font-bold">
-                      {text(label, label === "المعدود" ? "Counted" : label === "المتوقع" ? "Expected" : "Difference")}
-                    </span>
-                    <span role="cell" className="counter-num break-words text-center">
-                      {label === "الفرق" && iqd > 0 ? "+" : ""}
-                      {Math.round(iqd).toLocaleString("en-US")}
-                    </span>
-                    <span role="cell" className="counter-num break-words text-center">
-                      {label === "الفرق" && usd > 0 ? "+" : ""}
-                      {(Math.round(usd * 100) / 100).toLocaleString("en-US")}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              </div>
-              {resultHidden ? (
-                <p
-                  role="status"
-                  data-testid="cash-close-result-hidden"
-                  className="border border-[var(--pearl-cash-ink)] bg-[var(--pearl-cash-ground)] px-3 py-2 text-sm font-bold"
-                >
-                  {text(
-                    "حُفظ عدّك. يراجع صاحب المتجر المطابقة، ويصله تنبيه تلقائي بأي عجز أو فائض.",
-                    "Your count is saved. The store owner reviews reconciliation and receives automatic shortage or surplus alerts."
-                  )}
-                </p>
-              ) : (
-                <p
-                  role="status"
-                  className={`border px-3 py-2 text-sm font-bold ${resultTone === "match" ? "border-[var(--pearl-cash-success)] bg-[var(--pearl-cash-ground)] text-[var(--pearl-cash-success)]" : resultTone === "over" ? "border-[var(--pearl-cash-ink)] bg-[var(--pearl-cash-ground)] text-[var(--pearl-cash-ink)]" : "border-[var(--pearl-cash-danger)] bg-[var(--pearl-cash-ground)] text-[var(--pearl-cash-danger)]"}`}
-                >
-                  {resultTone === "match"
-                    ? text("متطابق: العدّ يساوي المتوقع.", "Matched: counted cash equals the expected amount.")
-                    : text(
-                        uiCopy`${describeDifference({ iqd: closeResult.differenceIQD ?? 0, usd: closeResult.differenceUSD ?? 0 })}. وصل تنبيه بالفرق إلى صاحب المتجر.`,
-                        `${displayDifference(describeDifference({ iqd: closeResult.differenceIQD ?? 0, usd: closeResult.differenceUSD ?? 0 }))}. The store owner was notified of the difference.`
-                      )}
-                </p>
-              )}
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button className="counter-action-primary w-full" onClick={() => setCloseResult(null)}>
-              {text("تم", "Done")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CashCloseResultDialog {...{ closeResult, setCloseResult, isRtl, text, displayDifference, resultHidden, resultTone }} />
 
-      <Dialog open={showDeposit} onOpenChange={open => { if (!depositMutation.isPending) setShowDeposit(open); }}>
-        <DialogContent className="pearl-cash-dialog" dir={isRtl ? "rtl" : "ltr"}>
-          <DialogHeader className="text-start">
-            <DialogTitle>{text("إيداع نقد في القاصة", "Deposit cash in till")}</DialogTitle>
-            <DialogDescription>
-              {text(
-                "أي نقد يدخل المحل خارج البيع (فكّة، إيداع من المالك…).",
-                "Cash entering the store outside sales (change, owner deposit…)."
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            {isStale ? <p role="alert" className="milon-v8-status--danger">{staleNextStep}</p> : null}
-            <div>
-              <label htmlFor="dep-iqd" className="mb-1 block text-sm font-bold">
-                {text("المبلغ (IQD)", "Amount (IQD)")}
-              </label>
-              <Input
-                inputMode="numeric"
-                value={txnIQD}
-                disabled={depositMutation.isPending}
-                aria-describedby="dep-help"
-                aria-invalid={!Number.isFinite(txnAmountIQD)}
-                onChange={e => setTxnIQD(e.target.value.replace(/[^\d]/g, ""))}
-                placeholder="0"
-                id="dep-iqd"
-                name="dep-iqd"
-                dir="ltr"
-                className="h-11 rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <div>
-              <label htmlFor="dep-usd" className="mb-1 block text-sm font-bold">
-                {text("المبلغ (USD)", "Amount (USD)")}
-              </label>
-              <Input
-                inputMode="decimal"
-                value={txnUSD}
-                disabled={depositMutation.isPending}
-                aria-describedby="dep-help"
-                aria-invalid={!Number.isFinite(txnAmountUSD)}
-                onChange={e => setTxnUSD(e.target.value.replace(/[^\d.]/g, ""))}
-                placeholder="0"
-                id="dep-usd"
-                name="dep-usd"
-                dir="ltr"
-                className="h-11 rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <div>
-              <label htmlFor="dep-desc" className="mb-1 block text-sm font-bold">
-                {text("السبب *", "Reason *")}
-              </label>
-              <Input
-                value={txnDesc}
-                disabled={depositMutation.isPending}
-                aria-describedby="dep-help"
-                aria-invalid={txnDesc.length > 0 && txnDesc.trim().length < 3}
-                onChange={e => setTxnDesc(e.target.value)}
-                placeholder={text("سبب الإيداع", "Deposit reason")}
-                id="dep-desc"
-                name="dep-desc"
-                className="h-11 rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <p id="dep-help" className="milon-v8-muted">{text("أدخل مبلغاً موجباً في إحدى العملتين وسبباً من 3 أحرف على الأقل. IQD عدد صحيح، وUSD حتى منزلتين.", "Enter a positive amount in either currency and a reason of at least 3 characters. IQD is a whole number; USD allows up to two decimal places.")}</p>
-            {depositMutation.error ? <p role="alert" className="milon-v8-status--danger">{depositMutation.error.message}</p> : null}
-            <Button
-              className="counter-action-primary w-full"
-              onClick={() =>
-                depositMutation.mutate({
-                  amountIQD: txnAmountIQD || 0,
-                  amountUSD: txnAmountUSD || 0,
-                  description: txnDesc.trim(),
-                })
-              }
-              disabled={!canPostCash || depositMutation.isPending || !txnValid}
-            >
-              {depositMutation.isPending
-                ? text("جارٍ الإيداع...", "Depositing...")
-                : text("تأكيد الإيداع", "Confirm deposit")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <CashDepositDialog {...{ staleNextStep, txnIQD, setTxnIQD, txnUSD, setTxnUSD, txnDesc, setTxnDesc, showDeposit, setShowDeposit, depositMutation, txnAmountIQD, txnAmountUSD, txnValid, isStale, canPostCash, isRtl, text }} />
 
-      <Dialog open={showWithdraw} onOpenChange={open => { if (!withdrawMutation.isPending) setShowWithdraw(open); }}>
-        <DialogContent className="pearl-cash-dialog" dir={isRtl ? "rtl" : "ltr"}>
-          <DialogHeader className="text-start">
-            <DialogTitle>{text("سحب نقد من القاصة", "Withdraw cash from till")}</DialogTitle>
-            <DialogDescription>
-              {text(
-                "أي نقد يخرج من المحل خارج البيع والمصروفات المسجّلة (سحب المالك، إيداع بنكي…).",
-                "Cash leaving the store outside sales and recorded expenses (owner withdrawal, bank deposit…)."
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            {isStale ? <p role="alert" className="milon-v8-status--danger">{staleNextStep}</p> : null}
-            <div>
-              <label htmlFor="wd-iqd" className="mb-1 block text-sm font-bold">
-                {text("المبلغ (IQD)", "Amount (IQD)")}
-              </label>
-              <Input
-                inputMode="numeric"
-                value={withdrawIQD}
-                disabled={withdrawMutation.isPending}
-                aria-describedby="wd-help"
-                aria-invalid={!Number.isFinite(withdrawAmountIQD)}
-                onChange={e => setWithdrawIQD(e.target.value.replace(/[^\d]/g, ""))}
-                placeholder="0"
-                id="wd-iqd"
-                name="wd-iqd"
-                dir="ltr"
-                className="h-11 rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <div>
-              <label htmlFor="wd-usd" className="mb-1 block text-sm font-bold">
-                {text("المبلغ (USD)", "Amount (USD)")}
-              </label>
-              <Input
-                inputMode="decimal"
-                value={withdrawUSD}
-                disabled={withdrawMutation.isPending}
-                aria-describedby="wd-help"
-                aria-invalid={!Number.isFinite(withdrawAmountUSD)}
-                onChange={e => setWithdrawUSD(e.target.value.replace(/[^\d.]/g, ""))}
-                placeholder="0"
-                id="wd-usd"
-                name="wd-usd"
-                dir="ltr"
-                className="h-11 rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <div>
-              <label htmlFor="wd-desc" className="mb-1 block text-sm font-bold">
-                {text("السبب *", "Reason *")}
-              </label>
-              <Input
-                value={withdrawDesc}
-                disabled={withdrawMutation.isPending}
-                aria-describedby="wd-help"
-                aria-invalid={withdrawDesc.length > 0 && withdrawDesc.trim().length < 3}
-                onChange={e => setWithdrawDesc(e.target.value)}
-                placeholder={text("سبب السحب", "Withdrawal reason")}
-                id="wd-desc"
-                name="wd-desc"
-                className="h-11 rounded-lg border-[var(--pearl-cash-line)] text-base"
-              />
-            </div>
-            <p id="wd-help" className="milon-v8-muted">{text("أدخل مبلغاً موجباً في إحدى العملتين وسبباً من 3 أحرف على الأقل. IQD عدد صحيح، وUSD حتى منزلتين.", "Enter a positive amount in either currency and a reason of at least 3 characters. IQD is a whole number; USD allows up to two decimal places.")}</p>
-            {withdrawMutation.error ? <p role="alert" className="milon-v8-status--danger">{withdrawMutation.error.message}</p> : null}
-            <Button
-              className="w-full !border-[var(--pearl-cash-danger)] !bg-[var(--pearl-cash-danger)] !text-white hover:!bg-[var(--pearl-cash-danger)]"
-              onClick={() =>
-                withdrawMutation.mutate({
-                  amountIQD: withdrawAmountIQD || 0,
-                  amountUSD: withdrawAmountUSD || 0,
-                  description: withdrawDesc.trim(),
-                })
-              }
-              disabled={!canPostCash || withdrawMutation.isPending || !withdrawValid}
-            >
-              {withdrawMutation.isPending
-                ? text("جارٍ السحب...", "Withdrawing...")
-                : text("تأكيد السحب", "Confirm withdrawal")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <CashWithdrawDialog {...{ staleNextStep, withdrawIQD, setWithdrawIQD, withdrawUSD, setWithdrawUSD, withdrawDesc, setWithdrawDesc, showWithdraw, setShowWithdraw, withdrawMutation, withdrawAmountIQD, withdrawAmountUSD, withdrawValid, isStale, canPostCash, isRtl, text }} />
     </CounterPage>
     </div>
   );

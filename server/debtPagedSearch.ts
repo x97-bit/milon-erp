@@ -4,6 +4,8 @@ import * as schema from "../drizzle/schema";
 import type { db } from "./db";
 import { businessDate, businessDayEndUtcExclusive, businessDayStartUtc } from "../shared/businessDate";
 import { isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
+import { storeCustomers } from "../drizzle/customerDirectorySchema";
+import { customerDirectoryEnabled } from "./customerProfileGate";
 
 export const DEBT_SEARCH_AGING_BUCKETS = ["no_due", "not_due", "today", "1_7", "8_30", "31_60", "61_90", "over_90", "paid"] as const;
 const optionalDate = z.string().optional().refine(value => value === undefined || isCanonicalFinancialDate(value), {
@@ -53,7 +55,7 @@ export function debtSearchLikePattern(value: string): string {
   return `%${value.toLowerCase().replace(/[!%_]/g, char => `!${char}`)}%`;
 }
 
-function phoneExpression(): SQL {
+export function debtPhoneExpression(): SQL {
   let value: SQL = sql`coalesce(${schema.debts.customerPhone}, '')`;
   for (const digits of ["٠١٢٣٤٥٦٧٨٩", "۰۱۲۳۴۵۶۷۸۹"]) {
     for (let index = 0; index < digits.length; index++) value = sql`replace(${value}, ${digits[index]}, ${String(index)})`;
@@ -88,7 +90,7 @@ export function debtSearchAging(today: string): SQL<string> {
 const directionExpression = () => sql<string>`case when ${schema.debts.direction} = 'payable' then 'payable' else 'receivable' end`;
 
 /** Correlated existence, never joins that multiply balances or unscoped child scans. */
-export function debtSearchWhere(input: DebtPagedSearchInput, storeId: string, today: string): SQL {
+export function debtSearchWhere(input: DebtPagedSearchInput, storeId: string, today: string, currentCustomerName = false): SQL {
   const conditions: Array<SQL | undefined> = [eq(schema.debts.storeId, storeId)];
   if (input.direction !== "all") conditions.push(eq(directionExpression(), input.direction));
   if (input.status !== "all") conditions.push(eq(schema.debts.status, input.status));
@@ -97,11 +99,22 @@ export function debtSearchWhere(input: DebtPagedSearchInput, storeId: string, to
   if (input.search) {
     const pattern = debtSearchLikePattern(input.search);
     const phone = normalizeDebtSearchPhone(input.search);
+    // Caller proves the same debt-management authority as accountOptions. OFF
+    // never references the undeployed profile column/table. Keep outer columns
+    // qualified: Drizzle's single-table SELECT otherwise strips their table name.
+    const currentName = currentCustomerName && customerDirectoryEnabled()
+      ? sql`or exists (select 1 from ${storeCustomers}
+          where ${storeCustomers.id} = ${sql.raw("`debts`.`customer_profile_id`")}
+            and ${storeCustomers.storeId} = ${storeId}
+            and ${storeCustomers.storeId} = ${sql.raw("`debts`.`store_id`")}
+            and lower(${storeCustomers.name}) like ${pattern} escape '!')`
+      : sql``;
     conditions.push(sql`(lower(${schema.debts.id}) like ${pattern} escape '!'
       or lower(${schema.debts.customerName}) like ${pattern} escape '!'
       or lower(${schema.debts.description}) like ${pattern} escape '!'
       or lower(${schema.debts.customerPhone}) like ${pattern} escape '!'
-      ${/^[0-9]+$/.test(phone) ? sql`or ${phoneExpression()} like ${debtSearchLikePattern(phone)} escape '!'` : sql``})`);
+      ${currentName}
+      ${/^[0-9]+$/.test(phone) ? sql`or ${debtPhoneExpression()} like ${debtSearchLikePattern(phone)} escape '!'` : sql``})`);
   }
   if (input.dateFrom || input.dateTo) {
     if (input.dateBasis === "due") {
@@ -164,8 +177,8 @@ export function summarizeDebtSearchGroups(rows: DebtSearchAggregateRow[]) {
 }
 
 /** Caller wraps both reads in one read-only transaction/snapshot. No latest-N cap. */
-export async function readDebtSearchPage(reader: Reader, input: DebtPagedSearchInput, storeId: string, today = businessDate()) {
-  const where = debtSearchWhere(input, storeId, today);
+export async function readDebtSearchPage(reader: Reader, input: DebtPagedSearchInput, storeId: string, today = businessDate(), currentCustomerName = false) {
+  const where = debtSearchWhere(input, storeId, today, currentCustomerName);
   const direction = directionExpression();
   const aging = debtSearchAging(today);
   const grouped = await reader.select({

@@ -19,6 +19,7 @@ import {
   debtAccountMatchesIdentity,
 } from "../shared/debtAccountIdentity";
 import { db, schema } from "./db";
+import { serviceDepositTotal } from "./maintenanceFinancialRules";
 import { calculateRemainingMaintenanceCollection } from "./maintenancePartRequest";
 import {
   isSimpleMaintenanceRecord,
@@ -68,6 +69,7 @@ export type ReceiptProvenanceSources = {
   cashTransactions: Array<typeof schema.cashRegisterTransactions.$inferSelect>;
   journalEntries: Array<typeof schema.journalEntries.$inferSelect>;
   deliveryEvents?: EventRow[];
+  servicePaymentEvents?: EventRow[];
 };
 
 type ReceiptValidation = {
@@ -414,6 +416,43 @@ function receiptPlanMatchesCollection(
   );
 }
 
+function verifiedServiceDeposit(sources: ReceiptProvenanceSources, storeId: string, repairId: string): number {
+  const events = (sources.servicePaymentEvents || []).filter(e => e.storeId === storeId && e.maintenanceType === "external" && e.maintenanceId === repairId);
+  const total = serviceDepositTotal(events);
+  for (const e of events) {
+    const m = JSON.parse(e.metadata || "{}");
+    const direction = e.eventType === "service_deposit" ? "in" : "out";
+    const journal = sources.journalEntries.find(j => j.id === m.journalEntryId);
+    const cash = sources.cashTransactions.find(c => c.id === m.cashTransactionId);
+    if (!journal || journal.storeId !== storeId || journal.referenceType !== "maintenance_payment" || journal.referenceId !== e.id || (direction === "in" ? journal.debitAmountIQD : journal.creditAmountIQD) !== m.amountIqd || !decimalIsZero(direction === "in" ? journal.creditAmountIQD : journal.debitAmountIQD) || (m.paymentMethod === "cash" && (!cash || cash.storeId !== storeId || cash.referenceType !== "maintenance_payment" || cash.referenceId !== e.id || cash.direction !== direction || cash.amountIQD !== m.amountIqd))) throw new Error("service deposit evidence conflicts with financial ledger");
+  }
+  return total;
+}
+
+function explicitDeliveryCollection(row: RepairRow, sources: ReceiptProvenanceSources): number | null {
+  const events = (sources.deliveryEvents || []).filter(e => e.maintenanceId === row.id && e.storeId === row.storeId && e.maintenanceType === "external" && e.eventType === "delivered");
+  const explicit = events.filter(e => { try { return Boolean(JSON.parse(e.metadata || "{}").allocations); } catch { return false; } });
+  if (!explicit.length) return 0;
+  if (explicit.length !== 1) return null;
+  try {
+    const m = JSON.parse(explicit[0].metadata || "{}");
+    if (m.originalChargeAmount !== row.chargeAmount || !validIqdInteger(m.amountCollected) || !validIqdInteger(m.creditAmount) || !validIqdInteger(m.depositApplied) || m.amountCollected + m.creditAmount + m.depositApplied !== m.originalChargeAmount || m.paymentMethod !== row.paymentMethod || m.linkedDebtId !== row.linkedDebtId || !Array.isArray(m.allocations)) return null;
+    let total = 0; const channels = new Set();
+    for (const a of m.allocations) {
+      if (!["cash", "card"].includes(a.paymentMethod) || channels.has(a.paymentMethod) || !validIqdInteger(a.amountIqd) || a.amountIqd <= 0) return null;
+      channels.add(a.paymentMethod);
+      const j = sources.journalEntries.find(j => j.id === a.journalEntryId);
+      if (!j || j.storeId !== row.storeId || j.referenceType !== "external_maintenance" || j.referenceId !== row.id || j.entryType !== "maintenance" || j.debitAmountIQD !== a.amountIqd || !decimalIsZero(j.creditAmountIQD)) return null;
+      if (a.paymentMethod === "cash") {
+        const c = sources.cashTransactions.find(c => c.id === a.cashTransactionId);
+        if (!c || c.storeId !== row.storeId || c.direction !== "in" || c.referenceType !== "external_maintenance" || c.referenceId !== row.id || c.transactionType !== "maintenance_collection" || c.amountIQD !== a.amountIqd) return null;
+      } else if (a.cashTransactionId || !a.paymentReference) return null;
+      total += a.amountIqd;
+    }
+    return total === m.amountCollected ? total : null;
+  } catch { return null; }
+}
+
 function receiptDepositForRepair(
   repair: RepairRow,
   sources: ReceiptProvenanceSources,
@@ -433,6 +472,7 @@ function receiptDepositForRepair(
       return null;
     total += part.depositAmount - part.depositRefundAmount;
   }
+  try { total += verifiedServiceDeposit(sources, storeId, repair.id); } catch { return null; }
   return total;
 }
 
@@ -947,17 +987,20 @@ async function loadSources(
               inArray(schema.maintenancePartRequests.externalMaintenanceId, ids)
             )
           );
-  const receiptEvents: EventRow[] = await executor
+  const accountAndPaymentEvents: EventRow[] = await executor
     .select()
     .from(schema.maintenanceEvents)
     .where(
       and(
         eq(schema.maintenanceEvents.storeId, storeId),
         eq(schema.maintenanceEvents.maintenanceType, "external"),
-        eq(schema.maintenanceEvents.eventType, "customer_account_receipt"),
+        inArray(schema.maintenanceEvents.eventType, ["customer_account_receipt", "service_deposit", "service_deposit_refund", "delivered"]),
         inArray(schema.maintenanceEvents.maintenanceId, ids)
       )
     );
+  const receiptEvents = accountAndPaymentEvents.filter(event => event.eventType === "customer_account_receipt");
+  const allocationDeliveryEvents = accountAndPaymentEvents.filter(event => event.eventType === "delivered");
+  const servicePaymentEvents = accountAndPaymentEvents.filter(event => event.eventType === "service_deposit" || event.eventType === "service_deposit_refund");
   const metadataRows: MaintenanceCustomerAccountReceiptMetadata[] =
     receiptEvents
       .map((event: EventRow) => {
@@ -982,6 +1025,8 @@ async function loadSources(
           (value: MaintenanceCustomerAccountReceiptMetadata) =>
             value.cashTransactionId
         ),
+        ...servicePaymentEvents.map(e => { try { return JSON.parse(e.metadata || "{}").cashTransactionId; } catch { return null; } }),
+        ...allocationDeliveryEvents.flatMap(e => { try { return (JSON.parse(e.metadata || "{}").allocations || []).map((a: any) => a.cashTransactionId); } catch { return []; } }),
         ...rows
           .filter(
             row => row.status === "delivered" && row.paymentMethod === "cash"
@@ -997,6 +1042,8 @@ async function loadSources(
           (value: MaintenanceCustomerAccountReceiptMetadata) =>
             value.journalEntryId
         ),
+        ...servicePaymentEvents.map(e => { try { return JSON.parse(e.metadata || "{}").journalEntryId; } catch { return null; } }),
+        ...allocationDeliveryEvents.flatMap(e => { try { return (JSON.parse(e.metadata || "{}").allocations || []).map((a: any) => a.journalEntryId); } catch { return []; } }),
         ...rows
           .filter(
             row =>
@@ -1118,9 +1165,10 @@ async function loadSources(
     debtTransactions,
     debtPayments,
     receiptEvents,
+    servicePaymentEvents,
     cashTransactions,
     journalEntries,
-    ...(deliveryEvents ? { deliveryEvents } : {}),
+    ...((deliveryEvents?.length || allocationDeliveryEvents.length) ? { deliveryEvents: [...new Map([...(deliveryEvents || []), ...allocationDeliveryEvents].map(e => [e.id, e])).values()] } : {}),
   };
 }
 
@@ -1210,6 +1258,7 @@ function canonicalProjectionSource(
       referenceType: row.referenceType,
       referenceId: row.referenceId,
     })),
+    ...((sources.servicePaymentEvents || []).length ? { servicePayments: sortById(sources.servicePaymentEvents || []).map(e => ({ id: e.id, maintenanceId: e.maintenanceId, metadata: e.metadata, eventType: e.eventType })) } : {}),
     receipts: sortById(sources.receiptEvents).map(row => ({
       id: row.id,
       storeId: row.storeId,
@@ -1389,6 +1438,7 @@ export async function buildCustomerAccountProjectionFromRows(
       }
       total += deposit - refund;
     }
+    try { total += verifiedServiceDeposit(sources, options.storeId, row.id); } catch { valid = false; }
     depositByRepair.set(row.id, valid ? total : null);
   }
 
@@ -1651,6 +1701,7 @@ export async function buildCustomerAccountProjectionFromRows(
     const base = deviceFields(row, options.customerKey);
     const charge = validIqdInteger(row.chargeAmount) ? row.chargeAmount : null;
     const deposit = depositByRepair.get(row.id) ?? null;
+    const deliveryCollected = explicitDeliveryCollection(row, sources);
     let due: number | null = null;
     if (charge !== null && deposit !== null) {
       try {
@@ -1671,7 +1722,11 @@ export async function buildCustomerAccountProjectionFromRows(
       [];
 
     if (row.status === "completed") {
-      if (!deviceReview.required && due !== null && due > 0)
+      // A free repair has no receivable to collect. Custody delivery still
+      // requires its own evidence before the zero-price device can be settled.
+      if (!deviceReview.required && charge === 0 && deposit === 0) {
+        financialState = "not_collectible";
+      } else if (!deviceReview.required && due !== null && due >= 0)
         financialState = "ready_to_settle";
       else if (!deviceReview.required)
         deviceReview = review("invalid_or_missing_amount");
@@ -1724,7 +1779,7 @@ export async function buildCustomerAccountProjectionFromRows(
               legacyJournal.referenceId === row.id &&
               legacyJournal.debitAmountIQD === due
             );
-      if (!groupedReceipt && !legacyEvidence)
+      if (!groupedReceipt && !legacyEvidence && !(deliveryCollected !== null && deliveryCollected > 0 && deliveryCollected === due))
         deviceReview = combineReviews(
           deviceReview,
           review("invoice_amounts_not_confirmed")
@@ -1755,13 +1810,17 @@ export async function buildCustomerAccountProjectionFromRows(
           financialState = "needs_review";
         } else {
           const source = classification.sourceByRepair.get(row.id);
+          if (source && deliveryCollected !== null && charge !== null && deposit !== null && source.amount + deliveryCollected + deposit !== charge) {
+            deviceReview = combineReviews(deviceReview, review("linked_debt_source_conflict"));
+            financialState = "needs_review";
+          }
           if (source) {
             sourceDebtTransactionId = source.transactionId;
             creditSourceAmountIqd = source.amount;
           }
           receiptAllocations =
             classification.receiptAllocationsByRepair.get(row.id) || [];
-          if (classification.state === "exact" && source) {
+          if (classification.state === "exact" && source && !deviceReview.required) {
             historicallyAllocatedPaidIqd =
               classification.paidByRepair.get(row.id) || 0;
             confirmedRemainingIqd =
@@ -1791,6 +1850,7 @@ export async function buildCustomerAccountProjectionFromRows(
         }
       }
     }
+    if (deliveryCollected === null) { deviceReview = combineReviews(deviceReview, review("invoice_amounts_not_confirmed")); financialState = "needs_review"; }
     const metadataReasons = receiptValidation.invalidReasons.get(row.id) || [];
     if (metadataReasons.length) {
       deviceReview = combineReviews(deviceReview, review(...metadataReasons));
@@ -1814,6 +1874,7 @@ export async function buildCustomerAccountProjectionFromRows(
       linkedDebtId,
       sourceDebtTransactionId,
       creditSourceAmountIqd,
+      deliveryCollectedIqd: deliveryCollected,
       historicallyAllocatedPaidIqd,
       confirmedRemainingIqd,
       financialState,
@@ -1933,7 +1994,7 @@ export async function buildCustomerAccountProjectionFromRows(
       device.confirmedRemainingIqd !== null
     ) {
       statementPaidIqd +=
-        device.depositAppliedIqd + device.historicallyAllocatedPaidIqd;
+        device.depositAppliedIqd + device.historicallyAllocatedPaidIqd + (device.deliveryCollectedIqd || 0);
       statementRemainingIqd += device.confirmedRemainingIqd;
     } else if (
       device.financialState === "credit_account_aggregate_only" &&

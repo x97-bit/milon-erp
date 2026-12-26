@@ -1,3 +1,9 @@
+import { assessProfit } from './profitEvidence';
+it('uses net, never gross or an invented zero for incomplete revenue margins', () => {
+  const diagnostics = { legacyMissingCosts: 0, missingReturnItems: 0, invoicesWithoutItems: 0, missingLineCosts: 0 } as Parameters<typeof assessProfit>[0];
+  expect(assessProfit(diagnostics, 0, 70, 30, 200).profit).toMatchObject({ gross: 70, net: 30, margin: '15.0' });
+  expect(assessProfit(diagnostics, 1, 70, 30, 200).profit).toEqual({ knownGross: 70, knownNet: 30, gross: null, net: null, margin: null });
+});
 import { beforeAll, describe, it, expect } from "vitest";
 
 /**
@@ -107,7 +113,9 @@ describe("Financial Reports Consistency", () => {
 
     it("should use netProfit for margin calculation", () => {
       const periodSection = extractSection(routerCode, "period: protectedProcedure", "topItems:");
-      expect(periodSection).toContain("netProfit / totalRevenue");
+      expect(periodSection).toContain("grossProfit, netProfit, totalRevenue)");
+      expect(periodSection).toContain("profit: assessment.profit");
+      expect(fs.readFileSync(path.join(__dirname, "profitEvidence.ts"), "utf-8")).toContain("knownNet / revenue");
     });
   });
 
@@ -126,7 +134,9 @@ describe("Financial Reports Consistency", () => {
 
     it("should use netProfit for margin calculation", () => {
       const dailySection = extractSection(routerCode, "daily: protectedProcedure", "period: protectedProcedure");
-      expect(dailySection).toContain("netProfit / totalRevenue");
+      expect(dailySection).toContain("grossProfit, netProfit, totalRevenue)");
+      expect(dailySection).toContain("profit: assessment.profit");
+      expect(fs.readFileSync(path.join(__dirname, "profitEvidence.ts"), "utf-8")).toContain("knownNet / revenue");
     });
   });
 

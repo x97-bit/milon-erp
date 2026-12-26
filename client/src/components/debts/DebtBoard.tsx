@@ -22,6 +22,7 @@ import { trpc } from "@/lib/trpc";
 import { normalizeDebtDirection } from "@shared/debtDirection";
 import type { Debt } from "../../../../drizzle/schema";
 import { useDebtAgingLocale } from "./DebtAgingReport";
+import { DebtDueStatus } from "./DebtDueStatus";
 import "@/styles/graphite/debt-board.css";
 
 type Row = Pick<
@@ -37,7 +38,7 @@ type Row = Pick<
   | "remainingAmount"
   | "paidAmount"
   | "status"
->;
+> & { dueDate?: Debt["dueDate"] };
 type Opener = HTMLButtonElement;
 type Actions = {
   canEdit: boolean;
@@ -298,11 +299,13 @@ export function DebtGrid({
   selected,
   select,
   actions,
+  today,
 }: {
   rows: Row[];
   selected?: string;
   select: SelectRow;
   actions: Actions;
+  today: string;
 }) {
   const { copy } = useDebtAgingLocale();
   return (
@@ -359,6 +362,7 @@ export function DebtGrid({
                   </span>
                 )}
               </span>
+              <DebtDueStatus row={row} today={today} />
               <Balance row={row} actions={actions} />
             </button>
             <div className="db-actions">
@@ -470,6 +474,7 @@ type InspectorProps = {
   opener: RefObject<Opener | null>;
   switchTo: (id: string) => void;
   busy: boolean;
+  today: string;
 };
 export function DebtInspector({
   row,
@@ -479,6 +484,7 @@ export function DebtInspector({
   opener,
   switchTo,
   busy,
+  today,
 }: InspectorProps) {
   const { copy } = useDebtAgingLocale();
   const { isRtl } = useWorkspaceLanguage();
@@ -582,6 +588,7 @@ export function DebtInspector({
             <bdi dir="auto">{row.customerName}</bdi>
             <Status row={row} />
           </div>
+          <DebtDueStatus row={row} today={today} />
           <span>{copy("المتبقي", "Outstanding", "ماوە")}</span>
           <Balance row={row} actions={a} />
         </div>

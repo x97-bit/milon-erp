@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   complete: vi.fn(),
   cancel: vi.fn(),
   deliver: vi.fn(),
+  cancellationParts: vi.fn(),
   success: vi.fn(),
   failure: vi.fn(),
   invalidate: vi.fn(),
@@ -111,6 +112,13 @@ vi.mock("@/lib/trpc", () => ({
       inventory: { invalidate: state.invalidate },
     }),
     externalMaintenance: {
+      financialHistory: { useQuery: () => ({ data: undefined, isLoading: false }) },
+      customerPaymentHistory: { useQuery: () => ({ data: undefined, isLoading: false }) },
+      servicePayment: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      recordTechnicianObligation: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      settleTechnician: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      reverseTechnicianPayment: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      returnUnrepairedDevice: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
       getById: {
         useQuery: (_input: any, options: any) => {
           expect(options.enabled).toBe(false);
@@ -144,6 +152,7 @@ vi.mock("@/lib/trpc", () => ({
           refetch: vi.fn(),
         }),
       },
+      cancellationParts: { useQuery: state.cancellationParts },
       simpleReceive: {
         useMutation: () => ({ mutateAsync: state.receive, isPending: false }),
       },
@@ -224,6 +233,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.english = false;
   state.items = [device()];
+  state.cancellationParts.mockReturnValue({ data: [], isSuccess: true, isFetching: false });
   for (const fn of [
     state.receive,
     state.update,
@@ -312,16 +322,47 @@ describe("ExternalMaintenanceTab v8 bounded UI", () => {
       node => node.textContent === "تأكيد الإلغاء"
     )!;
     expect(confirm.disabled).toBe(true);
+    expect(state.cancel).not.toHaveBeenCalled();
     await input("simple-repair-cancel-reason", "  الزبون لا يرغب  ");
     await click("تأكيد الإلغاء");
     expect(state.cancel).toHaveBeenCalledTimes(1);
     expect(state.cancel).toHaveBeenCalledWith({
       id: state.items[0].id,
       reason: "الزبون لا يرغب",
+      requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i),
+      returnedParts: [],
     });
+    expect(state.cancellationParts).toHaveBeenLastCalledWith(
+      { id: state.items[0].id },
+      { enabled: true, staleTime: 0 },
+    );
+    const payload = state.cancel.mock.calls[0][0];
     expect(field.value).toBe("  الزبون لا يرغب  ");
     expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("هاتف اختبار");
+    expect(state.failure).toHaveBeenCalledWith("رفض إلغاء");
+    expect(state.invalidate).not.toHaveBeenCalled();
     expect(state.success).not.toHaveBeenCalled();
+    const retry = deferred();
+    state.cancel.mockReturnValueOnce(retry.promise);
+    await click("تأكيد الإلغاء");
+    const applying = Array.from(document.querySelectorAll("button")).find(
+      node => node.textContent?.trim() === "جاري التنفيذ…"
+    )!;
+    expect(applying.disabled).toBe(true);
+    await act(async () => applying.click());
+    expect(state.cancel.mock.calls).toEqual([[payload], [payload]]);
+    expect(field.value).toBe("  الزبون لا يرغب  ");
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(state.invalidate).not.toHaveBeenCalled();
+    expect(state.success).not.toHaveBeenCalled();
+    await act(async () => retry.resolve({ success: true }));
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.getElementById("simple-repair-cancel-reason")).toBeNull();
+    expect(state.success).toHaveBeenCalledOnce();
+    expect(state.invalidate).toHaveBeenCalled();
+    expect(state.deliver).not.toHaveBeenCalled();
+    expect(state.complete).not.toHaveBeenCalled();
   });
   it("links invalid money to visible English help, retains the draft, and leaves optional unknown cost valid", async () => {
     state.english = true;

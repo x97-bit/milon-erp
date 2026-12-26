@@ -58,6 +58,23 @@ export function MaintenanceIntakeIdentity(props: Props) {
   const { locale, text, isRtl } = useWorkspaceLanguage();
   const copy = (ar: string, en: string, ckb: string) =>
     locale === "ckb" ? ckb : text(ar, en);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const latest = React.useRef(props);
+  latest.current = props;
+  // An explicit no-profile choice also cancels an open picker through the
+  // parent's intake generation. Never keep its save lock after linkage is lost.
+  React.useEffect(() => {
+    if (!props.canLink || !props.available || props.lockedCustomerProfileId) {
+      setPickerOpen(false);
+      latest.current.onOpenChange(false);
+    }
+  }, [props.canLink, props.available, props.lockedCustomerProfileId]);
+  const clearProfile = () => {
+    if (latest.current.disabled || latest.current.lockedCustomerProfileId) return;
+    setPickerOpen(false);
+    latest.current.onOpenChange(false);
+    latest.current.onClear();
+  };
   return (
     <section
       className="milon-v8-panel space-y-3 p-4"
@@ -103,10 +120,17 @@ export function MaintenanceIntakeIdentity(props: Props) {
               selected={props.selected}
               scope="maintenance"
               disabled={props.disabled}
-              onSelect={props.onSelect}
-              onClear={props.onClear}
-              onOpenChange={props.onOpenChange}
-              onDirtyChange={props.onDirtyChange}
+              onSelect={(profile) => {
+                const current = latest.current;
+                if (current.disabled || !current.canLink || !current.available || current.lockedCustomerProfileId) return;
+                current.onSelect(profile);
+              }}
+              onClear={clearProfile}
+              onOpenChange={(open) => {
+                setPickerOpen(open);
+                latest.current.onOpenChange(open);
+              }}
+              onDirtyChange={(dirty) => latest.current.onDirtyChange(dirty)}
             />
           ) : (
             <>
@@ -155,12 +179,12 @@ export function MaintenanceIntakeIdentity(props: Props) {
               )}
             </>
           )}
-          {props.selected && (
+          {(props.selected || pickerOpen) && (
             <Button
               type="button"
               variant="outline"
               disabled={props.disabled}
-              onClick={props.onClear}
+              onClick={clearProfile}
             >
               {copy(
                 "متابعة بدون ملف",

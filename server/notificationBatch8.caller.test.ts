@@ -5,9 +5,10 @@ import { initTRPC, TRPCError } from "@trpc/server";
 
 const h = vi.hoisted(() => ({
   perms: new Set<string>(),
-  reads: [] as Array<{ table?: any; where?: any }>,
+  reads: [] as Array<{ table?: any; where?: any; lock?: string }>,
   writes: [] as Array<{ kind: string; table: any; data?: any; where?: any }>,
   queue: [] as any[][],
+  transactions: 0,
 }));
 
 vi.mock("./db", async () => {
@@ -19,15 +20,18 @@ vi.mock("./db", async () => {
     for (const n of ["limit", "orderBy", "offset", "innerJoin", "leftJoin", "groupBy"]) c[n] = () => c;
     c.from = (t: any) => { rec.table = t; return c; };
     c.where = (w: any) => { rec.where = w; return c; };
+    c.for = (lock: string) => { rec.lock = lock; return c; };
     c.then = (res: any, rej: any) => Promise.resolve(h.queue.shift() || []).then(res, rej);
     return c;
   };
-  return { schema, db: {
+  const db = {
     select: chain,
     insert: (table: any) => ({ values: async (data: any) => { h.writes.push({ kind: "insert", table, data }); } }),
     update: (table: any) => ({ set: (data: any) => ({ where: async (where: any) => { h.writes.push({ kind: "update", table, data, where }); } }) }),
     delete: (table: any) => ({ where: async (where: any) => { h.writes.push({ kind: "delete", table, where }); } }),
-  } };
+    transaction: async (execute: (tx: any) => Promise<unknown>) => { h.transactions++; return execute(db); },
+  };
+  return { schema, db };
 });
 vi.mock("./trpc", () => {
   const t = initTRPC.context<any>().create();
@@ -66,7 +70,7 @@ function boundStrings(node: any, out: string[] = [], seen = new Set<any>(), dept
 }
 const lastWhere = () => boundStrings(h.reads[h.reads.length - 1].where);
 
-beforeEach(() => { h.perms.clear(); h.reads.length = 0; h.writes.length = 0; h.queue.length = 0; });
+beforeEach(() => { h.perms.clear(); h.reads.length = 0; h.writes.length = 0; h.queue.length = 0; h.transactions = 0; });
 
 describe("TEN-03: broadcast notifications are filtered by the reader's domain permission", () => {
   const financeTypes = ["installment_overdue", "debt_overdue", "cash_register_difference", "daily_summary", "subscription_expiring"];
@@ -124,12 +128,34 @@ describe("TEN-04: preferences and store-wide cleanup need settings authority", (
   it("an employee without settingsAccess cannot change the store notification policy", async () => {
     await expect(callerFor(employee).updatePreferences({ debtOverdue: false })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(h.writes).toEqual([]);
+    expect(h.transactions).toBe(0);
   });
 
   it("an employee with settingsAccess, and the owner, can", async () => {
     h.perms.add("settingsAccess");
+    h.queue.push([{ id: "store-1" }], [], [{ id: "store-1" }], [{ id: "prefs-1", storeId: "store-1" }]);
     await expect(callerFor(employee).updatePreferences({ debtOverdue: false })).resolves.toEqual({ success: true });
     await expect(callerFor(owner).updatePreferences({ lowStock: false })).resolves.toEqual({ success: true });
+    expect(h.transactions).toBe(2);
+    const locks = h.reads.filter(read => read.table === schema.stores);
+    expect(locks).toHaveLength(2);
+    for (const read of locks) { expect(read.lock).toBe("update"); expect(boundStrings(read.where)).toContain("store-1"); }
+    expect(h.writes).toHaveLength(2);
+    expect(h.writes[0]).toMatchObject({ kind: "insert", table: schema.notificationPreferences, data: { storeId: "store-1", debtOverdue: false } });
+    expect(h.writes[1]).toMatchObject({ kind: "update", table: schema.notificationPreferences, data: { lowStock: false } });
+    expect(boundStrings(h.writes[1].where)).toEqual(expect.arrayContaining(["prefs-1", "store-1"]));
+    expect(h.queue).toHaveLength(0);
+  });
+
+  it("rejects a missing store before inserting preferences, then permits a full valid store fixture", async () => {
+    h.queue.push([]);
+    await expect(callerFor(owner).updatePreferences({ lowStock: false })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(h.writes).toEqual([]);
+    expect(h.reads[0].lock).toBe("update");
+    h.queue.push([{ id: "store-1" }], []);
+    await expect(callerFor(owner).updatePreferences({ lowStock: false })).resolves.toEqual({ success: true });
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0]).toMatchObject({ kind: "insert", table: schema.notificationPreferences, data: { storeId: "store-1", lowStock: false } });
   });
 
   it("an employee without settingsAccess can only clean notifications addressed to themselves", async () => {

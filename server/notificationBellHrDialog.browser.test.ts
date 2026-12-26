@@ -186,6 +186,30 @@ const buttonWithText = (text: string) =>
 
 const panel = () => container?.querySelector<HTMLElement>('[role="region"]');
 
+function expectPanelClosed() {
+  expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+  // An elapsed exit is as closed as a retained fade, but retained controls
+  // must already be inaccessible. Never require the animation to stay mounted.
+  const exiting = panel();
+  if (exiting) {
+    expect(exiting.hasAttribute("inert")).toBe(true);
+    expect(exiting.getAttribute("aria-hidden")).toBe("true");
+    expect(exiting.getAttribute("data-notification-panel")).toBe("closed");
+  }
+}
+
+async function expectDialogClosedWithFocus(target: HTMLElement | null | undefined) {
+  expect(target?.isConnected).toBe(true);
+  await vi.waitFor(async () => {
+    // Radix close autofocus follows focus-scope cleanup; observe its outcome
+    // rather than assuming a fixed timer is enough on a busy worker.
+    await act(async () => {});
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(target);
+    expectPanelClosed();
+  }, { timeout: 1000, interval: 10 });
+}
+
 describe("Notification bell HR dialogs", () => {
   it("opens an advance notification in a dialog instead of navigating", async () => {
     mocks.allowed = new Set(["hrEmployees", "hrAdvances"]);
@@ -608,7 +632,7 @@ describe("Notification center focus lifecycle", () => {
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger());
-    expect(panel()?.hasAttribute("inert")).toBe(true);
+    expectPanelClosed();
   });
 
   it("moves focus to the selected filter when the last-unread mark-all control disappears", async () => {
@@ -662,10 +686,7 @@ describe("Notification center focus lifecycle", () => {
     const close = document.querySelector<HTMLButtonElement>('button[data-slot="dialog-close"]');
     expect(close).toBeTruthy();
     await act(async () => close?.click());
-    // Radix dispatches close autofocus after its focus-scope cleanup timer.
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(document.activeElement).toBe(trigger());
-    expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+    await expectDialogClosedWithFocus(trigger());
   });
 });
 
@@ -676,8 +697,7 @@ describe("Notification center motion and HR close safeguards", () => {
     expect(panel()?.style.opacity).toBe("1");
     expect(panel()?.style.transform ?? "").not.toMatch(/translate|scale/);
     await act(async () => trigger()?.click());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+    expectPanelClosed();
   });
 
   it("returns focus to the bell when the real HR dialog closes with Escape", async () => {
@@ -687,9 +707,7 @@ describe("Notification center motion and HR close safeguards", () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).toBeTruthy();
     await act(async () => dialog?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(document.activeElement).toBe(trigger());
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await expectDialogClosedWithFocus(trigger());
   });
 
   it("does not reclaim bell focus after an outside pointer interaction closes HR", async () => {
@@ -704,8 +722,7 @@ describe("Notification center motion and HR close safeguards", () => {
     // outside-dismiss default action; finish dismissal with its real close UI.
     await act(async () => document.querySelector<HTMLButtonElement>('button[data-slot="dialog-close"]')?.click());
     outside.focus();
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(document.activeElement).toBe(outside);
+    await expectDialogClosedWithFocus(outside);
     expect(document.activeElement).not.toBe(trigger());
   });
 
@@ -716,7 +733,18 @@ describe("Notification center motion and HR close safeguards", () => {
     mocks.location = "/inventory";
     await refreshBell();
     await act(async () => document.querySelector<HTMLButtonElement>('button[data-slot="dialog-close"]')?.click());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(document.activeElement).not.toBe(trigger());
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).not.toBe(trigger());
+      expectPanelClosed();
+    }, { timeout: 1000, interval: 10 });
   });
 });
+
+// Reuse the real component, real Radix dialog and all existing safeguards in
+// the lane's separately selectable regression entry point.
+export const v6HNotificationBellHarness = {
+  mocks, renderAndOpen, buttonWithText, panel, trigger, refreshBell,
+  expectPanelClosed, expectDialogClosedWithFocus,
+};

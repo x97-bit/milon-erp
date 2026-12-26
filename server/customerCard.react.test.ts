@@ -3,13 +3,13 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ invalidated: vi.fn(), unlinked: false, target: null as any, historyCalls: [] as any[], error: false, manage: false, returned: vi.fn() }));
+const state = vi.hoisted(() => ({ detailPhone: "07712345678" as string | null, invalidated: vi.fn(), unlinked: false, target: null as any, historyCalls: [] as any[], error: false, manage: false, returned: vi.fn() }));
 vi.mock("@/contexts/WorkspaceLocale", () => ({ useWorkspaceLanguage: () => ({ text: (_ar: string, en: string) => en, isRtl: false }) }));
 vi.mock("@/components/sales/pos/PosCustomerPicker", () => ({ CustomerProfileEditor: () => null }));
 vi.mock("@/components/sales/pos/CustomerRecord", () => ({ CustomerRecord: (props: any) => { state.target = props; return React.createElement("button", { onClick: props.onClose }, "Close original record"); } }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ customerView: { summary: { invalidate: state.invalidated }, invoices: { invalidate: state.invalidated }, balance: { invalidate: state.invalidated } }, customerDirectory: { detail: { invalidate: state.invalidated } } }),
-  customerDirectory: { detail: { useQuery: () => ({ data: { id: "p-a", phone: "07712345678", note: "Verified note", canEdit: true }, isError: false }) } },
+  customerDirectory: { detail: { useQuery: () => ({ data: { id: "p-a", phone: state.detailPhone, note: "Verified note", canEdit: true }, isError: false }) } },
   customerView: {
     summary: { useQuery: () => ({ isError: state.error, isPlaceholderData: false, data: { id: "p-a", possibleUnlinkedDebt: state.unlinked, invoices: 1, lastSale: "2026-12-01", debts: [{ currency: "IQD", direction: "receivable", remaining: "125000" }], installments: [], loyalty: null,
       permissions: { salesView: true, debtsView: true, debtsManage: state.manage, installmentsView: true, installmentsManage: false, maintenanceView: true, loyaltyView: false, statement: false },
@@ -22,13 +22,21 @@ let root: Root; let host: HTMLElement; let props: any;
 const button = (label: string) => [...document.querySelectorAll("button")].find(node => node.textContent?.trim() === label)!;
 const click = async (label: string) => { await act(async () => button(label).click()); };
 beforeEach(async () => {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; state.error = false; state.manage = false; state.unlinked = false; state.target = null; state.historyCalls.length = 0; state.invalidated.mockClear(); state.returned.mockClear(); state.invalidated.mockResolvedValue(undefined);
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; state.detailPhone = "07712345678"; state.error = false; state.manage = false; state.unlinked = false; state.target = null; state.historyCalls.length = 0; state.invalidated.mockClear(); state.returned.mockClear(); state.invalidated.mockResolvedValue(undefined);
   window.addEventListener("xm:customer-return", state.returned); host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   props = { profile: { id: "p-a", name: "Customer A", phone: "07712345678", publicCode: "CUST-0001", note: "" }, disabled: false, onChange: vi.fn(), onSaved: vi.fn(), onOpenChange: vi.fn() };
   await act(async () => root.render(React.createElement(CustomerCard, props)));
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); window.removeEventListener("xm:customer-return", state.returned); });
 describe("compact selected profile card", () => {
+  it("honours a removed phone in the latest matching profile without reusing the old snapshot", async () => {
+    state.detailPhone = null;
+    await click("View profile F7");
+    const contact = document.querySelector(".xm-customer-drawer-title .xm-customer-subline");
+    expect(contact?.textContent).toContain("No phone");
+    expect(contact?.textContent).not.toContain(props.profile.phone);
+    expect(contact?.textContent).toContain(props.profile.publicCode);
+  });
   it("opens from a debt without showing cashier controls and warns that the similar legacy debt is separate", async () => {
     state.unlinked = true;
     await act(async () => root.render(React.createElement(CustomerCard, { ...props, key: "drawer", drawerOnly: true })));

@@ -86,6 +86,8 @@ function escapeHtml(value: unknown) {
     .replaceAll("'", "&#039;");
 }
 
+const incompleteProfit = "غير معتمد — التكلفة ناقصة";
+const profitAmount = (value: number | null) => value == null ? incompleteProfit : `${formatNumber(value)} IQD`;
 function formatNumber(value: unknown) {
   return Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
 }
@@ -170,10 +172,10 @@ export function buildConsolidatedAccountingPdfHtml(data: ConsolidatedAccountingE
   <section class="page">
     <header class="brand"><div><div class="brand-name">${escapeHtml(data.store.name)}</div><div class="muted" dir="ltr">Powered by X-Milon</div></div><div><div class="document-title">تقرير المحاسبة المجمّع</div><div class="meta"><span><b>من:</b> <span class="ltr">${escapeHtml(formatEnglishDate(data.period.startDate))}</span></span><span><b>إلى:</b> <span class="ltr">${escapeHtml(formatEnglishDate(data.period.endDate))}</span></span><span><b>تاريخ الإنشاء:</b> <span class="ltr">${escapeHtml(formatGeneratedAt(data.generatedAt))}</span></span><span><b>حالة الفترة:</b> ${escapeHtml(RECONCILIATION_LABELS[data.reconciliation.status])}</span></div></div></header>
     ${noActivity ? `<div class="notice"><b>فترة بلا حركة:</b> لا توجد مبيعات أو تكاليف أو تدفقات أو ذمم بقيم غير صفرية ضمن النطاق المحدد. تم إنشاء الملف لإثبات نتيجة الفترة كما أعادها الخادم.</div>` : ""}
-    <div class="summary"><div class="metric"><span>إجمالي الإيرادات</span><strong>${formatNumber(report.revenue.total)} IQD</strong></div><div class="metric"><span>صافي الربح</span><strong>${formatNumber(report.profit.net)} IQD</strong></div><div class="metric"><span>صافي التدفق النقدي</span><strong>${formatNumber(data.cashFlow.netFlow)} IQD</strong><strong>${formatUsd(cashFlow.netFlowUSD)} USD</strong></div><div class="metric"><span>إجمالي الذمم</span><strong>${formatNumber(data.receivables.grandTotal)} IQD</strong></div><div class="metric"><span>تكاليف ومصروفات</span><strong>${formatNumber(report.costs.total)} IQD</strong></div><div class="metric"><span>هامش الربح</span><strong>${escapeHtml(report.profit.margin)}%</strong></div></div>
+    <div class="summary"><div class="metric"><span>إجمالي الإيرادات</span><strong>${formatNumber(report.revenue.total)} IQD</strong></div><div class="metric"><span>صافي الربح</span><strong>${profitAmount(report.profit.net)}</strong></div><div class="metric"><span>صافي التدفق النقدي</span><strong>${formatNumber(data.cashFlow.netFlow)} IQD</strong><strong>${formatUsd(cashFlow.netFlowUSD)} USD</strong></div><div class="metric"><span>إجمالي الذمم</span><strong>${formatNumber(data.receivables.grandTotal)} IQD</strong></div><div class="metric"><span>تكاليف ومصروفات</span><strong>${formatNumber(report.costs.total)} IQD</strong></div><div class="metric"><span>هامش الربح</span><strong>${report.profit.margin == null ? incompleteProfit : `${escapeHtml(report.profit.margin)}%`}</strong></div></div>
     <div class="section"><h2>الإيرادات والربحية</h2><table><thead><tr><th>البند</th><th>المبلغ</th><th>العدد</th></tr></thead><tbody>${tableRows([
       ["مبيعات الأجهزة", report.revenue.phoneSales, report.counts.phoneSales], ["مبيعات الإكسسوارات", report.revenue.accessories, report.counts.accessories], ...extras.map(row => [row.ar, row.revenue, row.count] as [string, number, number]), ["الصيانة الخارجية", report.revenue.externalMaintenance, report.counts.externalMaintenance], ["المرتجعات", -report.revenue.returns, report.counts.returns],
-    ])}<tr class="total"><td>إجمالي الإيرادات</td><td class="number">${formatNumber(report.revenue.total)} IQD</td><td></td></tr><tr><td>الربح الإجمالي</td><td class="number">${formatNumber(report.profit.gross)} IQD</td><td></td></tr><tr class="total"><td>صافي الربح</td><td class="number">${formatNumber(report.profit.net)} IQD</td><td></td></tr></tbody></table><div class="notice">إجمالي الفواتير بالدولار: <b class="ltr">${formatUsd(report.revenue.phoneSalesUSD)} USD</b>. لا يجري تحويل الدولار إلى الدينار داخل هذا التقرير.</div></div>
+    ])}<tr class="total"><td>إجمالي الإيرادات</td><td class="number">${formatNumber(report.revenue.total)} IQD</td><td></td></tr><tr><td>الربح الإجمالي</td><td class="number">${profitAmount(report.profit.gross)}</td><td></td></tr><tr class="total"><td>صافي الربح</td><td class="number">${profitAmount(report.profit.net)}</td><td></td></tr></tbody></table><div class="notice">إجمالي الفواتير بالدولار: <b class="ltr">${formatUsd(report.revenue.phoneSalesUSD)} USD</b>. لا يجري تحويل الدولار إلى الدينار داخل هذا التقرير.</div></div>
     <div class="section"><h2>التكاليف والمصروفات</h2><table><thead><tr><th>البند</th><th>المبلغ</th></tr></thead><tbody>${tableRows([["كلفة الأجهزة المباعة", report.costs.phonePurchase], ["كلفة الإكسسوارات", report.costs.accessories], ...extras.map(row => [`كلفة ${row.ar}`, row.cost] as [string, number]), ["كلفة الصيانة الخارجية", report.costs.externalMaintenance], ["المصروفات التشغيلية", report.costs.expenses], ...(Number(report.costs.payroll || 0) > 0 ? [["الرواتب المصروفة", Number(report.costs.payroll || 0)] as [string, number]] : []), ...((Number(report.costs.warrantyRefunds || 0) + Number(report.costs.warrantyReplacements || 0)) > 0 ? [["تكاليف الضمان", Number(report.costs.warrantyRefunds || 0) + Number(report.costs.warrantyReplacements || 0)] as [string, number]] : [])])}<tr class="total"><td>الإجمالي</td><td class="number">${formatNumber(report.costs.total)} IQD</td></tr></tbody></table></div>
     <div class="footer"><span>مصدر الأرقام: accounting.reports.consolidated</span><span class="ltr">Milon ERP</span></div>
   </section>
@@ -303,8 +305,8 @@ export async function buildConsolidatedAccountingWorkbook(data: ConsolidatedAcco
   addSheet("الملخص", `تقرير المحاسبة المجمّع — ${data.store.name}`, ["البند", "القيمة", "ملاحظة"], [
     ["إجمالي الإيرادات", data.report.revenue.total, "من تقرير الفترة الخادمي"],
     ["إجمالي التكاليف والمصروفات", data.report.costs.total, "من تقرير الفترة الخادمي"],
-    ["الربح الإجمالي", data.report.profit.gross, "من تقرير الفترة الخادمي"],
-    ["صافي الربح", data.report.profit.net, `هامش ${data.report.profit.margin}%`],
+    ["الربح الإجمالي", data.report.profit.gross ?? incompleteProfit, "من تقرير الفترة الخادمي"],
+    ["صافي الربح", data.report.profit.net ?? incompleteProfit, data.report.profit.margin == null ? incompleteProfit : `هامش ${data.report.profit.margin}%`],
     ["إجمالي التدفقات الداخلة", data.cashFlow.totalIn, `المصدر: ${data.cashFlow.source}`],
     ["إجمالي التدفقات الخارجة", data.cashFlow.totalOut, `المصدر: ${data.cashFlow.source}`],
     ["صافي التدفق النقدي", data.cashFlow.netFlow, "الداخل ناقص الخارج"],
@@ -326,8 +328,8 @@ export async function buildConsolidatedAccountingWorkbook(data: ConsolidatedAcco
     ["الصيانة الخارجية", data.report.revenue.externalMaintenance, data.report.counts.externalMaintenance],
     ["المرتجعات", -data.report.revenue.returns, data.report.counts.returns],
     ["إجمالي الإيرادات", data.report.revenue.total, ""],
-    ["الربح الإجمالي", data.report.profit.gross, ""],
-    ["صافي الربح", data.report.profit.net, ""],
+    ["الربح الإجمالي", data.report.profit.gross ?? incompleteProfit, ""],
+    ["صافي الربح", data.report.profit.net ?? incompleteProfit, ""],
   ], "revenue and profit");
 
   addSheet("التكاليف", `التكاليف والمصروفات — ${data.store.name}`, ["البند", "المبلغ", "العدد"], [

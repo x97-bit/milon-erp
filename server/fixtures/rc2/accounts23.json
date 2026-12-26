@@ -1,0 +1,150 @@
+{
+  "client/src/components/statements/Hub.tsx": {
+    "sha256": "2e8601544bc05beba92a1dc6d5a935647b1a7c7858154aaf542ecc494e6ad928",
+    "previous": "d6063b12b73e9f6e6d36b4bf2f0d604cdc3585b4c16f74b1dac4c3159ce4c7f4",
+    "edits": [
+      [
+        324,
+        6,
+        "  const refreshing = waiting || directory.isLoading || directory.isFetching;\n"
+      ],
+      [
+        331,
+        1,
+        "    refreshing || directory.isError || filter === \"direct\"\n"
+      ],
+      [
+        336,
+        1,
+        "    filter === \"debt\" && !refreshing && !directory.isError\n"
+      ],
+      [
+        339,
+        2,
+        "  const unlinkedCount = !refreshing && !directory.isError\n    ? directory.data?.unlinkedCount\n    : undefined;\n"
+      ],
+      [
+        348,
+        5,
+        "  const reviewOnly = (filter === \"all\" || filter === \"customer\") &&\n    !results.length && offset === 0 && (unlinkedCount ?? 0) > 0;\n  const reviewAvailable = (filter !== \"all\" || reviewOnly) && filter !== \"review\" && (unlinkedCount ?? 0) > 0;\n"
+      ],
+      [
+        508,
+        1,
+        "              <Users />{labels.all}\n"
+      ],
+      [
+        560,
+        1,
+        "                {directory.isError ? \"—\" : refreshing ? \"…\" : (directory.data?.total.toLocaleString(\"en-US\") ?? \"…\")}\n"
+      ],
+      [
+        617,
+        1,
+        "                    {f === \"review\" && unlinkedCount !== undefined && (\n                      <small> · {unlinkedCount.toLocaleString(\"en-US\")}</small>\n                    )}\n"
+      ],
+      [
+        626,
+        1,
+        "            {!directory.isError && !refreshing && (\n"
+      ],
+      [
+        631,
+        2,
+        "                  {unlinkedCount !== undefined && (\n                    <> · {t(\"بطاقات غير مرتبطة مميزة\", \"Distinct unlinked cards\", \"کارتە جیاوازە نەبەستراوەکان\")}: {unlinkedCount.toLocaleString(\"en-US\")}</>\n                  )}\n                  {unlinkedCount !== undefined && <p>{t(\"المراجعة تخص البحث الحالي وصلاحياتك. العدد للبطاقات غير المرتبطة، وليس للأشخاص المكررين.\", \"Review matches your search and access. It counts unlinked cards, not duplicate people.\", \"پێداچوونەوە بەپێی گەڕان و دەسەڵاتتە. ژمارەکە بۆ کارتە نەبەستراوەکانە، نەک کەسی دووبارە.\")}</p>}\n"
+      ],
+      [
+        634,
+        3,
+        "                {reviewAvailable && (\n                  <button type=\"button\" data-open-review=\"\" onClick={() => select(\"review\")}>\n                    {reviewOnly\n                      ? t(\"توجد نتائج في المراجعة فقط\", \"Matches found only in review\", \"ئەنجام تەنها لە پێداچوونەوەدایە\")\n                      : t(\"مراجعة البطاقات غير المرتبطة\", \"Review unlinked cards\", \"پێداچوونەوەی کارتە نەبەستراوەکان\")}\n                    <bdi>{unlinkedCount?.toLocaleString(\"en-US\")}</bdi>\n                    {lang === \"en\" ? <ChevronRight /> : <ChevronLeft />}\n                  </button>\n                )}\n"
+      ],
+      [
+        676,
+        2,
+        "            {filter === \"review\" && (\n              <div className=\"pc-warn\">\n"
+      ],
+      [
+        680,
+        3,
+        "                  \"سجلات بلا ارتباط موثّق. لا تُضاف تلقائياً إلى أي حساب.\",\n                  \"Unverified records. Not assigned automatically.\",\n                  \"تۆمارە ناپشتڕاستکراوەکان خۆکار نابەسترێنەوە.\",\n"
+      ],
+      [
+        686,
+        1,
+        "            {refreshing && !directory.isError ? (\n"
+      ],
+      [
+        694,
+        1,
+        "            ) : directory.isError ? (\n"
+      ],
+      [
+        706,
+        1,
+        "              !results.length && !reviewOnly && (\n"
+      ],
+      [
+        708,
+        4,
+        "                  {t(\n                    \"لا توجد حسابات مطابقة\",\n                    \"No matching accounts\",\n                    \"هیچ هەژمارێک نەدۆزرایەوە\",\n                  )}\n"
+      ],
+      [
+        747,
+        1,
+        "                        {c.review && !c.legacyName && (\n"
+      ],
+      [
+        749,
+        3,
+        "                              {t(\n                                \"غير مرتبط بملف زبون\",\n                                \"Not linked to a customer profile\",\n                                \"بە فایلی کڕیارەوە نەبەستراوە\",\n                              )}\n"
+      ],
+      [
+        828,
+        1,
+        "            {!refreshing && !directory.isError && (offset > 0 || directory.data?.more) && (\n"
+      ]
+    ]
+  },
+  "client/src/pages/AccountStatements.tsx": {
+    "sha256": "172fbd9f99eb49a875ff6cef30d8952d707e5cdf3c80cc1d739f33adbfd70803",
+    "previous": "dd0adaf345adaf03a54d76ff6b78ea204af052dc3dafadcc959baf4a8c31087a",
+    "edits": [
+      [
+        0,
+        1,
+        ""
+      ],
+      [
+        2246,
+        1,
+        "      <Hub/>\n"
+      ]
+    ]
+  },
+  "client/src/pages/Debts.tsx": {
+    "sha256": "99b1eb91a5b1fe8efffcbc0127695e626372c4a9dd9e813eab127c6cd3df770f",
+    "previous": "33a1715936fd33bb8cec92095d3c40cf7219c258a86e03e9dfbe581748a06692",
+    "edits": [
+      [
+        54,
+        1,
+        ""
+      ],
+      [
+        446,
+        3,
+        ""
+      ],
+      [
+        1416,
+        1,
+        "              <DialogDescription>{text(\"سجّل الدفعة للحساب المحدد بعملته الأصلية. العملية مستقلة عن تسجيل الدين.\", \"Record payment against the selected account in its original currency, independently of debt registration.\")}</DialogDescription>\n"
+      ],
+      [
+        1428,
+        12,
+        "                  <div className=\"mt-1 text-xs\">\n                    {paymentDirection === \"payable\" ? text(\"الدفعة النقدية تخرج من القاصة المفتوحة.\", \"A cash payment leaves the open cash register.\") : text(\"الدفعة النقدية تدخل إلى القاصة المفتوحة.\", \"A cash collection enters the open cash register.\")}\n                  </div>\n"
+      ]
+    ]
+  }
+}

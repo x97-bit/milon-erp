@@ -24,9 +24,24 @@ const optional = new Set(SCHEMA_FEATURES.flatMap((feature) => feature.tables));
 const core = all.filter((table) => !optional.has(table.name));
 function physical(tables = core): PhysicalSchema {
   return {
-    columns: tables.flatMap((table) => table.columns.map((column) => ({ table: table.name, column }))),
-    indexes: tables.flatMap((table) => table.indexes.flatMap((index) => index.columns.map((column, i) => ({ table: table.name, index: index.name, column, seq: i + 1, nonUnique: index.unique ? 0 : 1 })))),
+    // Synthetic metadata, not an SQL proof. R0 must verify definitions, not only names.
+    columns: tables.flatMap((table) => table.definitions!.map((column) => ({ table: table.name, column: column.name, columnType: column.sqlType, nullable: column.nullable ? "YES" : "NO", defaultValue: column.defaultValue ?? null, extra: [column.autoIncrement ? "auto_increment" : "", column.onUpdateNow ? "on update CURRENT_TIMESTAMP" : ""].filter(Boolean).join(" ") }))),
+    indexes: tables.flatMap((table) => [
+      ...table.indexes.flatMap((index) => index.columns.map((column, i) => ({ table: table.name, index: index.name, column, seq: i + 1, nonUnique: index.unique ? 0 : 1, method: "BTREE", direction: "A", prefix: null, visible: "YES", expression: null }))),
+      ...table.primaryKey!.map((column, i) => ({ table: table.name, index: "PRIMARY", column, seq: i + 1, nonUnique: 0, method: "BTREE", direction: "A", prefix: null, visible: "YES", expression: null })),
+    ]),
+    tables: tables.map(table => ({ table: table.name, engine: table.engine || "InnoDB", collation: table.collation || "utf8mb4_general_ci" })),
+    foreignKeys: tables.flatMap(table => table.foreignKeys!.map(key => ({ ...key, table: table.name, sameSchema: true }))),
+    checks: tables.flatMap(table => table.checks!.map(check => ({ ...check, table: table.name, enforced: "YES" }))),
   };
+}
+function metadata(statement: string, found: PhysicalSchema): unknown[] | undefined {
+  if (statement.includes("TABLE_NAME AS `table`, COLUMN_NAME")) return found.columns;
+  if (statement.includes("INDEX_NAME AS `index`")) return found.indexes;
+  if (statement.includes("ENGINE AS engine")) return found.tables;
+  if (statement.includes("referential_constraints")) return found.foreignKeys!.flatMap(key => key.columns.map((column, i) => ({ ...key, column, foreignColumn: key.foreignColumns[i], seq: i + 1 })));
+  if (statement.includes("check_constraints")) return found.checks;
+  return undefined;
 }
 const sql = (file: string) => readFileSync(path.join(root, "deploy/compatibility", file), "utf8");
 const target = "milon_r0_rehearsal_test";
@@ -77,11 +92,12 @@ describe("R0 feature-aware required schema", () => {
 describe("R0 versioned additive SQL", () => {
   it("pins every shipped R0 file, loads mandatory core only with flags OFF and all assets on explicit request", async () => {
     const off = await loadCompletionStage({}, { r0Only: true });
-    expect(off.map((stage: { file: string }) => stage.file)).toEqual(["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql"]);
+    expect(off.map((stage: { file: string }) => stage.file)).toEqual(["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql", "rem24_operation_receipts.sql"]);
     const enabled = await loadCompletionStage({ MILON_CUSTOMER_DIRECTORY_ENABLED: "1", MILON_CUSTOMER_WORKFLOW_ENABLED: "1" }, { r0Only: true });
-    expect(enabled.map((stage: { file: string }) => stage.file)).toEqual(["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql", "r0_customer_workflow_20261218.sql"]);
+    expect(enabled.map((stage: { file: string }) => stage.file)).toEqual(["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql", "r0_customer_workflow_20261218.sql", "rem24_operation_receipts.sql"]);
     const stages = await loadCompletionStage({}, { r0Only: true, all: true });
-    expect(stages).toHaveLength(7);
+    expect(stages.map((stage: { file: string }) => stage.file)).toEqual(COMPLETION_STAGE.filter((item: { r0: boolean }) => item.r0).map((item: { file: string }) => item.file));
+    expect(stages).toHaveLength(10);
     for (const stage of COMPLETION_STAGE.filter((item: { file: string }) => item.file.startsWith("r0_"))) {
       expect(createHash("sha256").update(sql(stage.file)).digest("hex")).toBe(stage.sha256);
       const uncommented = sql(stage.file).replace(/^--.*$/gm, "");
@@ -175,22 +191,45 @@ describe("R0 bootstrap and upgrade execution safety without any DB", () => {
     expect(end).toHaveBeenCalledOnce();
   });
 
-  it.each(["index", "column", "partial-module"])("rejects incompatible %s metadata before any additive DDL", async (fault) => {
-    const before = physical();
-    before.columns.push({ table: "__drizzle_migrations", column: "id" });
-    if (fault === "index") before.indexes = before.indexes.map((row) => row.index === "sales_store_profile_date_idx" ? { ...row, nonUnique: 0 } : row);
-    if (fault === "partial-module") before.columns.push({ table: "store_customers", column: "id" });
-    const query = vi.fn(async (statement: string) => {
-      if (statement.includes("SELECT DATABASE()")) return [[{ name: target }]];
-      if (statement.includes("GET_LOCK")) return [[{ acquired: 1 }]];
-      if (statement.includes("TABLE_NAME AS `table`, COLUMN_NAME")) return [before.columns];
-      if (statement.includes("INDEX_NAME AS `index`")) return [before.indexes];
-      if (statement.includes("DATA_TYPE AS type")) return [[{ t: "sales", type: "int", size: null, nullable: "NO" }]];
+  it("does not certify a retained partial workflow after completion with its flags OFF", async () => {
+    const stage = await loadCompletionStage({}, { r0Only: true });
+    const query = vi.fn(async (statement: string, params?: string[]) => {
+      if (statement.includes("TABLE_NAME AS t")) return [COMPLETION_OBJECTS.tables.filter((table: string) => table !== "customer_contract_links").map((t: string) => ({ t }))];
+      if (statement.includes("SELECT 1")) return [[{ 1: 1 }]];
+      if (statement.includes("COLUMN_NAME AS c")) {
+        const index = COMPLETION_OBJECTS.indexes.find(([table, name]: string[]) => table === params?.[0] && name === params?.[1]);
+        return [index[2].map((c: string) => ({ c, n: index[3] ? 0 : 1 }))];
+      }
       return [[]];
     });
     const end = vi.fn();
     mocks.createConnection.mockResolvedValue({ query, end });
-    await expect(upgradeR0Schema(env)).rejects.toThrow(/incompatible|incompatible schema/);
+    await expect(applyCompletionStage("synthetic-mocked-only", stage)).rejects.toThrow(/customer_contract_links/);
+    expect(stage.some((item: { file: string }) => item.file === "r0_customer_workflow_20261218.sql")).toBe(false);
+    expect(end).toHaveBeenCalledOnce();
+  });
+
+  it.each(["index", "column", "partial-module"])("rejects incompatible %s metadata before any additive DDL", async (fault) => {
+    const before = physical();
+    before.columns.push({ table: "__drizzle_migrations", column: "id" });
+    if (fault === "index") before.indexes = before.indexes.map((row) => row.index === "sales_store_profile_date_idx" ? { ...row, nonUnique: 0 } : row);
+    if (fault === "column") before.columns = before.columns.map(row => row.table === "sales" && row.column === "customer_profile_id" ? { ...row, columnType: "varchar(63)" } : row);
+    if (fault === "partial-module") {
+      const partial = physical([all.find(table => table.name === "store_customers")!]);
+      before.columns.push(...partial.columns.filter(column => column.column === "id"));
+      before.indexes.push(...partial.indexes);
+      before.tables!.push(...partial.tables!);
+    }
+    const query = vi.fn(async (statement: string) => {
+      if (statement.includes("SELECT DATABASE()")) return [[{ name: target }]];
+      if (statement.includes("GET_LOCK")) return [[{ acquired: 1 }]];
+      const rows = metadata(statement, before);
+      if (rows) return [rows];
+      return [[]];
+    });
+    const end = vi.fn();
+    mocks.createConnection.mockResolvedValue({ query, end });
+    await expect(upgradeR0Schema(env)).rejects.toThrow(fault === "column" ? /sales.customer_profile_id: type\/length\/precision\/scale/ : fault === "index" ? /sales.sales_store_profile_date_idx/ : /store_customers\./);
     expect(query.mock.calls.some(([statement]) => /ADD COLUMN|CREATE TABLE IF NOT EXISTS|SET @milon_r0_has/.test(statement))).toBe(false);
     expect(query.mock.calls.some(([statement]) => statement.includes("RELEASE_LOCK"))).toBe(true);
     expect(end).toHaveBeenCalledOnce();
@@ -209,20 +248,21 @@ describe("R0 bootstrap and upgrade execution safety without any DB", () => {
     const retained = physical([...core, all.find((table) => table.name === "customer_guest_sales")!]);
     retained.columns.push({ table: "__drizzle_migrations", column: "id" });
     const after = physical([...core, ...all.filter((table) => ["store_customers", "customer_guest_sales", "customer_contract_links"].includes(table.name))]);
-    let columnReads = 0, indexReads = 0;
+    let columnReads = 0;
+    let found = retained;
     const query = vi.fn(async (statement: string) => {
       if (statement.includes("SELECT DATABASE()")) return [[{ name: target }]];
       if (statement.includes("GET_LOCK")) return [[{ acquired: 1 }]];
-      if (statement.includes("TABLE_NAME AS `table`, COLUMN_NAME")) return [(columnReads++ === 0 ? retained : after).columns];
-      if (statement.includes("INDEX_NAME AS `index`")) return [(indexReads++ === 0 ? retained : after).indexes];
-      if (statement.includes("DATA_TYPE AS type")) return [[]];
+      if (statement.includes("TABLE_NAME AS `table`, COLUMN_NAME")) found = columnReads++ === 0 ? retained : after;
+      const rows = metadata(statement, found);
+      if (rows) return [rows];
       return [[]];
     });
     mocks.createConnection.mockResolvedValue({ query, end: vi.fn() });
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await upgradeR0Schema(env);
-      expect(JSON.parse(output.mock.calls[0][0] as string)).toMatchObject({ complete: true, files: ["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql", "r0_customer_workflow_20261218.sql"] });
+      expect(JSON.parse(output.mock.calls[0][0] as string)).toMatchObject({ complete: true, compatible: true, files: ["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql", "r0_customer_workflow_20261218.sql", "rem24_operation_receipts.sql"] });
       expect(env).not.toHaveProperty("MILON_CUSTOMER_DIRECTORY_ENABLED");
     } finally { output.mockRestore(); }
   });
@@ -233,13 +273,14 @@ describe("R0 bootstrap and upgrade execution safety without any DB", () => {
     before.columns = before.columns.filter((column) => column.column !== "customer_profile_id");
     before.indexes = before.indexes.filter((index) => !(COMPLETION_OBJECTS.indexes as Array<[string, string]>).some(([table, name]) => index.table === table && index.index === name));
     const after = physical([...core, all.find(t => t.name === "store_customers")!]);
-    let columnReads = 0, indexReads = 0;
+    let columnReads = 0;
+    let found = before;
     const query = vi.fn(async (statement: string) => {
       if (statement.includes("SELECT DATABASE()")) return [[{ name: target }]];
       if (statement.includes("GET_LOCK")) return [[{ acquired: 1 }]];
-      if (statement.includes("TABLE_NAME AS `table`, COLUMN_NAME")) return [(columnReads++ === 0 ? before : after).columns];
-      if (statement.includes("INDEX_NAME AS `index`")) return [(indexReads++ === 0 ? before : after).indexes];
-      if (statement.includes("DATA_TYPE AS type")) return [[]];
+      if (statement.includes("TABLE_NAME AS `table`, COLUMN_NAME")) found = columnReads++ === 0 ? before : after;
+      const rows = metadata(statement, found);
+      if (rows) return [rows];
       return [[]];
     });
     const end = vi.fn();
@@ -250,7 +291,7 @@ describe("R0 bootstrap and upgrade execution safety without any DB", () => {
       expect(query.mock.calls.filter(([statement]) => statement.includes("ADD COLUMN `customer_profile_id`"))).toHaveLength(1);
       expect(query.mock.calls.some(([statement]) => statement.includes("CREATE TABLE IF NOT EXISTS `renewal_requests`"))).toBe(false);
       expect(query.mock.calls.some(([statement]) => statement.includes("RELEASE_LOCK"))).toBe(true);
-      expect(JSON.parse(output.mock.calls[0][0] as string)).toMatchObject({ complete: true, files: ["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql"] });
+      expect(JSON.parse(output.mock.calls[0][0] as string)).toMatchObject({ complete: true, compatible: true, files: ["r0_core_profiles_20261218.sql", "r0_customer_directory_20261218.sql", "rem24_operation_receipts.sql"] });
       expect(end).toHaveBeenCalledOnce();
     } finally { output.mockRestore(); }
   });

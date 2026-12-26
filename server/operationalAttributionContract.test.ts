@@ -13,7 +13,15 @@ describe("operational employee attribution contract", () => {
     expect(maintenance).toContain("completedByEmployeeId: attribution.employeeId");
     expect(maintenance).toContain("deliveredByEmployeeId: attribution.employeeId");
     expect(maintenance).toContain("performedByEmployeeId: attribution.employeeId");
-    expect(cash).toContain("employeeId: attribution.employeeId");
+    const posting = read("server/financePostingService.ts");
+    for (const helper of ["addJournalEntry", "addCashTransaction"]) {
+      const start = posting.indexOf(`async function ${helper}(`);
+      expect(start).toBeGreaterThan(0);
+      const body = posting.slice(start, posting.indexOf("\n}\n", start));
+      expect(body).toContain("resolveOperationalAttribution(");
+      expect(body).toContain("employeeId: attribution.employeeId");
+      expect(cash).toMatch(new RegExp(`export \\{[^}]*\\b${helper}\\b[^}]*\\} from "\\./financePostingService"`));
+    }
     expect(cash).toContain("openedByEmployeeId: attribution.employeeId");
     expect(cash).toContain("closedByEmployeeId: attribution.employeeId");
   });

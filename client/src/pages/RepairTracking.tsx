@@ -112,13 +112,14 @@ function RepairTrackingContent() {
                 <div className="min-w-0">
                   {language === "en" && <p className="m-0 text-base leading-7 text-[var(--milon-muted)]">Enter your repair request number and the last four digits of the intake phone number. Privacy information is available below in Arabic.</p>}
                   <p id="repair-tracking-help" lang="ar" dir="rtl" className="m-0 text-base leading-7 text-[var(--milon-muted)]">{uiCopy("أدخل رقم طلب الصيانة وآخر أربعة أرقام من هاتف الاستلام. لا نعرض رقم الهاتف أو IMEI أو الملاحظات الداخلية.")}</p>
+                  <p lang={locale} dir={isRtl ? "rtl" : "ltr"} className="m-0 mt-2 text-base leading-7 text-[var(--milon-muted)]">{locale === "ckb" ? "کۆدی تەواوی بەدواداچوون لە پسووڵەی وەرگرتن بنووسە، نەک ژمارەی کورتی پسووڵە. کۆدەکە بە خۆی بەس نییە؛ دوا 4 ژمارەی تەلەفۆنی کاتی وەرگرتن پێویستە." : text("أدخل رمز التتبع الكامل المطبوع في إيصال الاستلام، وليس رقم الإيصال المختصر. الرمز وحده لا يكفي؛ يلزم آخر 4 أرقام من هاتف الاستلام.", "Enter the full tracking ID printed on your intake receipt, not the shortened receipt number. The ID alone is not enough; the last 4 intake phone digits are required.")}</p>
                 </div>
               </div>
               {sessionExpired && <p className="milon-v8-state milon-v8-status--warning mb-4" role="status">{text("انتهت جلسة التتبع، أعد التحقق", "Your tracking session expired. Verify again.")}</p>}
               <form className="grid gap-5" aria-busy={verify.isPending} aria-describedby={verify.error ? "repair-verification-error" : "repair-tracking-help"} onSubmit={(event) => { event.preventDefault(); if (verify.isPending) return; verify.mutate({ repairId: repairId.trim(), phoneSuffix }); }}>
                 <div className="grid gap-2">
-                  <Label htmlFor="repair-tracking-id" className="font-bold text-[var(--milon-ink)]">{text("رقم طلب الصيانة", "Repair request number")}</Label>
-                  <Input id="repair-tracking-id" name="repairId" dir="ltr" autoComplete="off" value={repairId} onChange={(event) => setRepairId(event.target.value)} placeholder={text("مثال: رقم الطلب في إيصال الاستلام", "Request number on your intake receipt")} required minLength={8} maxLength={64} readOnly={verify.isPending} aria-describedby="repair-tracking-help" className="min-h-12 min-w-0 bg-[var(--milon-surface)] text-base" />
+                  <Label htmlFor="repair-tracking-id" className="font-bold text-[var(--milon-ink)]">{locale === "ckb" ? "کۆدی تەواوی بەدواداچوون" : text("رمز التتبع الكامل", "Full tracking ID")}</Label>
+                  <Input id="repair-tracking-id" name="repairId" dir="ltr" autoComplete="off" value={repairId} onChange={(event) => setRepairId(event.target.value)} placeholder={locale === "ckb" ? "کۆدی تەواوی چاپکراو لە پسووڵەی وەرگرتن" : text("الرمز الكامل المطبوع في إيصال الاستلام", "Full ID printed on your intake receipt")} required minLength={8} maxLength={64} readOnly={verify.isPending} aria-describedby="repair-tracking-help" className="min-h-12 min-w-0 bg-[var(--milon-surface)] text-base" />
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="repair-tracking-phone-suffix" className="font-bold text-[var(--milon-ink)]">{text("آخر 4 أرقام من الهاتف", "Last 4 phone digits")}</Label>

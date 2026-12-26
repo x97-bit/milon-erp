@@ -76,7 +76,7 @@ vi.mock("./permissionMiddleware", async () => {
 });
 
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn() }));
 
 const { returnsRouter, exchangesRouter } = await import("./returnsRouter");
 
@@ -155,8 +155,10 @@ describe("permission fix: returns viewer", () => {
 
     expect(page).toContain('const canManageReturns = canManage("returns");');
     expect(page).toContain("if (!canManageReturns) return;");
-    expect(page).toContain("{canManageReturns && status !== \"completed\" && (");
-    expect(page).toContain("{canManageReturns && status !== \"completed\" ? <AlertDialog>");
+    expect(page).toContain("{canManageReturns && status !== \"completed\" && status !== \"reversed\" && (");
+    expect(page).toContain("{canManageReturns && status !== \"completed\" && status !== \"reversed\" ? <AlertDialog>");
+    expect(page).toContain("const canReverseReturns = canManageReturns && permissions.accountingManage;");
+    expect(page).toContain('if (!canManageReturns || newStatus === "reversed") return;');
     expect(page).not.toContain("trpc.sales.list.useQuery()");
   });
 });

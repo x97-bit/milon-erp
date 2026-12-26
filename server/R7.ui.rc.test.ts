@@ -9,11 +9,13 @@ const state = vi.hoisted(() => ({
   companies: { data: [] as any[], isFetching: false, isError: false, refetch: vi.fn() },
   stats: { data: { totalPending: 5000, totalPayable: 3000, totalDeliveries: 4, companiesCount: 3 }, isFetching: false, isError: false, refetch: vi.fn() },
   grants: { data: { salesView: true, salesAdd: true, accountingView: true, accountingManage: true } as Record<string, boolean>, isLoading: false },
-  query: vi.fn(), settle: vi.fn(), invalidate: vi.fn(), success: vi.fn(), error: vi.fn(),
+  query: vi.fn(), settle: vi.fn(), invalidate: vi.fn(), invalidations: [] as string[], success: vi.fn(), error: vi.fn(),
   language: "en" as "ar" | "en" | "ckb",
 }));
 vi.mock("@/lib/trpc", () => {
-  const queryUtils = new Proxy({}, { get: () => ({ invalidate: state.invalidate }) });
+  const queryUtils = (path: string): any => new Proxy({}, { get: (_target, key: string) =>
+    key === "invalidate" ? () => { state.invalidations.push(path); return state.invalidate(); } : queryUtils(`${path}.${key}`),
+  });
   const useMutation = (operation: typeof state.settle, options: any) => {
     const [pending, setPending] = React.useState(false);
     return { isPending: pending, isError: false, error: null, reset: () => {}, mutateAsync: async (input: any) => {
@@ -24,11 +26,24 @@ vi.mock("@/lib/trpc", () => {
     } };
   };
   return { trpc: {
-    useUtils: () => ({ delivery: queryUtils, cashRegister: queryUtils, accounting: queryUtils }),
+    useUtils: () => ({ delivery: queryUtils("delivery"), cashRegister: queryUtils("cashRegister"), accounting: queryUtils("accounting") }),
     permissions: { get: { useQuery: () => state.grants } },
+    unified: {
+      capabilities: { useQuery: () => ({ data: { enabled: false, roles: [], visible: [] }, isError: false }) },
+      search: { useQuery: (_input: unknown, options: any) => {
+        expect(options.enabled).toBe(false);
+        return { data: { items: [], more: false }, isError: false, isFetching: false };
+      } },
+    },
     delivery: {
       listCompanies: { useQuery: (input: any) => { state.query(input); return state.companies; } },
       stats: { useQuery: () => state.stats },
+      statement: { useQuery: () => ({ data: undefined, isError: false, isFetching: false }) },
+      listShipments: { useQuery: () => ({ data: { items: [], hasMore: false }, isError: false, isFetching: false }) },
+      shipmentHistory: { useQuery: () => ({ data: [], isError: false, isFetching: false }) },
+      registerShipment: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      transitionShipment: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      voidSettlement: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
       createCompany: { useMutation: (options: any) => useMutation(vi.fn(), options) },
       recordSettlement: { useMutation: (options: any) => useMutation(state.settle, options) },
     },
@@ -78,6 +93,7 @@ beforeEach(async () => {
   vi.stubGlobal("React", React);
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
+  state.invalidations = [];
   await loadSorani();
   state.language = "en";
   sessionStorage.clear();
@@ -121,9 +137,47 @@ describe("R7 inactive company settlement UI", () => {
     await act(async () => button("Record company payout").click());
     expect(state.settle).toHaveBeenCalledTimes(1);
     expect(state.settle).toHaveBeenCalledWith(expect.objectContaining({ companyId: "negative", amountDinar: 1000, direction: "out" }));
-    expect(state.invalidate).toHaveBeenCalledTimes(15);
+    expect(state.invalidate).toHaveBeenCalledTimes(18);
+    expect([...state.invalidations].sort()).toEqual([
+      "delivery.listCompanies", "delivery.stats", "delivery.listTransactions", "delivery.statement", "delivery.listShipments", "delivery.shipmentHistory",
+      "cashRegister.activeSession", "cashRegister.transactions", "cashRegister.history", "cashRegister.dailySummary", "cashRegister.journal",
+      "accounting.overview", "accounting.reports", "accounting.profitAndLoss", "accounting.cashFlow", "accounting.receivables", "accounting.statements", "accounting.decisionToday",
+    ].sort());
     expect(container.textContent).toContain("Company payout recorded");
     expect(state.success).toHaveBeenCalledWith("Company payout recorded");
+  });
+
+  it("collects a partial positive receivable without converting it into a company payout", async () => {
+    await render();
+    await act(async () => button("Collect from company").click());
+    expect(amount().value).toBe("5000");
+    expect(amount().max).toBe("5000");
+    expect(container.querySelector('[role="dialog"]')?.textContent).toContain("Receive an amount from the selected delivery company");
+    await typeAmount("2000");
+    await act(async () => button("Record collection").click());
+    expect(state.settle).toHaveBeenCalledTimes(1);
+    expect(state.settle).toHaveBeenCalledWith(expect.objectContaining({ companyId: "positive", amountDinar: 2000 }));
+    expect(state.settle.mock.calls[0][0].direction).not.toBe("out");
+  });
+
+  it.each(["5001", "0", "0.5", "2000.5"])("blocks invalid collection amount %s without mutation", async value => {
+    await render();
+    await act(async () => button("Collect from company").click());
+    await typeAmount(value);
+    expect(amount().getAttribute("aria-invalid")).toBe("true");
+    expect(button("Record collection").disabled).toBe(true);
+    await act(async () => button("Record collection").click());
+    expect(state.settle).not.toHaveBeenCalled();
+  });
+
+  it.each(["isFetching", "isError"] as const)("pauses an open payout if the company balance read becomes %s", async field => {
+    await render();
+    await act(async () => button("Pay company").click());
+    state.companies[field] = true;
+    await render();
+    expect(button("Record company payout").disabled).toBe(true);
+    await act(async () => button("Record company payout").click());
+    expect(state.settle).not.toHaveBeenCalled();
   });
 
   it.each(["3001", "0", "0.5", "1000.5"])("blocks invalid outgoing amount %s without silently truncating", async value => {

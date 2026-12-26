@@ -33,7 +33,7 @@ vi.mock("./db", async () => ({
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60000 },
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: fixture.cash,
   addJournalEntry: fixture.journal,
 }));

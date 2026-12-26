@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queuedStatementTransport } from "./statementSqlTransport.mock";
 /**
  * Phase E Batch 4 (statements and currency). Actual routers and Drizzle
  * schema with synthetic mocked storage; every amount and name is synthetic.
@@ -20,6 +21,7 @@ vi.mock("./db", async () => ({
     insert: state.insert,
     update: state.update,
     transaction: state.transaction,
+    execute: (query: any) => transport.execute(query),
   },
   schema: await import("../drizzle/schema"),
   queryCache: {
@@ -29,7 +31,7 @@ vi.mock("./db", async () => ({
   },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: state.cash,
   addJournalEntry: state.journal,
   requireCashTransaction: state.cash,
@@ -57,14 +59,16 @@ const context = {
     name: "Synthetic",
   },
 };
+let transport: ReturnType<typeof queuedStatementTransport>;
 const tx = {
   select: state.select,
   insert: state.insert,
   update: state.update,
-  execute: vi.fn(async () => [[]]),
+  execute: (query: any) => transport.execute(query),
 };
 function selectChain(): any {
   const chain: any = {};
+  let table = "";
   for (const key of [
     "from",
     "where",
@@ -76,14 +80,19 @@ function selectChain(): any {
     "for",
   ])
     chain[key] = () => chain;
-  chain.then = (resolve: any, reject: any) =>
-    Promise.resolve(state.queue.shift() || []).then(resolve, reject);
+  chain.from = (value: any) => { table = getTableName(value); return chain; };
+  chain.then = (resolve: any, reject: any) => Promise.resolve().then(() => {
+    const rows = transport.select(table) ?? state.queue.shift() ?? [];
+    transport.selected(table, rows);
+    return rows;
+  }).then(resolve, reject);
   return chain;
 }
 beforeEach(() => {
   vi.clearAllMocks();
   state.queue.length = 0;
   state.writes.length = 0;
+  transport = queuedStatementTransport(state.queue);
   state.select.mockImplementation(selectChain);
   state.insert.mockImplementation((table: any) => ({
     values: async (data: any) => {

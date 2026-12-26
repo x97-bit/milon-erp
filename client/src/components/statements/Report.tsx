@@ -1,17 +1,20 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { Download, FileSpreadsheet, Printer, ShieldCheck, AlertTriangle, FileText } from "lucide-react";
 import { downloadReportCsv, downloadReportExcel, printReport } from "./reportExports";
-import { currentReportTemplateKey, formatReportMoney, reportDetailFields, reportDetailValue, reportDirection, reportDocumentKey, reportLabels, reportScope, reportTemplateFlags, selectReport } from "./reportModel";
+import { currentReportTemplateKey, formatReportMoney, reportDetailFields, reportDetailValue, reportDirection, reportDocumentKey, reportLabels, reportScope, reportSummaryScope, reportTemplateFlags, selectReport } from "./reportModel";
 import type { Money, ReportData, ReportLanguage, ReportMode, ReportOptions } from "./reportModel";
+import { englishStatementDate } from "./words";
 import "./report.css";
 
 export type { Money, ReportData, ReportLanguage, ReportMode, ReportOptions } from "./reportModel";
 export { buildReportCsv, buildReportHtml, buildReportWorkbook, buildReportXlsx, downloadReportCsv, downloadReportExcel, printReport, safeReportCsvCell, escapeReportHtml, reportFilename } from "./reportExports";
 export { formatReportMoney, reportDirection, reportLabels, reportScope, selectReport } from "./reportModel";
-export interface ReportProps { data: ReportData; lang: ReportLanguage; compact?: boolean; }
+export interface ReportProps { data: ReportData; lang: ReportLanguage; compact?: boolean; exportBlocked?: boolean; }
+
+const formalValue: React.CSSProperties = { color: "#000", backgroundColor: "#fff", fontVariantNumeric: "tabular-nums" };
 
 /** Presentational only: source reads and authoritative period balances belong to StatementBody. */
-export function Report({ data, lang, compact = false }: ReportProps) {
+export function Report({ data, lang, compact = false, exportBlocked = false }: ReportProps) {
   const l = reportLabels(lang), id = useId();
   const [flags, setFlags] = useState<ReportOptions>({ mode: "detailed", currency: "all" });
   const [type, setType] = useState("all"), [slot, setSlot] = useState(1);
@@ -45,7 +48,7 @@ export function Report({ data, lang, compact = false }: ReportProps) {
     } catch { setTemplateNotice(l.templateUnavailable); }
   }
   const runExport = async (kind: "print" | "excel" | "csv") => {
-    if (compact || busy) return;
+    if (compact || busy || exportBlocked) return;
     setBusy(true); setError("");
     try {
       if (kind === "print") await printReport(data, lang, options);
@@ -60,7 +63,7 @@ export function Report({ data, lang, compact = false }: ReportProps) {
       <div className="xm-report__heading"><span className="xm-report__mark" aria-hidden="true"><FileText size={22} /></span><div><h2 id={`${id}-title`}>{data.title}</h2><p className="xm-report__identity"><span className="xm-report__sr">{l.identity}: </span>{data.identity}</p></div></div>
       <span className={`xm-report__status xm-report__status--${data.status}`}><ShieldCheck size={15} aria-hidden="true" /><span>{l.status}: {l[data.status]}</span></span>
     </header>
-    <p className="xm-report__period"><strong>{l.period}:</strong> <bdi>{data.period}</bdi></p>
+    <p className="xm-report__period"><strong>{l.period}:</strong> <bdi>{englishStatementDate(data.period)}</bdi></p>
     {(data.warnings.length > 0 || !!data.comparison?.warnings.length) && <section className="xm-report__warnings" aria-labelledby={`${id}-warnings`}><h3 id={`${id}-warnings`}><AlertTriangle size={16} aria-hidden="true" />{l.warnings}</h3><ul>{data.warnings.map((warning, i) => <li key={i}>{warning}</li>)}{data.comparison?.warnings.map((warning, i) => <li key={`comparison-${i}`}>{l.comparison} · {data.comparison!.period}: {warning}</li>)}</ul></section>}
     {!compact && <>
       <div className="xm-report__toolbar">
@@ -70,9 +73,9 @@ export function Report({ data, lang, compact = false }: ReportProps) {
           <label htmlFor={`${id}-type`}>{l.type}<select id={`${id}-type`} value={activeType} onChange={event => setType(event.target.value)}><option value="all">{l.allTypes}</option>{types.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         </div>
         <div className="xm-report__exports" aria-label={l.exportHint}>
-          <button type="button" disabled={busy} onClick={() => void runExport("print")}><Printer size={16} aria-hidden="true" />{l.print}</button>
-          <button type="button" disabled={busy} onClick={() => void runExport("excel")}><FileSpreadsheet size={16} aria-hidden="true" />{l.excel}</button>
-          <button type="button" disabled={busy} onClick={() => void runExport("csv")}><Download size={16} aria-hidden="true" />{l.csv}</button>
+          <button type="button" disabled={busy || exportBlocked} onClick={() => void runExport("print")}><Printer size={16} aria-hidden="true" />{l.print}</button>
+          <button type="button" disabled={busy || exportBlocked} onClick={() => void runExport("excel")}><FileSpreadsheet size={16} aria-hidden="true" />{l.excel}</button>
+          <button type="button" disabled={busy || exportBlocked} onClick={() => void runExport("csv")}><Download size={16} aria-hidden="true" />{l.csv}</button>
         </div>
       </div>
       <details className="xm-report__customize"><summary>{l.customize}</summary>
@@ -107,13 +110,13 @@ export function Report({ data, lang, compact = false }: ReportProps) {
         </div><p role="status" aria-live="polite">{templateNotice}</p></fieldset>
       </details>
     </>}
-    <div className="xm-report__scope" aria-live="polite"><p><strong>{l.scope}:</strong> {compact ? l.preview : reportScope(data, lang, options)}</p><p>{l.summaryScope}</p><p>{l.unchanged}</p></div>
+    <div className="xm-report__scope" aria-live="polite"><p><strong>{l.scope}:</strong> {compact ? l.preview : reportScope(data, lang, options)}</p><p>{reportSummaryScope(data, lang)}</p><p>{l.unchanged}</p></div>
     {!compact && <p className="xm-report__export-hint">{busy ? l.exporting : l.exportHint}</p>}
     {error && <p role="alert" className="xm-report__error">{error}</p>}
-    {selected.showSummary && <section className="xm-report__summary" aria-labelledby={`${id}-summary`}><h3 id={`${id}-summary`}>{l.summary}</h3>{selected.summary.length ? <dl>{selected.summary.map((item, i) => <div key={i}><dt>{item.label}</dt><dd><bdi>{item.value}</bdi></dd></div>)}</dl> : <p className="xm-report__empty">{l.noSummary}</p>}</section>}
-    {!compact && selected.comparison && <section className="xm-report__summary" aria-labelledby={`${id}-comparison`}><h3 id={`${id}-comparison`}>{l.comparison}</h3><p><bdi>{selected.comparison.period}</bdi> · {l.status}: {l[selected.comparison.status]}</p><p className="xm-report__muted">{l.comparisonScope}</p>{selected.showSummary && <dl>{selected.comparisonSummary.map((item, i) => <div key={i}><dt>{item.label}</dt><dd><bdi>{item.value}</bdi></dd></div>)}</dl>}</section>}
-    {selected.showTransactions && <section className="xm-report__transactions" aria-labelledby={`${id}-transactions`}><h3 id={`${id}-transactions`}>{l.transactions} <span className="xm-report__count">{rows.length}</span></h3>{rows.length ? <div className="xm-report__scroll" tabIndex={0} role="region" aria-label={l.transactions}><table><caption className="xm-report__sr">{compact ? l.preview : reportScope(data, lang, options)}</caption><thead><tr>{selected.detailFields.map(field => <th scope="col" key={field}>{l[field]}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{selected.detailFields.map(field => <td key={field} className={field === "description" ? "xm-report__description" : field === "amount" || field === "balance" ? `xm-report__number ${field === "amount" ? row.amount > 0 ? "xm-report__increase" : row.amount < 0 ? "xm-report__decrease" : "" : ""}` : ""}>{field === "type" || field === "description" ? reportDetailValue(row, field, lang) : <bdi>{reportDetailValue(row, field, lang)}</bdi>}</td>)}</tr>)}</tbody></table></div> : <p className="xm-report__empty">{l.empty}</p>}</section>}
-    {!compact && selected.showDocuments && <section className="xm-report__documents" aria-labelledby={`${id}-documents`}><h3 id={`${id}-documents`}>{l.documents} <span className="xm-report__count">{selected.documents.length}</span></h3><p className="xm-report__muted">{l.documentsScope}</p>{selected.documents.length ? <div className="xm-report__scroll" tabIndex={0} role="region" aria-label={l.documents}><table><caption className="xm-report__sr">{l.documentsScope}</caption><thead><tr>{[l.id, l.type, l.date, l.reference, l.description, "IQD", "USD"].map((label, i) => <th key={i} scope="col">{label}</th>)}</tr></thead><tbody>{selected.documents.map((doc, i) => <tr key={`${doc.kind}-${doc.id}-${i}`}><td><bdi>{doc.id}</bdi></td><td>{l[doc.kind]}</td><td><bdi>{doc.date}</bdi></td><td><bdi>{doc.reference}</bdi></td><td className="xm-report__description">{doc.description}</td><td className="xm-report__number"><bdi>{formatReportMoney(doc.iqd, "IQD", lang)}</bdi></td><td className="xm-report__number"><bdi>{formatReportMoney(doc.usd, "USD", lang)}</bdi></td></tr>)}</tbody></table></div> : <p className="xm-report__empty">{l.noDocuments}</p>}</section>}
-    {!!data.notes?.length && <footer className="xm-report__notes"><h3>{l.notes}</h3><ul>{data.notes.map((note, i) => <li key={i}>{note}</li>)}</ul></footer>}
+    {selected.showSummary && <section className="xm-report__summary" aria-labelledby={`${id}-summary`}><h3 id={`${id}-summary`}>{l.summary}</h3>{selected.summary.length ? <dl>{selected.summary.map((item, i) => <div key={i}><dt>{item.label}</dt><dd style={formalValue}><bdi>{item.value}</bdi></dd></div>)}</dl> : <p className="xm-report__empty">{l.noSummary}</p>}</section>}
+    {!compact && selected.comparison && <section className="xm-report__summary" aria-labelledby={`${id}-comparison`}><h3 id={`${id}-comparison`}>{l.comparison}</h3><p><bdi>{englishStatementDate(selected.comparison.period)}</bdi> · {l.status}: {l[selected.comparison.status]}</p><p className="xm-report__muted">{l.comparisonScope}</p>{selected.showSummary && <dl>{selected.comparisonSummary.map((item, i) => <div key={i}><dt>{item.label}</dt><dd style={formalValue}><bdi>{item.value}</bdi></dd></div>)}</dl>}</section>}
+    {selected.showTransactions && <section className="xm-report__transactions" aria-labelledby={`${id}-transactions`}><h3 id={`${id}-transactions`}>{l.transactions} <span className="xm-report__count">{rows.length}</span></h3>{rows.length ? <div className="xm-report__scroll" tabIndex={0} role="region" aria-label={l.transactions}><table><caption className="xm-report__sr">{compact ? l.preview : reportScope(data, lang, options)}</caption><thead><tr>{selected.detailFields.map(field => <th scope="col" key={field}>{l[field]}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{selected.detailFields.map(field => <td key={field} style={field === "amount" || field === "balance" ? formalValue : undefined} className={field === "description" ? "xm-report__description" : field === "amount" || field === "balance" ? "xm-report__number" : ""}>{field === "type" || field === "description" ? reportDetailValue(row, field, lang) : <bdi>{reportDetailValue(row, field, lang)}</bdi>}</td>)}</tr>)}</tbody></table></div> : <p className="xm-report__empty">{l.empty}</p>}</section>}
+    {!compact && selected.showDocuments && <section className="xm-report__documents" aria-labelledby={`${id}-documents`}><h3 id={`${id}-documents`}>{l.documents} <span className="xm-report__count">{selected.documents.length}</span></h3><p className="xm-report__muted">{l.documentsScope}</p>{selected.documents.length ? <div className="xm-report__scroll" tabIndex={0} role="region" aria-label={l.documents}><table><caption className="xm-report__sr">{l.documentsScope}</caption><thead><tr>{[l.id, l.type, l.date, l.reference, l.description, "IQD", "USD"].map((label, i) => <th key={i} scope="col">{label}</th>)}</tr></thead><tbody>{selected.documents.map((doc, i) => <tr key={`${doc.kind}-${doc.id}-${i}`}><td><bdi>{doc.id}</bdi></td><td>{l[doc.kind]}</td><td><bdi>{englishStatementDate(doc.date)}</bdi></td><td><bdi>{doc.reference}</bdi></td><td className="xm-report__description">{doc.description}</td><td className="xm-report__number" style={formalValue}><bdi>{formatReportMoney(doc.iqd, "IQD", lang)}</bdi></td><td className="xm-report__number" style={formalValue}><bdi>{formatReportMoney(doc.usd, "USD", lang)}</bdi></td></tr>)}</tbody></table></div> : <p className="xm-report__empty">{l.noDocuments}</p>}</section>}
+    {!!data.notes?.length && <footer className="xm-report__notes" style={formalValue}><h3>{l.notes}</h3><ul>{data.notes.map((note, i) => <li key={i}><bdi>{note}</bdi></li>)}</ul></footer>}
   </article>;
 }

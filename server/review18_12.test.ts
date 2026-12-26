@@ -21,7 +21,7 @@ vi.mock("./maintenanceProfile", () => ({ resolveRepairProfileDebt: h.write, asse
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: h.write }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: h.write }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: h.write }));
-vi.mock("./cashRegisterRouter", () => ({ requireCashTransaction: h.write, addJournalEntry: h.write }));
+vi.mock("./financePostingService", () => ({ requireCashTransaction: h.write, addJournalEntry: h.write }));
 vi.mock("./maintenanceWorkflow", () => ({ appendMaintenanceEvent: h.write, assertMaintenanceTransition: h.write }));
 vi.mock("./debtAccountLedger", () => ({
   createReceivableDebtAccountWithIncrease: h.write, appendDebtIncrease: h.write,
@@ -209,6 +209,14 @@ describe("review18 #12: confirmed free simple delivery", () => {
     expect((await invoice()).lines[0]).toMatchObject({ amountState: "not_applicable", paidIqd: null });
     expect((await invoice()).totals.settledDeviceCount).toBe(0);
     seed(repair({ workflowTemplateSnapshot: null })); await expect(projection()).rejects.toThrow();
+    expect(h.write).not.toHaveBeenCalled();
+  });
+  it.each(["cash", "card", "credit"])("does not offer collection or infer settlement before a free repair is delivered (%s)", async paymentMethod => {
+    seed(repair({ status: "completed", deliveredAt: null, paymentMethod }), []);
+    const result = await projection();
+    expect(result.devices[0]).toMatchObject({ financialState: "not_collectible", chargeAmountIqd: 0, deliveryDueIqd: 0, confirmedRemainingIqd: null });
+    expect(result.summary.totals.settledDeviceCount).toBe(0);
+    expect((await invoice()).lines[0]).toMatchObject({ amountState: "not_applicable", paidIqd: null });
     expect(h.write).not.toHaveBeenCalled();
   });
   it.each(["cash", "card"])("preserves paid delivery evidence checks and exact combined/selected invoice totals (%s)", async paymentMethod => {

@@ -20,6 +20,8 @@ import { customerDirectoryEnabled } from "./customerProfileGate";
 import { assertPortableCustomerDirectoryPayload, CUSTOMER_DIRECTORY_BACKUP_VERSION, PORTABLE_CUSTOMER_COLUMNS, readCustomerDirectoryBackupShape } from "./backupCustomerDirectory";
 import { customerProfileBackupColumns } from "./customerFinancialSchema";
 import { assertPortablePartyPayload, readPartyBackupShape } from "./backupPartyDirectory";
+import { assertPortableFinancialClosure, assertPortableRowValues, assertPortableComposites } from "./backupValidation";
+import { operationRequestId, withOperation } from "./operationReceipt";
 
 // ============ BACKUP, TRASH & AUDIT LOG ROUTER ============
 
@@ -135,6 +137,11 @@ const backupImportInputSchema = z.unknown().superRefine((value, issueCtx) => {
         message: "نسخة غير مدعومة أو تحتوي ملفات عملاء وأطراف وروابط حسابات لا يحفظها الاستيراد المحمول؛ استخدم الاستعادة الكاملة المشفرة" });
     }
   }
+  if (isSafeBackupRow(value) && isSafeBackupRow(value.data) && Object.keys(value.data).some(key => [
+    "debts", "debtpayments", "debttransactions", "installments", "installmentpayments", "installmenttransactions", "deliverytransactions", "deliverycompanies", "cashregistertransactions", "cashregistersessions", "journalentries", "financialreversals", "xmoperationreceipts", "operationreceipts",
+  ].includes(key.replace(/[_-]/g, "").toLowerCase()))) {
+    issueCtx.addIssue({ code: z.ZodIssueCode.custom, message: "أدلة التمويل والنقد وإيصالات العمليات لا يستعيدها العقد المحمول؛ استخدم الاستعادة الكاملة" });
+  }
   // Portable backups are an intentionally partial operational format. A
   // correction needs its complete raw-attendance sources, so reject both
   // serialized naming conventions during input validation, before import can
@@ -166,6 +173,7 @@ const backupImportInputSchema = z.unknown().superRefine((value, issueCtx) => {
     settings: z.array(z.record(z.string(), z.unknown())).max(200).optional(),
   }),
   clearExisting: z.boolean().default(false),
+  requestId: operationRequestId.optional(),
 }));
 
 export const trashRouter = router({
@@ -244,6 +252,28 @@ export const trashRouter = router({
         }
         await restoreSupplierReceipt(tx, trashItem, storeId, relatedData, ctx.user.userId, ctx.req);
       } else if (trashItem.itemType === "maintenance") {
+        if (typeof itemData.id !== "string" || !itemData.id || trashItem.originalId !== itemData.id) {
+          throw new TRPCError({ code: "CONFLICT", message: "تعذر التحقق من هوية الصيانة المؤرشفة" });
+        }
+        // Current cancellation retains the original row and returns stock. Never
+        // insert it again, reactivate it, or replay archived part consumption.
+        const [retained] = await tx.select().from(schema.maintenance).where(and(
+          eq(schema.maintenance.id, itemData.id), eq(schema.maintenance.storeId, storeId),
+        )).for("update").limit(1);
+        if (retained) throw new TRPCError({ code: "CONFLICT", message: "سجل الصيانة محفوظ؛ الإلغاء أعاد القطع للمخزون ولا يمكن عكسه من السلة" });
+        if (relatedData !== null && (!isSafeBackupRow(relatedData) ||
+            Object.keys(relatedData).some(key => key !== "parts") ||
+            relatedData.parts !== undefined && (!Array.isArray(relatedData.parts) || relatedData.parts.length > 0))) {
+          throw new TRPCError({ code: "CONFLICT", message: "الصيانة المؤرشفة ذات قطع تحتاج استعادة كاملة مثبتة؛ لم يتغير المخزون" });
+        }
+        const [purchase] = typeof itemData.purchaseId === "string" && itemData.purchaseId
+          ? await tx.select().from(schema.supplierPurchases).where(and(eq(schema.supplierPurchases.id, itemData.purchaseId), eq(schema.supplierPurchases.storeId, storeId))).for("update").limit(1)
+          : [];
+        if (!purchase || !["pending_maintenance", "in_maintenance"].includes(purchase.status as string) || itemData.inventoryId) {
+          throw new TRPCError({ code: "CONFLICT", message: "تعذر إثبات عهدة شراء الصيانة؛ استخدم الاستعادة الكاملة" });
+        }
+        const [active] = await tx.select().from(schema.maintenance).where(and(eq(schema.maintenance.purchaseId, itemData.purchaseId as string), eq(schema.maintenance.storeId, storeId), sql`${schema.maintenance.status} NOT IN ('cancelled', 'completed')`)).for("update").limit(1);
+        if (active) throw new TRPCError({ code: "CONFLICT", message: "الشراء مرتبط بصيانة قائمة" });
         await tx.insert(schema.maintenance).values(itemData as any);
         if (typeof itemData.purchaseId === "string" && itemData.purchaseId) {
           await tx.update(schema.supplierPurchases)
@@ -365,7 +395,13 @@ export const backupDataRouter = router({
 
     try {
       const storeId = ctx.user!.storeId;
-      const imported = await db.transaction(async (tx) => {
+      // Reject incomplete financial sources before receipt or business writes.
+      assertPortableFinancialClosure(data);
+      assertPortableRowValues(data);
+      const imported = await db.transaction(async (tx) => withOperation(tx, ctx.user, "backup.import", input, async () => {
+        // Same serialization boundary as normal finance writers; all preflight reads
+        // and eventual inserts belong to this transaction, never a stale outer read.
+        await lockStoreFinance(storeId, tx);
         // TEN-02: every relationship id in the file must resolve to a parent in the same file or, when
         // existing data is kept, to a parent already stored for THIS store. Checked before any write.
         const relationData = data as unknown as Record<string, Array<Record<string, unknown>> | undefined>;
@@ -380,6 +416,7 @@ export const backupDataRouter = router({
         const parentTables: Record<string, any> = {
           suppliers: schema.suppliers, supplierPurchases: schema.supplierPurchases, inventory: schema.inventory,
           sales: schema.sales, saleItems: schema.saleItems, debts: schema.debts,
+          supplierPayments: schema.supplierPayments,
         };
         const resolvedInStore = new Map<string, Set<string>>();
         if (!clearExisting) {
@@ -408,6 +445,19 @@ export const backupDataRouter = router({
         if (unresolved.length > 0) {
           throw new TRPCError({ code: "BAD_REQUEST", message: `ملف النسخة الاحتياطية يشير إلى سجلات غير موجودة في الملف أو في هذا المتجر: ${describeRelationshipProblems(unresolved)}` });
         }
+        const relatedIds = Array.from(new Set([
+          ...(data.saleItems || []).map(row => row.id), ...(data.returns || []).map(row => row.saleItemId),
+          ...(data.exchanges || []).flatMap(row => [row.originalItemId, row.newItemId]),
+        ].filter((id): id is string => typeof id === "string" && !!id)));
+        const retainedItems: BackupRow[] = [], retainedReturns: BackupRow[] = [];
+        if (!clearExisting && ((data.returns?.length || 0) + (data.exchanges?.length || 0) > 0)) {
+          for (let offset = 0; offset < relatedIds.length; offset += 500) {
+            const ids = relatedIds.slice(offset, offset + 500);
+            retainedItems.push(...await tx.select().from(schema.saleItems).where(and(eq(schema.saleItems.storeId, storeId), inArray(schema.saleItems.id, ids))).for("update"));
+            retainedReturns.push(...await tx.select().from(schema.returns).where(and(eq(schema.returns.storeId, storeId), inArray(schema.returns.saleItemId, ids))).for("update"));
+          }
+        }
+        assertPortableComposites(data, { saleItems: retainedItems, returns: retainedReturns });
         if (clearExisting) {
           // No complete profile/link portable restore exists. A clear on an
           // installed directory is refused even when the supplied file is old.
@@ -472,10 +522,10 @@ export const backupDataRouter = router({
         await importRows(schema.returns, data.returns, () => { counts.returns++; });
         await importRows(schema.exchanges, data.exchanges, () => { counts.exchanges++; });
         await importRows(schema.settings, data.settings, () => { counts.settings++; });
-        return counts;
-      });
+        return { success: true, imported: counts };
+      }));
 
-      return { success: true, imported, message: undefined as string | undefined };
+      return { ...imported, message: undefined as string | undefined };
     } catch (error: any) {
       if (error instanceof TRPCError) throw error;
       // Driver errors can contain full SQL values, names and phone numbers.

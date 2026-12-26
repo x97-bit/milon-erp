@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { containsCode } from "./fixtures/sourceSyntaxContains";
+import { nodes, parse, ts } from "./fixtures/css/sourceBehavior";
 /* @vitest-environment jsdom */
 
 import { readFileSync } from "node:fs";
@@ -209,6 +212,12 @@ const families = [
 
 describe("Torino shared in-app control contract", () => {
   it("has real source consumers across operational families, not a preview-only surface", () => {
+    const original = execFileSync("git", ["show", "559a5349efe9136f6c028d8be1feea69fe5b33b9:client/src/pages/Maintenance.tsx"], { encoding: "utf8" });
+    expect(original).toContain("xm-torino-control-group");
+    const page = source("client/src/pages/Maintenance.tsx");
+    expect(containsCode(page, 'import { V6GMaintenanceAdvanced } from "./v6GMaintenanceAdvanced"')).toBe(true);
+    expect(nodes(parse(page), ts.isJsxSelfClosingElement).filter(node => node.tagName.getText() === "V6GMaintenanceAdvanced")).toHaveLength(1);
+    expect(containsCode(page, '<V6GMaintenanceAdvanced {...{ text, loading, advanced, toggleAdvanced }} closeAdvanced={() => setAdvanced(null)} />')).toBe(true);
     const consumers: Record<string, string[]> = {
       "client/src/pages/Debts.tsx": ["pearl-08-tabs", "aria-pressed={active}"],
       "client/src/pages/Installments.tsx": [
@@ -241,8 +250,8 @@ describe("Torino shared in-app control contract", () => {
       "client/src/pages/Warranties.tsx": ["<TabsList", "<TabsTrigger"],
       "client/src/pages/Maintenance.tsx": [
         "<TabsList",
-        "xm-torino-control-group",
       ],
+      "client/src/pages/v6GMaintenanceAdvanced.tsx": ["xm-torino-control-group"],
       "client/src/pages/Accessories.tsx": [
         "xm-torino-control-group",
         "aria-pressed={selectedCategory",

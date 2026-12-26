@@ -16,6 +16,7 @@ import { getTrustedClientIp } from "./clientAddress";
 import { users, stores, auditLog } from "../drizzle/schema";
 import { eq, and } from "drizzle-orm";
 import { isPinnedPlatformOwner } from "./platformIdentity";
+import { sessionRevocations } from "./v4sessionRevocation";
 
 // Notification helper
 async function notifyOwner({ title, content }: { title: string; content: string }): Promise<boolean> {
@@ -47,9 +48,8 @@ const JWT_EXPIRY = "12h"; // Token expires in 12 hours (session cookie expires o
 const COOKIE_NAME = "milon_session";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days in ms
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
-// The cache key outlives a JWT slightly. Redis-backed queryCache propagates
-// revocations between workers when Redis is available; the local fallback is
-// intentionally only process-local.
+// Revocations outlive a JWT slightly and have a dedicated shared namespace.
+// Unknown state is refused even when a worker starts during a Redis outage.
 const SESSION_REVOCATION_TTL_MS = SESSION_MAX_AGE_MS + 5 * 60 * 1000;
 
 // Rate limiting: 5 attempts per minute per IP, lockout for 5 minutes after exceeding
@@ -154,17 +154,13 @@ export function credentialsMatch(expected: string | undefined, actual: string | 
   return expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer);
 }
 
-// SEC-02: revocation records use the durable store (never FIFO-evicted, fail closed when the shared
-// store cannot be reached). Cache doubles without durable support fall back to the ordinary calls.
+// SEC-02: revocations are not query-cache entries. Cache invalidation/eviction cannot erase them.
 async function writeRevocation(key: string, value: unknown): Promise<void> {
-  const store = queryCache as unknown as { setDurable?: (k: string, v: unknown, ttl: number) => Promise<void> };
-  if (typeof store.setDurable === "function") await store.setDurable(key, value, SESSION_REVOCATION_TTL_MS);
-  else await queryCache.set(key, value, SESSION_REVOCATION_TTL_MS);
+  await sessionRevocations.setDurable(key, value, SESSION_REVOCATION_TTL_MS);
 }
 
 async function readRevocation<T>(key: string): Promise<T | null> {
-  const store = queryCache as unknown as { getDurable?: <V>(k: string) => Promise<V | null> };
-  return typeof store.getDurable === "function" ? store.getDurable<T>(key) : queryCache.get<T>(key);
+  return sessionRevocations.getDurable<T>(key);
 }
 
 /** Revoke every existing token for a principal after a security-state change. */
@@ -202,17 +198,27 @@ export async function isSessionActive(payload: TokenPayload, type: SessionPrinci
     ]);
     // A known revocation overrides an unavailable sibling even during rollback.
     if (session.status === "fulfilled" && session.value === true) return false;
-    if (principal.status === "rejected") throw principal.reason;
+    if ((principal.status === "rejected" && principal.reason?.code === "REVOCATION_RECORD_INVALID") ||
+        (session.status === "rejected" && session.reason?.code === "REVOCATION_RECORD_INVALID")) return false;
+    if (principal.status === "rejected") {
+      const known = principal.reason?.knownRevocation;
+      if (typeof known === "number" && (!Number.isFinite(payload.sessionIssuedAt) || (payload.sessionIssuedAt as number) <= known)) return false;
+      throw principal.reason;
+    }
     const notBefore = principal.value;
     if (notBefore !== null) {
+      if (typeof notBefore !== "number" || !Number.isFinite(notBefore)) return false;
       if (!Number.isFinite(payload.sessionIssuedAt) || (payload.sessionIssuedAt as number) <= notBefore) {
         return false;
       }
     }
 
     if (session.status === "rejected") throw session.reason;
+    if (session.value !== null && session.value !== true) return false;
     return true;
   } catch (err) {
+    // A malformed record is not an availability rollback; never authorize against corrupt state.
+    if ((err as { code?: string })?.code === "REVOCATION_RECORD_INVALID") return false;
     // The revocation list could not be read. Accepting the token would let a logged-out or
     // password-reset session back in, so refuse it. SESSION_REVOCATION_FAIL_OPEN=1 is the rollback.
     if (process.env.SESSION_REVOCATION_FAIL_OPEN === "1") return true;

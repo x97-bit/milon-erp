@@ -1,7 +1,7 @@
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { sorani } from "@/lib/sorani";
 import { describeQueryFailure } from "@shared/sessionExpiry";
-import { amountInWords, arabicLines, arabicUnits, PRODUCT_TYPE_LABELS, SALE_TYPE_LABELS, productDetail, searchStock, searchStockWithTypeLabels, type PosSaleType, type PosStockRow } from "./posLogic";
+import { amountInWords, arabicLines, arabicUnits, PRODUCT_TYPE_LABELS, SALE_TYPE_LABELS, productDetail, searchStock, searchStockWindow, searchStockWithTypeLabels, type PosSaleType, type PosStockRow } from "./posLogic";
 import { soraniAmountInWords, soraniLines, soraniUnits } from "./ckbNumbers";
 
 const PRODUCT_EN: Record<string, string> = { phone: "Phone", accessory: "Accessory", spare_part: "Spare part", other: "Other" };
@@ -38,6 +38,12 @@ export function usePosPresentation() {
   };
   return {
     searchRows,
+    searchWindow: <T extends PosStockRow,>(rows: readonly T[], query: string, offset: number, limit: number, type = "all") => {
+      const labels = locale === "ckb"
+        ? Object.fromEntries(Object.entries(PRODUCT_TYPE_LABELS).map(([key, label]) => [key, sorani(label)]))
+        : language === "en" ? PRODUCT_EN : {};
+      return searchStockWindow(rows, query, labels, offset, limit, type);
+    },
     lineCount: (n: number) => locale === "ckb" ? soraniLines(n) : text(arabicLines(n), `${n} ${n === 1 ? "item" : "items"}`),
     unitCount: (n: number) => locale === "ckb" ? soraniUnits(n) : text(arabicUnits(n), `${n} ${n === 1 ? "unit" : "units"}`),
     saleTypeLabel: (type: PosSaleType) => text(SALE_TYPE_LABELS[type], SALE_EN[type]),

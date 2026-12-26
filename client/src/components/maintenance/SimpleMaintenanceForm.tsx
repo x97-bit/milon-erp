@@ -411,8 +411,8 @@ export function SimpleMaintenanceForm({
                   <MoneyField
                     id="simple-repair-actual-labor"
                     label={text(
-                      "مصروف فني مدفوع فعلياً — إن وجد",
-                      "Actual technician expense \u2014 if applicable"
+                      "كلفة عمل الفني — لا تثبت الدفع",
+                      "Technician labor cost — does not record payment"
                     )}
                     value={form.actualLaborCost}
                     onChange={actualLaborCost => onChange({ actualLaborCost })}

@@ -68,7 +68,7 @@ vi.mock("drizzle-orm", () => ({
   isNotNull: vi.fn(),
 }));
 
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   assertSalesTillOpen: vi.fn(async () => ({ sessionId: "cash-a" })),
   addCashTransaction: mocks.cash,
   addJournalEntry: mocks.journal,

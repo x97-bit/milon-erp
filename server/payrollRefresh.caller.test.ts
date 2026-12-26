@@ -34,8 +34,8 @@ const table = (name: string, fields: string[]) =>
     { __tableName: name }
   );
 const tableName = (target: { __tableName?: string } | string) =>
-  typeof target === "string" ? target : target.__tableName || "";
-const columnName = (field: string) => field.split(".").at(-1)!;
+  typeof target === "string" ? target : target.__tableName || (target as any)[Symbol.for("drizzle:Name")] || "";
+const columnName = (field: any): string => typeof field === "string" ? field.split(".").at(-1)! : Object.entries(field?.table ?? {}).find(([, value]) => value === field)?.[0] ?? "";
 
 function matches(row: Row, predicate?: Predicate): boolean {
   if (!predicate) return true;
@@ -43,6 +43,8 @@ function matches(row: Row, predicate?: Predicate): boolean {
     return (predicate.conditions || []).every(condition =>
       matches(row, condition)
     );
+  if (predicate.type === "or")
+    return (predicate.conditions || []).some(condition => matches(row, condition));
   const value = row[columnName(predicate.field || "")];
   if (predicate.type === "eq") return value === predicate.value;
   if (predicate.type === "in") return (predicate.values || []).includes(value);
@@ -71,7 +73,7 @@ function selectChain(selection?: Record<string, unknown>): any {
       Object.fromEntries(
         Object.entries(selection).map(([key, column]) => [
           key,
-          row[columnName(String(column))],
+          row[columnName(column)],
         ])
       )
     );
@@ -309,7 +311,7 @@ vi.mock("./permissionMiddleware", () => ({
       return next();
     },
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: vi.fn(),
   addJournalEntry: vi.fn(),
 }));
@@ -499,7 +501,9 @@ describe("payroll.generate safe draft refresh", () => {
       totalPaid: 0,
       remainingAmount: 40_000,
       deductedFromPayrollId: null,
+      requestDate: "2026-09-01",
     });
+    mocks.data.xm_hr_advance_funding = [{ id: "funding-a", storeId: "store-a", advanceId: "advance-a", kind: "opening", amount: 40_000, currency: "IQD", effectiveDate: "2026-09-01", reference: "Synthetic delivery receipt", actorId: "owner-a", reversedAt: null }];
     const caller = hrRouter.createCaller(manager);
     await caller.payroll.generate(period());
     const payroll = mocks.data.payroll[0];

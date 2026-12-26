@@ -1,0 +1,100 @@
+{
+  "client/src/pages/Loyalty.tsx": {
+    "sha256": "4b31df6b2e13729f704a4e115718102085510755c7ec86480d646d22d736cf5e",
+    "previous": "35c16868e662fcc93cf4b2d1f6b21989c32a31ae1682e4ae4342e483db8b97b5",
+    "edits": [
+      [
+        581,
+        3,
+        "    onSuccess: (data: any) => {\n      utils.loyalty.raffles.list.invalidate();\n"
+      ],
+      [
+        625,
+        1,
+        "                      disabled={drawWinnerMutation.isPending}\n"
+      ],
+      [
+        674,
+        13,
+        "          const result = await drawWinnerMutation.mutateAsync({ raffleId: drawingRaffle.id });\n"
+      ],
+      [
+        690,
+        1,
+        "            prize: (rafflesList as any[])?.find((r: any) => r.id === drawingRaffle.id)?.prizeDescription || \"\",\n"
+      ]
+    ]
+  },
+  "client/src/pages/Play.tsx": {
+    "sha256": "2e304de620fa46d7c8801464947883d86ccb7ef2be019c40dbb4731064d77a5d",
+    "previous": "55ab13b4341684f4f0a9aa901d91a17058e4f1d3856e33b53399e45b7fe7e0c7",
+    "edits": [
+      [
+        753,
+        1,
+        ""
+      ],
+      [
+        775,
+        1,
+        "    onError: err => {\n      spinLock.current = false;\n"
+      ],
+      [
+        777,
+        14,
+        "      setIsSpinning(false);\n"
+      ]
+    ]
+  },
+  "client/src/components/SpinWheelModal.tsx": {
+    "sha256": "96ca1c6aa64dff51dcc7897e790b417e5cd024d396214657f100d20e69c28b4b",
+    "previous": "5dc2c5abe6e2fc296efb746290734add890e1c57c5f940c63bf84e6ee901f308",
+    "edits": [
+      [
+        6,
+        1,
+        "import { useState, useEffect, useMemo, useCallback } from \"react\";\n"
+      ],
+      [
+        10,
+        2,
+        ""
+      ],
+      [
+        198,
+        4,
+        ""
+      ],
+      [
+        229,
+        2,
+        "    if (spinning) return;\n"
+      ],
+      [
+        265,
+        16,
+        "      setSpinning(false);\n      console.error(\"Spin error:\", err);\n"
+      ],
+      [
+        282,
+        8,
+        "  }, [spinning, rotation, displayPrizes, onSpin]);\n"
+      ],
+      [
+        292,
+        1,
+        ""
+      ],
+      [
+        396,
+        4,
+        ""
+      ],
+      [
+        404,
+        2,
+        "                  disabled={spinning}\n"
+      ]
+    ]
+  }
+}

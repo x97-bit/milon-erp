@@ -63,6 +63,11 @@ const PUBLIC_EVENT_LABELS: Record<string, string> = {
   qa_failed: "أعيد الجهاز للفني بعد فحص الجودة",
   delivered: "تم تسليم الجهاز",
   cancelled: "تم إلغاء طلب الصيانة",
+  simple_received: "تم استلام طلب الصيانة",
+  simple_updated: "تم تحديث طلب الصيانة",
+  simple_started: "بدأ الفحص أو الإصلاح",
+  simple_completed: "اكتمل عمل الفني",
+  simple_cancelled: "تم إلغاء طلب الصيانة",
 };
 
 export function buildPublicMaintenanceTimeline(events: Array<{ eventType: string; createdAt: Date }>) {

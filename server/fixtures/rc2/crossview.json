@@ -1,0 +1,1342 @@
+{
+ "baseline": "bd7b06496b90d655bfd51fce5ed40fa5a931d379",
+ "rc2": "d784afae6f912d5d9f4e67a499da5da8a30c0664",
+ "changes": {
+  "client/src/App.tsx": [
+   {
+    "sha256": "6e46323bcea19ce82a10c767c1412dc5c679192aebbc04ab27eac53cc75b78c7",
+    "previous": "6e46323bcea19ce82a10c767c1412dc5c679192aebbc04ab27eac53cc75b78c7",
+    "edits": []
+   },
+   {
+    "sha256": "6e46323bcea19ce82a10c767c1412dc5c679192aebbc04ab27eac53cc75b78c7",
+    "previous": "f6616ec453e9f01742c6d4668cad320f4644845f71165ed6259be22cdd03c4fb",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      114,
+      1,
+      "        <div className=\"xm-transit-spinner h-8 w-8\" aria-hidden=\"true\" />\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/components/AppLayout.tsx": [
+   {
+    "sha256": "b2906a91a1a8eae43b1573f1716b27a10d6788f869332bb91e902e7f87111efe",
+    "previous": "b2906a91a1a8eae43b1573f1716b27a10d6788f869332bb91e902e7f87111efe",
+    "edits": []
+   },
+   {
+    "sha256": "b2906a91a1a8eae43b1573f1716b27a10d6788f869332bb91e902e7f87111efe",
+    "previous": "09fdd46098e3fb2e4678bb6ee73f8da7fb632a71ac7771d205c163b523aeaaa2",
+    "edits": [
+     [
+      1,
+      1,
+      ""
+     ],
+     [
+      15,
+      1,
+      "import { House, Loader2, LogOut, Moon, Sun, X } from \"lucide-react\";\n"
+     ],
+     [
+      52,
+      1,
+      "      {isLoggingOut ? <Loader2 className=\"h-5 w-5 animate-spin\" aria-hidden=\"true\" /> : <LogOut className=\"h-5 w-5\" aria-hidden=\"true\" />}\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/components/ProtectedRoute.tsx": [
+   {
+    "sha256": "dcd878d880cca5395388c28accf3acd552598bf8108d1318074e6248cc22a14c",
+    "previous": "dcd878d880cca5395388c28accf3acd552598bf8108d1318074e6248cc22a14c",
+    "edits": []
+   },
+   {
+    "sha256": "dcd878d880cca5395388c28accf3acd552598bf8108d1318074e6248cc22a14c",
+    "previous": "eb01011184dc73dcc65826e5132e2ef4e47b077296741964cd10927c2481105d",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      11,
+      1,
+      "import { AccessSkeleton, ConnectionLost } from \"./AccessPlaceholder\";\n"
+     ],
+     [
+      47,
+      1,
+      "      <AccessSkeleton />\n      <div className=\"xm-transit-spinner\" aria-hidden=\"true\" />\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/components/SalesForm.tsx": [
+   {
+    "sha256": "22822838c529640806c72d7ae0c63b6e828cb0efb2d7a7cd25b36acdf78e458c",
+    "previous": "22822838c529640806c72d7ae0c63b6e828cb0efb2d7a7cd25b36acdf78e458c",
+    "edits": []
+   },
+   {
+    "sha256": "22822838c529640806c72d7ae0c63b6e828cb0efb2d7a7cd25b36acdf78e458c",
+    "previous": "02897862e1116ca49b446f1990cc8b3ecc6559f9a335c795cbf81157bd7e723c",
+    "edits": [
+     [
+      37,
+      1,
+      ""
+     ],
+     [
+      159,
+      6,
+      ""
+     ],
+     [
+      545,
+      1,
+      "    if (submittingRef.current || checkoutRefreshRef.current || customerOverlayOpen) return;\n"
+     ],
+     [
+      867,
+      1,
+      "  const checkoutDisabled = !tillGate.canSell || isSubmitting || refreshingCheckout || selectedItems.length === 0 || Boolean(stockConflictItem);\n"
+     ],
+     [
+      1012,
+      18,
+      "            {trustedCustomerProfile ? <CustomerCard profile={trustedCustomerProfile} disabled={isSubmitting || refreshingCheckout} onChange={changeCustomer} onSaved={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || \"\"); reviewBalance.current = null; }} onOpenChange={setCustomerOverlayOpen} /> : directoryEnabled ? <PosCustomerPicker key={customerDraftGeneration} name={guestMode && saleType === \"delivery\" ? \"\" : customerName} phone={guestMode && saleType === \"delivery\" ? \"\" : customerPhone} selected={null} inputRef={fieldRefs.customer} scope=\"sale\" optionalForCash={saleType === \"cash\"} disabled={isSubmitting || refreshingCheckout} required={requiresProfile} onOpenChange={setCustomerOverlayOpen} onDirtyChange={setCustomerSearchDirty} onClear={changeCustomer} onSelect={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || \"\"); setGuestMode(false); setCustomerSearchDirty(false); setExistingDebtId(\"\"); clearInvalid(\"customer\"); reviewBalance.current = null; }} /> : !directoryUnverified ? <p role=\"status\">{text(\"دليل الزبائن غير متاح؛ أعد التحقق.\", \"Customer directory unavailable; retry verification.\")}</p> : null}\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/components/hr/workspace/HREntitlementsWorkspace.tsx": [
+   {
+    "sha256": "d42bbb037d98087565427422f0dd1d1dc241e65323dc55edc8410c1af0632639",
+    "previous": "d42bbb037d98087565427422f0dd1d1dc241e65323dc55edc8410c1af0632639",
+    "edits": []
+   },
+   {
+    "sha256": "d42bbb037d98087565427422f0dd1d1dc241e65323dc55edc8410c1af0632639",
+    "previous": "dd0f78c970f26bca737dcf44086ed331c24f082628a297c000e8766c2026e1c5",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      11,
+      0,
+      "  Loader2,\n"
+     ],
+     [
+      180,
+      1,
+      "        <Loader2\n          className=\"h-5 w-5 animate-spin motion-reduce:animate-none text-[var(--counter-navy)]\"\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/components/maintenance/MaintenanceCustomerAccountWorkspace.tsx": [
+   {
+    "sha256": "9ca32744cf06473f9bc095ca094cae28232cb75b94fad0d7e4652a9d2f120d08",
+    "previous": "9ca32744cf06473f9bc095ca094cae28232cb75b94fad0d7e4652a9d2f120d08",
+    "edits": []
+   },
+   {
+    "sha256": "9ca32744cf06473f9bc095ca094cae28232cb75b94fad0d7e4652a9d2f120d08",
+    "previous": "d397de0168f7ce758f61efaa37c349bd19a883d2c4f4c4214a42da396928fa92",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      9,
+      0,
+      "  Loader2,\n"
+     ],
+     [
+      1177,
+      1,
+      "                  <Loader2 className=\"pearl-icon-gap h-4 w-4 animate-spin\" />\n"
+     ],
+     [
+      1444,
+      1,
+      "            <Loader2\n              className=\"pearl-icon-gap h-4 w-4 animate-spin\"\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/components/statements/Hub.tsx": [
+   {
+    "sha256": "aeabf458d036ecc2a2df89fe50258e0655c28cf10f314ab667eac61dc1390806",
+    "previous": "fabe1525cd885f59b6cca9a9bbf52181c774b4e9557cf297ac6a8e18fd57e72c",
+    "edits": [
+     [
+      27,
+      0,
+      "  FileText,\n"
+     ],
+     [
+      207,
+      1,
+      "    all: t(\"الكل\", \"All\", \"هەموو\"),\n"
+     ],
+     [
+      310,
+      1,
+      ""
+     ],
+     [
+      312,
+      1,
+      "    filter === \"debt\" && !waiting && !directory.isError\n"
+     ],
+     [
+      315,
+      1,
+      "  const unlinkedCount = !waiting && !directory.isError && !directory.isFetching\n"
+     ],
+     [
+      325,
+      3,
+      ""
+     ],
+     [
+      351,
+      1,
+      "      <FileText />\n"
+     ],
+     [
+      378,
+      1,
+      "  function select(f: Filter, audience: DirectAudienceFilter = \"all\") {\n"
+     ],
+     [
+      384,
+      1,
+      "    const scope = f === \"review\"\n"
+     ],
+     [
+      478,
+      1,
+      "              <>\n"
+     ],
+     [
+      500,
+      1,
+      "                  {t(\"مبيعات العابرين\", \"Walk-in sales\", \"فرۆشتنی میوانان\")}\n"
+     ],
+     [
+      502,
+      1,
+      "              </>\n"
+     ],
+     [
+      546,
+      1,
+      "                {waiting || directory.isError\n                  ? \"—\"\n                  : (directory.data?.total.toLocaleString(\"en-US\") ?? \"…\")}\n"
+     ],
+     [
+      607,
+      24,
+      "            <small className=\"sh-note\" role=\"status\">\n              {countUnit}\n              {unlinkedCount !== undefined && (\n                <> · {t(\"بطاقات غير مرتبطة مميزة\", \"Distinct unlinked cards\", \"کارتە جیاوازە نەبەستراوەکان\")}: {unlinkedCount.toLocaleString(\"en-US\")}</>\n              )}\n              {(filter === \"all\" || filter === \"review\" || reviewKinds.some(k => k === filter)) && (\n                <> · {t(\"المراجعة ضمن صلاحياتك والبحث الحالي\", \"Review is limited to your permissions and current search\", \"پێداچوونەوە لە سنووری دەسەڵات و گەڕانی ئێستاتدایە\")}</>\n              )}\n            </small>\n"
+     ],
+     [
+      675,
+      1,
+      "            {waiting || directory.isLoading ? (\n"
+     ],
+     [
+      695,
+      1,
+      "              !results.length && (\n"
+     ],
+     [
+      705,
+      1,
+      "            <div className=\"sh-grid\" data-list={prefs.list}>\n"
+     ],
+     [
+      710,
+      2,
+      ""
+     ],
+     [
+      748,
+      1,
+      "                        <bdi dir=\"ltr\" title={c.code}>\n"
+     ],
+     [
+      755,
+      1,
+      "                            : c.code}\n"
+     ],
+     [
+      761,
+      7,
+      "                            <small>\n                              {c.metric === \"none\"\n                                ? t(\"حسب السجل\", \"By record\", \"بەپێی تۆمار\")\n                                : metrics[c.metric]}\n                            </small>\n                            {moneyLines(\n                              c.debtCurrency === \"USD\" ? null : c.iqd,\n                              c.usd,\n"
+     ],
+     [
+      813,
+      1,
+      "                        aria-label={`${labels.favorites} · ${c.name} · ${c.code}`}\n"
+     ]
+    ]
+   },
+   {
+    "sha256": "fabe1525cd885f59b6cca9a9bbf52181c774b4e9557cf297ac6a8e18fd57e72c",
+    "previous": "e83d859e7cd71ecbb9454cd7c1223cddcfc1f5f1aed41b7a8bbe51b7bdd4dab0",
+    "edits": [
+     [
+      0,
+      4,
+      ""
+     ],
+     [
+      35,
+      1,
+      "import { DirectStatement } from \"./DirectStatement\";\n"
+     ],
+     [
+      166,
+      1,
+      "        utils.partyDirectory.preferences.setData(undefined, result);\n"
+     ],
+     [
+      196,
+      1,
+      "  return { prefs, change, failed: failed || remote.isError };\n"
+     ],
+     [
+      200,
+      1,
+      "    { canView } = usePermissions();\n"
+     ],
+     [
+      253,
+      3,
+      ""
+     ],
+     [
+      269,
+      5,
+      ""
+     ],
+     [
+      283,
+      1,
+      "  const { prefs, change, failed } = usePreferences();\n"
+     ],
+     [
+      300,
+      1,
+      "      enabled: filter !== \"direct\" && !waiting,\n"
+     ],
+     [
+      375,
+      1,
+      "  function select(f: Filter) {\n"
+     ],
+     [
+      379,
+      2,
+      ""
+     ],
+     [
+      386,
+      5,
+      ""
+     ],
+     [
+      405,
+      18,
+      ""
+     ],
+     [
+      445,
+      1,
+      ""
+     ],
+     [
+      473,
+      1,
+      ""
+     ],
+     [
+      475,
+      25,
+      "              <button\n                data-filter=\"direct\"\n                aria-pressed={filter === \"direct\"}\n                onClick={() => select(\"direct\")}\n              >\n                <ReceiptText />\n                {labels.direct}\n              </button>\n"
+     ],
+     [
+      502,
+      1,
+      "          <NewParty\n"
+     ],
+     [
+      510,
+      1,
+      "          />\n"
+     ],
+     [
+      513,
+      5,
+      "          <DirectStatement lang={lang} />\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Accounting.tsx": [
+   {
+    "sha256": "96dd0b4394b96dd94da74a6f89af6f2fe40d6dab9e7082ee14207aaa49f67286",
+    "previous": "96dd0b4394b96dd94da74a6f89af6f2fe40d6dab9e7082ee14207aaa49f67286",
+    "edits": []
+   },
+   {
+    "sha256": "96dd0b4394b96dd94da74a6f89af6f2fe40d6dab9e7082ee14207aaa49f67286",
+    "previous": "04ca8fe46a58f34102a8196b36519649dfe032ac6dc369b37afc4651f0cac2e2",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      53,
+      0,
+      "  Loader2,\n"
+     ],
+     [
+      57,
+      1,
+      ""
+     ],
+     [
+      534,
+      1,
+      "                    <Loader2 className=\"me-2 h-4 w-4 animate-spin\" />\n"
+     ],
+     [
+      549,
+      1,
+      "                    <Loader2 className=\"me-2 h-4 w-4 animate-spin\" />\n"
+     ],
+     [
+      713,
+      10,
+      "          {activeQueryError ? (\n"
+     ],
+     [
+      780,
+      1,
+      ""
+     ],
+     [
+      812,
+      1,
+      ""
+     ],
+     [
+      1095,
+      1,
+      ""
+     ],
+     [
+      1100,
+      1,
+      ""
+     ],
+     [
+      1117,
+      1,
+      "    return (\n      <OperationalEmptyState\n        icon={BarChart3}\n        title={text(\n          \"لا توجد بيانات محاسبية لهذه الفترة\",\n          \"No accounting data for this period\"\n        )}\n        description={text(\n          \"لم يُرجع الخادم ملخصاً لهذه المدة. يمكنك تسجيل أول عملية أو اختيار فترة أخرى من أعلى الصفحة.\",\n          \"The server returned no summary for this period. Record a transaction or choose another period above.\"\n        )}\n        primaryAction={canView(\"newSale\") ? {\n          href: \"/new-sale\",\n          label: text(\"تسجيل أول بيع\", \"Record first sale\"),\n        } : undefined}\n        secondaryAction={canView(\"inventory\") ? {\n          href: \"/inventory\",\n          label: text(\"مراجعة المخزون\", \"Review inventory\"),\n        } : undefined}\n      />\n    );\n"
+     ],
+     [
+      1167,
+      3,
+      ""
+     ],
+     [
+      1198,
+      1,
+      ""
+     ],
+     [
+      1777,
+      1,
+      ""
+     ],
+     [
+      1785,
+      1,
+      ""
+     ],
+     [
+      1836,
+      1,
+      "        <OperationalEmptyState\n          icon={PieChart}\n          title={text(\n            \"لا يوجد تقرير للفترة المحددة\",\n            \"No report for the selected period\"\n          )}\n          description={text(\n            \"لا تتوفر حركات مالية ضمن نطاق التاريخ الحالي. غيّر المدة أو سجّل أول عملية لتكوين التقرير.\",\n            \"No financial entries are available for this date range. Choose another period or record a transaction.\"\n          )}\n          primaryAction={{\n            href: \"/new-sale\",\n            label: text(\"تسجيل أول بيع\", \"Record first sale\"),\n          }}\n          secondaryAction={{\n            href: \"/inventory\",\n            label: text(\"مراجعة المخزون\", \"Review inventory\"),\n          }}\n        />\n"
+     ],
+     [
+      1844,
+      1,
+      ""
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Debts.tsx": [
+   {
+    "sha256": "33a1715936fd33bb8cec92095d3c40cf7219c258a86e03e9dfbe581748a06692",
+    "previous": "585a348462afef999a3f29b165e5d98d765f57924c2b3b74ac1b26515f743ba1",
+    "edits": [
+     [
+      419,
+      1,
+      ""
+     ],
+     [
+      1053,
+      2,
+      "            <p>{searchQuery || statusFilter !== \"all\" || currencyFilter !== \"all\" || dateFrom || dateTo ? text(\"لا توجد نتائج مطابقة للبحث\", \"No accounts match your search\") : directionFilter === \"payable\" ? text(\"لا توجد ديون علينا\", \"No debts owed by us\") : directionFilter === \"receivable\" ? text(\"لا توجد ديون لنا\", \"No debts owed to us\") : text(\"لا توجد سجلات ديون\", \"No debt accounts\")}</p>\n            {(searchQuery || statusFilter !== \"all\" || currencyFilter !== \"all\" || dateFrom || dateTo) && (\n"
+     ],
+     [
+      1056,
+      1,
+      "                {text(\"مسح فلاتر البحث\", \"Clear search filters\")}\n"
+     ]
+    ]
+   },
+   {
+    "sha256": "585a348462afef999a3f29b165e5d98d765f57924c2b3b74ac1b26515f743ba1",
+    "previous": "192cf3da69754b13010d6f1abb772fc4a3c9ffd2ea357c800e4ccee4e8ffb043",
+    "edits": [
+     [
+      3,
+      1,
+      ""
+     ],
+     [
+      59,
+      3,
+      ""
+     ],
+     [
+      106,
+      3,
+      ""
+     ],
+     [
+      112,
+      1,
+      ""
+     ],
+     [
+      190,
+      5,
+      ""
+     ],
+     [
+      197,
+      8,
+      ""
+     ],
+     [
+      299,
+      41,
+      ""
+     ],
+     [
+      342,
+      2,
+      "    onSuccess: (result) => { formLock.current = false; refreshDebts(); setShowAddDialog(false); resetForm(); toast.success(result?.direction === \"payable\" ? text(\"تم تسجيل دين علينا\", \"Debt owed by us registered\") : text(\"تم تسجيل دين لنا\", \"Debt owed to us registered\")); },\n"
+     ],
+     [
+      345,
+      4,
+      "      formLock.current = false;\n"
+     ],
+     [
+      350,
+      2,
+      "      setFormError(e.message);\n      toast.error(e.message);\n"
+     ],
+     [
+      359,
+      10,
+      "    onSuccess: (result) => { paymentLock.current = false; refreshDebts(); setShowPaymentDialog(false); resetPaymentForm(); onSettled?.(); toast.success(directionLabels[normalizeDebtDirection(result?.direction)].paymentDone); },\n    onError: (e: any) => { paymentLock.current = false; setPaymentError(e.message); toast.error(e.message); },\n"
+     ],
+     [
+      370,
+      4,
+      "  const formPending = createMutation.isPending || updateMutation.isPending;\n  const paymentPending = recordPaymentMutation.isPending;\n"
+     ],
+     [
+      375,
+      40,
+      "  const resetForm = () => { setSelectedProfile(null); setFormData({ direction: directionFilter === \"payable\" ? \"payable\" : \"receivable\", customerName: \"\", customerPhone: \"\", description: \"\", currency: \"IQD\", totalAmount: \"\", notes: \"\", amountReason: \"\" }); };\n"
+     ],
+     [
+      442,
+      1,
+      "  const paymentDebt: any = debts.find((d: any) => d.id === selectedDebtId) || (targetDebt.data?.id === selectedDebtId ? targetDebt.data : undefined);\n"
+     ],
+     [
+      456,
+      1,
+      ""
+     ],
+     [
+      463,
+      1,
+      "    if (!canEdit || formPending || formLock.current || blockNewAccount) return;\n"
+     ],
+     [
+      521,
+      1,
+      ""
+     ],
+     [
+      536,
+      1,
+      "    if (!canEdit || paymentPending || paymentLock.current || !paymentDebt || paymentDebt.id !== selectedDebtId) return;\n"
+     ],
+     [
+      550,
+      2,
+      ""
+     ],
+     [
+      564,
+      2,
+      "    if (!canEdit) return;\n"
+     ],
+     [
+      582,
+      2,
+      "    if (!canEdit) return;\n"
+     ],
+     [
+      586,
+      1,
+      ""
+     ],
+     [
+      626,
+      3,
+      "    if (!canEdit) return;\n"
+     ],
+     [
+      1061,
+      1,
+      "          <DebtGrid rows={filteredDebts} selected={inspected?.id} actions={boardActions}\n"
+     ],
+     [
+      1100,
+      1,
+      ""
+     ],
+     [
+      1233,
+      1,
+      "        <Dialog open={canEdit && (showAddDialog || !!editingDebt)} onOpenChange={(open) => { if (!open && !formPending && !formLock.current) { setShowAddDialog(false); setEditingDebt(null); } }}>\n"
+     ],
+     [
+      1240,
+      1,
+      "            <fieldset disabled={formPending} className=\"milon-v8-dialog-body min-w-0 space-y-4 py-4\">\n"
+     ],
+     [
+      1278,
+      7,
+      "                <PosCustomerPicker name=\"\" phone=\"\" selected={selectedProfile} required scope=\"debt\" disabled={formPending || !profileAvailable}\n                  onSelect={(profile) => { setFormError(\"\"); setSelectedProfile(profile); setFormData(previous => ({ ...previous, customerName: profile.name, customerPhone: profile.phone || \"\" })); }}\n                  onClear={() => { setFormError(\"\"); setSelectedProfile(null); setFormData(previous => ({ ...previous, customerName: \"\", customerPhone: \"\" })); }} />\n"
+     ],
+     [
+      1395,
+      1,
+      ""
+     ],
+     [
+      1397,
+      2,
+      "              <Button type=\"button\" variant=\"outline\" disabled={formPending} onClick={() => { if (!formLock.current) { setShowAddDialog(false); setEditingDebt(null); } }}>{text(\"إلغاء\", \"Cancel\")}</Button>\n              <Button type=\"submit\" disabled={formPending || blockNewAccount} className=\"counter-action-primary min-h-12\">\n"
+     ],
+     [
+      1407,
+      1,
+      "        <Dialog open={canEdit && showPaymentDialog} onOpenChange={(open) => { if (!open && !paymentPending && !paymentLock.current) setShowPaymentDialog(false); }}>\n"
+     ],
+     [
+      1414,
+      1,
+      "            <fieldset disabled={paymentPending} className=\"milon-v8-dialog-body min-w-0 space-y-4 py-4\">\n"
+     ],
+     [
+      1418,
+      1,
+      ""
+     ],
+     [
+      1422,
+      1,
+      ""
+     ],
+     [
+      1475,
+      1,
+      ""
+     ],
+     [
+      1477,
+      1,
+      "              <Button type=\"button\" variant=\"outline\" disabled={paymentPending} onClick={() => { if (!paymentLock.current) setShowPaymentDialog(false); }}>{text(\"إلغاء\", \"Cancel\")}</Button>\n"
+     ],
+     [
+      1480,
+      1,
+      "                disabled={paymentPending}\n"
+     ],
+     [
+      1509,
+      1,
+      "        opener={inspectOpener} actions={boardActions} close={() => setInspectId(null)}\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Delivery.tsx": [
+   {
+    "sha256": "92019f38c9c641a0198c5ccaf629f698764b4f7a5a58862dfa42973132766e83",
+    "previous": "1501c266e6ffc89f7d247023fa29820f4605456c5bad726c281f643f72e72df0",
+    "edits": [
+     [
+      317,
+      2,
+      "                                  <bdi dir=\"ltr\" className=\"counter-num\">{(company.pendingBalanceDinar || 0).toLocaleString(\"en-US\")} IQD</bdi>{(company.pendingBalanceDinar || 0) < 0 && <span className=\"ms-1 text-xs\">{text(\"رصيد دائن للشركة\", \"Company credit\")}</span>}\n"
+     ],
+     [
+      335,
+      1,
+      "                                  aria-describedby={(company.pendingBalanceDinar || 0) === 0 ? `delivery-no-balance-${company.id}` : undefined}\n"
+     ],
+     [
+      341,
+      1,
+      "                                {(company.pendingBalanceDinar || 0) === 0 && <p id={`delivery-no-balance-${company.id}`} className=\"milon-v8-muted mt-1 text-sm\">{text(\"لا يوجد رصيد معلّق للتحصيل\", \"No pending balance to collect\")}</p>}\n"
+     ]
+    ]
+   },
+   {
+    "sha256": "1501c266e6ffc89f7d247023fa29820f4605456c5bad726c281f643f72e72df0",
+    "previous": "395e9acdb36214d96aa8efc3c86d3ed4d53dc3b7bc799b355ec95ffc06d21896",
+    "edits": [
+     [
+      1,
+      1,
+      "import { useState } from \"react\";\n"
+     ],
+     [
+      17,
+      1,
+      ""
+     ],
+     [
+      92,
+      11,
+      ""
+     ],
+     [
+      112,
+      34,
+      ""
+     ],
+     [
+      147,
+      1,
+      "    if (!canAddCompany || createCompany.isPending) return;\n"
+     ],
+     [
+      157,
+      1,
+      "    if (!canCollect || recordSettlement.isPending || companiesQuery.isFetching || companiesQuery.isError) return;\n"
+     ],
+     [
+      325,
+      1,
+      ""
+     ],
+     [
+      354,
+      1,
+      "        <Dialog open={canAddCompany && showAddCompany} onOpenChange={(open) => { if (!createCompany.isPending) setShowAddCompany(open); }}>\n"
+     ],
+     [
+      361,
+      2,
+      "              <fieldset disabled={createCompany.isPending} className=\"min-w-0 space-y-3\" aria-busy={createCompany.isPending}>\n"
+     ],
+     [
+      383,
+      1,
+      "              <Button onClick={handleAddCompany} className=\"counter-action-primary min-h-12 w-full\" disabled={createCompany.isPending}>\n"
+     ],
+     [
+      391,
+      1,
+      "        <Dialog open={canCollect && showSettlement} onOpenChange={(open) => { if (!recordSettlement.isPending) setShowSettlement(open); }}>\n"
+     ],
+     [
+      398,
+      1,
+      ""
+     ],
+     [
+      407,
+      1,
+      "              <fieldset disabled={recordSettlement.isPending} className=\"min-w-0 space-y-3\" aria-busy={recordSettlement.isPending}>\n"
+     ],
+     [
+      436,
+      1,
+      "              <Button onClick={handleSettlement} className=\"counter-action-primary min-h-12 w-full\" disabled={recordSettlement.isPending || amountInvalid || companiesQuery.isFetching || companiesQuery.isError}>\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Installments.tsx": [
+   {
+    "sha256": "2c837c9582dae897b82ae084faebeb5756d411b8fa48b39d8e599f7bda191caf",
+    "previous": "009760b048ea33bbd0960456fe1e340f076fa3764c5b6cb77575fb844fae3548",
+    "edits": [
+     [
+      92,
+      2,
+      ""
+     ],
+     [
+      135,
+      1,
+      "  const { data: listData, isLoading, isError: listError, refetch } = trpc.installments.list.useQuery({\n"
+     ],
+     [
+      137,
+      2,
+      "    search: searchQuery || undefined,\n"
+     ],
+     [
+      336,
+      5,
+      ""
+     ],
+     [
+      402,
+      1,
+      "              onChange={(e) => setSearchQuery(e.target.value)}\n"
+     ],
+     [
+      416,
+      1,
+      "                onClick={() => setStatusFilter(s.value)}\n"
+     ],
+     [
+      433,
+      1,
+      "          actions={<span role=\"status\" className=\"counter-num text-sm font-bold text-[var(--counter-muted)]\">{listError ? text(\"تعذر تحميل السجل\", \"Register unavailable\") : isLoading ? text(\"جارٍ تحميل السجل…\", \"Loading register…\") : `${installments.length} ${text(\"عقد\", \"contracts\")}`}</span>}\n"
+     ],
+     [
+      454,
+      1,
+      "              <Button variant=\"outline\" className=\"counter-action-secondary mt-4 h-11\" onClick={() => { setSearchQuery(\"\"); setStatusFilter(\"all\"); }}>{text(\"مسح الفلاتر\", \"Clear filters\")}</Button>\n"
+     ],
+     [
+      596,
+      7,
+      ""
+     ]
+    ]
+   },
+   {
+    "sha256": "009760b048ea33bbd0960456fe1e340f076fa3764c5b6cb77575fb844fae3548",
+    "previous": "009760b048ea33bbd0960456fe1e340f076fa3764c5b6cb77575fb844fae3548",
+    "edits": []
+   }
+  ],
+  "client/src/pages/Inventory.tsx": [
+   {
+    "sha256": "f3f75a2d7429708690a2abe7490a5edee4329784afb61254a8f02bd53aa634ed",
+    "previous": "18c9aa0f795600ac6daac811ce31b8e8dfbd703c68627cda0cc9c901998d9ac0",
+    "edits": [
+     [
+      666,
+      1,
+      "    searchQuery || typeFilter !== \"all\" || statusFilter !== \"all\"\n"
+     ],
+     [
+      1805,
+      10,
+      "                        ? text(\n                            \"غيّر البحث أو نوع المنتج أو الحالة لعرض بقية السجل.\",\n                            \"Change the search, product type or status to see other records.\"\n                          )\n"
+     ]
+    ]
+   },
+   {
+    "sha256": "18c9aa0f795600ac6daac811ce31b8e8dfbd703c68627cda0cc9c901998d9ac0",
+    "previous": "977ae842879a6fd48248e1962f88e4487b1fe70e98d485cd40fa0802240707b1",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      3531,
+      1,
+      "                        <span className=\"w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin\" />\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Loyalty.tsx": [
+   {
+    "sha256": "35c16868e662fcc93cf4b2d1f6b21989c32a31ae1682e4ae4342e483db8b97b5",
+    "previous": "35c16868e662fcc93cf4b2d1f6b21989c32a31ae1682e4ae4342e483db8b97b5",
+    "edits": []
+   },
+   {
+    "sha256": "35c16868e662fcc93cf4b2d1f6b21989c32a31ae1682e4ae4342e483db8b97b5",
+    "previous": "aee18680415886acd09d9c439ac4a439c719b5a4e3dabc72678f0f8eb2e37d38",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      31,
+      0,
+      "  Loader2,\n"
+     ],
+     [
+      426,
+      1,
+      "            <Loader2 className=\"w-5 h-5 animate-spin mx-auto text-muted-foreground\" />\n"
+     ],
+     [
+      554,
+      1,
+      "        {generateLinkMutation.isPending ? <Loader2 className=\"w-3 h-3 animate-spin\" /> : <Link2 className=\"w-3 h-3\" />}\n"
+     ],
+     [
+      607,
+      1,
+      "            <Loader2 className=\"w-5 h-5 animate-spin mx-auto text-muted-foreground\" />\n"
+     ],
+     [
+      744,
+      1,
+      "            <Loader2 className=\"w-5 h-5 animate-spin mx-auto text-muted-foreground\" />\n"
+     ],
+     [
+      883,
+      1,
+      "                {closeMutation.isPending && <Loader2 className=\"w-4 h-4 animate-spin ml-2\" />}\n"
+     ],
+     [
+      1045,
+      1,
+      "            {isLoading && <Loader2 className=\"w-4 h-4 animate-spin ml-2\" />}\n"
+     ],
+     [
+      1090,
+      1,
+      "            <Loader2 className=\"w-5 h-5 animate-spin mx-auto\" />\n"
+     ],
+     [
+      1421,
+      1,
+      "                  {generateLinkMutation.isPending ? <Loader2 className=\"w-4 h-4 animate-spin\" /> : <Link2 className=\"w-4 h-4\" />}\n"
+     ],
+     [
+      1460,
+      1,
+      "        {updateMutation.isPending && <Loader2 className=\"w-4 h-4 animate-spin\" />}\n"
+     ],
+     [
+      1746,
+      1,
+      "            {isLoading && <Loader2 className=\"w-4 h-4 animate-spin ml-2\" />}\n"
+     ],
+     [
+      1876,
+      1,
+      "            {isLoading && <Loader2 className=\"w-4 h-4 animate-spin ml-2\" />}\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/StoreAppLauncher.tsx": [
+   {
+    "sha256": "f52fcaaf18f0dfcfadea1788dc88dd61abff2f9e8b37861fb23fe08d00b545d0",
+    "previous": "8a142f837794fa59db0d21211e8343d69006509a669afeb0a2ce0f985c58686c",
+    "edits": [
+     [
+      164,
+      1,
+      "  const [activeSuggestion, setActiveSuggestion] = useState(-1);\n"
+     ],
+     [
+      256,
+      1,
+      "      setActiveSuggestion(-1);\n"
+     ],
+     [
+      275,
+      1,
+      ""
+     ],
+     [
+      302,
+      1,
+      "    setActiveSuggestion(-1);\n"
+     ],
+     [
+      330,
+      3,
+      "      setActiveSuggestion(index =>\n        event.key === \"ArrowDown\"\n"
+     ],
+     [
+      336,
+      9,
+      "            : index - 1\n      );\n"
+     ],
+     [
+      392,
+      1,
+      "        setActiveSuggestion(-1);\n"
+     ],
+     [
+      430,
+      1,
+      "            setCategory('all');setQuery('');setSuggestionsOpen(false);setActiveSuggestion(-1);\n"
+     ],
+     [
+      449,
+      1,
+      "                setActiveSuggestion(-1);\n"
+     ],
+     [
+      474,
+      1,
+      "                  setActiveSuggestion(-1);\n"
+     ],
+     [
+      548,
+      1,
+      "                      onMouseEnter={() => setActiveSuggestion(index)}\n"
+     ],
+     [
+      607,
+      1,
+      "                setActiveSuggestion(-1);\n"
+     ],
+     [
+      742,
+      1,
+      "                      setActiveSuggestion(-1);\n"
+     ]
+    ]
+   },
+   {
+    "sha256": "8a142f837794fa59db0d21211e8343d69006509a669afeb0a2ce0f985c58686c",
+    "previous": "8a142f837794fa59db0d21211e8343d69006509a669afeb0a2ce0f985c58686c",
+    "edits": []
+   }
+  ],
+  "client/src/pages/SuperAdminSupport.tsx": [
+   {
+    "sha256": "e89c9571ed1c67ab56785475aeddd0152581afbc3526455f0c8b479c3cccf3bf",
+    "previous": "e89c9571ed1c67ab56785475aeddd0152581afbc3526455f0c8b479c3cccf3bf",
+    "edits": []
+   },
+   {
+    "sha256": "e89c9571ed1c67ab56785475aeddd0152581afbc3526455f0c8b479c3cccf3bf",
+    "previous": "d12c0bbd000ce1f3eb1d24e486d940b204bffcfa1595011bfde95a4c7119c003",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      34,
+      0,
+      "  Loader2,\n"
+     ],
+     [
+      285,
+      1,
+      "                <Loader2 className=\"h-7 w-7 animate-spin text-[var(--milon-action)]\" aria-hidden=\"true\" />\n"
+     ],
+     [
+      453,
+      1,
+      "                  {replyPendingHere ? <Loader2 className=\"h-5 w-5 animate-spin\" aria-hidden=\"true\" /> : <Send className=\"h-5 w-5\" aria-hidden=\"true\" />}\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/SupplierPurchases.tsx": [
+   {
+    "sha256": "c1c3339c951faf5c47127ffc4fe2d469ca64545339d2e900b4baa56e11d86380",
+    "previous": "c1c3339c951faf5c47127ffc4fe2d469ca64545339d2e900b4baa56e11d86380",
+    "edits": []
+   },
+   {
+    "sha256": "c1c3339c951faf5c47127ffc4fe2d469ca64545339d2e900b4baa56e11d86380",
+    "previous": "804071e5173e75c14deb387ae5fb2ff700f7eb9377cd74126ccd5e1a3b41e51a",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      59,
+      1,
+      ""
+     ],
+     [
+      231,
+      1,
+      ""
+     ],
+     [
+      415,
+      1,
+      ""
+     ],
+     [
+      614,
+      9,
+      ""
+     ],
+     [
+      947,
+      1,
+      ""
+     ],
+     [
+      950,
+      2,
+      "    setFormData({\n      ...formData,\n"
+     ],
+     [
+      954,
+      27,
+      "    });\n"
+     ],
+     [
+      3193,
+      5,
+      ""
+     ],
+     [
+      3776,
+      1,
+      "                            <span className=\"w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin\" />\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Support.tsx": [
+   {
+    "sha256": "0baad751b26b852945d2184fd7e289b0e3d5bbb25b97eb94862d3d9d046c95f0",
+    "previous": "0baad751b26b852945d2184fd7e289b0e3d5bbb25b97eb94862d3d9d046c95f0",
+    "edits": []
+   },
+   {
+    "sha256": "0baad751b26b852945d2184fd7e289b0e3d5bbb25b97eb94862d3d9d046c95f0",
+    "previous": "aeecaa398c73f91515df5a57fa86fff53f31b106340f9c413a2e02f5d4d2d1e8",
+    "edits": [
+     [
+      0,
+      1,
+      ""
+     ],
+     [
+      41,
+      0,
+      "  Loader2,\n"
+     ],
+     [
+      192,
+      1,
+      "    { enabled: !!selectedTicketId && view === \"detail\" }\n"
+     ],
+     [
+      211,
+      12,
+      ""
+     ],
+     [
+      280,
+      1,
+      "      <Loader2 className=\"h-4 w-4 animate-spin\" aria-hidden=\"true\" />\n"
+     ],
+     [
+      571,
+      1,
+      "                  <Loader2\n                    className=\"h-4 w-4 animate-spin\"\n"
+     ],
+     [
+      602,
+      1,
+      "                  <Loader2\n                    className=\"h-4 w-4 animate-spin\"\n"
+     ],
+     [
+      620,
+      1,
+      "    if (loadingDetail)\n"
+     ],
+     [
+      629,
+      1,
+      "              <Loader2\n                className=\"h-7 w-7 animate-spin text-[var(--milon-action)]\"\n"
+     ],
+     [
+      844,
+      1,
+      "                  <Loader2\n                    className=\"h-4 w-4 animate-spin\"\n"
+     ],
+     [
+      932,
+      1,
+      "                    <Loader2\n                      className=\"h-4 w-4 animate-spin\"\n"
+     ],
+     [
+      1066,
+      1,
+      "            <Loader2\n              className=\"h-7 w-7 animate-spin text-[var(--milon-action)]\"\n"
+     ],
+     [
+      1140,
+      0,
+      "                    markReadMutation.mutate({ ticketId: ticket.id });\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/pages/Warranties.tsx": [
+   {
+    "sha256": "6c685d47887ff40f877a1e554002154b950192486c2f97876bbd42faf8fd6365",
+    "previous": "6c685d47887ff40f877a1e554002154b950192486c2f97876bbd42faf8fd6365",
+    "edits": []
+   },
+   {
+    "sha256": "6c685d47887ff40f877a1e554002154b950192486c2f97876bbd42faf8fd6365",
+    "previous": "94c39e8ea6ca4ecdf443adce6a2864371219a0840e465e52be4a9d86578ce362",
+    "edits": [
+     [
+      64,
+      1,
+      "import { businessDate } from \"@shared/businessDate\";\n"
+     ],
+     [
+      139,
+      1,
+      "  const end = new Date(endDate);\n  const today = new Date();\n  today.setHours(0, 0, 0, 0);\n  end.setHours(0, 0, 0, 0);\n  return Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));\n"
+     ],
+     [
+      1099,
+      1,
+      "                if (selectedWarranty && Number.isInteger(extendDays) && extendDays > 0 && extendReason.trim().length >= 5) {\n"
+     ],
+     [
+      1107,
+      1,
+      "              disabled={extendMutation.isPending || extendReason.trim().length < 5 || !Number.isInteger(extendDays) || extendDays < 1}\n"
+     ],
+     [
+      1194,
+      1,
+      "                    {canExtendWarranty && <Button\n"
+     ]
+    ]
+   }
+  ],
+  "client/src/hooks/useSalesStore.ts": [
+   {
+    "sha256": "91904f5edf767ac29accf5cae828614cd8251e5444ec398d0ce4ee987c7f8cd0",
+    "previous": "91904f5edf767ac29accf5cae828614cd8251e5444ec398d0ce4ee987c7f8cd0",
+    "edits": []
+   },
+   {
+    "sha256": "91904f5edf767ac29accf5cae828614cd8251e5444ec398d0ce4ee987c7f8cd0",
+    "previous": "a296b12a19d2ea00cd8dc7a80495b0c531610dc677e86e0b1602b751ff3c6c5f",
+    "edits": [
+     [
+      9,
+      1,
+      "import { usePermissions } from \"@/hooks/usePermissions\";\n"
+     ],
+     [
+      73,
+      0,
+      "  const { canView } = usePermissions();\n"
+     ],
+     [
+      171,
+      4,
+      "        // Payment & Sale Type\n        saleType: sale.saleType || \"cash\",\n        paymentMethod: sale.paymentMethod || \"cash\",\n"
+     ],
+     [
+      185,
+      13,
+      ""
+     ],
+     [
+      203,
+      1,
+      "    onSettled: () => {\n      utils.sales.list.invalidate();\n      void utils.sales?.getById?.invalidate?.();\n      void utils.customerView?.invalidate?.();\n      void utils.accounting?.statements?.invalidate?.();\n      void utils.installments?.invalidate?.();\n      void utils.warranties?.invalidate?.();\n      utils.inventory.list.invalidate();\n    },\n    onSuccess: async () => {\n      if (!canView(\"debts\")) return;\n      try {\n        await utils.debts.invalidate();\n      } catch {\n        // A saved sale remains successful even if a secondary view refresh fails.\n        console.warn(\"[Sales Create] saved, but debt data could not be refreshed\");\n      }\n    },\n"
+     ],
+     [
+      207,
+      1,
+      "    onSuccess: () => {\n      utils.sales.list.invalidate();\n      void utils.sales?.getById?.invalidate?.();\n      void utils.customerView?.invalidate?.();\n      void utils.accounting?.statements?.invalidate?.();\n      void utils.installments?.invalidate?.();\n      void utils.warranties?.invalidate?.();\n    },\n"
+     ],
+     [
+      211,
+      1,
+      "    onSuccess: () => {\n      utils.sales.list.invalidate();\n      void utils.sales?.getById?.invalidate?.();\n      void utils.customerView?.invalidate?.();\n      void utils.accounting?.statements?.invalidate?.();\n      void utils.installments?.invalidate?.();\n      void utils.warranties?.invalidate?.();\n    },\n"
+     ],
+     [
+      218,
+      1,
+      "    onSettled: () => {\n      utils.sales.list.invalidate();\n      void utils.sales?.getById?.invalidate?.();\n      void utils.customerView?.invalidate?.();\n      void utils.accounting?.statements?.invalidate?.();\n      void utils.installments?.invalidate?.();\n      void utils.warranties?.invalidate?.();\n      utils.inventory.list.invalidate();\n    },\n"
+     ],
+     [
+      222,
+      1,
+      "    onSuccess: () => {\n      utils.sales.list.invalidate();\n      void utils.sales?.getById?.invalidate?.();\n      void utils.customerView?.invalidate?.();\n      void utils.accounting?.statements?.invalidate?.();\n      void utils.installments?.invalidate?.();\n      void utils.warranties?.invalidate?.();\n      utils.inventory.list.invalidate();\n    },\n"
+     ],
+     [
+      229,
+      1,
+      "    onSettled: () => {\n      utils.sales.list.invalidate();\n      void utils.sales?.getById?.invalidate?.();\n      void utils.customerView?.invalidate?.();\n      void utils.accounting?.statements?.invalidate?.();\n      void utils.installments?.invalidate?.();\n      void utils.warranties?.invalidate?.();\n      utils.inventory.list.invalidate();\n    },\n"
+     ]
+    ]
+   }
+  ]
+ }
+}

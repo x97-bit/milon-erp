@@ -59,6 +59,7 @@ import type { SalesRegisterSaleType1218, SalesRegisterSortField1218 } from "@sha
 import type { SalesEntry, SalesFormData, SaleItem } from "@/types/sales";
 import { toast } from "sonner";
 import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
+import { salePaymentDisplay1221 } from "@/components/sales/SalePaymentDisplay1221";
 
 const SALES_PAGE_LIMIT = 50;
 
@@ -470,9 +471,11 @@ export default function Home({ targetId }: { targetId?: string } = {}) {
     null;
   const reviewSale = reviewedEntry as
     (SalesEntry & { saleType?: string; paymentMethod?: string }) | null;
+  const reviewPayment = reviewedEntry ? salePaymentDisplay1221(reviewedEntry, locale ?? language) : null;
   const saleTypeLabel = (value?: string) =>
+    locale === "ckb" && reviewPayment ? reviewPayment.saleType :
     ({
-      cash: text("نقدي", "Cash sale"),
+      cash: text("بيع مسدد بالكامل", "Fully paid sale"),
       credit: text("بالأجل", "Credit sale"),
       partial: text("جزئي", "Partial"),
       installment: text("أقساط", "Installments"),
@@ -684,7 +687,7 @@ export default function Home({ targetId }: { targetId?: string } = {}) {
                     <option value="all">
                       {text("كل الأنواع", "All sale types")}
                     </option>
-                    <option value="cash">{text("نقدي", "Cash")}</option>
+                    <option value="cash">{registerCopy("مسدد بالكامل", "Fully paid", "بە تەواوی دراو")}</option>
                     <option value="credit">{text("بالأجل", "Credit")}</option>
                     <option value="partial">{text("جزئي", "Partial")}</option>
                     <option value="installment">
@@ -1085,15 +1088,12 @@ export default function Home({ targetId }: { targetId?: string } = {}) {
                   <span className="pearl-sales-tag">
                     {saleTypeLabel(reviewSale?.saleType)}
                   </span>
-                  {reviewSale?.paymentMethod && (
+                  {reviewPayment && (
                     <span className="pearl-sales-tag">
-                      {reviewSale.paymentMethod === "cash"
-                        ? text("دفع نقد", "Cash payment")
-                        : reviewSale.paymentMethod === "electronic"
-                          ? text("دفع إلكتروني", "Electronic payment")
-                          : reviewSale.paymentMethod}
+                      {reviewPayment.paymentLabel}
                     </span>
                   )}
+                  {reviewPayment?.recordedMethod && <small>{reviewPayment.recordedMethod}</small>}
                 </div>
               </div>
               <ul className="pearl-sales-review-items">
@@ -1168,18 +1168,18 @@ export default function Home({ targetId }: { targetId?: string } = {}) {
                     </bdi>
                   </dd>
                 </div>
-                {reviewedEntry.saleType === "partial" ? <>
+                {reviewPayment && <div>
+                  <dt>{reviewPayment.paidLabel}</dt>
+                  <dd><bdi dir="ltr">{reviewPayment.paidText}</bdi></dd>
+                </div>}
+                {reviewPayment?.debtText != null ? <>
                   <div>
-                    <dt>{text("الدفعة المقدمة عند البيع", "Original upfront payment")}</dt>
-                    <dd><bdi dir="ltr">{reviewedEntry.paidNowDinar == null ? "—" : `${reviewedEntry.paidNowDinar.toLocaleString("en-US")} IQD`}</bdi></dd>
-                  </div>
-                  <div>
-                    <dt>{text("صافي المسجل على حساب الدين", "Net invoice debt charge")}</dt>
-                    <dd><bdi dir="ltr">{reviewedEntry.remainingDinar == null ? "—" : `${reviewedEntry.remainingDinar.toLocaleString("en-US")} IQD`}</bdi></dd>
+                    <dt>{reviewPayment.debtLabel}</dt>
+                    <dd><bdi dir="ltr">{reviewPayment.debtText}</bdi></dd>
                   </div>
                 </> : null}
               </dl>
-              {reviewedEntry.saleType === "partial" ? <p className="pearl-sales-review-note">{text("صافي المسجل هو أثر الفاتورة على حساب الدين مع تعديلات الإرجاع والتبديل، وليس رصيد الحساب الحالي بعد التحصيل. التحصيلات اللاحقة في كشف حساب الزبون.", "Net invoice debt charge includes invoice-linked return and exchange adjustments, not the account’s current balance after collections. Later collections appear in the customer account statement.")}</p> : null}
+              {reviewPayment?.note ? <p className="pearl-sales-review-note">{locale === "ckb" || (reviewedEntry.saleType !== "credit" && reviewedEntry.saleType !== "partial") ? reviewPayment.note : text("صافي المسجل هو أثر الفاتورة على حساب الدين مع تعديلات الإرجاع والتبديل، وليس رصيد الحساب الحالي بعد التحصيل. التحصيلات اللاحقة في كشف حساب الزبون.", "Net invoice debt charge includes invoice-linked return and exchange adjustments, not the account’s current balance after collections. Later collections appear in the customer account statement.")}</p> : null}
               <Button
                 className="pearl-sales-primary"
                 onClick={() => {

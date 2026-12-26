@@ -16,7 +16,7 @@ vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: async ()
 vi.mock("./accountingHistoryGuard", () => ({ assertSaleHistoryWritable: async () => undefined }));
 vi.mock("./customerLoyalty", () => ({ reverseSaleLoyalty: async () => undefined }));
 vi.mock("./imeiGuard", () => ({ normalizeImei: () => null, assertImeisAvailable: async () => undefined }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: state.cash, assertSalesTillOpen: async () => undefined, requireCashTransaction: state.cash, addJournalEntry: state.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: state.cash, assertSalesTillOpen: async () => undefined, requireCashTransaction: state.cash, addJournalEntry: state.journal }));
 vi.mock("drizzle-orm", () => ({
   eq: (a: any, b: any) => (row: any) => row[a.key] === b,
   ne: (a: any, b: any) => (row: any) => row[a.key] !== b,
@@ -65,10 +65,12 @@ const context = { user: { userId: "owner", storeId: "A", role: "store_admin", na
 const exchange = (difference: number, originalItemId = "item") => exchangesRouter.createCaller(context).create({ saleId: "sale", originalItemId, newInventoryId: "replacement", exchangeDate: "2026-12-18", priceDifferenceDinar: difference });
 const refund = (amount = 0, saleItemId = "item", quantity = 1) => returnsRouter.createCaller(context).create({ saleId: "sale", saleItemId, returnDate: "2026-12-18", refundAmountDinar: amount, quantity });
 function setup(type = "cash", method = "cash") {
+  // Explicit fixture acquisition costs: the original sale snapshot agrees with
+  // its stock row, and the replacement has its own historical acquisition cost.
   state.rows = {
     sales: [{ id: "sale", storeId: "A", invoiceNumber: "SN1", customerName: "Customer", saleType: type, paymentMethod: method, totalPriceDinar: 90000, subtotalDinar: 100000, discountAmount: 10000, status: "posted", linkedDebtId: type === "credit" || type === "partial" ? "debt" : null, linkedInstallmentId: type === "installment" ? "plan" : null, deliveryCompanyId: type === "delivery" ? "carrier" : null }],
-    saleItems: [{ id: "item", saleId: "sale", storeId: "A", inventoryId: "original", quantity: 1, returnedQuantity: 0, priceDinar: 100000, priceUSD: 0, status: "sold", productType: "phone", name: "Original" }],
-    inventory: [{ id: "original", storeId: "A", productType: "phone", quantity: 1, status: "sold" }, { id: "replacement", storeId: "A", productType: "phone", quantity: 1, status: "in_stock", name: "Replacement" }],
+    saleItems: [{ id: "item", saleId: "sale", storeId: "A", inventoryId: "original", quantity: 1, returnedQuantity: 0, priceDinar: 100000, priceUSD: 0, purchaseCostDinar: 50000, status: "sold", productType: "phone", name: "Original" }],
+    inventory: [{ id: "original", storeId: "A", productType: "phone", quantity: 1, status: "sold", totalCostDinar: 50000 }, { id: "replacement", storeId: "A", productType: "phone", quantity: 1, status: "in_stock", name: "Replacement", totalCostDinar: 30000 }],
     debts: [{ id: "debt", storeId: "A", totalAmount: "90000", paidAmount: "30000", remainingAmount: "60000", currency: "IQD", direction: "receivable", status: "active" }],
     debtTransactions: [{ id: "charge", debtId: "debt", saleId: "sale", amount: "90000", type: "purchase" }],
     debtPayments: [{ id: "paid", debtId: "debt", amount: "30000", paymentMethod: method, createdAt: new Date() }],

@@ -169,9 +169,19 @@ describe('Pearl POS actual presentation and preserved contracts', () => {
     expect(q('[data-testid=pos-success-dialog]')?.textContent).toContain('44,900'); expect(q('[data-testid=pos-success-dialog]')?.textContent).toContain('TEST-42'); expect(rows()).toHaveLength(0);
   });
   it('keeps cart and review on rejected/thrown outcome without a success claim', async () => {
-    await render(async()=>{throw new Error('test unknown');}); await addBySearch('6900001'); await type('#pos-cust','Test customer');
+    await render(async()=>{throw Object.assign(new Error('Synthetic server refusal'), {data:{code:'CONFLICT'}});}); await addBySearch('6900001'); await type('#pos-cust','Test customer');
     await reviewAndConfirm(); expect(rows()).toHaveLength(1); expect(q<HTMLInputElement>('#pos-cust')?.value).toBe('Test customer');
     expect(q('[data-testid=pos-success-dialog]')).toBeNull(); expect(q('[data-testid=pos-review-dialog]')?.textContent).toContain('your cart is preserved');
+    expect(q('[data-testid=pos-pending-recovery]')).toBeNull();
+  });
+  it('keeps an unknown thrown outcome pending, preserving amounts and blocking a fresh submit', async () => {
+    const submit=vi.fn(async()=>{throw new Error('Connection lost after possible commit');});
+    await render(submit); await addBySearch('6900001'); await type('#pos-cust','Test customer');
+    await reviewAndConfirm(); expect(rows()).toHaveLength(1); expect(q<HTMLInputElement>('#pos-cust')?.value).toBe('Test customer');
+    expect(q('[data-testid=pos-success-dialog]')).toBeNull(); expect(text('[data-testid=pos-status]')).toContain('your cart is preserved');
+    expect(text('[data-testid=pos-pending-recovery]')).toContain('pending sale attempt is saved');
+    expect(text('[data-testid=pos-net]')).toBe('25,000');
+    await key(document.body,'F9'); expect(submit).toHaveBeenCalledTimes(1);
   });
   it('locks entry and repeat checkout while waiting for the server', async () => {
     let resolve!:(value:any)=>void; const submit=vi.fn(()=>new Promise(r=>{resolve=r;}));
@@ -205,7 +215,7 @@ describe('Pearl POS actual presentation and preserved contracts', () => {
     expect(q<HTMLInputElement>('#pos-date')?.disabled).toBe(true);
   });
   it('keeps credit, installments and delivery separate including reference and settlement',async()=>{
-    const submit=vi.fn(()=>false);await render(submit);await addBySearch('6900001');await type('#pos-cust','Test');await type('#pos-stype','credit');
+    const submit=vi.fn(()=>{throw Object.assign(new Error('Synthetic refusal'),{data:{code:'CONFLICT'}});});await render(submit);await addBySearch('6900001');await type('#pos-cust','Test');await type('#pos-stype','credit');
     expect(document.body.textContent).toContain('Existing debt account');expect(document.body.textContent).toContain('name alone never merges');expect(q<HTMLInputElement>('#pos-recv')?.disabled).toBe(true);
     await reviewAndConfirm();expect((submit.mock.calls[0] as unknown as [SalesFormData])[0]).toMatchObject({saleType:'credit',existingDebtId:undefined,installmentMonths:undefined,deliveryCompanyId:undefined});
     await click(button('Return to edit',q('[data-testid=pos-review-dialog]')!));await type('#pos-stype','installment');await type('#pos-months','3');await type('#pos-down','1000');await type('#pos-pay','electronic');
@@ -243,7 +253,7 @@ describe('Pearl POS actual presentation and preserved contracts', () => {
   });
   it('explicitly selects a scoped compatible debt account, invalidates edited identity and never auto-selects from search',async()=>{
     state.accounts=[{id:'DEBT-TEST',customerName:'Test customer',customerPhone:'07000000000',direction:'receivable',currency:'IQD',remainingAmount:'15000',status:'active'}, {id:'WRONG-CURRENCY',customerName:'Test customer',customerPhone:'07000000000',direction:'receivable',currency:'USD',remainingAmount:'10',status:'active'}];
-    const submit=vi.fn(()=>false);await render(submit);await addBySearch('6900001');await type('#pos-cust','Test customer');await type('#pos-phone','07000000000');await type('#pos-stype','credit');
+    const submit=vi.fn(()=>{throw Object.assign(new Error('Synthetic refusal'),{data:{code:'CONFLICT'}});});await render(submit);await addBySearch('6900001');await type('#pos-cust','Test customer');await type('#pos-phone','07000000000');await type('#pos-stype','credit');
     await type('#existing-debt-account-search','Test');await act(async()=>{await new Promise(r=>setTimeout(r,280));});
     expect(q<HTMLSelectElement>('#existing-debt-account-select')?.value).toBe('');
     expect(q('#existing-debt-account-select')?.textContent).not.toContain('WRONG-CURRENCY');

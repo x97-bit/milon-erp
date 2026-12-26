@@ -72,7 +72,11 @@ describe("sales export 1218 synthetic router", () => {
     expect(result.truncated).toBe(false);
     expect(result.exportPage?.verified).toBe(true);
     const details = state.queries.filter((q) => q.sql.startsWith("SELECT s.id,"));
-    expect(details.map((q) => q.sql.match(/LIMIT (\d+) OFFSET (\d+)/)?.slice(1))).toEqual([["501", "0"], ["501", "500"], ["501", "1000"], ["0", "0"]]);
+    expect(details.map((q) => q.sql.match(/LIMIT (\d+) OFFSET (\d+)/)?.slice(1))).toEqual([["501", "0"], ["501", "500"], ["501", "1000"]]);
+    // verifyOnly must re-read the four source fingerprints, never any detail query, even LIMIT 0.
+    expect(state.queries.filter(q=>q.sql.includes("fingerprint_rows"))).toHaveLength(16);
+    expect(state.queries.slice(-4).every(q=>q.sql.includes("fingerprint_rows"))).toBe(true);
+    expect(details).toHaveLength(3);
     for (const query of state.queries) {
       expect(query.params).toContain("tenant-a");
       expect(query.params).toContain(range.startDate);

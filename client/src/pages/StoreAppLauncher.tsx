@@ -162,7 +162,7 @@ export default function StoreAppLauncher() {
   const [query, setQuery] = useState(() => launcherState?.current.query ?? "");
   const [category, setCategory] = useState(() => launcherState?.current.category ?? "all");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
-  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+  const [activeSuggestionHref, setActiveSuggestionHref] = useState<string | null>(null);
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -254,7 +254,7 @@ export default function StoreAppLauncher() {
   useEffect(() => {
     if (effectiveCategory !== category) {
       setCategory(effectiveCategory);
-      setActiveSuggestion(-1);
+      setActiveSuggestionHref(null);
     }
   }, [effectiveCategory, category]);
   const normalizedQuery = normalizeAppSearch(query);
@@ -273,6 +273,7 @@ export default function StoreAppLauncher() {
   const accessibleUtilities = accessibleItems.filter(item => workspaceUtilityItems.some(utility => utility.href === item.href));
   const eligibleItems = [...categorySections.flatMap(section => section.items), ...(effectiveCategory === "all" ? accessibleUtilities : [])];
   const suggestions = !isLoading ? suggestApps(eligibleItems, query) : [];
+  const activeSuggestion = suggestions.findIndex(item => item.href === activeSuggestionHref);
   const showSuggestions =
     suggestionsOpen && normalizedQuery.length > 0 && suggestions.length > 0;
   const matchedSections: VisibleSection[] = categorySections
@@ -299,7 +300,7 @@ export default function StoreAppLauncher() {
   const clearSearch = () => {
     setQuery("");
     setSuggestionsOpen(false);
-    setActiveSuggestion(-1);
+    setActiveSuggestionHref(null);
     searchRef.current?.focus();
   };
   const openApp = (href: string) => {
@@ -327,13 +328,21 @@ export default function StoreAppLauncher() {
     ) {
       event.preventDefault();
       setSuggestionsOpen(true);
-      setActiveSuggestion(index =>
-        event.key === "ArrowDown"
+      setActiveSuggestionHref(currentHref => {
+        const index = suggestions.findIndex(item => item.href === currentHref);
+        const nextIndex = event.key === "ArrowDown"
           ? (index + 1) % suggestions.length
           : index <= 0
             ? suggestions.length - 1
-            : index - 1
-      );
+            : index - 1;
+        return suggestions[nextIndex]?.href ?? null;
+      });
+      return;
+    }
+    // Do not silently replace a highlighted app when its suggestion disappears.
+    if (event.key === "Enter" && activeSuggestionHref !== null && activeSuggestion < 0) {
+      event.preventDefault();
+      setActiveSuggestionHref(null);
       return;
     }
     // A single unique visible match is unambiguous even before arrow selection.
@@ -381,7 +390,7 @@ export default function StoreAppLauncher() {
         event.preventDefault();
         setQuery("");
         setSuggestionsOpen(false);
-        setActiveSuggestion(-1);
+        setActiveSuggestionHref(null);
         searchRef.current?.focus();
         return;
       }
@@ -408,6 +417,7 @@ export default function StoreAppLauncher() {
         ref={containerRef}
         className="launcher-container"
         data-milon-page="StoreAppLauncher"
+        data-dashboard-contract="launcher-only"
         data-workspace-launcher-layout="grouped"
         data-launcher-motion={reducedMotion ? "off" : "on"}
         dir={isRtl ? "rtl" : "ltr"}
@@ -419,7 +429,7 @@ export default function StoreAppLauncher() {
             <p className="launcher-eyebrow"><bdi>{storeName}</bdi></p>
           </div>
           <CustomizeWorkspace items={pinnable} onSaved={()=>{
-            setCategory('all');setQuery('');setSuggestionsOpen(false);setActiveSuggestion(-1);
+            setCategory('all');setQuery('');setSuggestionsOpen(false);setActiveSuggestionHref(null);
           }}/>
         </header>
         <div className="launcher-trial-slot">
@@ -438,7 +448,7 @@ export default function StoreAppLauncher() {
                 )
               ) {
                 setSuggestionsOpen(false);
-                setActiveSuggestion(-1);
+                setActiveSuggestionHref(null);
               }
             }}
           >
@@ -463,7 +473,7 @@ export default function StoreAppLauncher() {
                 onFocus={() => setSuggestionsOpen(true)}
                 onChange={event => {
                   setQuery(event.target.value);
-                  setActiveSuggestion(-1);
+                  setActiveSuggestionHref(null);
                   setSuggestionsOpen(true);
                 }}
                 onKeyDown={handleSearchKeyDown}
@@ -537,7 +547,7 @@ export default function StoreAppLauncher() {
                       aria-label={text(item.label, item.labelEn || item.label)}
                       className="launcher-suggestion"
                       onMouseDown={event => event.preventDefault()}
-                      onMouseEnter={() => setActiveSuggestion(index)}
+                      onMouseEnter={() => setActiveSuggestionHref(item.href)}
                       onClick={() => {
                         openApp(item.href);
                       }}
@@ -596,7 +606,7 @@ export default function StoreAppLauncher() {
               onChange={event => {
                 setCategory(event.target.value);
                 setSuggestionsOpen(false);
-                setActiveSuggestion(-1);
+                setActiveSuggestionHref(null);
               }}
             >
               <option value="all">
@@ -731,7 +741,7 @@ export default function StoreAppLauncher() {
                       setQuery("");
                       setCategory("all");
                       setSuggestionsOpen(false);
-                      setActiveSuggestion(-1);
+                      setActiveSuggestionHref(null);
                       searchRef.current?.focus();
                     }}
                   >

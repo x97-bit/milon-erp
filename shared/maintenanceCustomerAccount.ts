@@ -245,6 +245,8 @@ export const maintenanceCustomerAccountDeviceSchema = z
       maintenanceCustomerAccountDeliveryPaymentMethodSchema.nullable(),
     linkedDebtId: nonEmptyIdSchema.nullable(),
     sourceDebtTransactionId: nonEmptyIdSchema.nullable(),
+    /** Explicit payment allocations received at original delivery, separately from later debt payments. */
+    deliveryCollectedIqd: maintenanceCustomerAccountAmountIqdSchema.nullable().optional(),
     /** Credit source amount from the linked debt transaction, not inferred from the repair flag. */
     creditSourceAmountIqd: maintenanceCustomerAccountAmountIqdSchema.nullable(),
     /** Null prevents assigning historical general debt payments to a device. */

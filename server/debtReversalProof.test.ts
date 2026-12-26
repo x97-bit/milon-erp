@@ -20,7 +20,7 @@ vi.mock("./db", async () => ({
 }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: mocks.lock }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.period }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
 const { router } = await import("./trpc");
 const { getTableName } = await import("drizzle-orm");
 const { businessDate } = await import("../shared/businessDate");

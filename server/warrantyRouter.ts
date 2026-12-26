@@ -1,3 +1,4 @@
+import { postStockWriterMovement } from "./v4stockWriter";
 import { customerDirectoryEnabled } from "./customerProfileGate";
 import { lockRepairIdentity } from "./maintenanceProfile";
 import { normalizeDebtCustomerName, normalizeDebtCustomerPhone } from "../shared/debtAccountIdentity";
@@ -9,25 +10,29 @@ import { router, protectedProcedure } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { eq, ne, desc, and, gte, lte, like, or, sql, count, inArray } from "drizzle-orm";
+import { eq, desc, and, gte, lte, like, or, sql, count, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { appendMaintenanceEvent } from "./maintenanceWorkflow";
 import { resolveOperationalAttribution } from "./operationalAttribution";
-import { assertWarrantyClaimDecisionTransition, assertWarrantyClaimResolution, assertWarrantyClaimStatusTransition } from "./warrantyWorkflow";
+import { assertWarrantyClaimClosure, assertWarrantyClaimDecisionTransition, assertWarrantyClaimResolution, assertWarrantyClaimStatusTransition } from "./warrantyWorkflow";
 import { calculateWarrantyClaimCost } from "./warrantyCost";
-import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry } from "./financePostingService";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { businessDate, addBusinessDays, isCanonicalBusinessDate } from "../shared/businessDate";
 import { signWarrantyVerifyKey } from "./warrantyVerifyKey";
 import { reserveWarrantyNumbers } from "./warrantySequence";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { loadWarrantyRefundEligibility } from "./warrantyRefund";
+import { warrantyCoverages } from "../drizzle/rem24warranty";
+import { assertWarrantyCoverageEnabled, assertWarrantyCoverageAllowsClaim, coverageClaimHistory, loadWarrantyRecord, warrantyCoverageEnabled } from "./warrantyCoverage";
 
 // ============ HELPER: Generate claim number ============
 async function generateClaimNumber(storeId: string, executor: any = db): Promise<string> {
-  const year = new Date().getFullYear();
+  const year = businessDate().slice(0, 4);
   const prefix = `CL-${year}-`;
-  
+
   const [latest] = await executor.select({ claimNumber: schema.warrantyClaims.claimNumber })
     .from(schema.warrantyClaims)
     .where(and(
@@ -45,19 +50,31 @@ async function generateClaimNumber(storeId: string, executor: any = db): Promise
 
 // ============ HELPER: Calculate end date ============
 function calculateEndDate(startDate: string, durationDays: number): string {
-  const start = new Date(startDate);
-  start.setDate(start.getDate() + durationDays);
-  return start.toISOString().split("T")[0];
+  return addBusinessDays(startDate, durationDays);
 }
 
 // ============ WARRANTY ROUTER ============
 export const warrantyRouter = router({
   // ==================== LIST WARRANTIES ====================
   list: protectedProcedure.use(requirePermission("maintenanceView")).query(async ({ ctx }) => {
-    const warranties = await db.select().from(schema.warranties)
+    const warranties: any[] = await db.select().from(schema.warranties)
       .where(eq(schema.warranties.storeId, ctx.user.storeId))
       .orderBy(desc(schema.warranties.createdAt))
       .limit(500);
+    if (warrantyCoverageEnabled()) {
+      const coverages = await db.select().from(warrantyCoverages).where(eq(warrantyCoverages.storeId, ctx.user.storeId)).orderBy(desc(warrantyCoverages.createdAt)).limit(500);
+      for (const coverage of coverages) {
+        const record = await loadWarrantyRecord(db, ctx.user.storeId, coverage.id);
+        if (!record) continue;
+        const index = warranties.findIndex(w => w.id === record.id);
+        if (index >= 0) warranties[index] = record; else warranties.push(record);
+      }
+      for (const warranty of warranties.filter(w => w.coveragePolicy)) {
+        const claims = await db.select().from(schema.warrantyClaims).where(and(eq(schema.warrantyClaims.storeId, ctx.user.storeId), eq(schema.warrantyClaims.warrantyId, warranty.id)));
+        try { assertWarrantyCoverageAllowsClaim(warranty, warranty.coveragePolicy, claims); warranty.coverageEligible = true; }
+        catch { warranty.coverageEligible = false; }
+      }
+    }
     
     // Auto-update expired warranties
     const today = businessDate();
@@ -81,7 +98,7 @@ export const warrantyRouter = router({
     return warranties.map(w => ({
       ...w,
       status: expiredIds.includes(w.id) ? "expired" : w.status,
-      verifyKey: signWarrantyVerifyKey(w.storeId, w.warrantyNumber),
+      verifyKey: w.origin === "maintenance" ? null : signWarrantyVerifyKey(w.storeId, w.warrantyNumber),
     }));
   }),
 
@@ -89,11 +106,7 @@ export const warrantyRouter = router({
   getById: protectedProcedure.use(requirePermission("maintenanceView"))
     .input(z.string())
     .query(async ({ input, ctx }) => {
-      const [warranty] = await db.select().from(schema.warranties)
-        .where(and(
-          eq(schema.warranties.id, input),
-          eq(schema.warranties.storeId, ctx.user.storeId)
-        ));
+      const warranty = await loadWarrantyRecord(db, ctx.user.storeId, input);
       
       if (!warranty) return null;
       
@@ -102,7 +115,9 @@ export const warrantyRouter = router({
         .where(and(eq(schema.warrantyClaims.warrantyId, input), eq(schema.warrantyClaims.storeId, ctx.user.storeId)))
         .orderBy(desc(schema.warrantyClaims.createdAt));
       
-      return { ...warranty, claims, verifyKey: signWarrantyVerifyKey(warranty.storeId, warranty.warrantyNumber) };
+      let coverageEligible = false;
+      try { assertWarrantyCoverageAllowsClaim(warranty, warranty.coveragePolicy || "single_claim", claims); coverageEligible = true; } catch { /* Historical state stays visible. */ }
+      return { ...warranty, claims, coverageEligible, verifyKey: warranty.origin === "maintenance" ? null : signWarrantyVerifyKey(warranty.storeId, warranty.warrantyNumber) };
     }),
 
   // ==================== SEARCH BY IMEI OR PHONE ====================
@@ -123,13 +138,24 @@ export const warrantyRouter = router({
         ))
         .orderBy(desc(schema.warranties.createdAt))
         .limit(50);
-      
+      if (warrantyCoverageEnabled()) {
+        const coverages = await db.select({ id: warrantyCoverages.id }).from(warrantyCoverages).where(and(
+          eq(warrantyCoverages.storeId, ctx.user.storeId), eq(warrantyCoverages.origin, "maintenance"),
+          or(...["deviceImei", "customerPhone", "customerName", "warrantyNumber", "deviceName"].map(field =>
+            sql`JSON_UNQUOTE(JSON_EXTRACT(${warrantyCoverages.snapshot}, ${`$.${field}`})) LIKE ${q}`)),
+        )).orderBy(desc(warrantyCoverages.createdAt)).limit(50);
+        for (const coverage of coverages) {
+          const warranty = await loadWarrantyRecord(db, ctx.user.storeId, coverage.id);
+          if (warranty) results.push(warranty);
+        }
+      }
       return results;
     }),
 
   // ==================== CREATE WARRANTY ====================
   create: protectedProcedure.use(requirePermission("maintenanceQa"))
     .input(z.object({
+      requestId: operationRequestId.optional(),
       saleId: z.string(),
       saleItemId: z.string().optional(),
       customerName: z.string().min(1),
@@ -147,13 +173,31 @@ export const warrantyRouter = router({
       notes: z.string().optional(),
     }).strict())
     .mutation(async ({ input, ctx }) => {
-      return db.transaction(async (tx) => {
-        const [sale] = await tx.select({ id: schema.sales.id, status: schema.sales.status }).from(schema.sales).where(and(
+      return db.transaction(async (tx) => withOperation(tx, ctx.user, "warranties.create", input, async () => {
+        // Read optional identity columns only under the existing schema gate.
+        // The invoice snapshot is historical authority, not the profile's current name.
+        const identityEnabled = customerDirectoryEnabled();
+        const [sale] = await tx.select({ id: schema.sales.id, status: schema.sales.status,
+          ...(identityEnabled ? { profile: schema.sales.customerProfileId,
+            name: schema.sales.customerName, phone: schema.sales.customerPhone } : {}),
+        }).from(schema.sales).where(and(
           eq(schema.sales.id, input.saleId),
           eq(schema.sales.storeId, ctx.user.storeId),
-        )).limit(1);
+        )).limit(1).for("update");
         if (!sale || sale.status !== "posted") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن إصدار ضمان إلا لبيعة معتمدة من متجرك" });
+        }
+        let customerName = input.customerName;
+        let customerPhone = input.customerPhone || null;
+        if (identityEnabled && sale.profile) {
+          if (normalizeDebtCustomerName(input.customerName) !== normalizeDebtCustomerName(sale.name) ||
+              (input.customerPhone && normalizeDebtCustomerPhone(input.customerPhone) !== normalizeDebtCustomerPhone(sale.phone))) {
+            throw new TRPCError({ code: "CONFLICT", message: "هوية العميل لا تطابق فاتورة الضمان؛ أعد اختيار الفاتورة دون تغيير الاسم أو الهاتف" });
+          }
+          // Apply the same profile eligibility guard as approval before issuing.
+          await lockRepairIdentity(tx, ctx.user.storeId, { customerProfileId: sale.profile, customerName: "" });
+          customerName = sale.name || input.customerName;
+          customerPhone = sale.phone || null;
         }
         if (input.saleItemId) {
           const [saleItem] = await tx.select({ id: schema.saleItems.id }).from(schema.saleItems).where(and(
@@ -168,14 +212,54 @@ export const warrantyRouter = router({
         const endDate = calculateEndDate(input.startDate, input.durationDays);
         await tx.insert(schema.warranties).values({
           id, storeId: ctx.user.storeId, saleId: input.saleId, saleItemId: input.saleItemId || null,
-          warrantyNumber, customerName: input.customerName, customerPhone: input.customerPhone || null,
+          warrantyNumber, customerName, customerPhone,
           deviceName: input.deviceName, deviceModel: input.deviceModel || null, deviceColor: input.deviceColor || null,
           deviceImei: input.deviceImei || null, deviceStorage: input.deviceStorage || null,
           warrantyType: input.warrantyType, startDate: input.startDate, durationDays: input.durationDays, endDate,
           conditions: input.conditions || null, exclusions: input.exclusions || null, notes: input.notes || null, status: "active",
         });
         return { id, warrantyNumber, endDate };
-      });
+      }));
+    }),
+
+  coverageCapabilities: protectedProcedure.use(requirePermission("maintenanceView")).query(({ ctx }) => ({ enabled: warrantyCoverageEnabled(), canConfigure: ctx.user.role === "store_admin" })),
+
+  configureCoverage: protectedProcedure.use(requirePermission("maintenanceQa"))
+    .input(z.object({ requestId: operationRequestId.optional(), warrantyId: z.string(), policy: z.enum(["single_claim", "until_expiry"]), reason: z.string().trim().min(5).max(1000) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "store_admin") throw new TRPCError({ code: "FORBIDDEN", message: "اعتماد سياسة التغطية من صلاحية مالك المتجر فقط" });
+      assertWarrantyCoverageEnabled();
+      return db.transaction(async tx => withOperation(tx, ctx.user, "warranties.configureCoverage", input, async () => {
+        const warranty = await loadWarrantyRecord(tx, ctx.user.storeId, input.warrantyId, true);
+        if (!warranty || !warranty.saleId) throw new TRPCError({ code: "NOT_FOUND", message: "ضمان البيع غير موجود في متجرك" });
+        if (warranty.coveragePolicy) throw new TRPCError({ code: "CONFLICT", message: "سياسة التغطية موثقة مسبقاً ولا يجوز استبدالها" });
+        await tx.insert(warrantyCoverages).values({ id: warranty.id, storeId: ctx.user.storeId, origin: "sale", policy: input.policy, configuredByUserId: ctx.user.userId, reason: input.reason });
+        return { success: true, warrantyId: warranty.id, policy: input.policy };
+      }));
+    }),
+
+  createServiceWarranty: protectedProcedure.use(requirePermission("maintenanceQa"))
+    .input(z.object({ requestId: operationRequestId.optional(), maintenanceId: z.string(), policy: z.enum(["single_claim", "until_expiry"]), durationDays: z.number().int().min(1).max(3650), conditions: z.string().trim().min(5).max(2000), reason: z.string().trim().min(5).max(1000) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.user.role !== "store_admin") throw new TRPCError({ code: "FORBIDDEN", message: "إصدار ضمان خدمة من صلاحية مالك المتجر فقط" });
+      assertWarrantyCoverageEnabled();
+      return db.transaction(async tx => withOperation(tx, ctx.user, "warranties.createServiceWarranty", input, async () => {
+        const [store] = await tx.select({ id: schema.stores.id }).from(schema.stores).where(eq(schema.stores.id, ctx.user.storeId)).for("update");
+        if (!store) throw new TRPCError({ code: "NOT_FOUND", message: "المتجر غير موجود" });
+        const [maintenance] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.maintenanceId), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1).for("update");
+        if (!maintenance || !["completed", "delivered"].includes(maintenance.status) || !["passed", "overridden", "legacy_passed"].includes(maintenance.qaStatus)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "يلزم إصلاح مكتمل باعتماد جودة موثق من متجرك" });
+        const [duplicate] = await tx.select({ id: warrantyCoverages.id }).from(warrantyCoverages).where(and(eq(warrantyCoverages.storeId, ctx.user.storeId), eq(warrantyCoverages.originMaintenanceId, maintenance.id))).limit(1).for("update");
+        if (duplicate) throw new TRPCError({ code: "CONFLICT", message: "يوجد ضمان خدمة موثق لهذا الإصلاح" });
+        const id = `sw-${nanoid(10)}`;
+        const startDate = businessDate();
+        const endDate = calculateEndDate(startDate, input.durationDays);
+        const snapshot = { warrantyNumber: `SW-${id.slice(3)}`, customerName: maintenance.customerName, customerPhone: maintenance.customerPhone,
+          customerProfileId: maintenance.customerProfileId || null, deviceName: maintenance.deviceModel, deviceImei: maintenance.deviceImei,
+          warrantyType: "service", startDate, endDate, durationDays: input.durationDays, conditions: input.conditions, status: "active" };
+        await tx.insert(warrantyCoverages).values({ id, storeId: ctx.user.storeId, origin: "maintenance", originMaintenanceId: maintenance.id,
+          policy: input.policy, snapshot: JSON.stringify(snapshot), configuredByUserId: ctx.user.userId, reason: input.reason });
+        return { id, warrantyNumber: snapshot.warrantyNumber, startDate, endDate, policy: input.policy };
+      }));
     }),
 
   // ==================== UPDATE WARRANTY ====================
@@ -284,13 +368,14 @@ export const warrantyRouter = router({
   // ==================== CREATE CLAIM ====================
   createClaim: protectedProcedure.use(requirePermission("maintenanceReceive"))
     .input(z.object({
+      requestId: operationRequestId.optional(),
       warrantyId: z.string(),
       problemDescription: z.string().min(1),
       problemCategory: z.enum(["screen", "battery", "charging", "software", "speaker", "microphone", "camera", "buttons", "network", "other"]),
       technicianName: z.string().optional(),
     }).strict())
     .mutation(async ({ input, ctx }) => {
-      return db.transaction(async (tx) => {
+      return db.transaction(async (tx) => withOperation(tx, ctx.user, "warranties.createClaim", input, async () => {
         // Serialize the per-store MAX()+1 claim-number allocation without a
         // schema change. This stable tenant row remains lockable even when a
         // store has no prior claims for the current year.
@@ -302,14 +387,11 @@ export const warrantyRouter = router({
         // The warranty row is the serialization point for one active claim.
         // A concurrent opener waits until the first transaction commits, then
         // observes its newly created active claim.
-        const [warranty] = await tx.select().from(schema.warranties).where(and(
-          eq(schema.warranties.id, input.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId),
-        )).for("update");
+        const warranty = await loadWarrantyRecord(tx, ctx.user.storeId, input.warrantyId, true);
         if (!warranty) throw new TRPCError({ code: "NOT_FOUND", message: "الضمان غير موجود في متجرك" });
         const today = businessDate();
-        if (warranty.status !== "active" || warranty.endDate < today) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "الضمان منتهٍ أو غير ساري" });
-        }
+        const history = warranty.coveragePolicy ? await coverageClaimHistory(tx, ctx.user.storeId, warranty.id) : [];
+        assertWarrantyCoverageAllowsClaim(warranty, warranty.coveragePolicy || "single_claim", history, today);
         const [openClaim] = await tx.select({ id: schema.warrantyClaims.id }).from(schema.warrantyClaims).where(and(
           eq(schema.warrantyClaims.storeId, ctx.user.storeId), eq(schema.warrantyClaims.warrantyId, input.warrantyId),
           or(eq(schema.warrantyClaims.status, "open"), eq(schema.warrantyClaims.status, "in_progress")),
@@ -323,57 +405,67 @@ export const warrantyRouter = router({
           decision: "pending", technicianName: input.technicianName || null, claimDate: today, status: "open",
         });
         return { id, claimNumber };
-      });
+      }));
     }),
 
   // ==================== UPDATE CLAIM ====================
   updateClaim: protectedProcedure.use(requirePermission("maintenanceQa"))
     .input(z.object({
+      requestId: operationRequestId.optional(),
       id: z.string(),
       decision: z.enum(["pending", "approved", "rejected", "partial"]).optional(),
-      decisionReason: z.string().optional(),
+      decisionReason: z.string().trim().max(2000).optional(),
       technicianName: z.string().optional(),
       status: z.enum(["in_progress", "closed"]).optional(),
     }).strict())
     .mutation(async ({ input, ctx }) => {
-      return db.transaction(async (tx) => {
+      return db.transaction(async (tx) => withOperation(tx, ctx.user, "warranties.updateClaim", input, async () => {
+        // Keep claim/sale locks behind the same per-store lock as repair completion.
+        await lockStoreFinance(ctx.user.storeId, tx);
         const [existing] = await tx.select().from(schema.warrantyClaims).where(and(
           eq(schema.warrantyClaims.id, input.id), eq(schema.warrantyClaims.storeId, ctx.user.storeId),
         )).for("update");
         if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "المطالبة غير موجودة في متجرك" });
 
-        // General updates may not skip the documented resolution path. Final
-        // closure remains available after resolveClaim or QA synchronization,
-        // both of which persist the resolution before reaching this state.
-        if (input.status === "closed" && existing.status !== "resolved") {
-          throw new TRPCError({ code: "CONFLICT", message: "لا يمكن إغلاق مطالبة الضمان قبل توثيق حلها" });
+        const nextDecision = input.decision || existing.decision;
+        const nextReason = input.decisionReason ?? existing.decisionReason;
+        const nextStatus = nextDecision === "rejected" ? "closed" : input.status;
+        if (nextStatus === "closed") assertWarrantyClaimClosure({
+          currentStatus: existing.status, decision: nextDecision, decisionReason: nextReason, resolution: existing.resolution,
+        });
+        if (["closed", "resolved"].includes(existing.status) && input.decisionReason !== undefined && input.decisionReason !== existing.decisionReason) {
+          throw new TRPCError({ code: "CONFLICT", message: "لا يمكن تعديل سبب قرار نهائي موثق" });
         }
-
         if (input.decision) assertWarrantyClaimDecisionTransition(existing.decision, input.decision);
-        if (input.status) assertWarrantyClaimStatusTransition(existing.status, input.status);
+        if (nextStatus) assertWarrantyClaimStatusTransition(existing.status, nextStatus);
         assertWarrantyClaimResolution({
           currentDecision: existing.decision,
           nextDecision: input.decision,
-          nextStatus: input.status,
-          decisionReason: input.decisionReason,
+          nextStatus,
+          decisionReason: nextReason || undefined,
         });
 
         const updates: any = { updatedAt: new Date() };
         if (input.decision) updates.decision = input.decision;
         if (input.decisionReason !== undefined) updates.decisionReason = input.decisionReason;
         if (input.technicianName !== undefined) updates.technicianName = input.technicianName;
-        if (input.status) {
-          updates.status = input.status;
+        if (nextStatus) {
+          updates.status = nextStatus;
           // Keep the original resolution date: profit reports recognise the
           // refund or replacement cost on the day it was resolved, not closed.
-          if (input.status === "closed" && !existing.resolvedDate) updates.resolvedDate = businessDate();
+          if (nextStatus === "closed" && !existing.resolvedDate) {
+            updates.resolvedDate = businessDate();
+            if (nextDecision === "rejected") {
+              const actor = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
+              updates.resolvedByUserId = actor.userId;
+              updates.resolvedByEmployeeId = actor.employeeId;
+            }
+          }
         }
 
         let maintenanceId: string | null = existing.maintenanceId || null;
         if (input.decision === "approved" && !existing.maintenanceId) {
-          const [warranty] = await tx.select().from(schema.warranties).where(and(
-            eq(schema.warranties.id, existing.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId),
-          )).limit(1);
+          const warranty = await loadWarrantyRecord(tx, ctx.user.storeId, existing.warrantyId);
           if (!warranty) throw new TRPCError({ code: "NOT_FOUND", message: "الضمان المرتبط غير موجود في متجرك" });
           // The posted sale, never a name, phone or device match, establishes ownership.
           let customerProfileId: string | null = null;
@@ -394,6 +486,10 @@ export const warrantyRouter = router({
               await lockRepairIdentity(tx, ctx.user.storeId, { customerProfileId: sale.profile, customerName: "" });
               customerProfileId = sale.profile;
             }
+          }
+          if (customerDirectoryEnabled() && warranty.origin === "maintenance" && warranty.customerProfileId) {
+            await lockRepairIdentity(tx, ctx.user.storeId, { customerProfileId: warranty.customerProfileId, customerName: "" });
+            customerProfileId = warranty.customerProfileId;
           }
           const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
           maintenanceId = nanoid();
@@ -432,7 +528,7 @@ export const warrantyRouter = router({
           ));
         }
         return { success: true, maintenanceId };
-      });
+      }));
     }),
 
   replacementInventoryOptions: protectedProcedure.use(requirePermission("maintenanceQa")).query(async ({ ctx }) => {
@@ -452,7 +548,8 @@ export const warrantyRouter = router({
   }),
 
   resolveClaim: protectedProcedure.use(requirePermission("maintenanceQa")).input(z.object({
-    id: z.string(),
+    requestId: operationRequestId.optional(),
+      id: z.string(),
     resolution: z.enum(["replaced", "refunded"]),
     resolutionNotes: z.string().trim().min(3).max(2000),
     resolutionEvidence: z.string().trim().min(3).max(2000),
@@ -461,7 +558,7 @@ export const warrantyRouter = router({
     refundPaymentMethod: z.enum(["cash", "electronic"]).optional(),
     refundReference: z.string().trim().max(255).optional(),
   }).strict()).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withOperation(tx, ctx.user, "warranties.resolveClaim", input, async () => {
       await lockStoreFinance(ctx.user.storeId, tx);
       const [claim] = await tx.select().from(schema.warrantyClaims).where(and(
         eq(schema.warrantyClaims.id, input.id), eq(schema.warrantyClaims.storeId, ctx.user.storeId),
@@ -469,9 +566,7 @@ export const warrantyRouter = router({
       if (!claim) throw new TRPCError({ code: "NOT_FOUND", message: "المطالبة غير موجودة في متجرك" });
       if (claim.decision !== "approved" || claim.status !== "in_progress") throw new TRPCError({ code: "CONFLICT", message: "يمكن حل المطالبة المعتمدة قيد العمل فقط" });
 
-      const [warranty] = await tx.select().from(schema.warranties).where(and(
-        eq(schema.warranties.id, claim.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId),
-      )).limit(1);
+      const warranty = await loadWarrantyRecord(tx, ctx.user.storeId, claim.warrantyId);
       if (!warranty) throw new TRPCError({ code: "NOT_FOUND", message: "الضمان المرتبط غير موجود في متجرك" });
 
       let linkedMaintenance: any = null;
@@ -494,6 +589,8 @@ export const warrantyRouter = router({
       let journalEntryId: string | null = null;
       let costDinar = 0;
 
+      // Both inventory consumption and payouts are financial effective events.
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: today, executor: tx });
       if (input.resolution === "replaced") {
         if (!input.inventoryId) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر صنف الاستبدال من مخزون المتجر" });
         const [item] = await tx.select().from(schema.inventory).where(and(
@@ -506,35 +603,21 @@ export const warrantyRouter = router({
         await tx.update(schema.inventory).set({ quantity: newQuantity, ...(newQuantity === 0 ? { status: "sold", itemStatus: "sold" } : {}) }).where(and(
           eq(schema.inventory.id, item.id), eq(schema.inventory.storeId, ctx.user.storeId),
         ));
-        await tx.insert(schema.inventoryMovements).values({
+        await postStockWriterMovement(tx, { actor:ctx.user,item,quantityBefore:Number(item.quantity),quantityAfter:newQuantity, movement: {
           id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: item.id,
           movementType: "out", quantity: 1, productName: item.name, productType: item.productType, imei: item.imei || null,
           source: "inventory", destination: "warranty_customer", referenceType: "warranty_replacement", referenceId: claim.id,
           performedBy: ctx.user.name || ctx.user.userId, performedByUserId: actor.userId, performedByEmployeeId: actor.employeeId,
           notes: `استبدال ضمان ${claim.claimNumber}: ${input.resolutionNotes}`, movementDate: today,
-        });
+        } });
         resolutionInventoryId = item.id;
         costDinar = Math.max(0, Math.round(Number(item.totalCostDinar || item.purchasePriceDinar || 0)));
       } else {
         if (!input.refundAmount || !input.refundPaymentMethod) throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ وطريقة الاسترداد مطلوبان" });
         if (input.refundPaymentMethod === "electronic" && (!input.refundReference || input.refundReference.length < 3)) throw new TRPCError({ code: "BAD_REQUEST", message: "المرجع الإلكتروني مطلوب" });
-        await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: today, executor: tx });
-        const [sale] = await tx.select({ totalPriceDinar: schema.sales.totalPriceDinar, saleType: schema.sales.saleType }).from(schema.sales).where(and(
-          eq(schema.sales.id, warranty.saleId), eq(schema.sales.storeId, ctx.user.storeId),
-        )).limit(1);
-        if (!sale || sale.saleType !== "cash") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "استرداد الضمان النقدي متاح للبيع النقدي أو الإلكتروني المباشر فقط؛ استخدم مسار إرجاع البيع لتسوية الدين أو الأقساط أو التوصيل" });
-        let maximumRefund = Number(sale?.totalPriceDinar || 0);
-        if (warranty.saleItemId) {
-          const [saleItem] = await tx.select({ priceDinar: schema.saleItems.priceDinar, quantity: schema.saleItems.quantity }).from(schema.saleItems).where(and(
-            eq(schema.saleItems.id, warranty.saleItemId), eq(schema.saleItems.saleId, warranty.saleId), eq(schema.saleItems.storeId, ctx.user.storeId),
-          )).limit(1);
-          if (saleItem) maximumRefund = Number(saleItem.priceDinar || 0) * Number(saleItem.quantity || 1);
-        }
-        const [prior] = await tx.select({ total: sql<number>`COALESCE(SUM(${schema.warrantyClaims.refundAmount}), 0)` }).from(schema.warrantyClaims).where(and(
-          eq(schema.warrantyClaims.storeId, ctx.user.storeId), eq(schema.warrantyClaims.warrantyId, warranty.id), ne(schema.warrantyClaims.id, claim.id), inArray(schema.warrantyClaims.status, ["resolved", "closed"]),
-        ));
-        const remainingRefundable = Math.max(0, maximumRefund - Number(prior?.total || 0));
-        if (maximumRefund <= 0 || input.refundAmount > remainingRefundable) throw new TRPCError({ code: "CONFLICT", message: `مبلغ الاسترداد يتجاوز الحد المتبقي ${remainingRefundable.toLocaleString()} د.ع` });
+        if (!warranty.saleId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ضمان الخدمة لا ينشئ استرداد بيع صوري؛ وثق تسوية الخدمة في مسارها المالي" });
+        const { maximumRefund: remainingRefundable } = await loadWarrantyRefundEligibility(tx, ctx.user.storeId, warranty, claim.id);
+        if (input.refundAmount > remainingRefundable) throw new TRPCError({ code: "CONFLICT", message: `مبلغ الاسترداد يتجاوز الحد المتبقي ${remainingRefundable.toLocaleString()} د.ع` });
 
         let cashResult: Awaited<ReturnType<typeof addCashTransaction>> | null = null;
         if (input.refundPaymentMethod === "cash") {
@@ -566,7 +649,7 @@ export const warrantyRouter = router({
         performedByUserId: actor.userId, performedByEmployeeId: actor.employeeId,
       });
       return { success: true, resolution: input.resolution, costDinar, resolutionInventoryId, refundAmount, cashTransactionId, journalEntryId };
-    });
+    }));
   }),
 
   // ==================== LIST CLAIMS ====================
@@ -588,8 +671,14 @@ export const warrantyRouter = router({
           .where(eq(schema.warranties.storeId, ctx.user.storeId))
       : [];
     
-    const warrantyMap = new Map(warrantiesData.map(w => [w.id, w]));
-    
+    const warrantyMap = new Map<string, any>(warrantiesData.map(w => [w.id, w]));
+    if (warrantyCoverageEnabled()) {
+      for (const id of warrantyIds.filter(id => !warrantyMap.has(id))) {
+        const warranty = await loadWarrantyRecord(db, ctx.user.storeId, id);
+        if (warranty) warrantyMap.set(id, warranty);
+      }
+    }
+
     return claims.map(claim => ({
       ...claim,
       warranty: warrantyMap.get(claim.warrantyId) || null,
@@ -598,17 +687,21 @@ export const warrantyRouter = router({
 
     // ==================== SYNC MAINTENANCE STATUS → CLAIM ====================
   syncMaintenanceStatus: protectedProcedure.use(requirePermission("maintenanceQa"))
-    .input(z.object({ claimId: z.string() }).strict())
+    .input(z.object({ requestId: operationRequestId.optional(),
+      claimId: z.string() }).strict())
     .mutation(async ({ input, ctx }) => {
-      return db.transaction(async (tx) => {
+      return db.transaction(async (tx) => withOperation(tx, ctx.user, "warranties.syncMaintenanceStatus", input, async () => {
+        // A close and every financially effective repair/claim mutation serialize here.
+        await lockStoreFinance(ctx.user.storeId, tx);
         const [claim] = await tx.select().from(schema.warrantyClaims).where(and(
           eq(schema.warrantyClaims.id, input.claimId), eq(schema.warrantyClaims.storeId, ctx.user.storeId),
-        )).limit(1);
+        )).limit(1).for("update");
         if (!claim?.maintenanceId) throw new TRPCError({ code: "NOT_FOUND", message: "المطالبة غير مرتبطة بطلب صيانة في متجرك" });
+        if (["refunded", "replaced"].includes(claim.resolution || "")) return { synced: false, newStatus: claim.status };
         if (claim.decision !== "approved") throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن مزامنة مطالبة لم تُعتمد" });
         const [maint] = await tx.select().from(schema.externalMaintenance).where(and(
           eq(schema.externalMaintenance.id, claim.maintenanceId), eq(schema.externalMaintenance.storeId, ctx.user.storeId),
-        )).limit(1);
+        )).limit(1).for("update");
         if (!maint) throw new TRPCError({ code: "NOT_FOUND", message: "طلب الصيانة المرتبط غير موجود في متجرك" });
 
         let newStatus: "in_progress" | "resolved" | "closed" | null = null;
@@ -620,9 +713,17 @@ export const warrantyRouter = router({
         assertWarrantyClaimStatusTransition(claim.status, newStatus);
         const today = businessDate();
         const resolved = newStatus === "resolved" || newStatus === "closed";
+        const firstResolution = resolved && !claim.resolvedDate;
+        const effectiveDate = maint.completedDate || today;
+        if (firstResolution) {
+          await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: today, executor: tx });
+          if (effectiveDate !== today) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate, executor: tx });
+        }
         await tx.update(schema.warrantyClaims).set({
           status: newStatus,
-          ...(resolved ? { resolution: "repaired", resolvedDate: today, costDinar: (maint.partsCost || 0) + (maint.laborCost || 0) } : {}),
+          // Closing custody is not a second financial recognition. Preserve the
+          // original resolution snapshot even when the linked repair changed later.
+          ...(firstResolution ? { resolution: "repaired", resolvedDate: effectiveDate, costDinar: (maint.partsCost || 0) + (maint.laborCost || 0) } : {}),
           updatedAt: new Date(),
         }).where(and(eq(schema.warrantyClaims.id, input.claimId), eq(schema.warrantyClaims.storeId, ctx.user.storeId)));
         if (resolved) {
@@ -638,7 +739,7 @@ export const warrantyRouter = router({
           performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId,
         });
         return { synced: true, newStatus };
-      });
+      }));
     }),
 
   // ==================== GET CLAIM WITH MAINTENANCE DETAILS ====================
@@ -654,8 +755,7 @@ export const warrantyRouter = router({
       if (!claim) return null;
 
       // Get warranty info
-      const [warranty] = await db.select().from(schema.warranties)
-        .where(and(eq(schema.warranties.id, claim.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId)));
+      const warranty = await loadWarrantyRecord(db, ctx.user.storeId, claim.warrantyId);
 
       // Get linked maintenance if exists
       let maintenance = null;
@@ -692,6 +792,8 @@ export const warrantyRouter = router({
         id: schema.warrantyClaims.id,
         claimDate: schema.warrantyClaims.claimDate,
         costDinar: schema.warrantyClaims.costDinar,
+        resolution: schema.warrantyClaims.resolution,
+        refundAmount: schema.warrantyClaims.refundAmount,
         resolvedDate: schema.warrantyClaims.resolvedDate,
         problemCategory: schema.warrantyClaims.problemCategory,
         decision: schema.warrantyClaims.decision,
@@ -701,52 +803,51 @@ export const warrantyRouter = router({
         .where(eq(schema.warrantyClaims.storeId, ctx.user.storeId));
 
       // Get maintenance costs for linked claims
-      const maintenanceCosts: Record<string, { partsCost: number; laborCost: number }> = {};
+      const maintenanceCosts: Record<string, { partsCost: number; laborCost: number; status: string }> = {};
       const claimsWithMaint = claims.filter(c => c.maintenanceId);
       for (const c of claimsWithMaint) {
         if (c.maintenanceId) {
           const [maint] = await db.select({
             partsCost: schema.externalMaintenance.partsCost,
             laborCost: schema.externalMaintenance.laborCost,
+            status: schema.externalMaintenance.status,
           }).from(schema.externalMaintenance)
             .where(and(eq(schema.externalMaintenance.id, c.maintenanceId), eq(schema.externalMaintenance.storeId, ctx.user.storeId)));
           if (maint) {
             maintenanceCosts[c.id] = {
               partsCost: maint.partsCost || 0,
               laborCost: maint.laborCost || 0,
+              status: maint.status,
             };
           }
         }
       }
 
       // Build monthly aggregation
-      const now = new Date();
+      const now = new Date(`${businessDate()}T00:00:00Z`);
       const monthNames = ["\u064a\u0646\u0627\u064a\u0631", "\u0641\u0628\u0631\u0627\u064a\u0631", "\u0645\u0627\u0631\u0633", "\u0623\u0628\u0631\u064a\u0644", "\u0645\u0627\u064a\u0648", "\u064a\u0648\u0646\u064a\u0648", "\u064a\u0648\u0644\u064a\u0648", "\u0623\u063a\u0633\u0637\u0633", "\u0633\u0628\u062a\u0645\u0628\u0631", "\u0623\u0643\u062a\u0648\u0628\u0631", "\u0646\u0648\u0641\u0645\u0628\u0631", "\u062f\u064a\u0633\u0645\u0628\u0631"];
       const monthlyData: Array<{
         month: string; year: number; monthNum: number;
-        totalCost: number; partsCost: number; laborCost: number;
+        totalCost: number; partsCost: number; laborCost: number; directCost: number; priorMaintenanceCost: number;
         claimsCount: number; approvedCount: number; rejectedCount: number;
       }> = [];
 
       for (let i = months - 1; i >= 0; i--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const yearNum = d.getFullYear();
-        const monthNum = d.getMonth();
+        const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+        const yearNum = d.getUTCFullYear();
+        const monthNum = d.getUTCMonth();
         const monthPrefix = `${yearNum}-${String(monthNum + 1).padStart(2, "0")}`;
         const monthClaims = claims.filter(c => c.claimDate.startsWith(monthPrefix));
-        let partsCost = 0;
-        let laborCost = 0;
-        for (const mc of claimsWithMaint.filter(c => c.claimDate.startsWith(monthPrefix))) {
-          const costs = maintenanceCosts[mc.id];
-          if (costs) { partsCost += costs.partsCost; laborCost += costs.laborCost; }
-        }
-        const directCosts = monthClaims.reduce((sum, c) => sum + calculateWarrantyClaimCost({
-          directCostDinar: c.costDinar,
-          linkedMaintenanceCost: maintenanceCosts[c.id],
-        }).directCost, 0);
+        const costClaims = claims.filter(c => (c.resolvedDate || c.claimDate).startsWith(monthPrefix));
+        const costs = costClaims.map(c => calculateWarrantyClaimCost({ directCostDinar: c.costDinar, refundAmount: c.refundAmount, resolution: c.resolution, linkedMaintenanceCost: maintenanceCosts[c.id] }));
+        const partsCost = costs.reduce((sum, row) => sum + row.partsCost, 0);
+        const laborCost = costs.reduce((sum, row) => sum + row.laborCost, 0);
+        const directCosts = costs.reduce((sum, row) => sum + row.directCost, 0);
+        const priorMaintenanceCost = costClaims.filter(c => ["refunded", "replaced"].includes(c.resolution || ""))
+          .reduce((sum, c) => sum + Number(maintenanceCosts[c.id]?.partsCost || 0) + Number(maintenanceCosts[c.id]?.laborCost || 0), 0);
         monthlyData.push({
           month: monthNames[monthNum], year: yearNum, monthNum: monthNum + 1,
-          totalCost: partsCost + laborCost + directCosts, partsCost, laborCost,
+          totalCost: partsCost + laborCost + directCosts, partsCost, laborCost, directCost: directCosts, priorMaintenanceCost,
           claimsCount: monthClaims.length,
           approvedCount: monthClaims.filter(c => c.decision === "approved").length,
           rejectedCount: monthClaims.filter(c => c.decision === "rejected").length,
@@ -758,18 +859,21 @@ export const warrantyRouter = router({
       for (const c of claims) {
         if (!categoryBreakdown[c.problemCategory]) categoryBreakdown[c.problemCategory] = { count: 0, totalCost: 0 };
         categoryBreakdown[c.problemCategory].count++;
+        const costDate = c.resolvedDate || c.claimDate;
+        const first = monthlyData[0];
+        const firstPrefix = first ? `${first.year}-${String(first.monthNum).padStart(2, "0")}` : "";
+        if (costDate.slice(0, 7) < firstPrefix || costDate.slice(0, 7) > businessDate().slice(0, 7)) continue;
         categoryBreakdown[c.problemCategory].totalCost += calculateWarrantyClaimCost({
           directCostDinar: c.costDinar,
+          resolution: c.resolution, refundAmount: c.refundAmount,
           linkedMaintenanceCost: maintenanceCosts[c.id],
         }).totalCost;
       }
 
       const totalPartsCost = monthlyData.reduce((s, m) => s + m.partsCost, 0);
       const totalLaborCost = monthlyData.reduce((s, m) => s + m.laborCost, 0);
-      const totalDirectCost = claims.reduce((s, c) => s + calculateWarrantyClaimCost({
-        directCostDinar: c.costDinar,
-        linkedMaintenanceCost: maintenanceCosts[c.id],
-      }).directCost, 0);
+      const totalDirectCost = monthlyData.reduce((sum, row) => sum + row.directCost, 0);
+      const priorMaintenanceCost = monthlyData.reduce((sum, row) => sum + row.priorMaintenanceCost, 0);
       const totalClaims = claims.length;
       const approvedClaims = claims.filter(c => c.decision === "approved").length;
 
@@ -781,6 +885,7 @@ export const warrantyRouter = router({
           partsCost: totalPartsCost,
           laborCost: totalLaborCost,
           directCost: totalDirectCost,
+          priorMaintenanceCost,
           totalClaims,
           approvedClaims,
           avgCostPerClaim: totalClaims > 0 ? Math.round((totalPartsCost + totalLaborCost + totalDirectCost) / totalClaims) : 0,
@@ -834,30 +939,33 @@ export const warrantyRouter = router({
   extend: protectedProcedure.use(requirePermission("maintenanceQa"))
     .input(z.object({
       warrantyId: z.string(),
-      additionalDays: z.number().min(1).max(3650),
+      additionalDays: z.number().int().min(1).max(3650),
       reason: z.string().trim().min(5).max(500),
     }).strict())
     .mutation(async ({ input, ctx }) => {
-      const [warranty] = await db.select().from(schema.warranties)
-        .where(and(eq(schema.warranties.id, input.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId)));
-      if (!warranty) throw new TRPCError({ code: "NOT_FOUND", message: "الضمان غير موجود في متجرك" });
+      return db.transaction(async (tx) => {
+        // Returns void the same warranty row. Read its current state under a
+        // lock so an extension cannot revive a returned/voided/claimed record
+        // or overwrite another extension's dates and audit note.
+        const [warranty] = await tx.select().from(schema.warranties)
+          .where(and(eq(schema.warranties.id, input.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId)))
+          .for("update");
+        if (!warranty) throw new TRPCError({ code: "NOT_FOUND", message: "الضمان غير موجود في متجرك" });
+        if (warranty.status !== "active" || warranty.endDate < businessDate()) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تمديد ضمان منتهٍ أو غير ساري" });
+        }
 
-      const currentEnd = new Date(warranty.endDate);
-      currentEnd.setDate(currentEnd.getDate() + input.additionalDays);
-      const newEndDate = currentEnd.toISOString().split("T")[0];
-      const newDuration = warranty.durationDays + input.additionalDays;
+        const newEndDate = addBusinessDays(warranty.endDate, input.additionalDays);
+        const newDuration = warranty.durationDays + input.additionalDays;
+        await tx.update(schema.warranties).set({
+          endDate: newEndDate,
+          durationDays: newDuration,
+          notes: [warranty.notes, `[تمديد: +${input.additionalDays} يوم - ${input.reason}]`].filter(Boolean).join("\n"),
+          updatedAt: new Date(),
+        }).where(and(eq(schema.warranties.id, input.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId)));
 
-      await db.update(schema.warranties).set({
-        endDate: newEndDate,
-        durationDays: newDuration,
-        status: "active",
-        notes: warranty.notes
-          ? `${warranty.notes}\n[\u062a\u0645\u062f\u064a\u062f: +${input.additionalDays} \u064a\u0648\u0645${input.reason ? " - " + input.reason : ""}]`
-          : `[\u062a\u0645\u062f\u064a\u062f: +${input.additionalDays} \u064a\u0648\u0645${input.reason ? " - " + input.reason : ""}]`,
-        updatedAt: new Date(),
-      }).where(and(eq(schema.warranties.id, input.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId)));
-
-      return { newEndDate, newDuration };
+        return { newEndDate, newDuration };
+      });
     }),
 
   // ==================== PUBLIC VERIFY (via Express route) ====================

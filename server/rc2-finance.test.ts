@@ -260,6 +260,7 @@ describe("RC2 financial submission — real page handlers, synthetic transport o
         state.queries["delivery.listCompanies"].data = [...state.queries["delivery.listCompanies"].data].reverse();
         await render(Delivery); await click(button(confirm, dialog()));
         expect(mutation("delivery.recordSettlement").mock.calls).toEqual([[{ companyId, amountDinar: 1000,
+          feeDinar: 0, feeReason: "",
           settlementDate: "2026-12-17", reference: "synthetic-ref", notes: "synthetic-note", ...(direction ? { direction } : {}) }]]);
         expect(state.success).not.toHaveBeenCalled();
         await reject("delivery.recordSettlement");

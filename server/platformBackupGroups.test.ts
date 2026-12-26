@@ -5,7 +5,8 @@ vi.mock('./db', () => ({ db: {}, pool: {} }));
 import { backupCatalogForInstalledSchema as catalog, TABLES_TO_BACKUP } from './scheduledBackup';
 const all = Object.keys(platformBackupTables), renewal = ['renewal_requests','renewal_request_events'];
 const absentDirectory = ['store_customers', 'customer_guest_sales', 'customer_contract_links'];
-const absentParty = Object.keys(PARTY_BACKUP_TABLES);
+import { REM24_BACKUP_TABLES } from './backupRem24';
+const absentParty = [...Object.keys(PARTY_BACKUP_TABLES), ...Object.keys(REM24_BACKUP_TABLES)];
 const keys = (o: object) => Object.keys(o).sort();
 describe('optional platform schemas are preserved across switch-off', () => {
  it('keeps all prior tables and no uninstalled schema on an old database',()=>expect(keys(catalog([],false,{}))).toEqual(Object.keys(TABLES_TO_BACKUP).filter(n=>![...all,...renewal,...absentDirectory,...absentParty].includes(n)).sort()));

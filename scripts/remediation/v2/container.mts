@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+
+export default async function run({s,ctx,storeA,storeB,conn,pool,add,rows,date,key}:any) {
+  const {accountingRouter}=await import('../../../server/accountingRouter.ts');
+  const {cashRegisterRouter}=await import('../../../server/cashRegisterRouter.ts');
+  const accounting=accountingRouter.createCaller(ctx(storeA));
+  const cash=cashRegisterRouter.createCaller(ctx(storeA));
+  const otherAccounting=accountingRouter.createCaller(ctx(storeB));
+  const otherCash=cashRegisterRouter.createCaller(ctx(storeB));
+  const calls:string[]=[];
+  const call=async(name:string,fn:()=>Promise<any>)=>{const result=await fn();calls.push(name);return result;};
+  await call('cash.openSession',()=>cash.openSession({requestId:key(),openingBalanceIQD:0,notes:storeA+' synthetic count'}));
+  const deposit={requestId:key(),amountIQD:10000,amountUSD:0,description:storeA+' synthetic deposit'};
+  const deposited=await call('cash.deposit',()=>cash.deposit(deposit));
+  assert.deepEqual(await cash.deposit(deposit),deposited);
+  await call('cash.withdraw',()=>cash.withdraw({requestId:key(),amountIQD:1000,amountUSD:0,description:storeA+' synthetic withdrawal'}));
+  const expense={requestId:key(),category:'other',description:storeA+' synthetic expense',amountDinar:2000,expenseDate:date,paymentMethod:'cash' as const,notes:storeA+' retained original payload'};
+  const created=await call('accounting.expenses.create',()=>accounting.expenses.create(expense));
+  assert.deepEqual(await accounting.expenses.create(expense),created);
+  const list=await call('accounting.expenses.list',()=>accounting.expenses.list({startDate:date,endDate:date,limit:100}));
+  assert.equal(list.total,1);assert.equal(list.items.length,1);assert.equal(list.items[0].description,expense.description);
+  assert.equal(list.items[0].amountDinar,2000);assert.equal(list.items[0].postingState,'posted');
+  const active=await call('cash.activeSession',()=>cash.activeSession());
+  assert.equal(active!.expectedIQD,7000);assert.equal(active!.expectedUSD,0);
+  const daily=await call('accounting.reports.daily',()=>accounting.reports.daily({date}));
+  assert.equal(daily.profit.net,-2000);
+  const close=await call('cash.closeSession',()=>cash.closeSession({requestId:key(),closingBalanceIQD:7000,closingBalanceUSD:0,notes:storeA+' counted independently'}));
+  assert.equal(close.actualIQD,7000);assert.equal(close.expectedIQD,7000);assert.equal(close.differenceIQD,0);assert.equal(close.differenceUSD,0);
+  const period=await call('accounting.periods.close',()=>accounting.periods.close({periodStart:date,periodEnd:date,closingNotes:storeA+' synthetic close'}));
+  const blocked={requestId:key(),category:'other',description:storeA+' forbidden closed-period expense',amountDinar:500,expenseDate:date,paymentMethod:'transfer' as const};
+  await assert.rejects(accounting.expenses.create(blocked));
+  assert.equal((await accounting.expenses.list({startDate:date,endDate:date,limit:100})).total,1);
+  await assert.rejects(otherAccounting.periods.reopen({id:period.id,reason:storeB+' unrelated store'}));
+  const periods=await accounting.periods.list();assert.equal(periods.length,1);assert.equal(periods[0].status,'closed');
+  await call('accounting.periods.reopen',()=>accounting.periods.reopen({id:period.id,reason:storeA+' synthetic documented reopening'}));
+  await call('accounting.expenses.create transfer',()=>accounting.expenses.create(blocked));
+  assert.equal((await accounting.expenses.list({startDate:date,endDate:date,limit:100})).total,2);
+  const finalDaily=await call('accounting.reports.daily final',()=>accounting.reports.daily({date}));assert.equal(finalDaily.profit.net,-2500);
+  const sqlCash=await rows('SELECT transaction_type,direction,amount_iqd,amount_usd FROM cash_register_transactions WHERE store_id=?',[storeA]);
+  const totalCash=sqlCash.reduce((sum:number,row:any)=>sum+(row.direction==='in'?1:-1)*Number(row.amount_iqd),0);
+  assert.equal(totalCash,7000);assert.equal(sqlCash.length,3);
+  const sqlExpenses=await rows('SELECT description,amount_dinar,payment_method FROM expenses WHERE store_id=?',[storeA]);assert.equal(sqlExpenses.length,2);
+  assert.equal((await otherAccounting.expenses.list({startDate:date,endDate:date,limit:100})).total,0);
+  assert.equal((await otherAccounting.periods.list()).length,0);assert.equal(await otherCash.activeSession(),null);
+  assert.equal((await rows('SELECT id FROM cash_register_transactions WHERE store_id=?',[storeB])).length,0);
+  console.log('PASS container accounting/cash consumers; isolated stores; exact cash 7000; profit -2500.');
+  return {scope:'XM-14-03 consumer preservation only, not browser acceptance',calls,checks:{expenseReplay:true,depositReplay:true,originalExpensePayload:true,periodRestriction:true,reopening:true,storeIsolation:true,cashRows:sqlCash.length,expenseRows:sqlExpenses.length,cash:totalCash,profit:finalDaily.profit.net,closingDifference:close.differenceIQD},limitations:['No browser or native Electron workflow in this database probe.','Does not close all oversized operational containers.']};
+}

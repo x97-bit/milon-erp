@@ -6,7 +6,7 @@ export type ConsolidatedAccountingExport = {
     itemBreakdown?: import("./accountingItemCategories").AccountingItemBreakdown;
     revenue: { phoneSales: number; phoneSalesUSD: number; accessories: number; externalMaintenance: number; returns: number; total: number };
     costs: { phonePurchase: number; accessories: number; externalMaintenance: number; expenses: number; payroll?: number; payrollUSD?: number; warrantyRefunds?: number; warrantyReplacements?: number; total: number };
-    profit: { gross: number; net: number; margin: string };
+    profit: { gross: number | null; net: number | null; margin: string | null; knownNet?: number; knownGross?: number };
     counts: { phoneSales: number; accessories: number; externalMaintenance: number; returns: number };
     expensesByCategory: Array<{ category: string; totalDinar: string | number | null; count: number }>;
     dailySales: Array<{ date: string; revenue: number; count: number }>;

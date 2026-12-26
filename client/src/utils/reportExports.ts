@@ -430,9 +430,9 @@ function buildDailyReportSection(d: ExportData): string {
         ${r.costs.expenses > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">المصاريف</td><td style="text-align:center; direction:ltr; color:#d97706;">-${r.costs.expenses.toLocaleString("en-US")} IQD</td></tr>` : ''}
         ${(r.costs.payroll || 0) > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">الرواتب المصروفة</td><td style="text-align:center; direction:ltr; color:#d97706;">-${(r.costs.payroll || 0).toLocaleString("en-US")} IQD</td></tr>` : ''}
         ${((r.costs.warrantyRefunds || 0) + (r.costs.warrantyReplacements || 0)) > 0 ? `<tr><td style="text-align:right; font-weight:600; color:#d97706;">تكاليف الضمان</td><td style="text-align:center; direction:ltr; color:#d97706;">-${((r.costs.warrantyRefunds || 0) + (r.costs.warrantyReplacements || 0)).toLocaleString("en-US")} IQD</td></tr>` : ''}
-        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">إجمالي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${r.profit.gross.toLocaleString("en-US")} IQD</td></tr>
-        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:${r.profit.net >= 0 ? '#059669' : '#dc2626'};">${r.profit.net.toLocaleString("en-US")} IQD</td></tr>
-        <tr><td style="text-align:right;">هامش الربح</td><td style="text-align:center; font-weight:600;">${r.profit.margin}%</td></tr>
+        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">إجمالي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:#059669;">${r.profit.gross == null ? "غير معتمد — التكلفة ناقصة" : `${r.profit.gross.toLocaleString("en-US")} IQD`}</td></tr>
+        <tr style="background:#ecfdf5;"><td style="text-align:right; font-weight:700;">صافي الربح</td><td style="text-align:center; direction:ltr; font-weight:700; color:${r.profit.net == null || r.profit.net >= 0 ? '#059669' : '#dc2626'};">${r.profit.net == null ? "غير معتمد — التكلفة ناقصة" : `${r.profit.net.toLocaleString("en-US")} IQD`}</td></tr>
+        <tr><td style="text-align:right;">هامش الربح</td><td style="text-align:center; font-weight:600;">${r.profit.margin == null ? "غير معتمد" : `${r.profit.margin}%`}</td></tr>
       </tbody>
     </table>
   </div>`;

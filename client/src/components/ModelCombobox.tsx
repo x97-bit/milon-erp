@@ -3,7 +3,7 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  * Model Selection Combobox with Search
  * Searchable dropdown with iPhone models and manual input option
  */
-import { useState } from "react";
+import { useState, type ButtonHTMLAttributes } from "react";
 import { Check, ChevronsUpDown, Smartphone, PenLine } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,7 @@ interface ModelOption {
   storage?: string[];
 }
 
-interface ModelComboboxProps {
+interface ModelComboboxProps extends Pick<ButtonHTMLAttributes<HTMLButtonElement>, "id" | "aria-labelledby" | "aria-required"> {
   models: ModelOption[];
   value: string;
   onValueChange: (value: string) => void;
@@ -45,6 +45,9 @@ export function ModelCombobox({
   placeholder = "ابحث واختر الموديل...",
   disabled = false,
   className,
+  id,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-required": ariaRequired,
 }: ModelComboboxProps) {
   const uiCopy = useDisplayCopy();
   const [open, setOpen] = useState(false);
@@ -61,6 +64,10 @@ export function ModelCombobox({
           <Button
             variant="outline"
             role="combobox"
+            id={id}
+            aria-labelledby={ariaLabelledBy}
+            aria-required={ariaRequired}
+            type="button"
             aria-expanded={open}
             disabled={disabled}
             className={cn(
@@ -134,6 +141,10 @@ export function ModelCombobox({
       </Popover>
       {(isManual || value === "manual") && (
         <Input
+          id={id ? `${id}-manual` : undefined}
+          aria-labelledby={ariaLabelledBy}
+          aria-required={ariaRequired}
+          disabled={disabled}
           placeholder={uiCopy("أدخل الموديل يدوياً")}
           value={manualValue}
           onChange={(e) => {

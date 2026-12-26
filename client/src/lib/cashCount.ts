@@ -1,3 +1,6 @@
+import { parseCashInput, cashNumber, assertCashCapacity, cashDifference, displayCashAmount } from "../../../shared/cashMoney";
+export { normalizeCashInput, parseCashInput } from "../../../shared/cashMoney";
+
 /**
  * Cash counting for opening and closing the daily till: banknote-by-banknote
  * for IQD (or a typed total), a typed total for USD, with a readable breakdown
@@ -29,21 +32,8 @@ export type CashCountResult = {
   breakdown: string;
 };
 
-function parseWhole(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return 0;
-  if (!/^\d+$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
-function parseUsd(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return 0;
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
-}
+function parseWhole(value: string): number | null { return parseCashInput(value, "IQD"); }
+function parseUsd(value: string): number | null { return parseCashInput(value, "USD"); }
 
 export function formatIqd(value: number): string {
   return `${Math.round(value).toLocaleString("en-US")} IQD`;
@@ -67,7 +57,11 @@ export function cashCountTotals(count: CashCount): CashCountResult {
         return { iqd: 0, usd: 0, error: `عدد أوراق فئة ${denomination.toLocaleString("en-US")} يجب أن يكون رقماً صحيحاً`, touched: true, breakdown: "" };
       }
       if (pieces > 0) {
-        iqd += denomination * pieces;
+        try {
+          iqd = cashNumber(assertCashCapacity(BigInt(iqd) + BigInt(denomination) * BigInt(pieces), "IQD"), "IQD");
+        } catch {
+          return { iqd: 0, usd: 0, error: "المبلغ المعدود أكبر من المسموح", touched: true, breakdown: "" };
+        }
         parts.push(`${denomination.toLocaleString("en-US")}×${pieces}`);
       }
     }
@@ -104,6 +98,7 @@ export type CashDifference = { iqd: number; usd: number };
 
 /** «متطابق», «عجز 5,000 IQD», «فائض 2 USD» … */
 export function describeDifference(difference: CashDifference): string {
+  difference = { iqd: displayCashAmount(difference.iqd, "IQD"), usd: displayCashAmount(difference.usd, "USD") };
   const parts: string[] = [];
   if (difference.iqd !== 0) parts.push(`${difference.iqd < 0 ? "عجز" : "فائض"} ${formatIqd(Math.abs(difference.iqd))}`);
   if (difference.usd !== 0) parts.push(`${difference.usd < 0 ? "عجز" : "فائض"} ${formatUsd(Math.abs(difference.usd))}`);
@@ -116,7 +111,7 @@ export function describeDifference(difference: CashDifference): string {
  */
 export function openingGap(result: CashCountResult, lastClose: { iqd: number; usd: number } | null): CashDifference | null {
   if (!lastClose) return null;
-  const gap = { iqd: result.iqd - lastClose.iqd, usd: Math.round((result.usd - lastClose.usd) * 100) / 100 };
+  const gap = { iqd: cashDifference(result.iqd, lastClose.iqd, "IQD"), usd: cashDifference(result.usd, lastClose.usd, "USD") };
   return gap.iqd === 0 && gap.usd === 0 ? null : gap;
 }
 

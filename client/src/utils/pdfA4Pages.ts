@@ -94,20 +94,25 @@ export function addCanvasAsA4Pages(pdf: PdfLike, canvas: HTMLCanvasElement, opti
   slices.forEach((slice, index) => {
     if (index > 0 || options.startOnNewPage) pdf.addPage("a4", "portrait");
     let data: string;
-    if (slices.length === 1) {
-      data = canvas.toDataURL("image/jpeg", quality);
-    } else {
-      const part = options.createCanvas ? options.createCanvas() : document.createElement("canvas");
-      part.width = canvas.width;
-      part.height = slice.sh;
-      const context = part.getContext("2d");
-      if (!context) throw new Error("PDF_PAGE_SLICE_UNAVAILABLE");
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, part.width, part.height);
-      context.drawImage(canvas, 0, slice.sy, canvas.width, slice.sh, 0, 0, canvas.width, slice.sh);
-      data = part.toDataURL("image/jpeg", quality);
+    let part: HTMLCanvasElement | undefined;
+    try {
+      if (slices.length === 1) {
+        data = canvas.toDataURL("image/jpeg", quality);
+      } else {
+        part = options.createCanvas ? options.createCanvas() : document.createElement("canvas");
+        part.width = canvas.width;
+        part.height = slice.sh;
+        const context = part.getContext("2d");
+        if (!context) throw new Error("PDF_PAGE_SLICE_UNAVAILABLE");
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, part.width, part.height);
+        context.drawImage(canvas, 0, slice.sy, canvas.width, slice.sh, 0, 0, canvas.width, slice.sh);
+        data = part.toDataURL("image/jpeg", quality);
+      }
+      pdf.addImage(data, "JPEG", 0, slice.dy * mmPerPx, A4_WIDTH_MM, slice.sh * mmPerPx, undefined, "FAST");
+    } finally {
+      if (part) { part.width = 0; part.height = 0; }
     }
-    pdf.addImage(data, "JPEG", 0, slice.dy * mmPerPx, A4_WIDTH_MM, slice.sh * mmPerPx, undefined, "FAST");
   });
   return slices.length;
 }

@@ -342,7 +342,8 @@ describe("actual Accounting component write boundary", () => {
     let dialog = container.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain("إضافة مصروف جديد");
     const expenseDate = dialog.querySelector<HTMLInputElement>("#expense-date")!.value;
-    await typeInto(dialog.querySelector<HTMLInputElement>('input[type="number"]')!, "2000");
+    expect(dialog.querySelector('label[for="expense-amount"]')?.textContent).toContain("المبلغ");
+    await typeInto(dialog.querySelector<HTMLInputElement>("#expense-amount")!, "2000");
     await click(button("إضافة", dialog));
     expect(state.create.mock.calls).toEqual([[{
       amountDinar: 2000, category: "other", description: undefined,
@@ -353,7 +354,7 @@ describe("actual Accounting component write boundary", () => {
     await click(container.querySelector<HTMLButtonElement>('[aria-label="تعديل المصروف"]')!);
     dialog = container.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain("تعديل مصروف");
-    await typeInto(dialog.querySelector<HTMLInputElement>('input[type="number"]')!, "1500");
+    await typeInto(dialog.querySelector<HTMLInputElement>("#expense-amount")!, "1500");
     await click(button("تحديث", dialog));
     expect(state.update.mock.calls).toEqual([[{ ...syntheticExpense, amountDinar: 1500 }]]);
     expect(container.querySelector('[role="dialog"]')).toBeNull();

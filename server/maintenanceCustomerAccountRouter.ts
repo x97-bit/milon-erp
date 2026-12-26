@@ -33,7 +33,7 @@ import { router, protectedProcedure } from "./trpc";
 import { requirePermission, userHasPermission } from "./permissionMiddleware";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
-import { addJournalEntry, requireCashTransaction } from "./cashRegisterRouter";
+import { addJournalEntry, requireCashTransaction } from "./financePostingService";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import {
   appendMaintenanceEvent,
@@ -881,7 +881,7 @@ function selectedInvoiceTotals(
       device.confirmedRemainingIqd !== null
     ) {
       statementPaidIqd +=
-        device.depositAppliedIqd + device.historicallyAllocatedPaidIqd;
+        device.depositAppliedIqd + device.historicallyAllocatedPaidIqd + (device.deliveryCollectedIqd || 0);
       statementRemainingIqd += device.confirmedRemainingIqd;
     } else if (device.financialState !== "credit_account_aggregate_only") {
       statementPaidIqd = null;
@@ -1015,11 +1015,27 @@ function snapshotIssuedAt(projection: CustomerAccountProjection): string {
 async function serviceProfileCodes(storeId: string, keys: MaintenanceCustomerAccountKey[]) {
   const ids = keys.flatMap(key => key.kind === "profile" ? [key.customerProfileId] : []);
   const codes = new Map<string, string>();
-  if (!ids.length) return codes;
+  if (!customerWorkflowEnabled() || !ids.length) return codes;
   const rows = await db.select({ id: storeCustomers.id, storeId: storeCustomers.storeId, code: storeCustomers.publicCode })
     .from(storeCustomers).where(and(eq(storeCustomers.storeId, storeId), inArray(storeCustomers.id, ids))).limit(ids.length);
   for (const row of rows) if (row.storeId === storeId && ids.includes(row.id) && row.code) codes.set(row.id, row.code);
   return codes;
+}
+
+// One lookup bounded by the existing repair-source limit, before grouping/paging.
+// Only explicit same-store repair links may contribute a current-name match.
+async function serviceProfileNameMatches(storeId: string, rows: Array<{ storeId: string; customerProfileId?: string | null }>, search: string | undefined) {
+  const matches = new Set<string>();
+  if (!customerWorkflowEnabled() || !search) return matches;
+  const ids = [...new Set(rows.flatMap(row => row.storeId === storeId && row.customerProfileId ? [row.customerProfileId] : []))];
+  if (!ids.length) return matches;
+  const profiles = await db.select({ id: storeCustomers.id, storeId: storeCustomers.storeId, name: storeCustomers.name })
+    .from(storeCustomers).where(and(eq(storeCustomers.storeId, storeId), inArray(storeCustomers.id, ids))).limit(ids.length);
+  const linkedIds = new Set(ids);
+  for (const profile of profiles) {
+    if (profile.storeId === storeId && linkedIds.has(profile.id) && profile.name.toLocaleLowerCase("ar-IQ").includes(search)) matches.add(profile.id);
+  }
+  return matches;
 }
 
 export const maintenanceCustomerAccountRouter = router({
@@ -1138,12 +1154,14 @@ export const maintenanceCustomerAccountRouter = router({
     .query(async ({ input, ctx }) => {
       const permissions = await permissionsForRead(ctx);
       const rows = await loadStoreRepairRows(db, ctx.user.storeId);
+      const search = input.search?.toLocaleLowerCase("ar-IQ");
+      const matchingProfiles = await serviceProfileNameMatches(ctx.user.storeId, rows, search);
       const byKey = new Map<string, MaintenanceCustomerAccountKey>();
       for (const row of rows) {
         const key = keyForRepair(row);
-        const search = input.search?.toLocaleLowerCase("ar-IQ");
         if (
           search &&
+          !(key.kind === "profile" && matchingProfiles.has(key.customerProfileId)) &&
           ![
             row.customerName,
             row.customerPhone || "",

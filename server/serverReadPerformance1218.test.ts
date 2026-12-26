@@ -1,3 +1,4 @@
+import "./v4sessionTestAdapter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import jwt from "jsonwebtoken";
 import { getTableName } from "drizzle-orm";

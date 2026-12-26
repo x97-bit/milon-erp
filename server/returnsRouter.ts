@@ -1,3 +1,5 @@
+import { refundAllocations } from "../shared/refundAllocation";
+import { postStockWriterMovement } from "./v4stockWriter";
 import { db, schema } from "./db";
 import { eq, desc, and, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -6,7 +8,7 @@ import { z } from "zod";
 import { isCanonicalBusinessDate } from "../shared/businessDate";
 import { router, protectedProcedure } from "./trpc";
 import { requireAnyPermission, requirePermission } from "./permissionMiddleware";
-import { addJournalEntry, requireCashTransaction, assertSalesTillOpen } from "./cashRegisterRouter";
+import { addJournalEntry, requireCashTransaction, assertSalesTillOpen } from "./financePostingService";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { assertSaleHistoryWritable } from "./accountingHistoryGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
@@ -22,7 +24,15 @@ import { reverseSaleLoyalty } from "./customerLoyalty";
 
 import { calculateReturnEligibility, type RefundHistory } from "../shared/returnEligibility";
 import { loadReturnHistory, validateReturnSettlement, decreaseReturnPartialCharge } from "./returnFinancialState";
+import { applyWarrantyRefundCap, loadWarrantyRefundHistory } from "./warrantyRefund";
 import { installmentDueDate } from "../shared/installmentDueDate";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { captureReturnPosting, saveReturnPosting, reversePostedReturn } from "./rem24returnReversal";
+import { returnPostings } from "../drizzle/rem24return";
+import { bankDocumentSelection } from "../shared/v4bankSelection";
+import { withV5BankOperation, prepareV5BankDocument } from "./v5bankDocument";
+import { postV6CReturnRefund, reverseV6CReturnBank, type V6CReturnSelection } from "./v6CReturnBank";
+import { v2Enabled } from "./v2Gate";
 
 type Executor = any;
 
@@ -63,7 +73,7 @@ export async function restoreInventoryForSaleItem(executor: Executor, params: { 
   if (!inventoryItem) throw new TRPCError({ code: "NOT_FOUND", message: "عنصر المخزون المرتبط غير موجود في متجرك" });
 
   // The stock record, not the sale line snapshot, decides serialized vs quantity restoration.
-  if ((inventoryItem.productType || saleItem.productType) === "phone") {
+  if (((inventoryItem.productType || saleItem.productType) === "phone" || !!inventoryItem.imei)) {
     // A sold device can be bought again (PUR-10), so putting the old row back in stock must not create a second active identity.
     const returnedImei = normalizeImei(inventoryItem.imei);
     if (returnedImei) await assertImeisAvailable(executor, storeId, [returnedImei], { excludeInventoryId: inventoryItem.id, excludePurchaseId: inventoryItem.purchaseId || undefined });
@@ -80,19 +90,34 @@ export async function restoreInventoryForSaleItem(executor: Executor, params: { 
     }).where(and(eq(schema.inventory.id, saleItem.inventoryId), eq(schema.inventory.storeId, storeId)));
   }
 
-  await executor.insert(schema.inventoryMovements).values({
+  await postStockWriterMovement(executor, { actor: {storeId,userId}, item: inventoryItem, quantityBefore: inventoryItem.productType === "phone" || inventoryItem.imei ? 0 : Number(inventoryItem.quantity || 0), quantityAfter: inventoryItem.productType === "phone" || inventoryItem.imei ? quantity : Number(inventoryItem.quantity || 0) + quantity, unitCostDinar: Number(saleItem.purchaseCostDinar ?? inventoryItem.totalCostDinar ?? inventoryItem.purchasePriceDinar ?? 0), movement: {
     id: nanoid(), storeId, inventoryItemId: saleItem.inventoryId, movementType: "in", quantity,
     productName: saleItem.name || saleItem.model || "منتج", productType: saleItem.productType || "phone", imei: saleItem.imei,
     source: referenceType, destination: "inventory", referenceType, referenceId, performedBy: userId, notes, movementDate,
-  });
+  } });
 }
 
-async function applyReturnFinancialEffects(executor: Executor, params: { sale: any; amount: number; returnId: string; storeId: string; userId: string; returnDate: string; customerName: string; isWholeSale: boolean; partialState?: PartialSaleState; }) {
+async function applyReturnFinancialEffects(executor: Executor, params: { sale: any; amount: number; returnId: string; storeId: string; userId: string; returnDate: string; customerName: string; isWholeSale: boolean; partialState?: PartialSaleState; bankSelection: V6CReturnSelection; }) {
   const { sale, amount, returnId, storeId, userId, returnDate, customerName, isWholeSale } = params;
+  const {bank, refundAllocations: allocations, requestId, user} = params.bankSelection;
+  const strictFunding=v2Enabled(storeId,'bank');
+  if(allocations && (!strictFunding || !requestId || !['credit','partial','installment'].includes(sale.saleType)))
+    throw new TRPCError({code:'BAD_REQUEST',message:'التوزيع يخص فائض إيصالات الدين أو القسط فقط ويتطلب مرجع طلب ثابتاً'});
+  const accounts=[...(bank?[bank]:[]),...(allocations??[]).flatMap(r=>r.bank?[r.bank]:[])];
+  for(const selected of accounts.sort((a,b)=>a.accountId<b.accountId?-1:a.accountId>b.accountId?1:0))
+    await prepareV5BankDocument(executor,user,{bank:selected,requestId,currency:'IQD',paymentMethod:'electronic'});
+  const refund = (value: number) => postV6CReturnRefund(executor,schema,{storeId,userId,amountIQD:value,description:`مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`,referenceType:"sale",referenceId:sale.id,relatedParty:customerName,entryDate:returnDate},params.bankSelection,sale.paymentMethod,[sale.id]);
+  const releasedRefund = async (kind: "debt" | "installment", accountId:string, released: Awaited<ReturnType<typeof releasePaidExcess>>) => {
+    if(!v2Enabled(storeId,"bank") && !params.bankSelection.bank) return postReleasedNonCashRefunds(executor,{storeId,userId,kind,released,description:`مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`,relatedParty:customerName,entryDate:returnDate});
+    if(!released.nonCash.length) return;
+    const table = kind === "debt" ? schema.debtPayments : schema.installmentPayments;
+    const rows = await executor.select().from(table).where(eq(kind === "debt" ? schema.debtPayments.debtId : schema.installmentPayments.installmentId,accountId)).for("update");
+    for (const part of released.nonCash) await postV6CReturnRefund(executor,schema,{storeId,userId,amountIQD:Number(part.minor)/100,description:`مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`,referenceType:kind === "debt" ? "debt_payment" : "installment_payment",referenceId:part.receiptId,relatedParty:customerName,entryDate:returnDate},{...params.bankSelection,bank:part.bank ?? bank},part.method,rows.map((r:any)=>r.id));
+  };
   let cashRefund = sale.saleType === "cash" && (!sale.paymentMethod || sale.paymentMethod === "cash") ? amount : 0;
   // RET-03: a cash-type sale paid by transfer/card is refunded on that channel, never from the till.
   if (sale.saleType === "cash" && sale.paymentMethod && sale.paymentMethod !== "cash" && amount > 0) {
-    await postNonCashRefund(executor, { storeId, userId, amountIQD: amount, description: `مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`, referenceType: "sale", referenceId: sale.id, relatedParty: customerName, entryDate: returnDate });
+    await refund(amount);
   }
 
   if (sale.saleType === "credit" && sale.linkedDebtId) {
@@ -105,9 +130,9 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
     const newTotal = Math.max(0, oldTotal - amount);
     const newPaid = Math.min(oldPaid, newTotal);
     const newRemaining = Math.max(0, newTotal - newPaid);
-    const released = await releasePaidExcess(executor, { kind: "debt", accountId: debt.id, oldPaid: debt.paidAmount, newPaid, eventId: returnId, eventDate: returnDate, description: `مرتجع فاتورة ${sale.invoiceNumber}` });
+    const released = await releasePaidExcess(executor, { allocations, strictFunding, kind: "debt", accountId: debt.id, oldPaid: debt.paidAmount, newPaid, eventId: returnId, eventDate: returnDate, description: `مرتجع فاتورة ${sale.invoiceNumber}` });
     cashRefund += released.cashNumber;
-    await postReleasedNonCashRefunds(executor, { storeId, userId, kind: "debt", released, description: `مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`, relatedParty: customerName, entryDate: returnDate });
+    await releasedRefund("debt",debt.id,released);
     await executor.update(schema.debts).set({ totalAmount: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(newRemaining), status: newRemaining === 0 ? "paid" : "active", updatedAt: new Date() })
       .where(and(eq(schema.debts.id, debt.id), eq(schema.debts.storeId, storeId)));
     await executor.insert(schema.debtTransactions).values({
@@ -118,11 +143,11 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
 
   if (sale.saleType === "partial") {
     const settled = await decreaseReturnPartialCharge(executor, {
-      sale, storeId, userId, amount, state: params.partialState,
+      sale, storeId, userId, amount, state: params.partialState, allocations, strictFunding, postRelease:releasedRefund,
       event: { eventId: returnId, eventDate: returnDate, description: `تسوية مرتجع فاتورة ${sale.invoiceNumber}`, notes: `مرجع المرتجع: ${returnId}` },
     });
     cashRefund += settled.cashOut;
-    if (settled.nonCashRefund > 0) await postNonCashRefund(executor, { storeId, userId, amountIQD: settled.nonCashRefund, description: `مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`, referenceType: "sale", referenceId: sale.id, relatedParty: customerName, entryDate: returnDate });
+    if (settled.nonCashRefund > 0) await refund(settled.nonCashRefund);
   }
   if (sale.saleType === "installment" && sale.linkedInstallmentId) {
     const [installment] = await executor.select().from(schema.installments)
@@ -133,9 +158,9 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
     const newTotal = Math.max(0, oldTotal - amount);
     const newPaid = Math.min(oldPaid, newTotal);
     const newRemaining = Math.max(0, newTotal - newPaid);
-    const released = await releasePaidExcess(executor, { kind: "installment", accountId: installment.id, oldPaid: installment.paidAmount, newPaid, eventId: returnId, eventDate: returnDate, description: `مرتجع فاتورة ${sale.invoiceNumber}` });
+    const released = await releasePaidExcess(executor, { allocations, strictFunding, kind: "installment", accountId: installment.id, oldPaid: installment.paidAmount, newPaid, eventId: returnId, eventDate: returnDate, description: `مرتجع فاتورة ${sale.invoiceNumber}` });
     cashRefund += released.cashNumber;
-    await postReleasedNonCashRefunds(executor, { storeId, userId, kind: "installment", released, description: `مرتجع فاتورة ${sale.invoiceNumber} — ${returnId}`, relatedParty: customerName, entryDate: returnDate });
+    await releasedRefund("installment",installment.id,released);
     await executor.update(schema.installments).set({
       totalPrice: String(newTotal), paidAmount: String(newPaid), remainingAmount: String(newRemaining),
       status: newTotal === 0 ? "cancelled" : newRemaining === 0 ? "completed" : "active", updatedAt: new Date(),
@@ -178,7 +203,8 @@ async function applyReturnFinancialEffects(executor: Executor, params: { sale: a
     storeId, userId, entryType: "sale_return", description: `مرتجع فاتورة #${sale.invoiceNumber} — ${customerName}`,
     creditAmountIQD: amount, referenceType: "return", referenceId: returnId, relatedParty: customerName, entryDate: returnDate, executor,
   });
-  return { cashTransactionId: cash?.id || null, journalEntryId: journal.id, cashRefund };
+  if (bank && (!params.bankSelection.bankRefundJournalIds.length || (allocations && !params.bankSelection.bankRefundLinks?.some(link=>link.referenceType==="sale")))) throw new TRPCError({code:"BAD_REQUEST",message:"لا توجد دفعة إلكترونية قابلة للرد بهذا الحساب"});
+  return { cashTransactionId: cash?.id || null, journalEntryId: journal.id, cashRefund, ...(v2Enabled(storeId,"bank") ? { bankRefundJournalIds: params.bankSelection.bankRefundJournalIds, bankRefundLinks: params.bankSelection.bankRefundLinks || [] } : {}) };
 }
 
 async function applyExchangePriceDifference(executor: Executor, params: { sale: any; amount: number; exchangeId: string; storeId: string; userId: string; exchangeDate: string; partialState?: PartialSaleState; }) {
@@ -268,11 +294,12 @@ async function reverseReturnBenefits(executor: Executor, params: { sale: any; sa
   });
 }
 
-async function finalizeReturn(executor: Executor, params: { returnId: string; storeId: string; userId: string; }) {
+async function finalizeReturn(executor: Executor, params: { returnId: string; storeId: string; userId: string; bankSelection:V6CReturnSelection; }) {
   const [returnRecord] = await executor.select().from(schema.returns)
     .where(and(eq(schema.returns.id, params.returnId), eq(schema.returns.storeId, params.storeId))).limit(1).for("update");
   if (!returnRecord) throw new TRPCError({ code: "NOT_FOUND", message: "سجل المرتجع غير موجود" });
   if (returnRecord.status === "completed") return returnRecord;
+  if (returnRecord.status === "reversed") throw new TRPCError({ code: "CONFLICT", message: "المرتجع معكوس؛ لا يمكن اعتماده مجدداً" });
   await assertAccountingPeriodOpen({ storeId: params.storeId, effectiveDate: returnRecord.returnDate, executor });
   const { sale, saleItem } = await getSaleItemContext(executor, params.storeId, returnRecord.saleId, returnRecord.saleItemId);
   await assertSaleHistoryWritable({ storeId: params.storeId, saleDate: sale.saleDate, effectiveDate: returnRecord.returnDate, executor });
@@ -287,8 +314,9 @@ async function finalizeReturn(executor: Executor, params: { returnId: string; st
   if ((returnRecord.refundAmountDinar || 0) < 0 || (returnRecord.refundAmountDinar || 0) > maximumRefund) throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ المرتجع غير صالح" });
   assertNoUsdAmount(returnRecord.refundAmountUSD);
   const history = await loadReturnHistory(executor, sale, params.storeId);
-  const eligibility = refundEligibility(history, saleItem.id, quantity);
-  const partialState = await validateReturnSettlement(executor, sale, params.storeId, eligibility.invoiceRemaining, history);
+  const baseEligibility = refundEligibility(history, saleItem.id, quantity);
+  const partialState = await validateReturnSettlement(executor, sale, params.storeId, baseEligibility.invoiceRemaining, history);
+  const eligibility = applyWarrantyRefundCap(baseEligibility, await loadWarrantyRefundHistory(executor, params.storeId, sale.id), saleItem.id, history);
   const invoiceItems = history.items;
   const exchanged = history.exchanges;
   const exchangedIds = new Set<string>(exchanged.map((row) => row.originalItemId));
@@ -319,10 +347,13 @@ async function finalizeReturn(executor: Executor, params: { returnId: string; st
       exchangedIds,
     ) : invoiceFullyReturned;
 
+  const before = await captureReturnPosting(executor, sale, saleItem, params.storeId);
   await restoreInventoryForSaleItem(executor, { saleItem, storeId: params.storeId, userId: params.userId, quantity, referenceId: returnRecord.id, referenceType: "return", movementDate: returnRecord.returnDate, notes: `إرجاع من فاتورة #${sale.invoiceNumber}` });
   await executor.update(schema.saleItems).set({ returnedQuantity: returnedQuantity + quantity, status: fullyReturned ? "returned" : saleItem.status }).where(and(eq(schema.saleItems.id, saleItem.id), eq(schema.saleItems.storeId, params.storeId)));
-  const effects = await applyReturnFinancialEffects(executor, { sale, amount: refundAmount, returnId: returnRecord.id, storeId: params.storeId, userId: params.userId, returnDate: returnRecord.returnDate, customerName: sale.customerName, isWholeSale: deliveryFullyReturned, partialState });
+  const effects = await applyReturnFinancialEffects(executor, { sale, amount: refundAmount, returnId: returnRecord.id, storeId: params.storeId, userId: params.userId, returnDate: returnRecord.returnDate, customerName: sale.customerName, isWholeSale: deliveryFullyReturned, partialState, bankSelection:params.bankSelection });
   await reverseReturnBenefits(executor, { sale, saleItem, returnId: returnRecord.id, storeId: params.storeId, userId: params.userId, refundAmount, fullyReturned, cumulativeRefunded: alreadyRefunded + refundAmount, invoiceFullyReturned });
+  const after = await captureReturnPosting(executor, sale, saleItem, params.storeId);
+  await saveReturnPosting(executor, { sale, item: saleItem, record: { ...returnRecord, quantity, refundAmountDinar: refundAmount }, before, after, effects, storeId: params.storeId, priorReturnIds: completedRefunds.map(row => (row as any).id), exchangeIds: exchanged.map(row => (row as any).id) });
   await executor.update(schema.returns).set({ status: "completed", updatedAt: new Date() }).where(and(eq(schema.returns.id, returnRecord.id), eq(schema.returns.storeId, params.storeId)));
   return { ...returnRecord, refundAmountDinar: refundAmount, status: "completed", effects };
 }
@@ -332,18 +363,30 @@ export const returnsRouter = router({
     await lockStoreFinance(ctx.user.storeId, tx);
     const { sale } = await getSaleItemContext(tx, ctx.user.storeId, input.saleId, input.saleItemId);
     const history = await loadReturnHistory(tx, sale, ctx.user.storeId);
-    const eligibility = refundEligibility(history, input.saleItemId, input.quantity);
-    const partialState = await validateReturnSettlement(tx, sale, ctx.user.storeId, eligibility.invoiceRemaining, history);
+    const baseEligibility = refundEligibility(history, input.saleItemId, input.quantity);
+    const partialState = await validateReturnSettlement(tx, sale, ctx.user.storeId, baseEligibility.invoiceRemaining, history);
+    const eligibility = applyWarrantyRefundCap(baseEligibility, await loadWarrantyRefundHistory(tx, ctx.user.storeId, sale.id), input.saleItemId, history);
     let maximumPayout = eligibility.maximumRefund;
+    let accountRemaining=0;
     if (sale.saleType === "delivery") maximumPayout = 0;
     if (sale.saleType === "credit" || sale.saleType === "installment" || sale.saleType === "partial") {
       const table = sale.saleType === "installment" ? schema.installments : schema.debts;
       const accountId = sale.saleType === "installment" ? sale.linkedInstallmentId : sale.linkedDebtId;
       const [account] = await tx.select().from(table).where(and(eq(table.id, accountId), eq(table.storeId, ctx.user.storeId))).limit(1).for("update");
       const debtCut = partialState ? Math.min(partialState.owed, eligibility.maximumRefund) : eligibility.maximumRefund;
+      accountRemaining=Number(account.remainingAmount);
       maximumPayout = eligibility.maximumRefund - debtCut + Math.max(0, debtCut - Number(account.remainingAmount));
     }
-    return { maximumRefund: eligibility.maximumRefund, maximumPayout, currency: "IQD" as const };
+    let bankRefundEligible=false;
+    if(v2Enabled(ctx.user.storeId,"bank") && maximumPayout>0) {
+      bankRefundEligible=["cash","partial"].includes(sale.saleType) && !!sale.paymentMethod && sale.paymentMethod!=="cash";
+      if(["credit","installment","partial"].includes(sale.saleType)) {
+        const installment=sale.saleType === "installment",table=installment?schema.installmentPayments:schema.debtPayments;
+        const rows=await tx.select().from(table).where(eq(installment?schema.installmentPayments.installmentId:schema.debtPayments.debtId,installment?sale.linkedInstallmentId:sale.linkedDebtId));
+        bankRefundEligible ||= rows.some((p:any)=>p.paymentMethod && p.paymentMethod!=="cash" && Number(p.amount)>0);
+      }
+    }
+    return { maximumRefund: eligibility.maximumRefund, maximumPayout, ...(v2Enabled(ctx.user.storeId,"bank") ? { bankRefundEligible, canSplitReceipts: ["credit","installment","partial"].includes(sale.saleType), debtLimit: Math.min(partialState?.owed ?? eligibility.maximumRefund, eligibility.maximumRefund), uncollected: Math.min(accountRemaining, eligibility.maximumRefund) } : {}), currency: "IQD" as const };
   })),
   list: protectedProcedure.use(requirePermission("returnsView")).query(({ ctx }) => db.select().from(schema.returns).where(eq(schema.returns.storeId, ctx.user.storeId)).orderBy(desc(schema.returns.createdAt))),
   listBySale: protectedProcedure.use(requirePermission("returnsView")).input(z.string()).query(({ input, ctx }) => db.select().from(schema.returns).where(and(eq(schema.returns.saleId, input), eq(schema.returns.storeId, ctx.user.storeId)))),
@@ -359,42 +402,52 @@ export const returnsRouter = router({
       inArray(schema.sales.id, saleIds),
     ));
   }),
-  create: protectedProcedure.use(requirePermission("returnsManage")).input(z.object({ saleId: z.string(), saleItemId: z.string(), returnDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().optional(), refundAmountDinar: z.number().int().min(0).max(2_000_000_000).default(0), refundAmountUSD: z.number().min(0).default(0), quantity: z.number().int().min(1).default(1), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => {
+  create: protectedProcedure.use(requirePermission("returnsManage")).input(z.object({ refundAllocations:refundAllocations.optional(), bank:bankDocumentSelection.optional(), requestId: operationRequestId.optional(), saleId: z.string(), saleItemId: z.string(), returnDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().optional(), refundAmountDinar: z.number().int().min(0).max(2_000_000_000).default(0), refundAmountUSD: z.number().min(0).default(0), quantity: z.number().int().min(1).default(1), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => {
     assertNoUsdAmount(input.refundAmountUSD);
-    const id = nanoid();
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withV5BankOperation(tx, ctx.user, "returns.create", input, async () => {
+      const id = nanoid();
+      const { requestId: _requestId, bank: _bank, refundAllocations: _allocations, ...recordInput } = input;
       await lockStoreFinance(ctx.user.storeId, tx);
       await getSaleItemContext(tx, ctx.user.storeId, input.saleId, input.saleItemId);
       await tx.insert(schema.returns).values({
         id,
         storeId: ctx.user.storeId,
-        ...input,
+        ...recordInput,
         status: input.status === "completed" ? "pending" : input.status,
       });
+      if((input.bank || input.refundAllocations) && input.status!=="completed") throw new TRPCError({code:"BAD_REQUEST",message:"اختر حساب الرد عند الاعتماد فقط"});
       if (input.status !== "completed") return { id, status: input.status };
-      const finalized = await finalizeReturn(tx, { returnId: id, storeId: ctx.user.storeId, userId: ctx.user.userId });
+      const finalized = await finalizeReturn(tx, { returnId: id, storeId: ctx.user.storeId, userId: ctx.user.userId, bankSelection:{user:ctx.user,bank:input.bank,refundAllocations:input.refundAllocations,requestId:input.requestId,bankRefundJournalIds:[],bankRefundLinks:[]} });
       return { id, status: finalized.status, effects: (finalized as any).effects };
-    });
+    }));
   }),
-  updateStatus: protectedProcedure.use(requirePermission("returnsManage")).input(z.object({ id: z.string(), status: z.enum(["pending", "completed", "cancelled"]) })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  reversalHistory: protectedProcedure.use(requirePermission("returnsView")).query(async ({ ctx }) => {
+    const rows = await db.select({ returnId: returnPostings.returnId, id: returnPostings.reversalId, reversalDate: returnPostings.reversalDate, reason: returnPostings.reversalReason, reversedBy: returnPostings.reversedBy }).from(returnPostings).where(eq(returnPostings.storeId, ctx.user.storeId));
+    return rows.filter(row => row.id !== null);
+  }),
+  reverse: protectedProcedure.use(requirePermission("returnsManage")).use(requirePermission("accountingManage")).input(z.object({ requestId: operationRequestId.optional(), id: z.string(), reversalDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().trim().min(3).max(1000), confirmRefundRecovered: z.literal(true) })).mutation(async ({ input, ctx }) => db.transaction(async tx => withV5BankOperation(tx, ctx.user, "returns.reverse", input, async () => reverseV6CReturnBank(tx,schema,ctx.user,input,reversePostedReturn)))),
+  updateStatus: protectedProcedure.use(requirePermission("returnsManage")).input(z.object({ refundAllocations:refundAllocations.optional(), bank:bankDocumentSelection.optional(), requestId: operationRequestId.optional(), id: z.string(), status: z.enum(["pending", "completed", "cancelled"]) })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withV5BankOperation(tx, ctx.user, "returns.updateStatus", input, async () => {
     await lockStoreFinance(ctx.user.storeId, tx);
     const [record] = await tx.select().from(schema.returns).where(and(eq(schema.returns.id, input.id), eq(schema.returns.storeId, ctx.user.storeId))).limit(1);
     if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "سجل المرتجع غير موجود" });
     await tx.select({ id: schema.sales.id }).from(schema.sales).where(and(eq(schema.sales.id, record.saleId), eq(schema.sales.storeId, ctx.user.storeId))).limit(1).for("update");
     const [current] = await tx.select().from(schema.returns).where(and(eq(schema.returns.id, record.id), eq(schema.returns.storeId, ctx.user.storeId))).limit(1).for("update");
     if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "سجل المرتجع غير موجود" });
+    if (current.status === "reversed") throw new TRPCError({ code: "BAD_REQUEST", message: "المرتجع معكوس؛ لا يمكن تعديل تاريخه أو اعتماده مجدداً" });
     if (current.status === "completed" && input.status !== "completed") throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن إلغاء مرتجع مكتمل؛ أنشئ عملية عكس مستقلة" });
-    if (input.status === "completed") { await finalizeReturn(tx, { returnId: record.id, storeId: ctx.user.storeId, userId: ctx.user.userId }); return { success: true }; }
+    if (input.status === "completed") { await finalizeReturn(tx, { returnId: record.id, storeId: ctx.user.storeId, userId: ctx.user.userId, bankSelection:{user:ctx.user,bank:input.bank,refundAllocations:input.refundAllocations,requestId:input.requestId,bankRefundJournalIds:[],bankRefundLinks:[]} }); return { success: true }; }
+    if(input.bank || input.refundAllocations) throw new TRPCError({code:"BAD_REQUEST",message:"اختر حساب الرد عند الاعتماد فقط"});
     await tx.update(schema.returns).set({ status: input.status, updatedAt: new Date() }).where(and(eq(schema.returns.id, record.id), eq(schema.returns.storeId, ctx.user.storeId)));
     return { success: true };
-  })),
+  }))),
   delete: protectedProcedure.use(requirePermission("returnsManage")).input(z.string()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    await lockStoreFinance(ctx.user.storeId, tx);
     const [record] = await tx.select().from(schema.returns).where(and(eq(schema.returns.id, input), eq(schema.returns.storeId, ctx.user.storeId))).limit(1);
     if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "سجل المرتجع غير موجود" });
     await tx.select({ id: schema.sales.id }).from(schema.sales).where(and(eq(schema.sales.id, record.saleId), eq(schema.sales.storeId, ctx.user.storeId))).limit(1).for("update");
     const [current] = await tx.select().from(schema.returns).where(and(eq(schema.returns.id, record.id), eq(schema.returns.storeId, ctx.user.storeId))).limit(1).for("update");
     if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "سجل المرتجع غير موجود" });
-    if (current.status === "completed") throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن حذف مرتجع مكتمل له آثار مالية؛ استخدم عملية عكس" });
+    if (["completed", "reversed"].includes(current.status)) throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن حذف مرتجع مرحل أو معكوس؛ يجب حفظ السجل المالي" });
     await tx.delete(schema.returns).where(and(eq(schema.returns.id, record.id), eq(schema.returns.storeId, ctx.user.storeId)));
     return { success: true };
   })),
@@ -403,7 +456,7 @@ export const returnsRouter = router({
 export const exchangesRouter = router({
   list: protectedProcedure.use(requireAnyPermission("returnsView", "salesView")).query(({ ctx }) => db.select().from(schema.exchanges).where(eq(schema.exchanges.storeId, ctx.user.storeId)).orderBy(desc(schema.exchanges.createdAt))),
   listBySale: protectedProcedure.use(requireAnyPermission("returnsView", "salesView")).input(z.string()).query(({ input, ctx }) => db.select().from(schema.exchanges).where(and(eq(schema.exchanges.saleId, input), eq(schema.exchanges.storeId, ctx.user.storeId)))),
-  create: protectedProcedure.use(requirePermission("salesEdit")).input(z.object({ saleId: z.string(), originalItemId: z.string(), newInventoryId: z.string(), exchangeDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().optional(), priceDifferenceDinar: z.number().int().min(-2_000_000_000).max(2_000_000_000), priceDifferenceUSD: z.number().default(0), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  create: protectedProcedure.use(requirePermission("salesEdit")).input(z.object({ requestId: operationRequestId.optional(), saleId: z.string(), originalItemId: z.string(), newInventoryId: z.string(), exchangeDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"), reason: z.string().optional(), priceDifferenceDinar: z.number().int().min(-2_000_000_000).max(2_000_000_000), priceDifferenceUSD: z.number().default(0), notes: z.string().optional(), status: z.enum(["pending", "completed", "cancelled"]).default("completed") })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "exchanges.create", input, async () => {
     if (input.status !== "completed") throw new TRPCError({ code: "BAD_REQUEST", message: "الاستبدال يحفظ فقط بعد إكماله لضمان سلامة المخزون" });
     assertNoUsdAmount(input.priceDifferenceUSD, "فرق الاستبدال بالدولار غير مدعوم حالياً؛ أدخل الفرق بالدينار العراقي فقط (الدولار يجب أن يكون صفراً)");
     await lockStoreFinance(ctx.user.storeId, tx);
@@ -412,13 +465,14 @@ export const exchangesRouter = router({
     await assertSaleHistoryWritable({ storeId: ctx.user.storeId, saleDate: sale.saleDate, effectiveDate: input.exchangeDate, executor: tx });
     if ((original.quantity || 1) !== 1) throw new TRPCError({ code: "BAD_REQUEST", message: "استبدال الأصناف الكمية يتم عبر مرتجع ثم بيع جديد" });
     const history = await loadReturnHistory(tx, sale, ctx.user.storeId);
-    const eligibility = refundEligibility(history, original.id, 1);
+    const baseEligibility = refundEligibility(history, original.id, 1);
+    const eligibility = applyWarrantyRefundCap(baseEligibility, await loadWarrantyRefundHistory(tx, ctx.user.storeId, sale.id), original.id, history);
     if (input.priceDifferenceDinar < -eligibility.maximumRefund) throw new TRPCError({ code: "BAD_REQUEST", message: `فرق الاستبدال يتجاوز الحد الأقصى المستحق: ${eligibility.maximumRefund} IQD` });
     const replacementPrice = (original.priceDinar || 0) + input.priceDifferenceDinar;
     const newInvoiceTotal = eligibility.currentNet + input.priceDifferenceDinar;
     const newSubtotal = (sale.subtotalDinar ?? sale.totalPriceDinar ?? 0) + input.priceDifferenceDinar;
     if (![replacementPrice, newInvoiceTotal, newSubtotal].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 2_000_000_000)) throw new TRPCError({ code: "BAD_REQUEST", message: "إجمالي الاستبدال يتجاوز الحد المالي" });
-    const partialState = await validateReturnSettlement(tx, sale, ctx.user.storeId, eligibility.invoiceRemaining, history);
+    const partialState = await validateReturnSettlement(tx, sale, ctx.user.storeId, baseEligibility.invoiceRemaining, history);
     const [replacement] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, input.newInventoryId), replacementInventoryConditions(ctx.user.storeId))).limit(1).for("update");
     if (!replacement) throw new TRPCError({ code: "BAD_REQUEST", message: "الصنف البديل غير متاح في مخزون متجرك" });
     let replacementDecision: ReturnType<typeof calculateSaleInventoryDecision>;
@@ -436,7 +490,8 @@ export const exchangesRouter = router({
     await tx.insert(schema.saleItems).values({ id: newItemId, userId: ctx.user.userId, storeId: ctx.user.storeId, saleId: sale.id, inventoryId: replacement.id, productType: replacement.productType || "phone", name: replacement.name || replacement.model || "", model: replacement.model, color: replacement.color, imei: replacement.imei, storage: replacement.storage, quantity: 1, priceDinar: replacementPrice, priceUSD: original.priceUSD || 0, purchaseCostDinar: replacement.totalCostDinar || replacement.purchasePriceDinar || 0 });
     await tx.update(schema.warranties).set({ saleItemId: newItemId, deviceName: replacement.name || replacement.model || "جهاز", deviceModel: replacement.model, deviceColor: replacement.color, deviceImei: replacement.imei, deviceStorage: replacement.storage, updatedAt: new Date() })
       .where(and(eq(schema.warranties.storeId, ctx.user.storeId), eq(schema.warranties.saleId, sale.id), eq(schema.warranties.saleItemId, original.id), eq(schema.warranties.status, "active")));
-    if (replacement.productType === "phone") {
+    let exchangeQuantityBefore = Number(replacement.quantity);
+    if (replacementDecision.isSerialized) {
       await tx.update(schema.inventory).set({ status: "sold", saleId: sale.id, itemStatus: "sold" }).where(and(eq(schema.inventory.id, replacement.id), eq(schema.inventory.storeId, ctx.user.storeId)));
       if (replacement.purchaseId) {
         await tx.update(schema.supplierPurchases).set({ status: "sold" }).where(and(eq(schema.supplierPurchases.id, replacement.purchaseId), eq(schema.supplierPurchases.storeId, ctx.user.storeId)));
@@ -453,9 +508,10 @@ export const exchangesRouter = router({
       } catch (error: any) {
         throw new TRPCError({ code: "CONFLICT", message: `${replacement.name}: ${error.message}` });
       }
+      exchangeQuantityBefore = Number((freshReplacement || replacement).quantity);
       await tx.update(schema.inventory).set({ quantity: freshDecision.remainingQuantity, status: freshDecision.nextStatus, saleId: null }).where(and(eq(schema.inventory.id, replacement.id), eq(schema.inventory.storeId, ctx.user.storeId)));
     }
-    await tx.insert(schema.inventoryMovements).values({ id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: replacement.id, movementType: "out", quantity: 1, productName: replacement.name || replacement.model || "منتج", productType: replacement.productType || "phone", imei: replacement.imei, source: "inventory", destination: "exchange_sale", referenceType: "exchange", referenceId: id, performedBy: ctx.user.userId, notes: `استبدال لفاتورة #${sale.invoiceNumber}`, movementDate: input.exchangeDate });
+    await postStockWriterMovement(tx, { actor: ctx.user, item: replacement, quantityBefore: exchangeQuantityBefore, quantityAfter: exchangeQuantityBefore - 1, movement: { id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: replacement.id, movementType: "out", quantity: 1, productName: replacement.name || replacement.model || "منتج", productType: replacement.productType || "phone", imei: replacement.imei, source: "inventory", destination: "exchange_sale", referenceType: "exchange", referenceId: id, performedBy: ctx.user.userId, notes: `استبدال لفاتورة #${sale.invoiceNumber}`, movementDate: input.exchangeDate } });
     await tx.insert(schema.exchanges).values({ id, storeId: ctx.user.storeId, saleId: sale.id, originalItemId: original.id, newItemId, exchangeDate: input.exchangeDate, reason: input.reason || null, priceDifferenceDinar: input.priceDifferenceDinar, priceDifferenceUSD: input.priceDifferenceUSD, notes: input.notes || null, status: "completed" });
     await applyExchangePriceDifference(tx, { sale, amount: input.priceDifferenceDinar, exchangeId: id, storeId: ctx.user.storeId, userId: ctx.user.userId, exchangeDate: input.exchangeDate, partialState });
     await tx.update(schema.sales).set({
@@ -465,7 +521,7 @@ export const exchangesRouter = router({
       updatedAt: new Date(),
     }).where(and(eq(schema.sales.id, sale.id), eq(schema.sales.storeId, ctx.user.storeId)));
     return { id, newItemId };
-  })),
+  }))),
   delete: protectedProcedure.use(requirePermission("salesDelete")).input(z.string()).mutation(async ({ input, ctx }) => {
     const [record] = await db.select().from(schema.exchanges).where(and(eq(schema.exchanges.id, input), eq(schema.exchanges.storeId, ctx.user.storeId))).limit(1);
     if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "سجل الاستبدال غير موجود" });

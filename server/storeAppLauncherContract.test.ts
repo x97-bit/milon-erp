@@ -450,10 +450,10 @@ describe("store application launcher navigation contract", () => {
       ts.forEachChild(node, visit);
     }
     visit(source); expect(clearSearch).toBeDefined();
-    expect(codeTokens(clearSearch!.initializer!.getText())).toEqual(codeTokens('() => { setQuery(""); setSuggestionsOpen(false); setActiveSuggestion(-1); searchRef.current?.focus(); }'));
+    expect(codeTokens(clearSearch!.initializer!.getText())).toEqual(codeTokens('() => { setQuery(""); setSuggestionsOpen(false); setActiveSuggestionHref(null); searchRef.current?.focus(); }'));
     const buttons = jsxNodes(launcher).filter(node => initializer(node, 'className') === '"launcher-reset-button"');
     expect(buttons).toHaveLength(2); expect(initializer(buttons[0], 'onClick')).toBe('clearSearch');
-    expect(codeTokens(initializer(buttons[1], 'onClick')!)).toEqual(codeTokens('() => { setQuery(""); setCategory("all"); setSuggestionsOpen(false); setActiveSuggestion(-1); searchRef.current?.focus(); }'));
+    expect(codeTokens(initializer(buttons[1], 'onClick')!)).toEqual(codeTokens('() => { setQuery(""); setCategory("all"); setSuggestionsOpen(false); setActiveSuggestionHref(null); searchRef.current?.focus(); }'));
     expect(containsCode(launcher, 'text("مسح البحث مع إبقاء الفئة", "Clear search, keep category")')).toBe(true);
     expect(launcher).toContain('text("عرض جميع التطبيقات", "Show all applications")');
   });

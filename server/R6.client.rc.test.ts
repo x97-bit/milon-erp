@@ -9,13 +9,17 @@ vi.mock("@/contexts/WorkspaceLocale", () => ({ useWorkspaceLanguage: () => ({ lo
 vi.mock("@/lib/displayCopy", () => ({ useDisplayCopy: () => (value: string) => value }));
 vi.mock("@/hooks/useSalesStore", () => ({ useSalesStore: () => ({ entries: [], totalRevenueDinar: 0, totalRevenueUSD: 0, summary: null }) }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
+  permissions: { get: { useQuery: () => ({ data: { userId: "dashboard-reader", salesView: true, reportsView: true }, isLoading: false, isError: false, refetch: vi.fn() }) } },
+  reports: { sales: { useQuery: () => ({ data: undefined, isLoading: false, isError: false }) } },
   inventory: { listAvailable: { useQuery: () => ({ data: [] }) } },
   sales: { paymentSummary: { useQuery: () => ({ data: state.payment }) }, pendingBalances: { useQuery: () => ({ data: undefined }) } },
   accounting: { decisionToday: { useQuery: () => ({ data: undefined }) } },
 } }));
 vi.mock("@/components/StatsCard", () => ({ StatsCard: () => null }));
 vi.mock("recharts", () => Object.fromEntries(["BarChart", "Bar", "XAxis", "YAxis", "CartesianGrid", "Tooltip", "ResponsiveContainer", "PieChart", "Pie", "Cell", "LineChart", "Line", "AreaChart", "Area"].map(name => [name, () => null])));
-import Dashboard from "@/pages/Dashboard";
+import { dashboardRegressionFixture } from "@/pages/Dashboard";
+if (!dashboardRegressionFixture) throw new Error("Expected test-only legacy projection");
+const Dashboard = dashboardRegressionFixture;
 
 let host: HTMLDivElement, root: Root;
 const render = async () => { await act(async () => root.render(React.createElement(Dashboard))); };

@@ -3,6 +3,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { v4statementFixture } from "./v4statementFixtures";
 import SupplierAccountStatement from "@/pages/SupplierAccountStatement";
 
 const state = vi.hoisted(() => ({
@@ -14,10 +15,13 @@ const state = vi.hoisted(() => ({
   statementFetching: false,
   statementError: false,
   statementQuery: vi.fn(),
+  statementPages: undefined as any,
 }));
 
 const supplier = { id: "synthetic-supplier", name: "Synthetic, supplier طويل" };
-const statement = {
+const statement = v4statementFixture({
+  entries: [{ id: "purchase-synthetic-transaction", referenceId: "synthetic-transaction", type: "purchase", date: "2026-11-01", description: "Synthetic description, with a comma", currency: "IQD", debit: 100, credit: 0, quantity: 1, runningBalance: 0 }],
+  totalsByCurrency: { IQD: { opening: 0, closing: 0, current: 0 }, USD: { opening: 0, closing: -25, current: -25 } },
   summary: {
     purchaseCount: 1,
     totalPurchasesUSD: 0,
@@ -26,6 +30,20 @@ const statement = {
     totalPaidIQD: 100,
     remainingBalanceUSD: -25,
     remainingBalanceIQD: 0,
+    openingBalanceUSD: 0,
+    openingBalanceIQD: 0,
+    closingBalanceUSD: -25,
+    closingBalanceIQD: 0,
+    totalReversedUSD: 0,
+    totalReversedIQD: 0,
+    netPaidUSD: 25,
+    netPaidIQD: 100,
+    storedBalanceUSD: -30,
+    storedBalanceIQD: 0,
+    currentBalanceUSD: -25,
+    currentBalanceIQD: 0,
+    reconciliationDifferenceUSD: -5,
+    reconciliationDifferenceIQD: 0,
   },
   timeline: [
     {
@@ -38,9 +56,10 @@ const statement = {
       amountIQD: 100,
       runningBalanceUSD: -25,
       runningBalanceIQD: 0,
+      runningBalance: 0,
     },
   ],
-};
+}, supplier);
 
 vi.mock("@/contexts/WorkspaceLocale", () => ({
   useWorkspaceLanguage: () => ({
@@ -66,7 +85,7 @@ vi.mock("@/lib/trpc", () => ({
         useQuery: (input: unknown, options: { enabled: boolean }) => {
           state.statementQuery(input, options);
           return {
-            data: options.enabled ? statement : undefined,
+            data: options.enabled ? state.statementPages?.[(input as any).page] ?? statement : undefined,
             isLoading: state.statementLoading,
             isFetching: state.statementFetching,
             isError: state.statementError,
@@ -106,6 +125,7 @@ vi.mock("@/components/OperationalQueryState", () => ({
   }) => createElement("div", { role: "alert" }, title, description),
 }));
 vi.mock("wouter", () => ({
+  useSearch: () => "",
   Link: ({ href, children }: { href: string; children: React.ReactNode }) =>
     createElement("a", { href }, children),
 }));
@@ -137,6 +157,8 @@ beforeEach(() => {
     state.statementFetching =
     state.statementError =
       false;
+  state.statementPages = undefined;
+  sessionStorage.clear();
   state.statementQuery.mockClear();
   vi.stubGlobal("React", React);
   (
@@ -153,10 +175,24 @@ afterEach(async () => {
 });
 
 describe("Workspace v8 supplier statement presentation", () => {
+  it("loads supplier movements only on demand, carries historical page metadata and blocks partial export", async () => {
+    const totals = { ...statement.periodTotalsByCurrency, IQD: { ...statement.periodTotalsByCurrency.IQD, entryCount: 2 } };
+    const first = { ...statement, periodTotalsByCurrency: totals, paging: { ...statement.paging, nextPage: 1 } };
+    const second = { ...first, entries: [{ ...first.entries[0], id: "purchase-second", referenceId: "second", description: "SECOND-SUPPLIER-PAGE" }], timeline: [{ ...first.timeline[0], id: "second", description: "SECOND-SUPPLIER-PAGE", runningBalance: 10 }], paging: { ...first.paging, page: 1, nextPage: null } };
+    state.statementPages = [first, second];
+    await render(); await selectSupplier();
+    expect(state.statementQuery.mock.lastCall?.[0]).toMatchObject({ page: 0 });
+    expect(exportButton()).toBeUndefined(); expect(container.textContent).toContain("Statement incomplete");
+    const next = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Load next movement page");
+    expect(next).toBeDefined(); await act(async () => next!.click());
+    expect(state.statementQuery.mock.lastCall?.[0]).toMatchObject({ page: 1 });
+    expect(container.textContent).toContain("Synthetic description, with a comma");
+    expect(container.textContent).toContain("SECOND-SUPPLIER-PAGE"); expect(exportButton()).toBeDefined();
+  });
   it("shows signed and zero amounts for both currencies without deriving a new balance", async () => {
     await render();
     expect(state.statementQuery).toHaveBeenLastCalledWith(
-      { supplierId: "", dateFrom: undefined, dateTo: undefined },
+      { supplierId: "", dateFrom: undefined, dateTo: undefined, page: 0 },
       { enabled: false }
     );
     await selectSupplier();
@@ -165,7 +201,10 @@ describe("Workspace v8 supplier statement presentation", () => {
       [...summary.querySelectorAll('bdi[dir="ltr"]')].map(
         node => node.textContent
       )
-    ).toEqual(["$0 USD", "100 IQD", "$25 USD", "100 IQD", "$-25 USD", "0 IQD"]);
+    ).toEqual(["0 USD", "0 IQD", "$0 USD", "100 IQD", "$25 USD", "100 IQD", "0 USD / 0 IQD", "25 USD / 100 IQD", "$-25 USD", "0 IQD"]);
+    expect(container.textContent).toContain("USD: -30 / -25 / -5");
+    expect(container.textContent).toContain("IQD: 0 / 0 / 0");
+    expect(container.textContent).toContain("not an approved opening balance");
     expect(summary.textContent).toContain("No outstanding debt");
     expect(
       container.querySelector('[data-milon-page="SupplierAccountStatement"]')
@@ -194,7 +233,7 @@ describe("Workspace v8 supplier statement presentation", () => {
       date.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(state.statementQuery).toHaveBeenLastCalledWith(
-      { supplierId: supplier.id, dateFrom: "2026-11-01", dateTo: undefined },
+      { supplierId: supplier.id, dateFrom: "2026-11-01", dateTo: undefined, page: 0 },
       { enabled: true }
     );
     expect(exportButton()).toBeDefined();

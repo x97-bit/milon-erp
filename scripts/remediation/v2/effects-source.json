@@ -1,0 +1,325 @@
+{
+  "sales": [
+    "create",
+    "update",
+    "updateItem",
+    "delete",
+    "deleteItem",
+    "bulkDelete"
+  ],
+  "customerDirectory": [
+    "create",
+    "update"
+  ],
+  "inventory": [
+    "create",
+    "createBulk",
+    "update",
+    "updateWithSync",
+    "addStock",
+    "stockCount",
+    "writeOff",
+    "delete",
+    "markAsSold"
+  ],
+  "existingStock": [
+    "create",
+    "previewImport",
+    "commitImport",
+    "void"
+  ],
+  "suppliers": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "supplierPurchases": [
+    "create",
+    "update",
+    "delete",
+    "sendToMaintenance"
+  ],
+  "supplierPayments": [
+    "create",
+    "void",
+    "delete"
+  ],
+  "customerPurchases": [
+    "create",
+    "void"
+  ],
+  "returns": [
+    "create",
+    "reverse",
+    "updateStatus",
+    "delete"
+  ],
+  "exchanges": [
+    "create",
+    "delete"
+  ],
+  "maintenance": [
+    "assignTechnician",
+    "setPriority",
+    "pauseWork",
+    "resumeWork",
+    "update",
+    "addPart",
+    "removePart",
+    "complete",
+    "delete",
+    "recordTechnicianObligation",
+    "settleTechnician",
+    "reverseTechnicianPayment"
+  ],
+  "externalMaintenance": [
+    "recordDiagnosis",
+    "createEstimate",
+    "sendEstimate",
+    "decideEstimate",
+    "createSpecialPartRequest",
+    "updatePartRequest",
+    "recordPartDeposit",
+    "refundPartDeposit",
+    "submitQa",
+    "uploadIntakePhoto",
+    "assignTechnician",
+    "setPriority",
+    "pauseWork",
+    "resumeWork",
+    "create",
+    "update",
+    "complete",
+    "deliver",
+    "deliverAll",
+    "delete",
+    "simpleReceive",
+    "simpleUpdate",
+    "simpleStart",
+    "simpleComplete",
+    "simpleCancel",
+    "recordTechnicianObligation",
+    "settleTechnician",
+    "reverseTechnicianPayment",
+    "servicePayment",
+    "returnUnrepairedDevice",
+    "customerAccounts.previewSettlement",
+    "customerAccounts.executeSettlement",
+    "customerAccounts.previewDebtPayment",
+    "customerAccounts.executeDebtPayment"
+  ],
+  "maintenancePortal": [
+    "verify",
+    "decideEstimate"
+  ],
+  "maintenanceEngagement": [
+    "prepareCommunication",
+    "confirmCommunication",
+    "updateSlaPolicy",
+    "resolveSlaAlert",
+    "scanStoreSlaNow"
+  ],
+  "maintenanceEnterprise": [
+    "createAppointment",
+    "transitionAppointment",
+    "convertAppointment",
+    "createBusinessAccount",
+    "createAgreementVersion",
+    "activateAgreement",
+    "createWorkflowVersion",
+    "activateWorkflow",
+    "createTransferPackage",
+    "transitionTransfer"
+  ],
+  "productCategories": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "settings": [
+    "set",
+    "setMultiple"
+  ],
+  "inventoryMovements": [
+    "create"
+  ],
+  "trash": [
+    "restore",
+    "permanentDelete",
+    "emptyAll",
+    "cleanupExpired"
+  ],
+  "backup": [
+    "import"
+  ],
+  "installments": [
+    "create",
+    "addPayment",
+    "updateStatus",
+    "delete"
+  ],
+  "accessories": [
+    "categories.create",
+    "categories.update",
+    "categories.delete",
+    "inventory.create",
+    "inventory.update",
+    "inventory.delete",
+    "inventory.addStock",
+    "inventory.stockCount",
+    "inventory.reconcile",
+    "sales.create",
+    "sales.delete"
+  ],
+  "accounting": [
+    "expenses.create",
+    "expenses.update",
+    "expenses.delete",
+    "periods.close",
+    "periods.reopen",
+    "expenses.reverse"
+  ],
+  "unified": [
+    "addRole",
+    "allocateAdvance",
+    "setoff",
+    "reverseAllocation",
+    "refundAdvance",
+    "linkObligation"
+  ],
+  "partyDirectory": [
+    "savePreferences",
+    "create",
+    "edit",
+    "removeEmpty",
+    "archive",
+    "link",
+    "useAsCustomer",
+    "unlink",
+    "attach",
+    "detachExpense"
+  ],
+  "partyVouchers": [
+    "createAdvance",
+    "create",
+    "reverse"
+  ],
+  "debts": [
+    "create",
+    "update",
+    "delete",
+    "recordPayment",
+    "editPayment",
+    "deletePayment",
+    "addTransaction",
+    "relieve",
+    "correctPayment"
+  ],
+  "delivery": [
+    "createCompany",
+    "updateCompany",
+    "recordSettlement",
+    "voidSettlement",
+    "registerShipment",
+    "transitionShipment",
+    "reassignShipment"
+  ],
+  "cashRegister": [
+    "openSession",
+    "closeSession",
+    "deposit",
+    "withdraw",
+    "voidManualTransaction"
+  ],
+  "warranties": [
+    "create",
+    "configureCoverage",
+    "createServiceWarranty",
+    "update",
+    "void",
+    "createClaim",
+    "updateClaim",
+    "resolveClaim",
+    "syncMaintenanceStatus",
+    "extend"
+  ],
+  "loyalty": [
+    "settings.update",
+    "settings.generateGameLink",
+    "settings.issueCustomerLink",
+    "customers.getOrCreate",
+    "customers.addPoints",
+    "customers.deductPoints",
+    "points.useDiscount",
+    "wheel.addPrize",
+    "wheel.updatePrize",
+    "wheel.deletePrize",
+    "wheel.spin",
+    "raffles.create",
+    "raffles.draw",
+    "raffles.delete",
+    "raffles.generateLink",
+    "predictions.create",
+    "predictions.close",
+    "predictions.delete",
+    "seedDefaultPrizes"
+  ],
+  "hr": [
+    "departments.create",
+    "departments.update",
+    "departments.delete",
+    "employees.create",
+    "employees.update",
+    "employees.delete",
+    "leaveTypes.create",
+    "leaveTypes.update",
+    "leaves.create",
+    "leaves.approve",
+    "leaves.reject",
+    "advances.create",
+    "advances.approve",
+    "advances.disburse",
+    "advances.documentOpening",
+    "advances.voidDisbursement",
+    "advances.reject",
+    "payroll.generate",
+    "payroll.update",
+    "payroll.confirm",
+    "payroll.markPaid",
+    "payroll.voidPayment",
+    "shifts.create",
+    "shifts.update",
+    "shifts.delete",
+    "shifts.assignToEmployee",
+    "shifts.bulkAssign",
+    "rewardsPenalties.create",
+    "rewardsPenalties.update",
+    "rewardsPenalties.delete",
+    "holidays.create",
+    "holidays.update",
+    "holidays.delete",
+    "installments.markPaid",
+    "notifications.markRead",
+    "notifications.markAllRead"
+  ],
+  "attendance": [
+    "punchBegin",
+    "faceChallenge",
+    "punch",
+    "enroll.faceChallenge",
+    "enroll.checkFace",
+    "enroll.begin",
+    "enroll.finish",
+    "admin.saveSettings",
+    "admin.createEnrollment",
+    "admin.revokeDevice",
+    "admin.deleteReference",
+    "admin.sync",
+    "admin.correctMissingCheckout"
+  ],
+  "game": [
+    "verifyCustomer",
+    "spin",
+    "submitPrediction"
+  ]
+}

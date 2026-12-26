@@ -1,11 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as directory from "./backupCustomerDirectory";
+import * as party from "./backupPartyDirectory";
 import { localTestDatabase } from "./testSupport/localTestDatabase";
 /**
  * Batch 9 DBP-10: real SQL on an allowlisted loopback *_test database with
  * synthetic rows only. A clear-existing portable import in a store with posted
- * money evidence is refused and deletes nothing; a store without posted finance
- * can still be cleared and re-imported (fresh-store migration).
+ * money evidence OR an installed party/profile schema is refused and deletes
+ * nothing. Only a legacy schema without either directory and without posted
+ * finance can still be cleared and re-imported (fresh-store migration).
  */
 const url = process.env.REPORTS_TEST_DATABASE_URL || "";
 const target = localTestDatabase(url);
@@ -58,7 +60,9 @@ describe.skipIf(!target)("DBP-10 clear-existing import guard on allowlisted loca
     await cleanup().catch(() => undefined);
     await holder.pool?.end();
   });
+  afterEach(() => vi.restoreAllMocks());
   it("refuses even an empty-finance import on a physically installed profile schema", async () => {
+    vi.spyOn(party, "readPartyBackupShape").mockResolvedValueOnce({directory:false,vouchers:false});
     expect((await directory.readCustomerDirectoryBackupShape(holder.db, false)).installed).toBe(true);
     await expect(backup(B).import({ data: { suppliers: [] }, clearExisting: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(await q("SELECT id FROM suppliers WHERE store_id=?", [B])).toEqual([{ id: "b9s-b" }]);
@@ -66,6 +70,7 @@ describe.skipIf(!target)("DBP-10 clear-existing import guard on allowlisted loca
   // The full CI bootstrap now contains the directory. Exercise both legacy
   // branches by varying only that metadata result; all SQL and guards are real.
   it("refuses to clear a store with posted cash/journal evidence and leaves every row in place", async () => {
+    vi.spyOn(party, "readPartyBackupShape").mockResolvedValueOnce({directory:false,vouchers:false});
     vi.spyOn(directory, "readCustomerDirectoryBackupShape").mockResolvedValueOnce({installed:false});
     await expect(backup(A).import({ data: { suppliers: [] }, clearExisting: true }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
@@ -75,6 +80,18 @@ describe.skipIf(!target)("DBP-10 clear-existing import guard on allowlisted loca
     expect((await q("SELECT COUNT(*) n FROM journal_entries WHERE store_id=?", [A]))[0].n).toBe(1);
   });
   it("still clears and re-imports a store with no posted finance, without touching the other store", async () => {
+    // Preserve this exact historical identifier for the regression register.
+    // No posted money alone is NOT sufficient on a physically installed party
+    // schema: the V3 refusal is the authoritative V4 lines 261-268 contract.
+    expect(await party.readPartyBackupShape(holder.db)).toMatchObject({directory:true});
+    await expect(backup(B).import({ data: { suppliers: [{ id: "b9s-b2", name: "Imported supplier" }] }, clearExisting: true }))
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("الاستعادة الكاملة المشفرة") });
+    expect(await q("SELECT id FROM suppliers WHERE store_id=?", [B])).toEqual([{ id: "b9s-b" }]);
+    expect(await q("SELECT id FROM suppliers WHERE store_id=?", [A])).toEqual([{ id: "b9s-a" }]);
+    expect(await q("SELECT id FROM supplier_payments WHERE store_id=?", [A])).toEqual([{ id: "b9pay-a" }]);
+  });
+  it("preserves legacy fresh-store migration only when both directories are physically absent", async () => {
+    vi.spyOn(party, "readPartyBackupShape").mockResolvedValueOnce({directory:false,vouchers:false});
     vi.spyOn(directory, "readCustomerDirectoryBackupShape").mockResolvedValueOnce({installed:false});
     await expect(backup(B).import({ data: { suppliers: [{ id: "b9s-b2", name: "Imported supplier" }] }, clearExisting: true }))
       .resolves.toMatchObject({ success: true, imported: { suppliers: 1 } });

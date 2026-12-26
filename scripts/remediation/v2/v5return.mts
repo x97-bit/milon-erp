@@ -1,0 +1,33 @@
+import {deliveryRouter} from '../../../server/deliveryRouter.ts';
+import assert from 'node:assert/strict';
+import {cashRegisterRouter} from '../../../server/cashRegisterRouter.ts';
+import {inventoryRouter} from '../../../server/inventoryRouter.ts';
+import {salesRouter} from '../../../server/salesRouter.ts';
+import {returnsRouter} from '../../../server/returnsRouter.ts';
+export default async function run({ctx,storeA,date,rows,key}:any){
+ const actor=ctx(),cash=cashRegisterRouter.createCaller(actor),sales=salesRouter.createCaller(actor),ret=returnsRouter.createCaller(actor);
+ await cash.openSession({requestId:key(),openingBalanceIQD:0});
+ const inv=await inventoryRouter.createCaller(actor).create({requestId:key(),name:'قطعة مرتجع',productType:'accessory',quantity:4,purchaseCurrency:'IQD',purchasePriceDinar:40000,purchasePricePerUnit:40000});
+ const receipt=await sales.create({requestId:key(),guest:true,sellerName:actor.user.name,customerName:'',saleDate:date,paymentMethod:'cash',saleType:'cash',items:[{inventoryId:inv.id,productType:'accessory',name:'قطعة مرتجع',quantity:2,priceDinar:60000}]});
+ const detail=await sales.getById(receipt.id);assert.ok(detail);
+ const status=async()=>[(await rows('SELECT quantity FROM inventory WHERE store_id=? AND id=?',[storeA,inv.id]))[0].quantity,Number((await cash.activeSession())!.expectedIQD)];
+ const sold=await status();assert.deepEqual(sold,[2,120000]);
+ const posted=await ret.create({requestId:key(),saleId:receipt.id,saleItemId:detail.items[0].id,returnDate:date,quantity:1,refundAmountDinar:60000,reason:'إرجاع وحدة واحدة من البيع'});
+ const returned=await status();assert.deepEqual(returned,[3,60000]);
+ const correction={requestId:key(),id:posted.id,reversalDate:date,reason:'عكس الإرجاع بعد استعادة المبلغ',confirmRefundRecovered:true as const};
+ const undo=await ret.reverse(correction);assert.deepEqual(await ret.reverse(correction),undo);const reversed=await status();assert.deepEqual(reversed,sold);
+ const imei='992'+String(parseInt(storeA.slice(1),16)).padStart(10,'0')+'12';
+ const phone=await inventoryRouter.createCaller(actor).create({requestId:key(),name:'هاتف بضمان',productType:'phone',imei,quantity:1,purchaseCurrency:'IQD',purchasePriceDinar:200000,purchasePricePerUnit:200000});
+ const covered=await sales.create({requestId:key(),guest:true,sellerName:actor.user.name,customerName:'',saleDate:date,paymentMethod:'cash',saleType:'cash',warrantyDays:30,items:[{inventoryId:phone.id,productType:'phone',imei,name:'هاتف بضمان',quantity:1,priceDinar:260000}]});
+ const warranties=await rows('SELECT status FROM warranties WHERE store_id=? AND sale_id=?',[storeA,covered.id]);
+ assert.equal(warranties.length,1);assert.equal(warranties[0].status,'active');assert.deepEqual(await status(),[2,380000]);
+ const carrier=await deliveryRouter.createCaller(actor).createCompany({name:'ناقل المرتجعات'});
+ const cod=await sales.create({guest:true,requestId:key(),sellerName:actor.user.name,customerName:'توصيل اصطناعي',saleDate:date,paymentMethod:'cash',saleType:'delivery',deliveryCompanyId:carrier.id,items:[{inventoryId:inv.id,productType:'accessory',name:'قطعة مرتجع',quantity:1,priceDinar:60000}]});
+ const pending=async()=>Number((await rows('SELECT pending_balance_dinar FROM delivery_companies WHERE store_id=? AND id=?',[storeA,carrier.id]))[0].pending_balance_dinar);
+ const codDoc=await sales.getById(cod.id);assert.ok(codDoc);assert.equal(await pending(),60000);
+ const back=await ret.create({requestId:key(),saleId:cod.id,saleItemId:codDoc.items[0].id,returnDate:date,quantity:1,refundAmountDinar:60000,reason:'إرجاع التوصيل'});
+ assert.equal(await pending(),0);
+ const reverseCod={...correction,requestId:key(),id:back.id};assert.deepEqual(await ret.reverse(reverseCod),await ret.reverse(reverseCod));
+ assert.equal(await pending(),60000);assert.deepEqual(await status(),[1,380000]);
+ return {sold,returned,reversed,replay:true,carrier:[60000,0,60000],warranties:warranties.length,afterPhoneAndDelivery:await status()};
+}

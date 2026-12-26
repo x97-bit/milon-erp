@@ -18,7 +18,7 @@ vi.mock("./db", async () => ({
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn() }, CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
 vi.mock("./auth", () => ({ credentialVersion: vi.fn(), credentialsMatch: vi.fn(), isSessionActive: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: vi.fn() }));
 const { debtRouter } = await import("./debtRouter");
@@ -202,10 +202,42 @@ describe("server paging and whole-filtered balances", () => {
 });
 
 describe("protected debt screen read contract", () => {
+  it.each([false, true])("uses one TiDB-compatible snapshot, SELECT only, page failure=%s", async failPage => {
+    // Use the installed Drizzle dialect and session, not just a transaction-options mock.
+    const wire: string[] = [];
+    const client = { query: async ({ sql }: { sql: string }, params: unknown[]) => {
+      wire.push(sql);
+      if (/^start transaction read only/i.test(sql)) throw new Error("Unsupported READ ONLY modifier");
+      if (["set transaction isolation level repeatable read", "begin", "commit", "rollback"].includes(sql)) return [[], []];
+      if (!/^select .*from `debts`/is.test(sql) || !params.includes(owner.user.storeId)) throw new Error("Unexpected SQL");
+      if (sql.includes("group by")) return [[["receivable", "IQD", "no_due", 1, "50.00", "25.00"]], []];
+      if (failPage) throw new Error("Synthetic page read failed");
+      return [[["synthetic-a", owner.user.storeId, "synthetic-owner", "SYNTHETIC"]], []];
+    } };
+    const release = vi.fn();
+    const getConnection = vi.fn(async () => ({ ...client, release }));
+    const driver = drizzle({ getConnection } as any);
+    fixture.transaction.mockImplementationOnce(driver.transaction.bind(driver));
+    const result = debtRouter.createCaller(owner).searchPage({});
+    if (failPage) await expect(result).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+    else await expect(result).resolves.toMatchObject({ totalCount: 1, rows: [{ id: "synthetic-a" }], summary: { receivable: { iqd: 50, usd: 0 } } });
+    expect(wire).toEqual([
+      "set transaction isolation level repeatable read", "begin",
+      expect.stringMatching(/^select .*group by /is), expect.stringMatching(/^select .*order by .*limit \?$/is),
+      failPage ? "rollback" : "commit",
+    ]);
+    expect(fixture.transaction).toHaveBeenCalledTimes(1);
+    expect(getConnection).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(fixture.select).not.toHaveBeenCalled();
+  });
+
   it("allows debt-view-only employees with no manage/accounting/sales authority", async () => {
     const result = await debtRouter.createCaller(employee).searchPage({ search: "SYNTHETIC" });
     expect(result.totalCount).toBe(1); expect(result.rows).toHaveLength(1);
-    expect(fixture.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "repeatable read", accessMode: "read only" });
+    expect(fixture.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "repeatable read" });
+    expect(debtQueries()).toHaveLength(2);
+    expect(debtQueries().every(query => /^select /i.test(query.sql))).toBe(true);
     expect(fixture.insert).not.toHaveBeenCalled(); expect(fixture.update).not.toHaveBeenCalled();
     for (const query of debtQueries()) expect(query.params).toContain("synthetic-store-a");
   });
@@ -257,7 +289,7 @@ describe("screen pagination state and wiring", () => {
     const page = readFileSync(new URL("../client/src/pages/Debts.tsx", import.meta.url), "utf8");
     expect(page).toContain("trpc.debts.searchPage.useQuery("); expect(page).toContain("trpc.debts.searchCreators.useQuery");
     expect(page).toContain("const legacySuggestions = trpc.debts.list.useQuery");
-    expect(page).toContain("showAddDialog && !editingDebt && !selectedProfile && canReadDebts && canEdit");
+    expect(page).toContain("showAddDialog && !editingDebt && !profileRequired && !profileAvailable && !workflowUnready && !secondaryAccountMode && !selectedProfile && canReadDebts && canEdit");
     expect(page).not.toContain("matchesDebtAgingFilters");
     expect(page).not.toContain("debts.filter((d:"); expect(page).not.toContain("byAccount");
     expect(page).toContain("const filteredSummary = debtPage?.summary"); expect(page).toContain("report={debtPage.agingReport}");

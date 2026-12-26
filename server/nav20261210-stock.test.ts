@@ -13,6 +13,8 @@ const state = vi.hoisted(() => {
     purchases: query({ items: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 1, hasNext: false, hasPrev: false } }),
     payments: query([]), technicians: query([]), imei: query({ taken: false }),
     write: vi.fn(), invalidate: vi.fn(), success: vi.fn(), error: vi.fn(), fetch: vi.fn(),
+    purchaseQuery: vi.fn(), statementQuery: vi.fn(), capabilitiesQuery: vi.fn(),
+    capabilities: query({ enabled: false, visible: [], roles: [] }),
   };
 });
 function mutation(options?: any) {
@@ -27,10 +29,14 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ suppliers: { list: { invalidate: state.invalidate } }, inventory: { list: { invalidate: state.invalidate }, summary: { invalidate: state.invalidate }, invalidate: state.invalidate }, existingStock: { invalidate: state.invalidate }, reports: { stock: { invalidate: state.invalidate } }, sales: { list: { invalidate: state.invalidate } } }),
   suppliers: { list: { useQuery: () => state.suppliers }, create: { useMutation: mutation }, update: { useMutation: mutation }, delete: { useMutation: mutation } },
   inventory: { list: { useQuery: () => state.inventory }, summary: { useQuery: () => state.summary }, create: { useMutation: mutation }, createBulk: { useMutation: mutation }, update: { useMutation: mutation }, updateWithSync: { useMutation: mutation }, delete: { useMutation: mutation } },
-  supplierPurchases: { list: { useQuery: () => state.purchases }, create: { useMutation: mutation }, update: { useMutation: mutation }, delete: { useMutation: mutation }, sendToMaintenance: { useMutation: mutation } },
-  supplierPayments: { list: { useQuery: () => state.payments }, create: { useMutation: mutation }, accountStatement: { useQuery: () => ({ data: undefined, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() }) } },
+  supplierPurchases: { list: { useQuery: (input: any) => { state.purchaseQuery(input); return state.purchases; } }, create: { useMutation: mutation }, update: { useMutation: mutation }, delete: { useMutation: mutation }, sendToMaintenance: { useMutation: mutation } },
+  supplierPayments: { list: { useQuery: () => state.payments }, create: { useMutation: mutation }, accountStatement: { useQuery: (input: any, options: any) => { state.statementQuery(input, options); return { data: undefined, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() }; } } },
   maintenance: { technicians: { useQuery: () => state.technicians } },
   existingStock: { create: { useMutation: mutation }, imeiCheck: { useQuery: () => state.imei } },
+  unified: {
+    capabilities: { useQuery: (input: any, options: any) => { state.capabilitiesQuery(input, options); return state.capabilities; } },
+    search: { useQuery: () => ({ data: { items: [], more: false }, isLoading: false, isFetching: false, isError: false }) },
+  },
 } }));
 
 let dom: JSDOM, root: Root, container: HTMLDivElement;
@@ -47,6 +53,7 @@ let PurchasePagination: typeof import("@/components/purchases/PurchasePagination
 let useInventoryStore: typeof import("@/hooks/useInventoryStore").useInventoryStore;
 let useSuppliersStore: typeof import("@/hooks/useSuppliersStore").useSuppliersStore;
 let canOfferInventoryMaintenance: typeof import("@/lib/stockNavigation").canOfferInventoryMaintenance;
+let useLocation: typeof import("wouter").useLocation;
 const allQueries = () => [state.suppliers, state.inventory, state.summary, state.purchases, state.payments, state.technicians, state.imei];
 const button = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(node => node.getAttribute("aria-label") === name || node.textContent?.trim() === name)!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
@@ -67,10 +74,11 @@ async function key(key: string, shiftKey = false, target: EventTarget = document
 
 beforeAll(async () => {
   dom = new JSDOM('<!doctype html><html><body></body></html>', { url: "https://synthetic.invalid/purchases", pretendToBeVisual: true });
-  for (const key of ["window", "document", "navigator", "location", "history", "HTMLElement", "HTMLInputElement", "HTMLButtonElement", "HTMLFormElement", "HTMLAnchorElement", "Element", "Node", "NodeFilter", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent", "MutationObserver", "getComputedStyle", "sessionStorage", "localStorage", "HTMLSelectElement", "HTMLTextAreaElement", "DocumentFragment"])
+  for (const key of ["window", "document", "navigator", "location", "history", "URL", "URLSearchParams", "HTMLElement", "HTMLInputElement", "HTMLButtonElement", "HTMLFormElement", "HTMLAnchorElement", "Element", "Node", "NodeFilter", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent", "MutationObserver", "getComputedStyle", "sessionStorage", "localStorage", "HTMLSelectElement", "HTMLTextAreaElement", "DocumentFragment"])
     vi.stubGlobal(key, (dom.window as any)[key]);
   vi.stubGlobal("addEventListener", dom.window.addEventListener.bind(dom.window));
   vi.stubGlobal("removeEventListener", dom.window.removeEventListener.bind(dom.window));
+  vi.stubGlobal("dispatchEvent", dom.window.dispatchEvent.bind(dom.window));
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("requestAnimationFrame", dom.window.requestAnimationFrame.bind(dom.window));
@@ -95,12 +103,16 @@ beforeAll(async () => {
   ({ useInventoryStore } = await import("@/hooks/useInventoryStore"));
   ({ useSuppliersStore } = await import("@/hooks/useSuppliersStore"));
   ({ canOfferInventoryMaintenance } = await import("@/lib/stockNavigation"));
+  ({ useLocation } = await import("wouter"));
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/purchases");
   state.write.mockReset().mockResolvedValue({ id: "synthetic-new" });
   state.fetch.mockImplementation(() => { throw new Error("Network forbidden in stock regression"); });
   state.permissions = { purchasesView: true, suppliersView: true, purchasesManage: false, suppliersManage: false, inventoryManage: false, debtsManage: false };
+  state.capabilities.data = { enabled: false, visible: [], roles: [] };
+  state.capabilities.isError = false;
   for (const query of allQueries()) query.isError = query.isLoading = query.isFetching = false;
   state.suppliers.data = [{ id: "synthetic-supplier", name: "Synthetic supplier", phone: "000000000", preferredCurrency: "USD", balanceUSD: 100, createdAt: new Date("2026-01-01") }];
   state.purchases.data = { items: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 1, hasNext: false, hasPrev: false } };
@@ -192,7 +204,11 @@ describe("STOCK-03/04/09 supplier grant, read and confirmed-write contracts", ()
 describe("STOCK-03/06 purchase affordances and independent existing grants", () => {
   it("view-only purchases keep statement and supplier payment history while hiding all writes", async () => {
     await render(h(Purchases));
-    expect(document.querySelector('a[href="/purchases/account-statement"]')).toBeTruthy();
+    // SupplierAccountStatement now selects the return destination explicitly.
+    // Keep the read affordance, but protect the actual native link and its context.
+    const statement = document.querySelector<HTMLAnchorElement>('a[href="/purchases/account-statement?returnTo=purchases"]')!;
+    expect(statement).toBeTruthy(); expect(statement.textContent).toContain("Account statement");
+    expect(statement.querySelector("button")).toBeNull();
     for (const name of ["Add product", "Settle supplier", "Buy from customer", "Edit supplier Synthetic supplier"]) expect(button(name)).toBeUndefined();
     const opener = button("Payment history Synthetic supplier"); await click(opener);
     expect(dialog()?.getAttribute("aria-labelledby")).toBe("pearl05-history-title");
@@ -208,6 +224,8 @@ describe("STOCK-03/06 purchase affordances and independent existing grants", () 
     expect(button("Edit supplier Synthetic supplier")).toBeUndefined();
     await click(button("Add product"));
     expect(dialog()).toBeTruthy(); expect(button("إضافة مورد جديد")).toBeUndefined();
+    expect(state.capabilitiesQuery).toHaveBeenCalledWith(undefined, { retry: false, staleTime: 30000, refetchOnWindowFocus: true });
+    expect(document.querySelector('[data-unified-selector="supplier"]')).toBeNull();
     expect(state.write).not.toHaveBeenCalled();
   });
   it("supplier management alone retains supplier edit but no purchase/payment action", async () => {
@@ -244,6 +262,11 @@ describe("STOCK-03/06 purchase affordances and independent existing grants", () 
     expect(document.body.textContent).not.toContain("Send to maintenance");
     expect(document.body.textContent).not.toContain("Delete Synthetic device");
     expect(edit).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled(); expect(maintenance).not.toHaveBeenCalled();
+    const receiptItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(node => node.textContent?.includes("Print purchase receipt"))!;
+    expect(receiptItem).toBeTruthy(); await click(receiptItem);
+    expect(receipt).toHaveBeenCalledTimes(1);
+    expect(edit).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled(); expect(maintenance).not.toHaveBeenCalled();
+    expect(state.write).not.toHaveBeenCalled();
   });
 });
 
@@ -323,5 +346,57 @@ describe("STOCK-08 statement return link", () => {
     expect(link).toBeTruthy(); expect(link.getAttribute("aria-label")).toBe("Back to purchases");
     expect(link.querySelector("button")).toBeNull(); expect(link.parentElement?.tagName).not.toBe("BUTTON");
     expect(document.querySelectorAll('a[href="/purchases"]').length).toBe(1);
+  });
+  it("follows the active purchase/statement/return links with exact supplier and encoded directory search, without writes", async () => {
+    const supplierId = "synthetic-supplier";
+    const returnSearch = "مورد / A&B + 50% ?";
+    const context = new URLSearchParams({ supplierId, returnSearch });
+    expect(new URLSearchParams(context.toString()).get("returnSearch")).toBe(returnSearch);
+    window.history.replaceState(null, "", `/purchases?${context}`);
+    expect(new URLSearchParams(location.search).get("returnSearch")).toBe(returnSearch);
+    function ActiveRoutes() {
+      const [path] = useLocation();
+      return path === "/purchases/account-statement" ? h(Statement) : h(Purchases);
+    }
+    await render(h(ActiveRoutes));
+    const outward = Array.from(container.querySelectorAll<HTMLAnchorElement>("a")).find(link => link.textContent?.includes("Account statement"))!;
+    expect(outward).toBeTruthy();
+    const target = new URL(outward.href);
+    expect(target.pathname).toBe("/purchases/account-statement");
+    expect(Object.fromEntries(target.searchParams)).toEqual({ returnTo: "purchases", supplierId, returnSearch });
+    expect(outward.querySelector("button")).toBeNull();
+    await click(outward);
+    expect(location.pathname).toBe("/purchases/account-statement");
+    expect(state.statementQuery).toHaveBeenLastCalledWith({ supplierId, dateFrom: undefined, dateTo: undefined, page: 0 }, { enabled: true });
+    const back = document.querySelector<HTMLAnchorElement>('a[aria-label="Back to purchases"]')!;
+    expect(back).toBeTruthy(); expect(back.querySelector("button")).toBeNull();
+    expect(back.parentElement?.tagName).not.toBe("BUTTON");
+    expect(Object.fromEntries(new URL(back.href).searchParams)).toEqual({ supplierId, returnSearch });
+    await click(back);
+    expect(location.pathname).toBe("/purchases");
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({ supplierId, returnSearch });
+    expect(state.purchaseQuery.mock.calls.at(-1)![0].supplierId).toBe(supplierId);
+    expect(button("Add product")).toBeUndefined(); expect(button("Settle supplier")).toBeUndefined();
+    expect(state.write).not.toHaveBeenCalled(); expect(state.success).not.toHaveBeenCalled();
+  });
+  it("returns a supplier-directory statement to the directory without treating returnTo as an arbitrary URL", async () => {
+    const supplierId = "synthetic-supplier", returnSearch = "شركة & Partner";
+    window.history.replaceState(null, "", `/purchases/account-statement?${new URLSearchParams({ supplierId, returnSearch, returnTo: "https://outside.invalid" })}`);
+    await render(h(Statement));
+    const back = document.querySelector<HTMLAnchorElement>('a[aria-label="Back to supplier directory"]')!;
+    expect(back).toBeTruthy();
+    const target = new URL(back.href);
+    expect(target.origin).toBe(location.origin); expect(target.pathname).toBe("/suppliers");
+    expect(Object.fromEntries(target.searchParams)).toEqual({ search: returnSearch });
+    expect(state.statementQuery).toHaveBeenLastCalledWith({ supplierId, dateFrom: undefined, dateTo: undefined, page: 0 }, { enabled: true });
+    expect(state.write).not.toHaveBeenCalled();
+  });
+  it("returns embedded statement review to its purchase draft callback instead of navigating away", async () => {
+    const onBack = vi.fn();
+    await render(h(Statement, { supplierId: "synthetic-supplier", onBack, readOnly: true }));
+    const back = button("Return to purchase draft");
+    expect(back).toBeTruthy(); expect(back.querySelector("a")).toBeNull();
+    await click(back); expect(onBack).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe("/purchases"); expect(state.write).not.toHaveBeenCalled();
   });
 });

@@ -23,7 +23,11 @@ import { storeCustomers } from "../drizzle/customerDirectorySchema";
 import { assessCustomerDirectoryBackupShape, assessExternalMaintenanceProfileBackupShape, assessLoyaltyProfileBackupShape, CUSTOMER_DIRECTORY_BACKUP_TABLE, CUSTOMER_DIRECTORY_BACKUP_VERSION, validateCustomerDirectoryRestoreTarget, validateCustomerDirectorySnapshot } from "./backupCustomerDirectory";
 import { customerProfileBackupColumns } from "./customerFinancialSchema";
 import { assessCustomerWorkflowBackupShape, CUSTOMER_WORKFLOW_BACKUP_TABLES } from "./backupCustomerWorkflow";
-import { assessPartyBackupShape, PARTY_BACKUP_TABLES, PARTY_DIRECTORY_BACKUP_TABLES, validatePartyRestoreTarget, validatePartySnapshot } from "./backupPartyDirectory";
+import { partyBackupColumns, partyRestoreColumns, assessPartyBackupShape, PARTY_BACKUP_TABLES, PARTY_DIRECTORY_BACKUP_TABLES, validatePartyRestoreTarget, validatePartySnapshot } from "./backupPartyDirectory";
+import { operationReceipts } from "../drizzle/operationReceipts";
+import { assertCompleteRestoreCatalog, assertRestoredRows, restoreManifest, validateRestoreManifest, validateCoreRestoreSnapshot, assertNoUnverifiedRestoreAttachments } from "./backupRestoreValidation";
+
+import { REM24_BACKUP_TABLES, installedRem24BackupTables } from "./backupRem24";
 
 export const BACKUP_RETENTION_DAYS = 30;
 const RESTORE_INSERT_BATCH_SIZE = 250;
@@ -172,10 +176,12 @@ export const TABLES_TO_BACKUP: Record<string, any> = {
   inventory_manual_audit: schema.inventoryManualAudit,
   inventory_imei_locks: schema.inventoryImeiLocks,
   backup_runs: schema.backupRuns,
+  xm_operation_receipts: operationReceipts,
   [CUSTOMER_DIRECTORY_BACKUP_TABLE]: storeCustomers,
   ...CUSTOMER_WORKFLOW_BACKUP_TABLES,
   ...PARTY_BACKUP_TABLES,
   ...platformBackupTables,
+  ...REM24_BACKUP_TABLES,
 };
 
 const REQUEST_TABLES = ["renewal_requests", "renewal_request_events"] as const;
@@ -190,16 +196,19 @@ export function backupCatalogForRequestSchema(physicalNames: readonly string[], 
   return Object.fromEntries(Object.entries(TABLES_TO_BACKUP).filter(([name]) => !REQUEST_TABLES.some(t => t === name)));
 }
 
-const OPTIONAL_TABLE_NAMES = [...REQUEST_TABLES, ...Object.keys(platformBackupTables), CUSTOMER_DIRECTORY_BACKUP_TABLE, ...Object.keys(CUSTOMER_WORKFLOW_BACKUP_TABLES), ...Object.keys(PARTY_BACKUP_TABLES)];
+const OPTIONAL_TABLE_NAMES = [...Object.keys(REM24_BACKUP_TABLES), ...REQUEST_TABLES, ...Object.keys(platformBackupTables), CUSTOMER_DIRECTORY_BACKUP_TABLE, ...Object.keys(CUSTOMER_WORKFLOW_BACKUP_TABLES), ...Object.keys(PARTY_BACKUP_TABLES)];
 export function backupCatalogForInstalledSchema(physicalNames: readonly string[], requestsEnabled: boolean, flags: Record<string, string | undefined>, directoryColumns: readonly { tableName: string; columnName: string }[] = []) {
   const catalog = backupCatalogForRequestSchema(physicalNames, requestsEnabled);
+  const rem24 = installedRem24BackupTables(physicalNames, directoryColumns);
   const present = optionalPlatformBackupTables(new Set(physicalNames), flags);
   const directory = assessCustomerDirectoryBackupShape(physicalNames, directoryColumns, flags.MILON_CUSTOMER_DIRECTORY_ENABLED === "1");
   assessExternalMaintenanceProfileBackupShape(directoryColumns, directory.installed);
   const workflow = assessCustomerWorkflowBackupShape(physicalNames, directoryColumns, directory.installed,
     flags.MILON_CUSTOMER_DIRECTORY_ENABLED === "1" && flags.MILON_CUSTOMER_WORKFLOW_ENABLED === "1");
-  const party = assessPartyBackupShape(physicalNames, directoryColumns);
+  const partyEnabled = ["1", "read"].includes(flags.MILON_UNIFIED_PARTIES || "");
+  const party = assessPartyBackupShape(physicalNames, directoryColumns, partyEnabled, partyEnabled);
   return Object.fromEntries(Object.entries(catalog).filter(([name]) =>
+    (!Object.hasOwn(REM24_BACKUP_TABLES, name) || rem24.has(name)) &&
     (!Object.hasOwn(platformBackupTables, name) || present.has(name)) &&
     (!Object.hasOwn(CUSTOMER_WORKFLOW_BACKUP_TABLES, name) || workflow) &&
     (!Object.hasOwn(PARTY_DIRECTORY_BACKUP_TABLES, name) || party.directory) &&
@@ -227,7 +236,7 @@ export async function collectConsistentBackupSnapshot(): Promise<BackupSnapshotD
       OPTIONAL_TABLE_NAMES,
     );
     const [directoryColumns] = await connection.query<mysql.RowDataPacket[]>(
-      "SELECT table_name AS tableName, column_name AS columnName FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name IN ('store_customers', 'sales', 'debts', 'external_maintenance', 'loyalty_customers', 'points_transactions', 'customer_guest_sales', 'customer_contract_links', 'xm_parties', 'xm_party_links', 'xm_party_events', 'xm_party_prefs', 'xm_party_docs', 'xm_party_vouchers')",
+      "SELECT table_name AS tableName, column_name AS columnName FROM information_schema.columns WHERE table_schema = DATABASE()",
     );
     const catalog = backupCatalogForInstalledSchema(requestTables.map(row => String(row.name)), renewalRequestsEnabled(), process.env,
       directoryColumns.map(row => ({ tableName: String(row.tableName), columnName: String(row.columnName) })));
@@ -240,8 +249,8 @@ export async function collectConsistentBackupSnapshot(): Promise<BackupSnapshotD
         // OFF projections: old installs omit new columns; installed links NEVER vanish.
         const profileTable = ["sales", "debts", "external_maintenance", "loyalty_customers", "points_transactions"].includes(tableName);
         const installed = tableName === "external_maintenance" ? maintenanceInstalled : tableName === "sales" || tableName === "debts" ? hasDirectory : loyaltyInstalled;
-        const columns = profileTable ? installed ? customerProfileBackupColumns(tableRef)
-          : Object.fromEntries(Object.entries(getTableColumns(tableRef) as Record<string, any>).filter(([name]) => name !== "customerProfileId")) : undefined;
+        const columns = partyBackupColumns(tableRef, directoryColumns.map(row => ({ tableName: String(row.tableName), columnName: String(row.columnName) }))) ?? (profileTable ? installed ? customerProfileBackupColumns(tableRef)
+          : Object.fromEntries(Object.entries(getTableColumns(tableRef) as Record<string, any>).filter(([name]) => name !== "customerProfileId")) : undefined);
         const rows = columns ? await snapshotDb.select(columns).from(tableRef) : await snapshotDb.select().from(tableRef);
         backupData[tableName] = { count: rows.length, rows };
       } catch (error) {
@@ -251,6 +260,8 @@ export async function collectConsistentBackupSnapshot(): Promise<BackupSnapshotD
 
     validateCustomerDirectorySnapshot(backupData, hasDirectory ? CUSTOMER_DIRECTORY_BACKUP_VERSION : "2.0");
     validatePartySnapshot(backupData);
+    assertCompleteRestoreCatalog(backupData, TABLES_TO_BACKUP, OPTIONAL_TABLE_NAMES);
+    validateCoreRestoreSnapshot(backupData, TABLES_TO_BACKUP);
     await connection.commit();
     transactionStarted = false;
     return backupData;
@@ -289,7 +300,7 @@ export function validateBackupForRestore(encryptedPayload: string): {
   }
 
   const snapshot = parsed as {
-    metadata?: { encryption?: string; version?: unknown; tables?: number; totalRows?: number };
+    metadata?: { encryption?: string; version?: unknown; tables?: number; totalRows?: number; manifest?: unknown };
     data?: Record<string, { count?: number; rows?: unknown[] }>;
   };
   if (snapshot.metadata?.encryption !== "aes-256-gcm" || !snapshot.data || typeof snapshot.data !== "object" || Array.isArray(snapshot.data)) {
@@ -299,6 +310,7 @@ export function validateBackupForRestore(encryptedPayload: string): {
   const requestTables = REQUEST_TABLES.filter(name => Object.prototype.hasOwnProperty.call(snapshot.data, name));
   if (requestTables.length === 1) throw new Error("Backup must contain renewal requests and receipts together");
   validatePlatformSnapshot(new Set(Object.keys(snapshot.data)));
+  assertCompleteRestoreCatalog(snapshot.data as BackupSnapshotData, TABLES_TO_BACKUP, OPTIONAL_TABLE_NAMES);
   let calculatedRows = 0;
   for (const [name, table] of Object.entries(snapshot.data)) {
     if (!Object.hasOwn(TABLES_TO_BACKUP, name)) throw new Error("Snapshot contains an unsupported table");
@@ -316,6 +328,8 @@ export function validateBackupForRestore(encryptedPayload: string): {
   }
   validateCustomerDirectorySnapshot(snapshot.data as BackupSnapshotData, snapshot.metadata.version);
   validatePartySnapshot(snapshot.data as BackupSnapshotData);
+  validateRestoreManifest(snapshot.data as BackupSnapshotData, snapshot.metadata.manifest, Object.keys(TABLES_TO_BACKUP).filter(name => !OPTIONAL_TABLE_NAMES.includes(name)));
+  validateCoreRestoreSnapshot(snapshot.data as BackupSnapshotData, TABLES_TO_BACKUP);
 
   return {
     metadata: {
@@ -440,12 +454,17 @@ function quoteIdentifier(identifier: string): string {
 export type RestoreDrillResult = { status: "passed" | "not_configured"; tableCount: number; totalRows: number; summary: string };
 
 /**
- * Fully clears and repopulates a separately configured non-production schema.
+ * Populates a separately configured EMPTY non-production schema.
  * The target URL must point to a different database than DATABASE_URL; this is
  * enforced before any destructive statement can run.
  */
-export async function runFullRestoreDrill(encryptedPayload: string): Promise<RestoreDrillResult> {
+export async function runFullRestoreDrill(encryptedPayload: string, options: { emptyOnly?: boolean; attachments?: import("./recoveryAttachments").RecoveryBundle } = {}): Promise<RestoreDrillResult> {
   const snapshot = validateBackupForRestore(encryptedPayload);
+  if (options.attachments && (!options.emptyOnly || process.env.NODE_ENV !== 'test')) throw new Error('Attachment drills require a new isolated test destination');
+  const restoreFiles = options.attachments
+    ? (await import('./recoveryAttachments')).prepareRecoveryFiles(encryptedPayload, snapshot.data, options.attachments)
+    : null;
+  if (!restoreFiles) assertNoUnverifiedRestoreAttachments(snapshot.data);
   const drillUrl = process.env.BACKUP_RESTORE_DRILL_DATABASE_URL;
   if (!drillUrl) {
     return { status: "not_configured", tableCount: snapshot.metadata.tables, totalRows: snapshot.metadata.totalRows, summary: "No isolated restore database configured" };
@@ -474,9 +493,14 @@ export async function runFullRestoreDrill(encryptedPayload: string): Promise<Res
     if (REQUEST_TABLES.some(name => targetTables.has(name) !== Object.prototype.hasOwnProperty.call(snapshot.data, name))) {
       throw new Error("Restore drill target and snapshot must match the renewal request schema");
     }
+    installedRem24BackupTables([...targetTables], actualColumns);
     validatePlatformSnapshot(new Set(Object.keys(snapshot.data)), targetTables);
     validateCustomerDirectoryRestoreTarget(snapshot.data, actualColumns);
     validatePartyRestoreTarget(snapshot.data, actualColumns);
+    // No retained runtime table can be silently left beside a restored snapshot.
+    for (const name of Object.keys(TABLES_TO_BACKUP)) if (targetTables.has(name) !== Object.hasOwn(snapshot.data, name)) {
+      throw new Error(`Restore target and complete snapshot catalog differ: ${name}`);
+    }
     const physicalColumns = new Map<string, boolean>();
     for (const column of actualColumns) {
       physicalColumns.set(`${column.tableName}.${column.columnName}`.toLowerCase(), column.nullable === "YES");
@@ -489,7 +513,7 @@ export async function runFullRestoreDrill(encryptedPayload: string): Promise<Res
       const rows = content.rows as Array<Record<string, unknown>>;
       const columns = rows.length ? Object.keys(rows[0]) : [];
       const tableRef = TABLES_TO_BACKUP[tableName];
-      const tableColumns = (tableRef.customerProfileId ? customerProfileBackupColumns(tableRef) : getTableColumns(tableRef)) as Record<string, { name: string; dataType: string }>;
+      const tableColumns = (tableRef.customerProfileId ? customerProfileBackupColumns(tableRef) : partyRestoreColumns(tableRef) ?? getTableColumns(tableRef)) as Record<string, { name: string; dataType: string }>;
       const dateColumns = new Set<string>();
       const jsonColumns = new Set<string>();
       const quotedColumns = columns.map((column) => {
@@ -527,7 +551,18 @@ export async function runFullRestoreDrill(encryptedPayload: string): Promise<Res
     await connection.query("SET FOREIGN_KEY_CHECKS = 0");
     await connection.beginTransaction();
     transactionStarted = true;
-    for (const plan of plans) await connection.query(`DELETE FROM ${quoteIdentifier(plan.name)}`);
+    // emptyOnly is retained for API compatibility, not authority to erase a
+    // populated target. A separate database name alone does not prove that its
+    // business rows are disposable. Check and lock EVERY table before any write.
+    const emptyTargets = [...new Set([...plans.map(plan => plan.name), ...targetTables])].sort();
+    for (const name of emptyTargets) {
+      const [present] = await connection.query<any[]>(`SELECT 1 FROM ${quoteIdentifier(name)} LIMIT 1 FOR UPDATE`);
+      if (present.length) throw new Error("Restore requires an empty isolated target");
+    }
+    if (!options.emptyOnly) {
+      // Historical drill path only deletes already verified empty tables.
+      for (const plan of plans) await connection.query(`DELETE FROM ${quoteIdentifier(plan.name)}`);
+    }
     for (const plan of plans) {
       for (let offset = 0; offset < plan.rows.length; offset += RESTORE_INSERT_BATCH_SIZE) {
         const rows = plan.rows.slice(offset, offset + RESTORE_INSERT_BATCH_SIZE);
@@ -544,9 +579,19 @@ export async function runFullRestoreDrill(encryptedPayload: string): Promise<Res
       }
     }
     if (insertedRows !== snapshot.metadata.totalRows) throw new Error("Restore drill row total does not match the encrypted snapshot");
+    // Reconcile actual persisted values BEFORE commit, including empty tables.
+    // FK re-enabling does not retroactively validate rows inserted with checks OFF.
+    for (const plan of plans) {
+      const tableRef = TABLES_TO_BACKUP[plan.name];
+      const definitions = (tableRef.customerProfileId ? customerProfileBackupColumns(tableRef) : partyRestoreColumns(tableRef) ?? getTableColumns(tableRef)) as Record<string, any>;
+      const projection = plan.columns.length ? plan.columns.map(column => `${quoteIdentifier(definitions[column].name)} AS ${quoteIdentifier(column)}`).join(", ") : "*";
+      const [restored] = await connection.query<any[]>(`SELECT ${projection} FROM ${quoteIdentifier(plan.name)}`);
+      assertRestoredRows(plan.name, plan.rows, restored, definitions);
+    }
+    const restoredFileCount = restoreFiles ? await restoreFiles() : 0;
     await connection.commit();
     transactionStarted = false;
-    return { status: "passed", tableCount: snapshot.metadata.tables, totalRows: insertedRows, summary: "Encrypted snapshot restored into isolated non-production database" };
+    return { status: "passed", tableCount: snapshot.metadata.tables, totalRows: insertedRows, summary: `Complete catalog restored, core relationships and balances reconciled, every table read back before commit; ${restoredFileCount} external files read back` };
   } catch (error) {
     if (transactionStarted) await connection?.rollback();
     throw error;
@@ -615,6 +660,26 @@ async function notifyOwner(title: string, content: string): Promise<boolean> {
 /**
  * Main backup handler
  */
+/** The local isolated drill uses exactly the scheduled snapshot envelope, without upload. */
+export function sealVerifiedSnapshot(backupData: BackupSnapshotData): string {
+    const totalRows = Object.values(backupData).reduce((total, table) => total + table.count, 0);
+    const jsonPayload = JSON.stringify({
+      metadata: {
+        timestamp: new Date().toISOString(),
+        version: Object.hasOwn(backupData, CUSTOMER_DIRECTORY_BACKUP_TABLE) ? CUSTOMER_DIRECTORY_BACKUP_VERSION : "2.0",
+        encryption: "aes-256-gcm",
+        tables: Object.keys(backupData).length,
+        totalRows,
+        manifest: restoreManifest(backupData, Object.keys(TABLES_TO_BACKUP).filter(name => !OPTIONAL_TABLE_NAMES.includes(name))),
+      },
+      data: backupData,
+    });
+
+    const encryptedPayload = encryptBackupPayload(jsonPayload);
+    validateBackupForRestore(encryptedPayload);
+    return encryptedPayload;
+}
+
 export async function backupHandler(req: Request, res: Response): Promise<void> {
   const startTime = Date.now();
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -629,19 +694,7 @@ export async function backupHandler(req: Request, res: Response): Promise<void> 
     const totalRows = Object.values(backupData).reduce((total, table) => total + table.count, 0);
 
     // Encrypt the serialized snapshot before bytes leave the application.
-    const jsonPayload = JSON.stringify({
-      metadata: {
-        timestamp: new Date().toISOString(),
-        version: Object.hasOwn(backupData, CUSTOMER_DIRECTORY_BACKUP_TABLE) ? CUSTOMER_DIRECTORY_BACKUP_VERSION : "2.0",
-        encryption: "aes-256-gcm",
-        tables: Object.keys(backupData).length,
-        totalRows,
-      },
-      data: backupData,
-    });
-
-    const encryptedPayload = encryptBackupPayload(jsonPayload);
-    validateBackupForRestore(encryptedPayload);
+    const encryptedPayload = sealVerifiedSnapshot(backupData);
     const buffer = Buffer.from(encryptedPayload, "utf-8");
     const sizeMB = (buffer.byteLength / (1024 * 1024)).toFixed(2);
 

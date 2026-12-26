@@ -12,7 +12,8 @@ const state = vi.hoisted(() => ({
 }));
 const rows = Array.from({ length: 76 }, (_, index) => ({ id: `stock-${index + 1}`, name: `Device ${index + 1}`, model: `Model ${index + 1}`, barcode: `barcode-${index + 1}`, status: "in_stock" }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
-  useUtils: () => {
+  permissions: { get: { useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }) } },
+    useUtils: () => {
     const endpoint = { invalidate: state.invalidated };
     return { inventory: { list: endpoint, listReplacements: endpoint }, sales: { list: endpoint }, returns: { list: endpoint }, exchanges: { list: endpoint } };
   },

@@ -94,7 +94,7 @@ vi.mock("drizzle-orm", () => ({
 vi.mock("./accountingPeriodGuard", () => ({
   assertAccountingPeriodOpen: mocks.periodGuard,
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: mocks.cash,
   addJournalEntry: mocks.journal,
 }));

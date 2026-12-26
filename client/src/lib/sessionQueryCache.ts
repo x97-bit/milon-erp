@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { sessionChangeStamp } from "./sessionEvents";
 
 export const AUTH_STORAGE_KEYS = [
   "authToken",
@@ -25,20 +26,22 @@ export function clearTabSession(): void {
 
 export function clearClientSession() {
   AUTH_STORAGE_KEYS.forEach((key) => {
-    sessionStorage.removeItem(key);
-    localStorage.removeItem(key);
+    try { sessionStorage.removeItem(key); } catch { /* Blocked tab storage must not prevent shared-hint cleanup. */ }
+    try { localStorage.removeItem(key); } catch { /* Cookie revocation and cache isolation do not depend on storage. */ }
   });
-  localStorage.removeItem("rememberMe");
+  try { localStorage.removeItem("rememberMe"); } catch { /* Optional UI hint only. */ }
 }
 
 // Awaiting cancellation ensures active requests are stopped before both caches are discarded.
 export async function cancelAndClearSessionQueryCache(queryClient: QueryClient): Promise<void> {
+  const stamp = sessionChangeStamp();
   await queryClient.cancelQueries();
+  if (stamp !== sessionChangeStamp()) return;
   queryClient.clear();
 }
 
 // Keep the current login mutation observer alive while immediately discarding prior-user queries.
 export function resetSessionQueriesForIdentityHandoff(queryClient: QueryClient): void {
-  void queryClient.cancelQueries();
+  void queryClient.cancelQueries().catch(() => {});
   queryClient.removeQueries();
 }

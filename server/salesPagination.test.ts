@@ -49,7 +49,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const __cashMock = vi.hoisted(() => ({ cash: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   assertSalesTillOpen: vi.fn(async () => ({ sessionId: "cash-a" })),
   addCashTransaction: __cashMock.cash,
   addJournalEntry: vi.fn(),

@@ -8,6 +8,7 @@ import { db } from "./db";
 import * as schema from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import { isWarrantyVerifyKeyEnforced, verifyWarrantyVerifyKey } from "./warrantyVerifyKey";
+import { businessDate, businessDayStartUtc } from "../shared/businessDate";
 
 const INVALID_RESPONSE = {
   success: false,
@@ -47,10 +48,8 @@ export async function warrantyVerifyHandler(req: Request, res: Response) {
       return res.status(200).json(INVALID_RESPONSE);
     }
 
-    const endDate = new Date(`${warranty.endDate}T00:00:00Z`);
-    const today = new Date();
-    const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-    const daysRemaining = Math.ceil((endDate.getTime() - todayUtc) / 86_400_000);
+    const today = businessDate();
+    const daysRemaining = (businessDayStartUtc(warranty.endDate).getTime() - businessDayStartUtc(today).getTime()) / 86_400_000;
     const currentStatus = warranty.status === "active" && daysRemaining < 0 ? "expired" : warranty.status;
 
     const [store] = await db.select({ name: schema.stores.name }).from(schema.stores)

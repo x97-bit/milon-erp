@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "../drizzle/schema";
 
 const mocks = vi.hoisted(() => ({
   queue: [] as unknown[][],
@@ -15,23 +16,24 @@ const mocks = vi.hoisted(() => ({
   cash: vi.fn(),
   journal: vi.fn(),
   tx: {} as any,
+  lock: vi.fn(),
 }));
 
 function chain(): any {
   const result: any = {};
-  result.from = vi.fn(() => result);
+  let table: unknown;
+  result.from = vi.fn((value: unknown) => { table = value; return result; });
   result.where = vi.fn(() => result);
   result.orderBy = vi.fn(() => result);
   result.limit = vi.fn(() => result);
   result.offset = vi.fn(() => result);
-  result.for = vi.fn(() => result);
+  result.for = vi.fn((mode: string) => { mocks.lock(table, mode); return result; });
   result.then = (resolve: any, reject: any) =>
-    Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+    Promise.resolve(table === schema.stores ? [{ id: "store-a" }] : mocks.queue.shift() || []).then(resolve, reject);
   return result;
 }
 
-vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: async () => undefined })); // CSH-08: per-store finance lock is covered by the real-SQL suite
-vi.mock("./db", () => ({
+vi.mock("./db", async () => ({
   db: {
     select: mocks.select,
     insert: mocks.insert,
@@ -39,34 +41,11 @@ vi.mock("./db", () => ({
     execute: mocks.execute,
     transaction: mocks.transaction,
   },
-  schema: {
-    suppliers: { id: "id", storeId: "storeId", exchangeRate: "exchangeRate", balanceUSD: "balanceUSD", balanceIQD: "balanceIQD", createdAt: "createdAt" },
-    stores: { id: "id", exchangeRate: "exchangeRate" },
-    supplierPurchases: { id: "id", storeId: "storeId", supplierId: "supplierId", name: "name", model: "model", imei: "imei", createdAt: "createdAt" },
-    supplierPayments: { id: "id", storeId: "storeId", supplierId: "supplierId", createdAt: "createdAt" },
-    inventory: { id: "id", storeId: "storeId", purchaseId: "purchaseId", status: "status", imei: "imei", productType: "productType", createdAt: "createdAt" },
-    inventoryMovements: { id: "id", storeId: "storeId", inventoryItemId: "inventoryItemId", referenceId: "referenceId", referenceType: "referenceType" },
-    maintenance: { id: "id", storeId: "storeId", purchaseId: "purchaseId", activePurchaseId: "activePurchaseId", status: "status" },
-    maintenanceParts: { maintenanceId: "maintenanceId", inventoryId: "inventoryId" },
-    saleItems: { id: "id", storeId: "storeId", inventoryId: "inventoryId" },
-    trash: { id: "id" },
-    financialReversals: { id: "id", storeId: "storeId", sourceType: "sourceType", sourceId: "sourceId" },
-    installments: { id: "id", storeId: "storeId", status: "status", createdAt: "createdAt", customerName: "customerName", remainingAmount: "remainingAmount", paidAmount: "paidAmount", paidMonths: "paidMonths" },
-    installmentPayments: { id: "id", installmentId: "installmentId", createdAt: "createdAt" },
-    subscriptions: { storeId: "storeId" },
-    userPermissions: { userId: "userId" },
-  },
+  schema: await import("../drizzle/schema"),
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
 
-vi.mock("drizzle-orm", () => {
-  const sql: any = vi.fn();
-  sql.join = vi.fn();
-  return {
-    eq: vi.fn(), and: vi.fn(), or: vi.fn(), desc: vi.fn(), gte: vi.fn(), lte: vi.fn(), like: vi.fn(), inArray: vi.fn(), count: vi.fn(), sql,
-  };
-});
 vi.mock("./middleware/auditTrail", () => ({
   auditPurchaseCreate: async ({ next }: any) => next(),
   auditPurchaseDelete: async ({ next }: any) => next(),
@@ -74,9 +53,9 @@ vi.mock("./middleware/auditTrail", () => ({
   auditInventoryUpdate: async ({ next }: any) => next(),
   auditInventoryDelete: async ({ next }: any) => next(),
 }));
-vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.periodGuard }));
+vi.mock("./accountingPeriodGuard", async (importOriginal) => ({ ...await importOriginal<typeof import("./accountingPeriodGuard")>(), assertAccountingPeriodOpen: mocks.periodGuard }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: mocks.attribution }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 vi.mock("./maintenanceCost", () => ({ calculatePurchaseUnitCostIQD: vi.fn(() => 0) }));
 vi.mock("./maintenanceWorkflow", () => ({ appendMaintenanceEvent: vi.fn() }));
 vi.mock("./maintenanceAssignment", () => ({ MAINTENANCE_PRIORITIES: ["low", "normal", "high", "urgent"] }));
@@ -174,14 +153,21 @@ describe("supply integrity remediation", () => {
 
   it("records an atomic tenant-scoped inventory movement for a valid quantity addition", async () => {
     queue([{
-      id: "inventory-a", storeId: "store-a", productType: "accessory", name: "قطعة", quantity: 4, status: "in_stock", imei: null,
+      id: "inventory-a", storeId: "store-a", productType: "accessory", name: "قطعة", quantity: 4, reservedQuantity: 1, status: "in_stock", imei: null, purchasePriceDinar: 1250,
     }]);
     const caller = inventoryRouter.createCaller(context);
     await expect(caller.addStock({ id: "inventory-a", quantity: 3 })).resolves.toMatchObject({ success: true, newQuantity: 7 });
     expect(mocks.update).toHaveBeenCalled();
+    expect(mocks.lock).toHaveBeenCalledWith(schema.inventory, "update");
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({
       storeId: "store-a", inventoryItemId: "inventory-a", movementType: "adjustment", quantity: 3,
       referenceType: "adjustment", referenceId: "inventory-a", performedByUserId: "owner-a",
+    }));
+    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({
+      storeId: "store-a", inventoryIdentity: "inventory:inventory-a", eventType: "adjustment", trackingType: "quantity",
+      quantityBefore: 4, quantityAfter: 7, signedDelta: 3, ownershipDelta: 3, physicalDelta: 3,
+      reservationDelta: 0, unitCostDinar: 1250, valuationDeltaDinar: "3750", currency: "IQD", actorId: "owner-a",
     }));
   });
 

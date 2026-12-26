@@ -13,6 +13,8 @@ import { InvoiceQRCode } from "./InvoiceQRCode";
 import type { InvoiceQRData } from "./InvoiceQRCode";
 import { resolveStoreLogoUrl } from "@shared/brand";
 import { formatInvoiceNumber } from "@/lib/invoiceNumber";
+import { salePaymentDisplay1221 } from "@/components/sales/SalePaymentDisplay1221";
+import { saleCustomerDisplayName } from "@/hooks/useSalesStore";
 
 interface InvoiceProps {
   entry: SalesEntry;
@@ -93,8 +95,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
         ? `${formatDinar(entry.discountValue || 0)}` 
         : "";
     const totalQty = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.quantity || 1), 0);
-    // Partial sale: show what was paid at the counter and what stayed on the customer's account.
-    const showPartial = entry.saleType === "partial" && (entry.paidNowDinar || 0) > 0 && (entry.remainingDinar || 0) > 0;
+    const payment = salePaymentDisplay1221(entry, displayLocale ?? "ar");
 
     // Premium Color Palette
     const primaryColor = '#000000';    // Deep navy
@@ -268,7 +269,7 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
                 </tr>
                 <tr>
                   <td style={{ padding: "7px 12px", fontSize: "11px", color: textSecondary, fontWeight: 600, borderBottom: `1px solid ${borderColor}` }}>{uiCopy("اسم العميل")}</td>
-                  <td style={{ padding: "7px 12px", fontSize: "13px", fontWeight: 700, borderBottom: `1px solid ${borderColor}` }}>{entry.customerName}</td>
+                  <td style={{ padding: "7px 12px", fontSize: "13px", fontWeight: 700, borderBottom: `1px solid ${borderColor}` }}>{saleCustomerDisplayName(entry, displayLocale)}</td>
                 </tr>
                 {entry.customerPhone && (
                   <tr>
@@ -420,32 +421,17 @@ export const Invoice = forwardRef<HTMLDivElement, InvoiceProps>(
               </span>
             </div>
 
-            {/* Partial payment split */}
-            {showPartial && (
-              <>
-                <div style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  padding: "8px 14px",
-                  borderTop: `1px solid ${borderColor}`,
-                }}>
-                  <span style={{ fontSize: "12px", fontWeight: 700 }}>{uiCopy("الدفعة المقدمة عند البيع")}</span>
-                  <span style={{ fontSize: "13px", fontWeight: 700, direction: "ltr" }}>{new Intl.NumberFormat("en-US").format(entry.paidNowDinar || 0)} IQD</span>
-                </div>
-                <div style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  padding: "8px 14px",
-                  borderTop: `1px solid ${borderColor}`,
-                  background: headerBg,
-                }}>
-                  <span style={{ fontSize: "12px", fontWeight: 700 }}>{uiCopy("صافي المسجل على حساب الدين")}</span>
-                  <span style={{ fontSize: "13px", fontWeight: 800, direction: "ltr" }}>{new Intl.NumberFormat("en-US").format(entry.remainingDinar || 0)} IQD</span>
-                </div>
-              </>
-            )}
+            <div data-sale-payment-summary style={{ padding: "8px 14px", borderTop: `1px solid ${borderColor}` }}>
+              <div>{payment.saleType} · {payment.paymentLabel}</div>
+              {payment.recordedMethod && <small>{payment.recordedMethod}</small>}
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px" }}>
+                <strong>{payment.paidLabel}</strong><bdi dir="ltr">{payment.paidText}</bdi>
+              </div>
+              {payment.debtText != null && <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px" }}>
+                <strong>{payment.debtLabel}</strong><bdi dir="ltr">{entry.status === "voided" ? "—" : payment.debtText}</bdi>
+              </div>}
+              {payment.note && <p style={{ fontSize: "10px", marginTop: "8px" }}>{payment.note}</p>}
+            </div>
           </div>
         </div>
 

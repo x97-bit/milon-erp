@@ -1,11 +1,10 @@
 import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
-import { formatDate } from "@/lib/formatDate";
 /**
  * Warranties Page (الضمان)
  * Professional warranty management with tracking, claims, and search
  */
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   ShieldCheck,
   Search,
@@ -13,32 +12,18 @@ import {
   AlertTriangle,
   Clock,
   CheckCircle2,
-  XCircle,
-  Eye,
   FileText,
-  Phone,
   Smartphone,
   Calendar,
   User,
-  Filter,
-  ChevronLeft,
   Wrench,
-  ArrowLeft,
   BarChart3,
   TrendingDown,
   Download,
-  CalendarPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -46,15 +31,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
-import { WarrantyCard } from "@/components/WarrantyCard";
 import { Link, useSearch } from "wouter";
-import { RequiredServiceSelect, warrantyRepairHref } from "@/components/maintenance/ServiceNavigation";
-import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend } from "recharts";
+import { warrantyRepairHref } from "@/components/maintenance/ServiceNavigation";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -65,160 +46,32 @@ import { WorkspaceMetric } from "@/components/WorkspaceMetric";
 import { businessDate } from "@shared/businessDate";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
-import { canRunWarrantyAction, type WarrantyAction } from "./warrantyPermissions";
+import { canRunWarrantyAction } from "./warrantyPermissions";
 import { CounterPage, CounterPageHeader, CounterPanel, CounterToolbar } from "@/components/counter/CounterPage";
 import styles from "./Warranties.module.css";
+import { WarrantyCoverageControls } from "./WarrantyCoverageControls";
 
-// ============ TYPES ============
-type WarrantyType = "comprehensive" | "screen" | "battery" | "software" | "custom";
-type WarrantyStatus = "active" | "expired" | "voided" | "claimed";
-type ClaimDecision = "pending" | "approved" | "rejected" | "partial";
-type ClaimStatus = "open" | "in_progress" | "resolved" | "closed";
-type ProblemCategory = "screen" | "battery" | "charging" | "software" | "speaker" | "microphone" | "camera" | "buttons" | "network" | "other";
+import { WARRANTY_TYPE_LABELS, WARRANTY_STATUS_LABELS, PROBLEM_CATEGORY_LABELS, DURATION_OPTIONS, WARRANTY_TYPE_EN, PROBLEM_CATEGORY_EN, DURATION_EN, daysRemaining, type WarrantyType, type WarrantyStatus, type ProblemCategory } from "@/components/warranties/warrantyModel";
+import { useWarrantyDialogState } from "@/components/warranties/useWarrantyDialogState";
+import { useWarrantyData } from "@/components/warranties/useWarrantyData";
+import { useWarrantyWorkflow } from "@/components/warranties/useWarrantyWorkflow";
+import { WarrantyDialogs, StatusBadge } from "@/components/warranties/WarrantyDialogs";
 
-// ============ CONSTANTS ============
-const WARRANTY_TYPE_LABELS: Record<WarrantyType, string> = {
-  comprehensive: "شاملة",
-  screen: "شاشة فقط",
-  battery: "بطارية فقط",
-  software: "سوفتوير",
-  custom: "مخصصة",
-};
-
-const WARRANTY_STATUS_LABELS: Record<WarrantyStatus, string> = {
-  active: "سارية",
-  expired: "منتهية",
-  voided: "ملغاة",
-  claimed: "مستخدمة",
-};
-
-const CLAIM_DECISION_LABELS: Record<ClaimDecision, string> = {
-  pending: "قيد المراجعة",
-  approved: "مقبولة",
-  rejected: "مرفوضة",
-  partial: "جزئية",
-};
-
-const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
-  open: "مفتوحة",
-  in_progress: "قيد التنفيذ",
-  resolved: "تم الحل",
-  closed: "مغلقة",
-};
-
-const PROBLEM_CATEGORY_LABELS: Record<ProblemCategory, string> = {
-  screen: "شاشة",
-  battery: "بطارية",
-  charging: "شحن",
-  software: "سوفتوير",
-  speaker: "سماعة",
-  microphone: "مايكروفون",
-  camera: "كاميرا",
-  buttons: "أزرار",
-  network: "شبكة",
-  other: "أخرى",
-};
-
-const DURATION_OPTIONS = [
-  { value: 7, label: "أسبوع" },
-  { value: 14, label: "أسبوعين" },
-  { value: 20, label: "20 يوم" },
-  { value: 30, label: "شهر" },
-  { value: 60, label: "شهرين" },
-  { value: 90, label: "3 أشهر" },
-  { value: 180, label: "6 أشهر" },
-  { value: 365, label: "سنة" },
-];
-
-
-const WARRANTY_TYPE_EN: Record<WarrantyType, string> = { comprehensive: "Comprehensive", screen: "Screen only", battery: "Battery only", software: "Software", custom: "Custom" };
-const PROBLEM_CATEGORY_EN: Record<ProblemCategory, string> = { screen: "Screen", battery: "Battery", charging: "Charging", software: "Software", speaker: "Speaker", microphone: "Microphone", camera: "Camera", buttons: "Buttons", network: "Network", other: "Other" };
-const DURATION_EN = ["One week", "Two weeks", "20 days", "One month", "Two months", "3 months", "6 months", "One year"];
-
-// ============ HELPER: Days remaining ============
-function daysRemaining(endDate: string): number {
-  const end = new Date(endDate);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  end.setHours(0, 0, 0, 0);
-  return Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-}
+// Preserve imports used by retained routes and focused component consumers.
+export { WarrantyClaimDecisionReview } from "@/components/warranties/WarrantyDialogs";
+export { CreateClaimForm, CreateWarrantyForm } from "@/components/warranties/WarrantyForms";
 
 // ============ STAT CARD COMPONENT ============
 function StatCard({ title, value, icon, tone }: { title: string; value: number | string; icon: any; tone: "neutral" | "green" | "orange" | "alert" }) {
   return <WorkspaceMetric icon={icon} label={title} value={value} tone={tone} />;
 }
 // ============ WARRANTY STATUS BADGE ============
-function StatusBadge({ status }: { status: string }) {
-  const { text } = useWorkspaceLanguage();
-  const config: Record<string, { class: string; label: string }> = {
-    active: { class: "milon-v8-status--success", label: text("سارية", "Active") },
-    expired: { class: "milon-v8-status--danger", label: text("منتهية", "Expired") },
-    voided: { class: "milon-v8-status--danger", label: text("ملغاة", "Voided") },
-    claimed: { class: "milon-v8-status--neutral", label: text("مستخدمة", "Claimed") },
-    open: { class: "milon-v8-status--neutral", label: text("مفتوحة", "Open") },
-    in_progress: { class: "milon-v8-status--warning", label: text("قيد التنفيذ", "In progress") },
-    resolved: { class: "milon-v8-status--success", label: text("تم الحل", "Resolved") },
-    closed: { class: "milon-v8-status--neutral", label: text("مغلقة", "Closed") },
-    pending: { class: "milon-v8-status--warning", label: text("قيد المراجعة", "Pending review") },
-    approved: { class: "milon-v8-status--success", label: text("مقبولة", "Approved") },
-    rejected: { class: "milon-v8-status--danger", label: text("مرفوضة", "Rejected") },
-    partial: { class: "milon-v8-status--warning", label: text("جزئية", "Partial") },
-  };
-  const c = config[status] || { class: "milon-v8-status--neutral", label: status };
-  return <Badge variant="outline" className={`counter-status ${c.class} border`}>{c.label}</Badge>;
-}
-
 function QueryState({ loading, error, onRetry }: { loading: boolean; error: boolean; onRetry: () => unknown }) {
   const { text } = useWorkspaceLanguage();
   return <div className="milon-v8-state space-y-3 py-12 text-center" role={error ? "alert" : "status"}>
     <p>{error ? text("تعذر تحميل البيانات. لم يُؤكد السجل الفارغ.", "Unable to load data. An empty record has not been confirmed.") : loading ? text("جارٍ تحميل البيانات...", "Loading data...") : text("لا توجد بيانات متاحة.", "No data available.")}</p>
     {error && <Button variant="outline" onClick={onRetry}>{text("إعادة المحاولة", "Retry")}</Button>}
   </div>;
-}
-
-type ClaimDecisionPayload = { id: string; decision: "approved" } | { id: string; decision: "rejected"; status: "closed"; decisionReason: "خارج نطاق الضمان" };
-
-/** Local review only: preserves the existing approval/rejection payload and awaits the server. */
-export function WarrantyClaimDecisionReview({ claim, decision, onSubmit, onClose }: {
-  claim: any; decision: "approved" | "rejected"; onSubmit: (payload: ClaimDecisionPayload) => Promise<unknown>; onClose: () => void;
-}) {
-  const { text, isRtl } = useWorkspaceLanguage();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const confirm = async () => {
-    if (pending) return;
-    setPending(true);
-    setError("");
-    try {
-      await onSubmit(decision === "approved" ? { id: claim.id, decision: "approved" } : { id: claim.id, decision: "rejected", status: "closed", decisionReason: "خارج نطاق الضمان" });
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : text("تعذر اعتماد القرار. بقيت المطالبة مفتوحة للمراجعة.", "The decision could not be confirmed. The claim remains available for review."));
-    } finally {
-      setPending(false);
-    }
-  };
-  return <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
-    <DialogContent dir={isRtl ? "rtl" : "ltr"} className="max-w-lg milon-v8-dialog-body" aria-busy={pending}>
-      <DialogHeader>
-        <DialogTitle>{decision === "approved" ? text("مراجعة الموافقة على المطالبة", "Review claim approval") : text("مراجعة رفض المطالبة", "Review claim rejection")}</DialogTitle>
-        <DialogDescription>{decision === "approved" ? text("الموافقة تنشئ طلب صيانة تلقائياً. راجع المشكلة قبل التأكيد.", "Approval automatically creates a maintenance request. Review the issue before confirming.") : text("الرفض يغلق المطالبة بسبب «خارج نطاق الضمان» وفق الإجراء الحالي.", "Rejection closes the claim with the existing reason: outside warranty coverage.")}</DialogDescription>
-      </DialogHeader>
-      <div className="space-y-3 min-w-0">
-        <p className="font-semibold"><bdi>{claim.claimNumber}</bdi></p>
-        <p dir="auto" className="break-words">{claim.warranty?.customerName} · {claim.warranty?.deviceName}</p>
-        <p dir="auto" className="whitespace-pre-wrap break-words text-base">{claim.problemDescription}</p>
-        {error && <p role="alert" className="milon-v8-status--danger rounded-xl p-3 break-words">{error}</p>}
-      </div>
-      <div className="milon-v8-dialog-footer flex flex-wrap justify-end gap-2">
-        <Button variant="outline" disabled={pending} onClick={onClose}>{text("تراجع", "Cancel")}</Button>
-        <Button variant={decision === "rejected" ? "destructive" : "default"} disabled={pending} onClick={confirm}>
-          {pending ? text("جارٍ اعتماد القرار...", "Confirming decision...") : text("تأكيد القرار", "Confirm decision")}
-        </Button>
-      </div>
-    </DialogContent>
-  </Dialog>;
 }
 
 // ============ MAIN COMPONENT ============
@@ -270,29 +123,12 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [selectedWarranty, setSelectedWarranty] = useState<any>(null);
-  const requested = trpc.warranties.getById?.useQuery?.(targetId ?? "", { enabled: !!targetId, retry: false });
-  useEffect(() => {
-    if (targetId) setSelectedWarranty(!requested?.isError && requested?.data?.id === targetId ? requested.data : null);
-  }, [targetId, requested?.data, requested?.isError]);
-  const [showCreateClaim, setShowCreateClaim] = useState(false);
-  const [showCreateWarranty, setShowCreateWarranty] = useState(false);
-  const [showVoidDialog, setShowVoidDialog] = useState(false);
-  const [voidReason, setVoidReason] = useState("");
   const query = useSearch();
   const reducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState(() => new URLSearchParams(query).get("tab") === "claims" ? "claims" : "warranties");
   useEffect(() => { if (new URLSearchParams(query).get("tab") === "claims") setActiveTab("claims"); }, [query]);
-  const [resolutionTarget, setResolutionTarget] = useState<any>(null);
-  const [decisionTarget, setDecisionTarget] = useState<{ claim: any; decision: "approved" | "rejected" } | null>(null);
-  const [resolutionForm, setResolutionForm] = useState({
-    resolution: "replaced" as "replaced" | "refunded",
-    inventoryId: "",
-    refundAmount: 0,
-    refundPaymentMethod: "cash" as "cash" | "electronic",
-    refundReference: "",
-    resolutionNotes: "",
-    resolutionEvidence: "",
-  });
+  const dialogState = useWarrantyDialogState();
+  const { setShowCreateClaim, setShowCreateWarranty, setShowVoidDialog, setVoidReason, resolutionTarget, setResolutionTarget, setDecisionTarget, setResolutionForm, setShowExtendDialog } = dialogState;
   const canCreateWarranty = canRunWarrantyAction(permissions, "createWarranty");
   const canExtendWarranty = canRunWarrantyAction(permissions, "extendWarranty");
   const canVoidWarranty = canRunWarrantyAction(permissions, "voidWarranty");
@@ -301,107 +137,15 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
   const canResolveClaim = canRunWarrantyAction(permissions, "resolveClaim");
   const canSyncMaintenanceStatus = canRunWarrantyAction(permissions, "syncMaintenanceStatus");
 
-  const runAuthorizedWarrantyAction = (action: WarrantyAction, callback: () => void) => {
-    if (!canRunWarrantyAction(permissions, action)) {
-      toast.error(text("لا تملك الصلاحية المطلوبة لتنفيذ هذا الإجراء.", "You don't have the required permission to perform this action."));
-      return;
-    }
-    callback();
-  };
-
   // ============ DATA FETCHING ============
-  const { data: warranties = [], isLoading, isError: warrantiesError, isFetching: warrantiesFetching, refetch: refetchWarranties } = trpc.warranties.list.useQuery(undefined, {enabled: !targetId});
-  const { data: stats, isLoading: statsLoading, isError: statsError, refetch: refetchStats } = trpc.warranties.stats.useQuery(undefined, {enabled: !targetId});
-  const { data: expiringSoon = [], isLoading: expiringLoading, isError: expiringError, refetch: refetchExpiring } = trpc.warranties.expiringSoon.useQuery(undefined, {enabled: !targetId});
-  const { data: claims = [], isLoading: claimsLoading, isError: claimsError, refetch: refetchClaims } = trpc.warranties.listClaims.useQuery(undefined, {enabled: !targetId});
-  const { data: costReport, isLoading: costLoading, isError: costError, refetch: refetchCosts } = trpc.warranties.costReport.useQuery({ months: 12 }, {enabled: !targetId});
-  const { data: problematicDevices = [], isLoading: devicesLoading, isError: devicesError, refetch: refetchDevices } = trpc.warranties.problematicDevices.useQuery(undefined, {enabled: !targetId});
-  const { data: replacementInventory = [] } = trpc.warranties.replacementInventoryOptions.useQuery(undefined, { enabled: canResolveClaim && Boolean(resolutionTarget) });
-  const utils = trpc.useUtils();
-
-  // Extension state
-  const [showExtendDialog, setShowExtendDialog] = useState(false);
-  const [extendDays, setExtendDays] = useState(30);
-  const [extendReason, setExtendReason] = useState("");
-  useWorkspaceLeaveGuard(Boolean((showExtendDialog && extendReason.trim()) || (showVoidDialog && voidReason.trim()) || (resolutionTarget && (resolutionForm.resolutionNotes.trim() || resolutionForm.resolutionEvidence.trim()))), text("لديك تغييرات ضمان غير محفوظة. مغادرة الصفحة؟", "You have unsaved warranty changes. Leave this page?"));
-  const extendMutation = trpc.warranties.extend.useMutation({
-    onSuccess: (data) => {
-      toast.success(text(uiCopy`تم تمديد الكفالة حتى ${data.newEndDate}`, `Warranty extended until ${data.newEndDate}`));
-      refetchWarranties();
-      utils.warranties.stats.invalidate();
-      setShowExtendDialog(false);
-      setSelectedWarranty(null);
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  // ============ MUTATIONS ============
-  const createWarrantyMutation = trpc.warranties.create.useMutation({
-    onSuccess: () => {
-      toast.success(text("تم إنشاء الضمان بنجاح", "Warranty created successfully"));
-      refetchWarranties();
-      utils.warranties.stats.invalidate();
-      setShowCreateWarranty(false);
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const voidWarrantyMutation = trpc.warranties.void.useMutation({
-    onSuccess: () => {
-      toast.success(text("تم إلغاء الضمان", "Warranty voided"));
-      refetchWarranties();
-      utils.warranties.stats.invalidate();
-      setShowVoidDialog(false);
-      setVoidReason("");
-      setSelectedWarranty(null);
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const createClaimMutation = trpc.warranties.createClaim.useMutation({
-    onSuccess: (data) => {
-      toast.success(text(uiCopy`تم تسجيل المطالبة: ${data.claimNumber}`, `Claim registered: ${data.claimNumber}`));
-      refetchClaims();
-      refetchWarranties();
-      setShowCreateClaim(false);
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const updateClaimMutation = trpc.warranties.updateClaim.useMutation({
-    onSuccess: (data) => {
-      if (data.maintenanceId) {
-        toast.success(text("تم الموافقة وإنشاء طلب صيانة تلقائياً", "Claim approved and maintenance request created automatically"));
-      } else {
-        toast.success(text("تم تحديث المطالبة", "Claim updated"));
-      }
-      refetchClaims();
-      refetchWarranties();
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const resolveClaimMutation = trpc.warranties.resolveClaim.useMutation({
-    onSuccess: async (data) => {
-      toast.success(data.resolution === "replaced" ? text("تم اعتماد الاستبدال وصرف الجهاز من المخزون", "Replacement confirmed and device issued from inventory") : text("تم اعتماد الاسترداد وربط أثره المالي", "Refund confirmed and financial impact linked"));
-      setResolutionTarget(null);
-      setResolutionForm({ resolution: "replaced", inventoryId: "", refundAmount: 0, refundPaymentMethod: "cash", refundReference: "", resolutionNotes: "", resolutionEvidence: "" });
-      await Promise.all([refetchClaims(), refetchWarranties(), utils.warranties.costReport.invalidate(), utils.warranties.replacementInventoryOptions.invalidate()]);
-    },
-    onError: (err) => toast.error(err.message),
-  });
-
-  const syncMaintenanceMutation = trpc.warranties.syncMaintenanceStatus.useMutation({
-    onSuccess: (data) => {
-      if (data.synced) {
-        toast.success(uiCopy`تم مزامنة الحالة: ${data.newStatus === "resolved" ? text("تم الإصلاح", "Repair completed") : text("قيد العمل", "Work in progress")}`);
-        refetchClaims();
-      } else {
-        toast.info(text("لا يوجد تحديث جديد من الصيانة", "No new update from maintenance"));
-      }
-    },
-    onError: (err) => toast.error(err.message),
-  });
+  const data = useWarrantyData({ targetId, canResolveClaim, resolutionTarget });
+  const { requested, warranties, isLoading, warrantiesError, warrantiesFetching, refetchWarranties, stats, statsLoading, statsError, refetchStats, expiringSoon, expiringLoading, expiringError, refetchExpiring, claims, claimsLoading, claimsError, refetchClaims, costReport, costLoading, costError, refetchCosts, problematicDevices, devicesLoading, devicesError, refetchDevices, replacementInventory, utils } = data;
+  // Submission lifecycle and refresh effects remain separate from presentation.
+  const workflow = useWarrantyWorkflow({ uiCopy, text, permissions, refetchWarranties, refetchClaims, utils, setShowExtendDialog, setSelectedWarranty, setShowCreateWarranty, setShowVoidDialog, setVoidReason, setShowCreateClaim, setResolutionTarget, setResolutionForm });
+  const { runAuthorizedWarrantyAction, extendMutation, createWarrantyMutation, voidWarrantyMutation, createClaimMutation, updateClaimMutation, resolveClaimMutation, syncMaintenanceMutation } = workflow;
+  useEffect(() => {
+    if (targetId) setSelectedWarranty(!requested?.isError && requested?.data?.id === targetId ? requested.data : null);
+  }, [targetId, requested?.data, requested?.isError]);
 
   // ============ FILTERED DATA ============
   const filteredWarranties = useMemo(() => {
@@ -598,6 +342,7 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
                 <Plus className="w-4 h-4" />
                 {text("ضمان جديد", "New warranty")}</Button>
             )}
+            {canCreateWarranty && <WarrantyCoverageControls onSaved={() => { refetchWarranties(); utils.warranties.stats.invalidate(); }} />}
             </CounterToolbar>
 
             {/* Warranties List */}
@@ -852,6 +597,8 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
                 </div>
               </div>
 
+              <p className="text-sm text-muted-foreground">{text("التكاليف بحسب شهر الحل؛ أعداد المطالبات بحسب شهر فتحها. كلفة الصيانة السابقة منفصلة عن كلفة الحل النهائي.", "Costs follow resolution month; claim counts follow opening month. Prior repair cost is separate from the final remedy.")} <bdi dir="ltr">{Number(costReport.totals.priorMaintenanceCost || 0).toLocaleString("en-US")} IQD</bdi></p>
+
               {/* Monthly Chart */}
               <div className="border border-border bg-card p-5 rounded-xl">
                 <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{text("التكاليف الشهرية (12 شهر)", "Monthly costs (12 months)")}</h3>
@@ -867,7 +614,8 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
                           labelStyle={{ color: "var(--foreground)", fontWeight: 600 }}
                         />
                         <Bar dataKey="partsCost" name={text("قطع غيار", "Parts")} stackId="cost" fill="#112b4f" radius={[0, 0, 0, 0]} />
-                        <Bar dataKey="laborCost" name={text("عمالة", "Labor")} stackId="cost" fill="#b65422" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="laborCost" name={text("عمالة", "Labor")} stackId="cost" fill="#b65422" radius={[0, 0, 0, 0]} />
+                        <Bar dataKey="directCost" name={text("استرداد/استبدال", "Refund/replacement")} stackId="cost" fill="#476d60" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   ) : (
@@ -910,6 +658,7 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
                         <th scope="col" className="text-start py-2 px-3 text-muted-foreground font-medium">{text("مقبولة", "Approved")}</th>
                         <th scope="col" className="text-start py-2 px-3 text-muted-foreground font-medium">{text("قطع غيار", "Parts")}</th>
                         <th scope="col" className="text-start py-2 px-3 text-muted-foreground font-medium">{text("عمالة", "Labor")}</th>
+                        <th scope="col" className="text-start py-2 px-3 text-muted-foreground font-medium">{text("استرداد/استبدال", "Refund/replacement")}</th>
                         <th scope="col" className="text-start py-2 px-3 text-muted-foreground font-medium">{text("الإجمالي", "Total")}</th>
                       </tr>
                     </thead>
@@ -921,6 +670,7 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
                           <td className="counter-num py-2.5 px-3 text-foreground">{m.approvedCount}</td>
                           <td className="counter-num py-2.5 px-3 text-foreground">{m.partsCost.toLocaleString("en-US")}</td>
                           <td className="counter-num py-2.5 px-3 text-foreground">{m.laborCost.toLocaleString("en-US")}</td>
+                          <td className="counter-num py-2.5 px-3">{Number(m.directCost || 0).toLocaleString("en-US")}</td>
                           <td className="counter-num py-2.5 px-3 font-bold">{m.totalCost.toLocaleString("en-US")}</td>
                         </tr>
                       ))}
@@ -988,596 +738,16 @@ export default function Warranties({targetId, onDismiss}: {targetId?:string; onD
         </TabsContent>
       </Tabs></>}
 
-      {decisionTarget && <WarrantyClaimDecisionReview
-        key={`${decisionTarget.claim.id}-${decisionTarget.decision}`}
-        claim={decisionTarget.claim}
-        decision={decisionTarget.decision}
-        onClose={() => setDecisionTarget(null)}
-        onSubmit={async (payload) => {
-          if (!canRunWarrantyAction(permissions, "updateClaim")) throw new Error(text("لا تملك الصلاحية المطلوبة لتنفيذ هذا الإجراء.", "You don't have the required permission to perform this action."));
-          await updateClaimMutation.mutateAsync(payload);
-        }}
-      />}
-
-      <Dialog open={Boolean(resolutionTarget)} onOpenChange={(open) => { if (!open && !resolveClaimMutation.isPending) setResolutionTarget(null); }}>
-        <DialogContent dir={isRtl ? "rtl" : "ltr"} className="milon-v8-dialog-body max-h-[90dvh] max-w-2xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-[#b65422]" />
-              {text("حل مطالبة الضمان", "Resolve warranty claim")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-5">
-            <div className="rounded-xl border border-[#e2c1aa] bg-[#fdf6f0] p-3 text-sm text-[#6b3518]">
-              {text("الاستبدال أو الاسترداد حل بديل لمسار الإصلاح. إذا كانت المطالبة مرتبطة بصيانة نشطة، ألغِ الصيانة أولاً بسبب موثق كي تُعاد الحجوزات والقطع بصورة صحيحة.", "Replacement or refund is an alternative to repair. If active maintenance is linked, cancel it first with a documented reason so reservations and parts are returned correctly.")}</div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <button type="button" aria-pressed={resolutionForm.resolution === "replaced"} onClick={() => setResolutionForm((current) => ({ ...current, resolution: "replaced" }))} className={`rounded-xl border p-4 text-start transition-colors ${resolutionForm.resolution === "replaced" ? "border-primary bg-[var(--milon-selected)]" : "hover:bg-[var(--milon-hover)]"}`}>
-                <Smartphone className="mb-2 h-5 w-5 text-primary" />
-                <p className="font-semibold">{text("استبدال من المخزون", "Replacement from inventory")}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{text("صرف جهاز أو ملحق فعلي وتثبيت كلفته المصدرية", "Issue an actual device or accessory and record its source cost")}</p>
-              </button>
-              <button type="button" aria-pressed={resolutionForm.resolution === "refunded"} onClick={() => setResolutionForm((current) => ({ ...current, resolution: "refunded" }))} className={`rounded-xl border p-4 text-start transition-colors ${resolutionForm.resolution === "refunded" ? "border-[#b65422] bg-[#fdf6f0]" : "hover:bg-[var(--milon-hover)]"}`}>
-                <TrendingDown className="mb-2 h-5 w-5 text-[#8e451c]" />
-                <p className="font-semibold">{text("استرداد مالي", "Financial refund")}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{text("مصروف قاصة وقيد يومية ضمن سقف أصل البيع", "Cash-register expense and journal entry within the original sale limit")}</p>
-              </button>
-            </div>
-
-            {resolutionForm.resolution === "replaced" ? (
-              <div>
-                <label htmlFor="warranty-resolution-inventory" className="mb-1.5 block text-sm font-medium">{text("صنف الاستبدال", "Replacement item")}</label>
-                <Select value={resolutionForm.inventoryId || "none"} onValueChange={(value) => setResolutionForm((current) => ({ ...current, inventoryId: value === "none" ? "" : value }))}>
-                  <SelectTrigger id="warranty-resolution-inventory" className="h-11"><SelectValue placeholder={text("اختر من مخزون المتجر", "Choose from store inventory")} /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">{text("اختر الصنف", "Choose an item")}</SelectItem>
-                    {replacementInventory.map((item: any) => <SelectItem key={item.id} value={item.id}>{item.name}{item.model ? ` — ${item.model}` : ""}{item.imei ? ` · ${item.imei}` : ""} · {text("متاح", "Available")} {Number(item.availableQuantity || 0)}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-[#e2c1aa] bg-[#fdf6f0] px-3 py-2 text-sm text-[#6b3518] sm:col-span-2">{text("الاسترداد المباشر مخصص للبيع النقدي أو الإلكتروني المحصل. البيع الآجل أو الأقساط أو التوصيل يُسوّى من مسار إرجاع البيع حتى لا يُصرف مبلغ غير محصل.", "Direct refunds apply to collected cash or electronic sales. Credit, installment or delivery sales are settled through the sale-return workflow to avoid refunding an uncollected amount.")}</div>
-                <div><label htmlFor="warranty-refund-amount" className="mb-1.5 block text-sm font-medium">{text("مبلغ الاسترداد د.ع", "Refund amount (IQD)")}</label><Input id="warranty-refund-amount" name="warrantyRefundAmount" type="number" min={1} value={resolutionForm.refundAmount || ""} onChange={(event) => setResolutionForm((current) => ({ ...current, refundAmount: Number(event.target.value) || 0 }))} /></div>
-                <div><label htmlFor="warranty-refund-method" className="mb-1.5 block text-sm font-medium">{text("طريقة الاسترداد", "Refund method")}</label><Select value={resolutionForm.refundPaymentMethod} onValueChange={(value: "cash" | "electronic") => setResolutionForm((current) => ({ ...current, refundPaymentMethod: value }))}><SelectTrigger id="warranty-refund-method"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">{text("نقدي من القاصة", "Cash from register")}</SelectItem><SelectItem value="electronic">{text("إلكتروني", "Electronic")}</SelectItem></SelectContent></Select></div>
-                <div className="sm:col-span-2"><label htmlFor="warranty-refund-reference" className="mb-1.5 block text-sm font-medium">{text("المرجع", "Reference")}</label><Input id="warranty-refund-reference" name="warrantyRefundReference" value={resolutionForm.refundReference} onChange={(event) => setResolutionForm((current) => ({ ...current, refundReference: event.target.value }))} placeholder={resolutionForm.refundPaymentMethod === "electronic" ? text("مرجع التحويل مطلوب", "Transfer reference required") : text("مرجع سند الصرف اختياري", "Expense voucher reference (optional)")} /></div>
-              </div>
-            )}
-
-            <div><label htmlFor="warranty-resolution-notes" className="mb-1.5 block text-sm font-medium">{text("تفاصيل الحل", "Resolution details")}</label><Textarea id="warranty-resolution-notes" name="warrantyResolutionNotes" className="min-h-24" value={resolutionForm.resolutionNotes} onChange={(event) => setResolutionForm((current) => ({ ...current, resolutionNotes: event.target.value }))} placeholder={text("لماذا اختير هذا الحل وما الذي سُلّم للزبون؟", "Why was this resolution chosen and what was handed to the customer?")} /></div>
-            <div><label htmlFor="warranty-resolution-evidence" className="mb-1.5 block text-sm font-medium">{text("دليل موافقة/استلام الزبون", "Customer approval/receipt evidence")}</label><Textarea id="warranty-resolution-evidence" name="warrantyResolutionEvidence" className="min-h-20" value={resolutionForm.resolutionEvidence} onChange={(event) => setResolutionForm((current) => ({ ...current, resolutionEvidence: event.target.value }))} placeholder={text("رقم سند، رسالة موثقة، أو وصف الإقرار الموقع", "Voucher number, documented message or signed acknowledgment description")} /></div>
-
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setResolutionTarget(null)} disabled={resolveClaimMutation.isPending}>{text("تراجع", "Cancel")}</Button>
-              <Button
-                onClick={() => runAuthorizedWarrantyAction("resolveClaim", () => {
-                  if (!resolutionTarget) return;
-                  resolveClaimMutation.mutate({
-                    id: resolutionTarget.id,
-                    resolution: resolutionForm.resolution,
-                    resolutionNotes: resolutionForm.resolutionNotes,
-                    resolutionEvidence: resolutionForm.resolutionEvidence,
-                    ...(resolutionForm.resolution === "replaced" ? { inventoryId: resolutionForm.inventoryId } : { refundAmount: resolutionForm.refundAmount, refundPaymentMethod: resolutionForm.refundPaymentMethod, refundReference: resolutionForm.refundReference || undefined }),
-                  });
-                })}
-                disabled={resolveClaimMutation.isPending || resolutionForm.resolutionNotes.trim().length < 3 || resolutionForm.resolutionEvidence.trim().length < 3 || (resolutionForm.resolution === "replaced" ? !resolutionForm.inventoryId : resolutionForm.refundAmount < 1 || (resolutionForm.refundPaymentMethod === "electronic" && resolutionForm.refundReference.trim().length < 3))}
-              >
-                {resolveClaimMutation.isPending ? text("جاري الاعتماد...", "Confirming...") : resolutionForm.resolution === "replaced" ? text("اعتماد الاستبدال", "Confirm replacement") : text("اعتماد الاسترداد", "Confirm refund")}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* ==================== EXTEND WARRANTY DIALOG ==================== */}
-      <Dialog open={showExtendDialog} onOpenChange={setShowExtendDialog}>
-        <DialogContent dir={isRtl ? "rtl" : "ltr"} className="max-w-sm milon-v8-dialog-body">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <CalendarPlus className="w-5 h-5 text-primary" />
-              {text("تمديد الضمان", "Extend warranty")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 pt-2">
-            <div>
-              <label htmlFor="warranty-extend-days" className="text-sm font-medium text-foreground mb-1.5 block">{text("عدد الأيام الإضافية", "Additional days")}</label>
-              <RequiredServiceSelect
-                id="warranty-extend-days"
-                label={text("عدد الأيام الإضافية", "Additional days")}
-                className="min-h-12 text-base"
-                options={durationOptions.map(opt => ({ value: String(opt.value), label: opt.label }))}
-                value={String(extendDays)}
-                onValueChange={(v) => setExtendDays(Number(v))}
-              />
-            </div>
-            <div>
-              <label htmlFor="warranty-extend-reason" className="text-sm font-medium text-foreground mb-1.5 block">{text("سبب التمديد", "Extension reason")}</label>
-              <Input
-                id="warranty-extend-reason"
-                name="warrantyExtendReason"
-                value={extendReason}
-                onChange={(e) => setExtendReason(e.target.value)}
-                placeholder={text("اكتب سبباً واضحاً لا يقل عن 5 أحرف", "Enter a clear reason of at least 5 characters")}
-                className="h-12 rounded-xl"
-              />
-            </div>
-            <Button
-              onClick={() => runAuthorizedWarrantyAction("extendWarranty", () => {
-                if (selectedWarranty && Number.isInteger(extendDays) && extendDays > 0 && extendReason.trim().length >= 5) {
-                  extendMutation.mutate({
-                    warrantyId: selectedWarranty.id,
-                    additionalDays: extendDays,
-                    reason: extendReason.trim(),
-                  });
-                }
-              })}
-              disabled={extendMutation.isPending || extendReason.trim().length < 5 || !Number.isInteger(extendDays) || extendDays < 1}
-              className="counter-action-primary min-h-12 w-full"
-            >
-              {extendMutation.isPending ? text("جاري التمديد...", "Extending...") : text(uiCopy`تمديد +${extendDays} يوم`, `Extend +${extendDays} days`)}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* ==================== WARRANTY DETAIL DIALOG ==================== */}
-      <Dialog open={!!selectedWarranty} onOpenChange={open => { if (!open) { setSelectedWarranty(null); onDismiss?.(); } }}>
-        <DialogContent dir={isRtl ? "rtl" : "ltr"} className="max-w-lg max-h-[85dvh] overflow-y-auto milon-v8-dialog-body">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-primary" />
-              {text("تفاصيل الضمان", "Warranty details")}</DialogTitle>
-          </DialogHeader>
-          {selectedWarranty && (
-            <div className="space-y-4">
-              {/* Warranty Info */}
-              <div className="bg-muted/50 rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-mono text-muted-foreground"><bdi>{selectedWarranty.warrantyNumber}</bdi></span>
-                  <StatusBadge status={selectedWarranty.status} />
-                </div>
-                <div className="grid grid-cols-2 gap-3 text-sm">
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("الجهاز", "Device")}</p>
-                    <p className="font-medium">{selectedWarranty.deviceName}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("الموديل", "Model")}</p>
-                    <p className="font-medium">{selectedWarranty.deviceModel || "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">IMEI</p>
-                    <p className="font-mono text-xs"><bdi dir="ltr">{selectedWarranty.deviceImei || "—"}</bdi></p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("اللون", "Color")}</p>
-                    <p className="font-medium">{selectedWarranty.deviceColor || "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("العميل", "Customer")}</p>
-                    <p className="font-medium">{selectedWarranty.customerName}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("الهاتف", "Phone")}</p>
-                    <p className="font-medium"><bdi dir="ltr">{selectedWarranty.customerPhone || "—"}</bdi></p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("نوع الضمان", "Warranty type")}</p>
-                    <p className="font-medium">{warrantyTypeLabels[selectedWarranty.warrantyType as WarrantyType]}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("المدة", "Duration")}</p>
-                    <p className="font-medium">{selectedWarranty.durationDays} {text("يوم", "days")}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("تاريخ البدء", "Start date")}</p>
-                    <p className="font-medium">{selectedWarranty.startDate}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground text-xs">{text("تاريخ الانتهاء", "End date")}</p>
-                    <p className="font-medium">{selectedWarranty.endDate}</p>
-                  </div>
-                </div>
-                <p className="milon-v8-muted">{text("الشروط والاستثناءات القانونية متاحة بالعربية.", "Legal conditions and exclusions are available in Arabic.")}</p>
-                {selectedWarranty.conditions && (
-                  <div>
-                    <p className="text-muted-foreground text-xs mb-1">{text("الشروط", "Conditions")}</p>
-                    <p lang="ar" dir="rtl" className="text-sm whitespace-pre-wrap break-words">{selectedWarranty.conditions}</p>
-                  </div>
-                )}
-                {selectedWarranty.exclusions && (
-                  <div>
-                    <p className="text-muted-foreground text-xs mb-1">{text("الاستثناءات", "Exclusions")}</p>
-                    <p lang="ar" dir="rtl" className="text-sm text-[var(--milon-danger)] whitespace-pre-wrap break-words">{selectedWarranty.exclusions}</p>
-                  </div>
-                )}
-              </div>
-
-              {/* Actions */}
-              <div className="flex flex-wrap gap-2">
-                <WarrantyCard warranty={selectedWarranty} />
-              {selectedWarranty.status === "active" && (
-                  <>
-                    {canExtendWarranty && <Button
-                      className="counter-action-primary min-h-12 gap-2 text-sm"
-                      onClick={() => runAuthorizedWarrantyAction("extendWarranty", () => setShowExtendDialog(true))}
-                    >
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                      {text("تمديد", "Extend")}</Button>}
-                    {canCreateClaim && <Button
-                      className="counter-action-secondary min-h-11 text-sm gap-2"
-                      onClick={() => runAuthorizedWarrantyAction("createClaim", () => setShowCreateClaim(true))}
-                    >
-                      <Wrench className="w-3.5 h-3.5" />
-                      {text("مطالبة", "claims")}</Button>}
-                    {canVoidWarranty && <Button
-                      variant="destructive"
-                      className="h-11 rounded-xl gap-2 text-sm"
-                      onClick={() => runAuthorizedWarrantyAction("voidWarranty", () => {
-                        setVoidReason("");
-                        setShowVoidDialog(true);
-                      })}
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      {text("إلغاء", "Void")}</Button>}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={showVoidDialog} onOpenChange={setShowVoidDialog}>
-        <DialogContent className="max-w-md milon-v8-dialog-body" dir={isRtl ? "rtl" : "ltr"}>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-600">
-              <XCircle className="h-5 w-5" />
-              {text("إبطال الضمان", "Void warranty")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              {text("سيبقى سجل الضمان محفوظاً للتدقيق، ولن يمكن فتح مطالبة جديدة عليه بعد الإبطال.", "The warranty record remains available for audit. No new claim can be opened after it is voided.")}</p>
-            <div className="space-y-2">
-              <label htmlFor="warranty-void-reason" className="text-sm font-medium">{text("سبب الإبطال", "Voiding reason")}</label>
-              <Textarea
-                id="warranty-void-reason"
-                name="warrantyVoidReason"
-                value={voidReason}
-                onChange={(event) => setVoidReason(event.target.value)}
-                placeholder={text("اكتب سبباً واضحاً لا يقل عن 5 أحرف", "Enter a clear reason of at least 5 characters")}
-                className="min-h-24"
-              />
-            </div>
-            <div className="flex gap-2 justify-end">
-              <Button variant="outline" onClick={() => setShowVoidDialog(false)}>{text("تراجع", "Cancel")}</Button>
-              <Button
-                variant="destructive"
-                disabled={!selectedWarranty || voidReason.trim().length < 5 || voidWarrantyMutation.isPending}
-                onClick={() => runAuthorizedWarrantyAction("voidWarranty", () => {
-                  if (selectedWarranty) voidWarrantyMutation.mutate({ id: selectedWarranty.id, reason: voidReason.trim() });
-                })}
-              >
-                {voidWarrantyMutation.isPending ? text("جارٍ الإبطال...", "Voiding...") : text("تأكيد الإبطال", "Confirm voiding")}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* ==================== CREATE CLAIM DIALOG ==================== */}
-      <Dialog open={showCreateClaim} onOpenChange={(open) => { if (!createClaimMutation.isPending) setShowCreateClaim(open); }}>
-        <DialogContent dir={isRtl ? "rtl" : "ltr"} className="max-w-md milon-v8-dialog-body">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Wrench className="w-5 h-5 text-primary" />
-              {text("تسجيل مطالبة ضمان", "Register warranty claim")}</DialogTitle>
-          </DialogHeader>
-          <CreateClaimForm
-            warrantyId={selectedWarranty?.id}
-            onSubmit={(data) => runAuthorizedWarrantyAction("createClaim", () => createClaimMutation.mutate(data))}
-            isLoading={createClaimMutation.isPending}
-            errorMessage={createClaimMutation.error?.message}
-          />
-        </DialogContent>
-      </Dialog>
-
-      {/* ==================== CREATE WARRANTY DIALOG ==================== */}
-      <Dialog open={showCreateWarranty} onOpenChange={(open) => { if (!createWarrantyMutation.isPending) setShowCreateWarranty(open); }}>
-        <DialogContent dir={isRtl ? "rtl" : "ltr"} className="max-w-lg max-h-[85dvh] overflow-y-auto milon-v8-dialog-body">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-primary" />
-              {text("إنشاء ضمان جديد", "Create warranty")}</DialogTitle>
-          </DialogHeader>
-          <CreateWarrantyForm
-            onSubmit={(data) => runAuthorizedWarrantyAction("createWarranty", () => createWarrantyMutation.mutate(data))}
-            isLoading={createWarrantyMutation.isPending}
-            errorMessage={createWarrantyMutation.error?.message}
-          />
-        </DialogContent>
-      </Dialog>
+      <WarrantyDialogs
+        uiCopy={uiCopy} text={text} isRtl={isRtl} permissions={permissions}
+        selectedWarranty={selectedWarranty} setSelectedWarranty={setSelectedWarranty} onDismiss={onDismiss}
+        warrantyTypeLabels={warrantyTypeLabels} durationOptions={durationOptions}
+        canCreateWarranty={canCreateWarranty} canCreateClaim={canCreateClaim}
+        canExtendWarranty={canExtendWarranty} canVoidWarranty={canVoidWarranty}
+        refetchWarranties={refetchWarranties} replacementInventory={replacementInventory}
+        {...dialogState} {...workflow}
+      />
     </CounterPage>
     </div>
-  );
-}
-
-// ============ CREATE CLAIM FORM ============
-export function CreateClaimForm({ warrantyId, onSubmit, isLoading, errorMessage }: { warrantyId: string; onSubmit: (data: any) => void; isLoading: boolean; errorMessage?: string }) {
-  const { text } = useWorkspaceLanguage();
-  const { language } = useWorkspaceLanguage();
-  const problemCategoryLabels = language === "ar" ? PROBLEM_CATEGORY_LABELS : PROBLEM_CATEGORY_EN;
-  const [problemDescription, setProblemDescription] = useState("");
-  const [problemCategory, setProblemCategory] = useState<ProblemCategory>("screen");
-  const [technicianName, setTechnicianName] = useState("");
-  useWorkspaceLeaveGuard(Boolean(problemDescription.trim() || technicianName.trim()), text("لديك مطالبة غير محفوظة. مغادرة الصفحة؟", "You have an unsaved claim. Leave this page?"));
-  const [submitted, setSubmitted] = useState(false);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isLoading) return;
-    setSubmitted(true);
-    if (!problemDescription.trim() || !(problemCategory in PROBLEM_CATEGORY_LABELS)) {
-      toast.error(text("يرجى وصف المشكلة", "Please describe the issue"));
-      return;
-    }
-    onSubmit({
-      warrantyId,
-      problemDescription,
-      problemCategory,
-      technicianName: technicianName || undefined,
-    });
-  };
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-4" aria-busy={isLoading}>
-      <fieldset disabled={isLoading} className="space-y-4 min-w-0">
-      <div>
-        <label htmlFor="warranty-problem-category" className="text-sm font-medium text-foreground mb-1.5 block">{text("تصنيف المشكلة", "Issue category")}</label>
-        <RequiredServiceSelect
-                id="warranty-problem-category"
-                label={text("تصنيف المشكلة", "Issue category")}
-                className="min-h-12 text-base"
-          options={Object.entries(problemCategoryLabels).map(([key, label]) => ({ value: key, label }))}
-          value={problemCategory}
-          onValueChange={(v) => setProblemCategory(v as ProblemCategory)}
-        />
-      </div>
-      <div>
-        <label htmlFor="warranty-claim-problem" className="text-sm font-medium text-foreground mb-1.5 block">{text("وصف المشكلة", "Issue description")}</label>
-        <Textarea
-          id="warranty-claim-problem"
-          aria-invalid={submitted && !problemDescription.trim()}
-          aria-describedby={submitted && !problemDescription.trim() ? "warranty-claim-problem-error" : undefined}
-          value={problemDescription}
-          onChange={(e) => setProblemDescription(e.target.value)}
-          placeholder={text("اشرح المشكلة بالتفصيل...", "Describe the issue in detail...")}
-          className="min-h-[100px] rounded-xl"
-        />
-        {submitted && !problemDescription.trim() && <p id="warranty-claim-problem-error" role="alert" className="text-sm text-[var(--milon-danger)] mt-2">{text("يرجى وصف المشكلة", "Please describe the issue")}</p>}
-      </div>
-      <div>
-        <label htmlFor="warranty-claim-technician" className="text-sm font-medium text-foreground mb-1.5 block">{text("الفني المسؤول (اختياري)", "Assigned technician (optional)")}</label>
-        <Input
-          id="warranty-claim-technician"
-          value={technicianName}
-          onChange={(e) => setTechnicianName(e.target.value)}
-          placeholder={text("اسم الفني", "Technician name")}
-          className="h-12 rounded-xl"
-        />
-      </div>
-      {errorMessage && <p role="alert" className="milon-v8-status--danger rounded-xl p-3 break-words">{errorMessage}</p>}
-      <Button type="submit" disabled={isLoading || !(problemCategory in PROBLEM_CATEGORY_LABELS)} className="counter-action-primary min-h-12 w-full">
-        {isLoading ? text("جاري التسجيل...", "Registering...") : text("تسجيل المطالبة", "Register claim")}
-      </Button>
-      </fieldset>
-    </form>
-  );
-}
-
-// ============ CREATE WARRANTY FORM ============
-export function CreateWarrantyForm({ onSubmit, isLoading, errorMessage }: { onSubmit: (data: any) => void; isLoading: boolean; errorMessage?: string }) {
-  const uiCopy = useDisplayCopy();
-  const { text } = useWorkspaceLanguage();
-  const { language } = useWorkspaceLanguage();
-  const warrantyTypeLabels = language === "ar" ? WARRANTY_TYPE_LABELS : WARRANTY_TYPE_EN;
-  const durationOptions = DURATION_OPTIONS.map((option, index) => ({ ...option, label: text(option.label, DURATION_EN[index]) }));
-  const [saleId, setSaleId] = useState("");
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
-  const [deviceName, setDeviceName] = useState("");
-  const [deviceModel, setDeviceModel] = useState("");
-  const [deviceColor, setDeviceColor] = useState("");
-  const [deviceImei, setDeviceImei] = useState("");
-  const [deviceStorage, setDeviceStorage] = useState("");
-  const [warrantyType, setWarrantyType] = useState<WarrantyType>("comprehensive");
-  const [durationDays, setDurationDays] = useState(30);
-  const [startDate, setStartDate] = useState(businessDate());
-  const [conditions, setConditions] = useState("");
-  const [exclusions, setExclusions] = useState("لا تشمل: السقوط، الماء، الكسر، فتح الجهاز من جهة غير معتمدة");
-  const [submitted, setSubmitted] = useState(false);
-
-  // Search recent sales to auto-fill
-  useWorkspaceLeaveGuard(Boolean(customerName.trim() || deviceName.trim()), text("لديك ضمان غير محفوظ. مغادرة الصفحة؟", "You have an unsaved warranty. Leave this page?"));
-  const [saleSearch, setSaleSearch] = useState("");
-  const { data: salesListResponse } = trpc.sales.list.useQuery();
-  const salesList: any[] = useMemo(() => {
-    if (!salesListResponse) return [];
-    if ('items' in salesListResponse) return (salesListResponse as any).items;
-    return salesListResponse as any[];
-  }, [salesListResponse]);
-
-  const filteredSales = useMemo(() => {
-    if (!saleSearch) return salesList.slice(0, 10);
-    const q = saleSearch.toLowerCase();
-    return salesList.filter((s: any) =>
-      s.customerName?.toLowerCase().includes(q) ||
-      s.invoiceNumber?.toLowerCase().includes(q) ||
-      s.items?.some((item: any) => item.imei?.includes(q) || item.name?.toLowerCase().includes(q))
-    ).slice(0, 10);
-  }, [salesList, saleSearch]);
-
-  const selectSale = (sale: any) => {
-    setSaleId(sale.id);
-    setCustomerName(sale.customerName || "");
-    setCustomerPhone(sale.customerPhone || "");
-    setStartDate(sale.saleDate || businessDate());
-    // Auto-fill from first phone item
-    const phoneItem = sale.items?.find((i: any) => i.productType === "phone") || sale.items?.[0];
-    if (phoneItem) {
-      setDeviceName(phoneItem.name || "");
-      setDeviceModel(phoneItem.model || "");
-      setDeviceColor(phoneItem.color || "");
-      setDeviceImei(phoneItem.imei || "");
-      setDeviceStorage(phoneItem.storage || "");
-    }
-    // Auto-fill warranty days from sale
-    if (sale.warrantyDays && sale.warrantyDays > 0) {
-      setDurationDays(sale.warrantyDays);
-    }
-    setSaleSearch("");
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isLoading) return;
-    setSubmitted(true);
-    if (!customerName.trim() || !deviceName.trim() || !(warrantyType in WARRANTY_TYPE_LABELS) || !Number.isInteger(durationDays) || durationDays < 1) {
-      toast.error(text("يرجى ملء الحقول المطلوبة", "Please fill in the required fields"));
-      return;
-    }
-    onSubmit({
-      saleId: saleId || `manual-${Date.now()}`,
-      customerName,
-      customerPhone: customerPhone || undefined,
-      deviceName,
-      deviceModel: deviceModel || undefined,
-      deviceColor: deviceColor || undefined,
-      deviceImei: deviceImei || undefined,
-      deviceStorage: deviceStorage || undefined,
-      warrantyType,
-      startDate,
-      durationDays,
-      conditions: conditions || undefined,
-      exclusions: exclusions || undefined,
-    });
-  };
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-4" aria-busy={isLoading}>
-      <fieldset disabled={isLoading} className="space-y-4 min-w-0">
-      {/* Sale Search */}
-      <div>
-        <label htmlFor="warranty-sale-search" className="text-sm font-medium text-foreground mb-1.5 block">{text("ربط بعملية بيع (اختياري)", "Link a sale (optional)")}</label>
-        <Input id="warranty-sale-search"
-          value={saleSearch}
-          onChange={(e) => setSaleSearch(e.target.value)}
-          placeholder={text("ابحث بالفاتورة، اسم العميل، أو IMEI...", "Search by invoice, customer name or IMEI...")}
-          className="h-12 rounded-xl"
-        />
-        {saleSearch && filteredSales.length > 0 && (
-          <div className="mt-1 bg-card border border-border rounded-xl max-h-[150px] overflow-y-auto">
-            {filteredSales.map((sale: any) => (
-              <button
-                key={sale.id}
-                type="button"
-                className="block w-full border-b border-border p-2 text-start text-sm last:border-0 hover:bg-[var(--milon-hover)]"
-                onClick={() => selectSale(sale)}
-              >
-                <span className="font-mono text-xs text-muted-foreground">{sale.invoiceNumber}</span>
-                <span className="mx-2">•</span>
-                <span>{sale.customerName}</span>
-                <span className="mx-2">•</span>
-                <span className="text-xs text-muted-foreground">{formatDate(sale.saleDate)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {saleId && <p className="milon-v8-muted">{text("مرجع البيع المختار", "Selected sale reference")}: <bdi>{salesList.find((sale: any) => sale.id === saleId)?.invoiceNumber || saleId}</bdi></p>}
-
-      {/* Customer Info */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="warranty-customer-name" className="text-sm font-medium text-foreground mb-1.5 block">{text("اسم العميل *", "Customer name *")}</label>
-          <Input id="warranty-customer-name" aria-invalid={submitted && !customerName.trim()} aria-describedby={submitted && !customerName.trim() ? "warranty-required-error" : undefined} value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="h-12 rounded-xl" required />
-        </div>
-        <div>
-          <label htmlFor="warranty-customer-phone" className="text-sm font-medium text-foreground mb-1.5 block">{text("رقم الهاتف", "Phone number")}</label>
-          <Input id="warranty-customer-phone" dir="ltr" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="h-12 rounded-xl" />
-        </div>
-      </div>
-
-      {/* Device Info */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="warranty-device-name" className="text-sm font-medium text-foreground mb-1.5 block">{text("اسم الجهاز *", "Device name *")}</label>
-          <Input id="warranty-device-name" aria-invalid={submitted && !deviceName.trim()} aria-describedby={submitted && !deviceName.trim() ? "warranty-required-error" : undefined} value={deviceName} onChange={(e) => setDeviceName(e.target.value)} className="h-12 rounded-xl" required />
-        </div>
-        <div>
-          <label htmlFor="warranty-device-model" className="text-sm font-medium text-foreground mb-1.5 block">{text("الموديل", "Model")}</label>
-          <Input id="warranty-device-model" value={deviceModel} onChange={(e) => setDeviceModel(e.target.value)} className="h-12 rounded-xl" />
-        </div>
-        <div>
-          <label htmlFor="warranty-device-imei" className="text-sm font-medium text-foreground mb-1.5 block">IMEI</label>
-          <Input id="warranty-device-imei" dir="ltr" value={deviceImei} onChange={(e) => setDeviceImei(e.target.value)} className="h-12 rounded-xl font-mono" />
-        </div>
-        <div>
-          <label htmlFor="warranty-device-color" className="text-sm font-medium text-foreground mb-1.5 block">{text("اللون", "Color")}</label>
-          <Input id="warranty-device-color" value={deviceColor} onChange={(e) => setDeviceColor(e.target.value)} className="h-12 rounded-xl" />
-        </div>
-      </div>
-
-      {/* Warranty Details */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="warranty-type" className="text-sm font-medium text-foreground mb-1.5 block">{text("نوع الضمان", "Warranty type")}</label>
-          <RequiredServiceSelect
-                id="warranty-type"
-                label={text("نوع الضمان", "Warranty type")}
-                className="min-h-12 text-base"
-            options={Object.entries(warrantyTypeLabels).map(([key, label]) => ({ value: key, label }))}
-            value={warrantyType}
-            onValueChange={(v) => setWarrantyType(v as WarrantyType)}
-          />
-        </div>
-        <div>
-          <label htmlFor="warranty-duration" className="text-sm font-medium text-foreground mb-1.5 block">{text("مدة الضمان", "Warranty duration")}</label>
-          <RequiredServiceSelect
-                id="warranty-duration"
-                label={text("مدة الضمان", "Warranty duration")}
-                className="min-h-12 text-base"
-            options={durationOptions.map(opt => ({ value: String(opt.value), label: opt.label }))}
-            value={String(durationDays)}
-            onValueChange={(v) => setDurationDays(Number(v))}
-          />
-        </div>
-        <div>
-          <label htmlFor="warranty-start-date" className="text-sm font-medium text-foreground mb-1.5 block">{text("تاريخ البدء", "Start date")}</label>
-          <Input id="warranty-start-date" dir="ltr" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-12 rounded-xl" />
-        </div>
-        <div>
-          <label htmlFor="warranty-device-storage" className="text-sm font-medium text-foreground mb-1.5 block">{text("التخزين", "Storage")}</label>
-          <Input id="warranty-device-storage" dir="ltr" value={deviceStorage} onChange={(e) => setDeviceStorage(e.target.value)} placeholder="128GB" className="h-12 rounded-xl" />
-        </div>
-      </div>
-
-      {/* Conditions */}
-      <div>
-        <label htmlFor="warranty-conditions" className="text-sm font-medium text-foreground mb-1.5 block">{text("الشروط", "Conditions")}</label>
-        <Textarea id="warranty-conditions" lang="ar" dir="rtl" value={conditions} onChange={(e) => setConditions(e.target.value)} placeholder={uiCopy("ما تشمله الضمان...")} className="min-h-[60px] rounded-xl" />
-      </div>
-      <div>
-        <label htmlFor="warranty-exclusions" className="text-sm font-medium text-foreground mb-1.5 block">{text("الاستثناءات", "Exclusions")}</label>
-        <Textarea id="warranty-exclusions" lang="ar" dir="rtl" value={exclusions} onChange={(e) => setExclusions(e.target.value)} className="min-h-[60px] rounded-xl" />
-      </div>
-
-      <p className="milon-v8-muted">{text("الشروط والاستثناءات القانونية متاحة بالعربية.", "Legal conditions and exclusions are available in Arabic.")}</p>
-      {submitted && (!customerName.trim() || !deviceName.trim()) && <p role="alert" id="warranty-required-error" className="text-sm text-[var(--milon-danger)]">{text("يرجى ملء الحقول المطلوبة", "Please fill in the required fields")}</p>}
-      {errorMessage && <p role="alert" className="milon-v8-status--danger rounded-xl p-3 break-words">{errorMessage}</p>}
-      <Button type="submit" disabled={isLoading || !(warrantyType in WARRANTY_TYPE_LABELS) || !Number.isInteger(durationDays) || durationDays < 1} className="counter-action-primary min-h-12 w-full">
-        {isLoading ? text("جاري الإنشاء...", "Creating...") : text("إنشاء الضمان", "Create warranty")}
-      </Button>
-      </fieldset>
-    </form>
   );
 }

@@ -44,6 +44,7 @@ export async function searchCustomerDirectory(
   database: DirectoryDatabase,
   storeId: string,
   input: CustomerDirectorySearchInput,
+  alias?: import("drizzle-orm").SQL,
 ): Promise<CustomerDirectorySearchResult> {
   const nameKey = customerNameKey(input.query);
   if (!nameKey) return { items: [], exactNameCount: 0, hasMore: false };
@@ -53,6 +54,7 @@ export async function searchCustomerDirectory(
   // Do not perform unbounded leading-wildcard scans over all tenant profiles.
   const match = or(
     sql`${storeCustomers.nameKey} LIKE ${`${escapeCustomerLike(nameKey)}%`} ESCAPE '!'`,
+    alias, eq(storeCustomers.id, input.query.trim()),
     phoneKey ? sql`${storeCustomers.phoneKey} LIKE ${`${escapeCustomerLike(phoneKey)}%`} ESCAPE '!'` : undefined,
     sql`${storeCustomers.publicCode} LIKE ${`${escapeCustomerLike(input.query.trim().toUpperCase())}%`} ESCAPE '!'`,
   );
@@ -88,6 +90,7 @@ export async function createDirectoryCustomer(
   storeId: string,
   input: CreatePayload,
   actorId?: string,
+  checkParties = false,
 ): Promise<CustomerDirectoryItem> {
   const phone = input.phone || null;
   const note = input.note || null;
@@ -118,7 +121,7 @@ export async function createDirectoryCustomer(
             if (replay.payloadHash !== payloadHash) throw new TRPCError({ code: "CONFLICT", message: "استُخدم معرّف الطلب لبيانات مختلفة. استخدم طلباً جديداً." });
             return { id: replay.id, publicCode: replay.publicCode, name: replay.name, phone: replay.phone, note: replay.note };
           }
-          reviewed = await requireDirectoryDecision(transaction, storeId, actorId, input);
+          reviewed = await requireDirectoryDecision(transaction, storeId, actorId, input, checkParties);
         }
         // INSERT obtains the unique create-key lock. The no-op never overwrites
         // the first payload. Unlike pre-read/insert, this survives concurrent
@@ -180,6 +183,14 @@ export async function readDirectoryCustomer(database: DirectoryDatabase, storeId
   return { ...profile, version: directoryProfileVersion(profile) };
 }
 
+/** Intake selection is an exact same-store read, not permission to open profile details. */
+export async function readMaintenanceDirectoryCustomer(database: DirectoryDatabase, storeId: string, id: string) {
+  const [profile] = await database.select({ id: itemFields.id, publicCode: itemFields.publicCode, name: itemFields.name, phone: itemFields.phone })
+    .from(storeCustomers).where(and(eq(storeCustomers.storeId, storeId), eq(storeCustomers.id, id))).limit(1);
+  if (!profile) throw new TRPCError({ code: "NOT_FOUND", message: "ملف الزبون غير متاح" });
+  return { id: profile.id, publicCode: profile.publicCode, name: profile.name, phone: profile.phone };
+}
+
 /** Exact-phone lookup is store-wide and independently paginated, never a suggestion-page heuristic. */
 export async function exactDirectoryPhone(database: DirectoryDatabase, storeId: string, input: z.input<typeof customerDirectoryExactPhoneSchema>) {
   const key = customerPhoneKey(input.phone);
@@ -194,7 +205,7 @@ export async function exactDirectoryPhone(database: DirectoryDatabase, storeId: 
   return { items: rows.slice(0, CUSTOMER_DIRECTORY_PAGE_SIZE), total: Number(totals[0]?.total ?? 0), hasMore: rows.length > CUSTOMER_DIRECTORY_PAGE_SIZE };
 }
 
-export async function updateDirectoryCustomer(database: DirectoryDatabase, storeId: string, userId: string, input: z.output<typeof customerDirectoryUpdateSchema>) {
+export async function updateDirectoryCustomer(database: DirectoryDatabase, storeId: string, userId: string, input: z.output<typeof customerDirectoryUpdateSchema>, rights?: import('./customerIdentityGuard').IdentityPartyRights) {
   return database.transaction(async transaction => {
     const [store] = await transaction.select({ id: stores.id, owner: stores.ownerOpenId }).from(stores)
       .where(and(eq(stores.id, storeId), eq(stores.isActive, true))).limit(1).for("update");
@@ -215,7 +226,7 @@ export async function updateDirectoryCustomer(database: DirectoryDatabase, store
     // Historical duplicates must not prevent a note-only change. Never rewrite another profile.
     const identityChanged = customerNameKey(profile.name) !== customerNameKey(updated.name) ||
       customerPhoneKey(profile.phone || "") !== customerPhoneKey(updated.phone || "");
-    const decision = identityChanged ? await requireDirectoryDecision(transaction, storeId, userId, input) : null;
+    const decision = identityChanged ? await requireDirectoryDecision(transaction, storeId, userId, input, rights ?? false) : null;
     await transaction.update(storeCustomers).set({ name: updated.name, nameKey: customerNameKey(updated.name), phone: updated.phone, phoneKey: updated.phone ? customerPhoneKey(updated.phone) : null, note: updated.note })
       .where(and(eq(storeCustomers.storeId, storeId), eq(storeCustomers.id, profile.id)));
     // Same transaction as the edit: a missing audit write cannot silently succeed.

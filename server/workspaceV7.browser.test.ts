@@ -253,6 +253,14 @@ describe("Workspace v7 source contracts", () => {
       ts.ScriptTarget.Latest,
       true
     );
+    expect(source).toContain('from "./v5containerSalesModel"');
+    const model = ts.createSourceFile('model.ts', readFileSync(resolve(process.cwd(),'client/src/hooks/v5containerSalesModel.ts'),'utf8'), ts.ScriptTarget.Latest, true);
+    const build = model.statements.find(n=>ts.isFunctionDeclaration(n) && n.name?.text==='buildSalesUpdatePayload') as ts.FunctionDeclaration;
+    expect(build.body!.statements).toHaveLength(1);
+    const output = (build.body!.statements[0] as ts.ReturnStatement).expression as ts.ObjectLiteralExpression;
+    expect(ts.isObjectLiteralExpression(output)).toBe(true);
+    const fields = output.properties.map(p=>p.getText(model).replace(/\s+/g,''));
+    expect(fields).toEqual(['id','sellerName:data.sellerName','customerName:data.customerName','customerPhone:data.customerPhone','saleDate:data.saleDate','warrantyPeriod:data.warrantyPeriod','warrantyDays:data.warrantyDays||0','warrantyNotes:data.warrantyNotes']);
     const payloads: Record<string, string[]> = {};
     const visit = (node: ts.Node) => {
       if (
@@ -264,13 +272,15 @@ describe("Workspace v7 source contracts", () => {
             ts.isCallExpression(child) &&
             ts.isPropertyAccessExpression(child.expression) &&
             ["mutate", "mutateAsync"].includes(child.expression.name.text) &&
-            child.arguments[0] &&
-            ts.isObjectLiteralExpression(child.arguments[0])
-          )
-            payloads[node.name.getText(file)] =
-              child.arguments[0].properties.map(prop =>
-                prop.getText(file).replace(/\s+/g, "")
-              );
+            child.arguments[0]
+          ) {
+            const key = node.name.getText(file);
+            expect(payloads[key]).toBeUndefined();
+            expect(child.expression.getText(file)).toBe(key==='updateEntry'?'updateMutation.mutate':'updateMutation.mutateAsync');
+            expect(child.arguments).toHaveLength(1);
+            expect(child.arguments[0].getText(file)).toBe('buildSalesUpdatePayload(id, data)');
+            payloads[key] = [...fields];
+          }
           ts.forEachChild(child, capture);
         };
         capture(node);

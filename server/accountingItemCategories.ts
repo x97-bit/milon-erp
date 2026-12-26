@@ -1,3 +1,5 @@
+import { compareInvoiceItemIds, cumulativeInvoiceShare } from "./invoiceRevenueMath";
+
 /** DB-free merchandise accounting. All IQD source amounts are stored integers. */
 export const accountingItemCategoryKeys = ["phones", "accessories", "spareParts", "other", "unknown", "invoiceAdjustments"] as const;
 export type AccountingItemCategory = typeof accountingItemCategoryKeys[number];
@@ -27,16 +29,12 @@ export function accountingCategoryFor(productType?: string | null): AccountingIt
 }
 const emptyCategory = () => ({ revenue: 0, returns: 0, netRevenue: 0, cost: 0, returnedCost: 0, netCost: 0, quantity: 0, returnedQuantity: 0, lineCount: 0, invoiceCount: 0, legacyCount: 0 });
 /** Cumulative rational rounding matches the return allocator; shares telescope exactly. */
-function roundedShare(gross: number, total: number, base: number) {
-  const sign = total < 0 ? -1 : 1;
-  const numerator = BigInt(gross) * BigInt(Math.abs(total));
-  return sign * Number((numerator * 2n + BigInt(base)) / (BigInt(base) * 2n));
-}
+const roundedShare = cumulativeInvoiceShare;
 export function buildAccountingItemBreakdown(
   invoiceRows: AccountingInvoiceRow[], returnRows: AccountingReturnRow[], legacyRows: AccountingLegacyRow[],
 ) {
   const categories = Object.fromEntries(accountingItemCategoryKeys.map(key => [key, emptyCategory()])) as Record<AccountingItemCategory, ReturnType<typeof emptyCategory>>;
-  const diagnostics = { unclassifiedLines: 0, invoicesWithoutItems: 0, excludedLegacyRows: 0, missingReturnItems: 0, legacyMissingCosts: 0, legacyCostBasis: "stored_legacy_inventory_purchase_price" as const };
+  const diagnostics = { missingLineCosts: 0, unclassifiedLines: 0, invoicesWithoutItems: 0, excludedLegacyRows: 0, missingReturnItems: 0, legacyMissingCosts: 0, legacyCostBasis: "stored_legacy_inventory_purchase_price" as const };
   const invoices = new Map<string, AccountingInvoiceRow[]>();
   for (const row of invoiceRows) {
     if (!row.invoiceId) continue;
@@ -49,7 +47,7 @@ export function buildAccountingItemBreakdown(
     invoiceRevenue += total; invoiceRevenueUSD += number(rows[0].invoiceRevenueUSD);
     // Join multiplicity must not duplicate an immutable invoice line.
     const lines = [...new Map(rows.filter(row => row.itemId).map(row => [row.itemId!, row])).values()]
-      .sort((a, b) => a.itemId!.localeCompare(b.itemId!));
+      .sort((a, b) => compareInvoiceItemIds(a.itemId!, b.itemId!));
     if (lines.length === 0) diagnostics.invoicesWithoutItems++;
     const gross = (row: AccountingInvoiceRow) => Math.max(0, number(row.priceDinar)) * Math.max(0, number(row.quantity));
     // Stored invoice total is already discounted; allocating it avoids a second
@@ -64,6 +62,7 @@ export function buildAccountingItemBreakdown(
       const next = position + gross(row);
       category.revenue += base > 0 ? roundedShare(next, total, base) - roundedShare(position, total, base) : 0;
       position = next;
+      if (row.purchaseCostDinar == null) diagnostics.missingLineCosts++;
       category.cost += number(row.purchaseCostDinar) * Math.max(0, number(row.quantity));
       category.quantity += Math.max(0, number(row.quantity));
       category.lineCount++;
@@ -81,6 +80,7 @@ export function buildAccountingItemBreakdown(
     if (!row.returnId || seenReturns.has(row.returnId)) continue;
     seenReturns.add(row.returnId); returnsCount++;
     if (!row.itemId) diagnostics.missingReturnItems++;
+    else if (row.purchaseCostDinar == null) diagnostics.missingLineCosts++;
     const category = categories[row.itemId ? accountingCategoryFor(row.productType) : "unknown"];
     category.returns += number(row.refundAmountDinar);
     refundsUSD += number(row.refundAmountUSD);

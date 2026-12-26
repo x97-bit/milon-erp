@@ -34,6 +34,7 @@ import { pickEffectiveSubscription } from "./subscriptionEffective";
 import { subscriptionAccessStatus } from "./subscriptionAccess";
 import { eq } from "drizzle-orm";
 import { isPinnedPlatformOwner, platformAccountGuardsEnabled } from "./platformIdentity";
+import { notifyCommittedBusinessMutation } from "./businessFreshness";
 
 // ==================== CONTEXT TYPE ====================
 export interface TRPCContext {
@@ -303,7 +304,11 @@ const hasActiveSubscription = middleware(async ({ ctx, next }) => {
 // ==================== PROTECTED PROCEDURE ====================
 // Requires valid JWT token + active subscription
 // ctx.user is guaranteed to have: userId, storeId, role, name
-export const protectedProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(hasActiveSubscription);
+const businessCommitHints = middleware(({ ctx, path, type, next }) =>
+  notifyCommittedBusinessMutation(
+    ctx.user && !["admin", "root"].includes(ctx.user.role) ? ctx.user.storeId : undefined, path, type, next,
+  ));
+export const protectedProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(hasActiveSubscription).use(businessCommitHints);
 
 // Live session without the subscription gate: for session/profile endpoints
 // that must still answer when the store's subscription has ended.
@@ -337,7 +342,7 @@ const isStoreAdmin = middleware(async ({ ctx, next }) => {
 
 // ==================== STORE ADMIN PROCEDURE ====================
 // Requires store_admin or admin role - for store-level management (user management, settings)
-export const storeAdminProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(isStoreAdmin).use(hasActiveSubscription);
+export const storeAdminProcedure = t.procedure.use(isAuthenticated).use(hasLivePrincipal).use(isStoreAdmin).use(hasActiveSubscription).use(businessCommitHints);
 
 // Keep legacy name for backward compatibility
 export const adminProcedure = storeAdminProcedure;

@@ -1,3 +1,4 @@
+import { serviceDepositTotal, eventMetadata } from "./maintenanceFinancialRules";
 import { businessDate } from "../shared/businessDate";
 import { isMaintenanceCostUnrecorded } from "../shared/simpleMaintenance";
 export type MaintenanceAnalyticsRepair = {
@@ -29,6 +30,7 @@ export type MaintenanceAnalyticsEvent = {
   eventType: string;
   toStatus?: string | null;
   createdAt: Date | string;
+  metadata?: string | null;
 };
 
 export type MaintenanceAnalyticsEstimate = {
@@ -158,7 +160,8 @@ export function buildMaintenanceAnalytics(input: {
   }
 
   const periodReceived = input.repairs.filter((repair) => inRange(repair.receivedDate, input.startDate, input.endDate));
-  const periodCompleted = input.repairs.filter((repair) => inRange(repair.completedDate, input.startDate, input.endDate));
+  const historicalCompleted = input.repairs.filter((repair) => inRange(repair.completedDate, input.startDate, input.endDate));
+  const periodCompleted = historicalCompleted.filter(repair => ["completed", "delivered"].includes(repair.status));
   const periodDelivered = input.repairs.filter((repair) => inRange(repair.deliveredAt, input.startDate, input.endDate));
   const activeRepairs = input.repairs.filter((repair) => ACTIVE_STAGES.has(repair.status as MaintenanceStageKey));
 
@@ -259,6 +262,13 @@ export function buildMaintenanceAnalytics(input: {
     if (isMaintenanceCostUnrecorded(repair.workflowTemplateSnapshot)) missingCostCount += 1;
   }
   const activeRepairIds = new Set(activeRepairs.map((repair) => repair.id));
+  for (const event of input.events) {
+    if (!["service_deposit", "service_deposit_refund"].includes(event.eventType)) continue;
+    const m = eventMetadata(event);
+    const amount = event.eventType === "service_deposit" ? m.amountIqd : -m.amountIqd;
+    if (inRange(m.effectiveDate || event.createdAt, input.startDate, input.endDate)) depositCollectionsInPeriod += amount;
+    if (activeRepairIds.has(event.maintenanceId)) currentNetDeposits += amount;
+  }
   for (const request of input.partRequests) {
     const deposit = Number(request.depositAmount || 0);
     const refund = Number(request.depositRefundAmount || 0);
@@ -284,13 +294,16 @@ export function buildMaintenanceAnalytics(input: {
   for (const repair of input.repairs) {
     if (repair.status === "completed") {
       const repairDeposits = input.partRequests.filter((request) => request.externalMaintenanceId === repair.id).reduce((sum, request) => sum + Math.max(0, Number(request.depositAmount || 0) - Number(request.depositRefundAmount || 0)), 0);
-      outstandingCollections += Math.max(0, Number(repair.chargeAmount || 0) - repairDeposits);
+      outstandingCollections += Math.max(0, Number(repair.chargeAmount || 0) - repairDeposits - serviceDepositTotal(input.events.filter(e => e.maintenanceId === repair.id)));
     }
   }
   for (const repair of periodDelivered) {
+    const delivery = input.events.find(e => e.maintenanceId === repair.id && e.eventType === "delivered");
+    const deliveryMeta = delivery ? eventMetadata(delivery) : null;
+    if (deliveryMeta?.allocations) { deliveryCollectionsInPeriod += Number(deliveryMeta.amountCollected || 0); continue; }
     if (repair.paymentMethod === "credit") continue;
     const repairDeposits = input.partRequests.filter((request) => request.externalMaintenanceId === repair.id).reduce((sum, request) => sum + Math.max(0, Number(request.depositAmount || 0) - Number(request.depositRefundAmount || 0)), 0);
-    deliveryCollectionsInPeriod += Math.max(0, Number(repair.chargeAmount || 0) - repairDeposits);
+    deliveryCollectionsInPeriod += Math.max(0, Number(repair.chargeAmount || 0) - repairDeposits - serviceDepositTotal(input.events.filter(e => e.maintenanceId === repair.id)));
   }
   const warrantyAlternativeCost = input.warrantyClaims.filter((claim) => ["replaced", "refunded"].includes(claim.resolution || "") && inRange(claim.resolvedDate, input.startDate, input.endDate)).reduce((sum, claim) => sum + Number(claim.costDinar || 0), 0);
   // An unrecorded manual part cost is unknown, never zero: profit is withheld (null) rather than overstated.
@@ -299,7 +312,7 @@ export function buildMaintenanceAnalytics(input: {
   return {
     period: { startDate: input.startDate, endDate: input.endDate },
     asOf: input.now.toISOString(),
-    counts: { received: periodReceived.length, completed: periodCompleted.length, delivered: periodDelivered.length, active: activeRepairs.length },
+    counts: { received: periodReceived.length, completed: periodCompleted.length, historicalCompleted: historicalCompleted.length, delivered: periodDelivered.length, active: activeRepairs.length },
     service: {
       onTimeRate: percent(onTimeCompleted, completedWithTarget.length), onTimeCompleted, completedWithTarget: completedWithTarget.length,
       estimateAcceptanceRate: percent(acceptedEstimates, decidedEstimates.length), acceptedEstimates, decidedEstimates: decidedEstimates.length,

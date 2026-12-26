@@ -324,8 +324,14 @@ describe("finance navigation 20261210 — synthetic UI only", () => {
   });
   it("FIN-04 also removes blocked next-step links from empty accounting overview", async () => {
     state.grants = new Set(["accounting"]);
-    state.data["accounting.overview"] = undefined;
+    state.data["accounting.overview"] = {
+      revenue: { total: 0, phonesUSD: 0 },
+      costs: { purchases: 0, accessories: 0, externalMaintenance: 0, expenses: 0 },
+      profit: { gross: 0, net: 0 }, counts: {}, returns: { count: 0 },
+    };
     await render(Accounting, "/accounting");
+    expect(container!.textContent).toContain("No financial activity for the selected period");
+    expect(container!.querySelector('[data-accounting-report-failure]')).toBeNull();
     expect(container!.querySelector('a[href="/new-sale"]')).toBeNull();
     expect(container!.querySelector('a[href="/inventory"]')).toBeNull();
     state.grants = new Set(["accounting", "newSale", "inventory"]);

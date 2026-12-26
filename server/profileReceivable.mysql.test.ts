@@ -84,9 +84,14 @@ describe.skipIf(!target)("profile receivable ownership on isolated MySQL", () =>
     await debtRouter.createCaller(ctx(B)).create(manual(F));
     await expect(debts.create(manual(F))).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(debts.create(manual(P, "USD", 30))).rejects.toMatchObject({ code: "CONFLICT" });
-    await expect(debts.create({ ...manual(), direction: "payable" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A saved person may be both creditor and debtor. The historical BAD_REQUEST
+    // expectation incorrectly treated the profile as receivable-only. Payables
+    // are separate obligations and must never absorb the checkout account.
+    const payable = await debts.create({ ...manual(), direction: "payable" });
+    expect(await rows()).toContainEqual(expect.objectContaining({ id: payable.id, customer_profile_id: P, direction: "payable", remaining_amount: "20000.00" }));
+    await expect(debts.create({ ...manual(F), direction: "payable" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(debts.create({ customerName: "Test person", totalAmount: 1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await rows()).toHaveLength(3);
+    expect(await rows()).toHaveLength(4);
     expect(await debts.stats()).toMatchObject({ remainingIQD: 40000, remainingUSD: 130.25 });
   });
   it("looks up an exact saved profile beyond the recent list, not its namesake or a foreign profile", async () => {

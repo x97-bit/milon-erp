@@ -73,7 +73,8 @@ beforeEach(() => {
   Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
   state.language = "en"; state.gate = "open"; state.canViewDebts = true;
   state.accountLoading = false; state.accountError = false; state.accounts = []; state.queryInputs = [];
-  submit = vi.fn(() => false);
+  // A structured server refusal is safe to edit; false is an uncertain receipt.
+  submit = vi.fn(() => { throw Object.assign(new Error("Synthetic stock refusal"), { data: { code: "CONFLICT" } }); });
   sessionStorage.setItem("authDisplayName", "Synthetic cashier");
 });
 afterEach(async () => {
@@ -192,7 +193,10 @@ describe("Partial-sale UI", () => {
   });
   it("keeps Home filter/labels and amount mapping truthful without modifying preserved money logic or store identity", () => {
     const home = readFileSync("client/src/pages/Home.tsx", "utf8");
-    const store = readFileSync("client/src/hooks/useSalesStore.ts", "utf8");
+    const hook = readFileSync("client/src/hooks/useSalesStore.ts", "utf8");
+    expect(hook).toContain('from "./v5containerSalesModel"');
+    expect(hook).toContain('return projectSalesEntries(salesData,');
+    const store = readFileSync("client/src/hooks/v5containerSalesModel.ts", "utf8");
     expect(home).toContain('<option value="partial">{text("جزئي", "Partial")}</option>');
     expect(home).toContain('partial: text("جزئي", "Partial")');
     expect(home).toContain("saleType: saleTypeFilter");

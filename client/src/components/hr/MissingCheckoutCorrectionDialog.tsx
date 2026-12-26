@@ -1,5 +1,5 @@
 import { Spinner } from "@/components/ui/spinner";
-import { useDisplayCopy } from "@/lib/displayCopy";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -40,9 +40,13 @@ function nextCalendarDate(value: string): string {
  */
 export function MissingCheckoutCorrectionDialog({ target, onClose, onCorrected }: Props) {
   const uiCopy = useDisplayCopy();
+  const locale = useDisplayLocale();
+  const statusCopy = (ar: string, en: string, ckb: string) => locale === "en" ? en : locale === "ckb" ? ckb : ar;
   const [checkoutDate, setCheckoutDate] = useState("");
   const [checkOutTime, setCheckOutTime] = useState("");
   const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [savedTargetKey, setSavedTargetKey] = useState<string | null>(null);
   const submitting = useRef(false);
   const currentTargetKey = target ? `${target.employeeId}:${target.date}` : "";
   const currentTargetKeyRef = useRef(currentTargetKey);
@@ -54,16 +58,21 @@ export function MissingCheckoutCorrectionDialog({ target, onClose, onCorrected }
     setCheckoutDate(target.date);
     setCheckOutTime("");
     setReason("");
+    setBusy(false);
+    setSavedTargetKey(null);
     submitting.current = false;
-  }, [target]);
+    // A replacement object for the same employee/day must not unlock a saved write.
+  }, [currentTargetKey]);
 
   const correction = trpc.attendance.admin.correctMissingCheckout.useMutation({
     onError: (error) => toast.error(error.message || uiCopy("تعذر حفظ تصحيح الانصراف")),
   });
 
   const open = Boolean(target);
+  const saved = savedTargetKey === currentTargetKey;
+  const locked = correction.isPending || busy || saved;
   const submit = async () => {
-    if (!target || correction.isPending || submitting.current) return;
+    if (!target || locked || submitting.current) return;
     const submittedTargetKey = `${target.employeeId}:${target.date}`;
     const safeReason = reason.trim();
     if (!DATE.test(target.date) || !DATE.test(checkoutDate) || (checkoutDate !== target.date && checkoutDate !== nextCalendarDate(target.date))) {
@@ -79,34 +88,66 @@ export function MissingCheckoutCorrectionDialog({ target, onClose, onCorrected }
       return;
     }
     submitting.current = true;
+    setBusy(true);
     try {
-      await correction.mutateAsync({
+      const result = await correction.mutateAsync({
         employeeId: target.employeeId,
         date: target.date,
         checkoutDate,
         checkOutTime,
         reason: safeReason,
       });
-      await Promise.all([
-        utils.hr.attendance.invalidate(),
-        utils.hr.payroll.invalidate(),
-        utils.attendance.admin.overview.invalidate(),
-      ]);
-      await onCorrected();
-      // A parent refresh can replace the target while this request is in flight.
-      // Never let the older response close or announce success for that newer day.
+      // Persistence is confirmed by the mutation, not by the secondary refresh.
+      // An old response must never announce success or close a newer target.
       if (currentTargetKeyRef.current !== submittedTargetKey) return;
-      toast.success(uiCopy("تم اعتماد تصحيح الانصراف كسجل إداري منفصل"));
+      setSavedTargetKey(submittedTargetKey);
+      if (result.syncPending) {
+        toast.warning(statusCopy(
+          "تصحيح الانصراف محفوظ كسجل إداري منفصل. تحديث سجل الاحتساب قيد المزامنة؛ لا تعِد اعتماد التصحيح.",
+          "Checkout correction saved as a separate administrative record. The attendance calculation record is still syncing; do not submit the correction again.",
+          "ڕاستکردنەوەی دەرچوون وەک تۆمارێکی کارگێڕیی جیاواز پاشەکەوت کرا. نوێکردنەوەی تۆماری ژماردنی ئامادەبوون هێشتا لە هاوکاتکردندایە؛ ڕاستکردنەوەکە دووبارە مەکەرەوە.",
+        ));
+      } else {
+        toast.success(statusCopy(
+          "تم اعتماد تصحيح الانصراف كسجل إداري منفصل",
+          "Checkout correction saved as a separate administrative record",
+          "ڕاستکردنەوەی دەرچوون وەک تۆمارێکی کارگێڕیی جیاواز پاشەکەوت کرا",
+        ));
+      }
+      // Attempt every read refresh, including when an invalidation throws synchronously.
+      const refreshes = await Promise.allSettled([
+        Promise.resolve().then(() => utils.hr.attendance.invalidate(undefined, undefined, { throwOnError: true })),
+        Promise.resolve().then(() => utils.hr.payroll.invalidate(undefined, undefined, { throwOnError: true })),
+        Promise.resolve().then(() => utils.attendance.admin.overview.invalidate(undefined, undefined, { throwOnError: true })),
+      ]);
+      if (currentTargetKeyRef.current !== submittedTargetKey) return;
+      let refreshFailed = refreshes.some((refresh) => refresh.status === "rejected");
+      try {
+        await onCorrected();
+      } catch {
+        refreshFailed = true;
+      }
+      if (currentTargetKeyRef.current !== submittedTargetKey) return;
+      if (refreshFailed) {
+        toast.warning(statusCopy(
+          "تصحيح الانصراف محفوظ، لكن تعذر تحديث العرض. حدّث النتائج لاحقاً؛ لا تعِد اعتماد التصحيح.",
+          "Checkout correction saved, but the view could not refresh. Refresh the results later; do not submit the correction again.",
+          "ڕاستکردنەوەی دەرچوون پاشەکەوت کرا، بەڵام پیشاندانەکە نوێ نەکرایەوە. دواتر ئەنجامەکان نوێ بکەرەوە؛ ڕاستکردنەوەکە دووبارە مەکەرەوە.",
+        ));
+      }
       onClose();
     } catch {
-      // The mutation error is rendered as a toast. The dialog stays open as a safe retry action.
+      // Only mutation failure leaves an unsaved form; its onError owns the error toast.
     } finally {
-      submitting.current = false;
+      if (currentTargetKeyRef.current === submittedTargetKey) {
+        submitting.current = false;
+        setBusy(false);
+      }
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(value) => { if (!value && !correction.isPending) onClose(); }}>
+    <Dialog open={open} onOpenChange={(value) => { if (!value && !correction.isPending && !busy) onClose(); }}>
       <DialogContent className="max-w-lg" dir="rtl" aria-describedby="missing-checkout-description">
         <DialogHeader>
           <DialogTitle>{uiCopy("اعتماد انصراف مفقود")}</DialogTitle>
@@ -121,24 +162,24 @@ export function MissingCheckoutCorrectionDialog({ target, onClose, onCorrected }
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="missing-checkout-date">{uiCopy("تاريخ الانصراف")}</Label>
-            <Input id="missing-checkout-date" type="date" min={target?.date} max={target ? nextCalendarDate(target.date) : undefined} value={checkoutDate} onChange={(event) => setCheckoutDate(event.target.value)} disabled={correction.isPending} />
+            <Input id="missing-checkout-date" type="date" min={target?.date} max={target ? nextCalendarDate(target.date) : undefined} value={checkoutDate} onChange={(event) => setCheckoutDate(event.target.value)} disabled={locked} />
             <p className="text-xs text-muted-foreground">{uiCopy("نفس يوم العمل أو اليوم التالي للورديات الليلية.")}</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="missing-checkout-time">{uiCopy("وقت الانصراف (بغداد)")}</Label>
-            <Input id="missing-checkout-time" type="time" value={checkOutTime} onChange={(event) => setCheckOutTime(event.target.value)} disabled={correction.isPending} required />
+            <Input id="missing-checkout-time" type="time" value={checkOutTime} onChange={(event) => setCheckOutTime(event.target.value)} disabled={locked} required />
           </div>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="missing-checkout-reason">{uiCopy("سبب الاعتماد")}</Label>
-          <Textarea id="missing-checkout-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={MAX_REASON} disabled={correction.isPending} placeholder={uiCopy("مثال: تعذر تسجيل بصمة الخروج بسبب عطل موثق في الجهاز")} className="min-h-24" />
+          <Textarea id="missing-checkout-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={MAX_REASON} disabled={locked} placeholder={uiCopy("مثال: تعذر تسجيل بصمة الخروج بسبب عطل موثق في الجهاز")} className="min-h-24" />
           <p className="text-left text-xs text-muted-foreground"><bdi dir="ltr">{reason.trim().length}/{MAX_REASON}</bdi></p>
         </div>
         <DialogFooter className="gap-2 sm:justify-start">
-          <Button type="button" variant="outline" onClick={onClose} disabled={correction.isPending}>{uiCopy("إلغاء")}</Button>
-          <Button type="button" onClick={submit} disabled={correction.isPending || !target} aria-busy={correction.isPending} data-missing-checkout-submit>
-            {correction.isPending ? <Spinner className="ml-1.5 h-4 w-4" /> : null}
-            {correction.isPending ? uiCopy("جارٍ الاعتماد...") : uiCopy("اعتماد التصحيح")}
+          <Button type="button" variant="outline" onClick={onClose} disabled={correction.isPending || busy}>{uiCopy("إلغاء")}</Button>
+          <Button type="button" onClick={submit} disabled={locked || !target} aria-busy={correction.isPending || busy} data-missing-checkout-submit>
+            {correction.isPending || busy ? <Spinner className="ml-1.5 h-4 w-4" /> : null}
+            {saved ? statusCopy("التصحيح محفوظ", "Correction saved", "ڕاستکردنەوەکە پاشەکەوت کرا") : correction.isPending || busy ? uiCopy("جارٍ الاعتماد...") : uiCopy("اعتماد التصحيح")}
           </Button>
         </DialogFooter>
       </DialogContent>

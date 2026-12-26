@@ -579,8 +579,9 @@ function RafflesTab() {
   });
 
   const drawWinnerMutation = trpc.loyalty.raffles.draw.useMutation({
-    onSuccess: (data: any) => {
-      utils.loyalty.raffles.list.invalidate();
+    retry: false,
+    onSuccess: async () => {
+      await utils.loyalty.raffles.list.invalidate();
     },
     onError: (err: any) => toast.error(err.message),
   });
@@ -622,7 +623,7 @@ function RafflesTab() {
                       size="sm"
                       variant="outline"
                       onClick={() => { if (canManage) setDrawingRaffle({ id: raffle.id, title: raffle.title }); }}
-                      disabled={drawWinnerMutation.isPending}
+                      disabled={drawWinnerMutation.isPending || isLoading || isError}
                       className="counter-action-secondary gap-1"
                     >
                       <Trophy className="w-3.5 h-3.5" />
@@ -671,11 +672,23 @@ function RafflesTab() {
         participantCount={stats?.totalCustomers || 0}
         onDraw={async () => {
           if (!canManage || !drawingRaffle) throw new Error("No raffle selected");
-          const result = await drawWinnerMutation.mutateAsync({ raffleId: drawingRaffle.id });
+          // A manual retry must use the current server status, never a stale row.
+          const current = await refetch();
+          const selected = current.data?.find((raffle: any) => raffle.id === drawingRaffle.id);
+          if (current.isError || !selected) throw new Error(text("تعذر التحقق من السحب. أعد قراءة السجل.", "Could not verify the raffle. Read the list again."));
+          if (selected.status !== "active" && selected.status !== "upcoming") throw new Error(text("لم يعد السحب متاحاً. تم تحديث السجل.", "This raffle is no longer available. The list has been refreshed."));
+          let result;
+          try {
+            result = await drawWinnerMutation.mutateAsync({ raffleId: drawingRaffle.id });
+          } catch (error) {
+            // Reads only: rejection must never resubmit the draw automatically.
+            await refetch();
+            throw error;
+          }
           return {
             winnerName: result.winner?.name || "مجهول",
             winnerPhone: result.winner?.phone || "",
-            prize: (rafflesList as any[])?.find((r: any) => r.id === drawingRaffle.id)?.prizeDescription || "",
+            prize: selected.prizeDescription || "",
           };
         }}
       />

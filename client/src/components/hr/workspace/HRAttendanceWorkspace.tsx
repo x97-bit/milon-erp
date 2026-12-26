@@ -199,7 +199,10 @@ export default function HRAttendanceWorkspace({ initialTask: _initialTask }: { i
   };
 
   const refreshResults = async () => {
-    await results.refetch();
+    await Promise.all([
+      results.refetch(),
+      auditOpen ? rawAudit.refetch() : Promise.resolve(),
+    ]);
   };
 
   const refreshAfterCorrection = async () => {

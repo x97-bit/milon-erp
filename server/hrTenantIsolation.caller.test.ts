@@ -103,7 +103,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
 const __cashMock = vi.hoisted(() => ({ cash: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: __cashMock.cash, addJournalEntry: vi.fn(), requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (__cashMock.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: __cashMock.cash, addJournalEntry: vi.fn(), requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (__cashMock.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(async () => undefined) }));
 // Smart attendance sync is covered by attendance.integration.ts; these tests mock the DB without its tables.
 vi.mock("./attendance/service", () => ({

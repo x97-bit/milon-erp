@@ -2,7 +2,7 @@ import { useState, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { usePermissions } from "@/hooks/usePermissions";
 import { words, type Lang } from "./words";
-import { normalizeNewCustomerPhone } from "@shared/customerDirectory";
+import { customerNameKey, customerPhoneKey, normalizeNewCustomerPhone } from "@shared/customerDirectory";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Plus, X } from "lucide-react";
 export type Profile = {
@@ -15,7 +15,7 @@ export type Profile = {
   version: number;
   category: string;
 };
-type Props = { lang: Lang; profile?: Profile; done: (search: string) => void };
+type Props = { lang: Lang; profile?: Profile; done: (search: string, archived?: boolean) => void };
 type Choice = "customer" | "supplier" | "person" | "company";
 export function NewParty({ lang, done }: Props) {
   const { permissions: a } = usePermissions();
@@ -52,9 +52,9 @@ export function NewParty({ lang, done }: Props) {
           </div>
           <PartyEditor
             lang={lang}
-            done={(s) => {
+            done={(s, archived) => {
               set(false);
-              done(s);
+              done(s, archived);
             }}
           />
         </Dialog.Content>
@@ -84,7 +84,7 @@ export function PartyEditor({ lang, profile, done }: Props) {
   const request = useRef("");
   const [ver, review] = useState<{
     token: string;
-    matches: { name: string; code: string }[];
+    matches: { name: string; code: string; archived?: boolean }[];
   } | null>(null);
   const customer = trpc.customerDirectory.create.useMutation({ retry: false });
   const supplier = trpc.suppliers.create.useMutation({ retry: false });
@@ -93,8 +93,8 @@ export function PartyEditor({ lang, profile, done }: Props) {
   const labels = {
     customer: t("زبون", "Customer", "کڕیار"),
     supplier: t("مورد", "Supplier", "دابینکەر"),
-    person: t("شخص", "Person", "کەس"),
-    company: t("شركة", "Company", "کۆمپانیا"),
+    person: t("شخص بلا ملف زبون", "Person without customer profile", "کەس بەبێ پەڕگەی کڕیار"),
+    company: t("شركة بلا ملف زبون", "Company without customer profile", "کۆمپانیا بەبێ پەڕگەی کڕیار"),
   };
   const custom = choice === "company" || choice === "person";
   function clear() {
@@ -161,10 +161,12 @@ export function PartyEditor({ lang, profile, done }: Props) {
           preferredCurrency: currency,
         });
       } else {
-        const found = await utils.partyDirectory.check.fetch(
+        const identityChanged = !profile || customerNameKey(data.name) !== customerNameKey(profile.name) ||
+          customerPhoneKey(data.phone) !== customerPhoneKey(profile.phone || "");
+        const found = identityChanged ? await utils.partyDirectory.check.fetch(
           { name: data.name, phone: data.phone, except: profile?.id },
           { staleTime: 0, retry: false },
-        );
+        ) : { items: [], version: "" };
         if (found.items.length && found.version !== ver?.token) {
           review({ token: found.version, matches: found.items });
           return;
@@ -223,7 +225,7 @@ export function PartyEditor({ lang, profile, done }: Props) {
       className="pc-form"
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        if (!ver) void save();
       }}
       onChange={clear}
     >
@@ -236,11 +238,14 @@ export function PartyEditor({ lang, profile, done }: Props) {
           >
             {opts.map((o) => (
               <option key={o} value={o}>
-                {labels[o]}
+                {profile ? (o === "company" ? t("شركة", "Company", "کۆمپانیا") : t("شخص", "Person", "کەس")) : labels[o]}
               </option>
             ))}
           </select>
         </label>
+        {!profile && choice !== "supplier" && <small>{choice === "customer"
+          ? t("اختر زبوناً للبيع والصيانة والديون لنا والأقساط. لا تحتاج إلى إنشاء شخص آخر.", "One customer for sales, repairs, receivables and installments. No second account needed.", "یەک کڕیار بۆ فرۆشتن، چاککردنەوە، قەرز و قیست.")
+          : t("للحسابات الأخرى فقط. إذا كان زبوناً اختر زبون أو افتح حسابه الموجود.", "For other accounts. For a customer, choose Customer or open the existing account.", "بۆ هەژمارەکانی تر. بۆ کڕیار هەژمارەکەی بکەرەوە.")}</small>}
         <label>
           {t("الاسم", "Name", "ناو")}
           <input
@@ -326,8 +331,8 @@ export function PartyEditor({ lang, profile, done }: Props) {
               )}
             </b>
             {ver.matches.map((x) => (
-              <button type="button" key={x.code} onClick={() => done(x.code)}>
-                {x.name} · <bdi>{x.code}</bdi> ← {t("عرض", "View", "بینین")}
+              <button type="button" key={x.code} onClick={() => done(x.code, x.archived)}>
+                {x.name} · <bdi>{x.code}</bdi> ← {x.archived ? t("فتح في الأرشيف للاستعادة", "Open archive to restore", "کردنەوە لە ئەرشیف بۆ گەڕاندنەوە") : t("فتح الموجود", "Open existing", "کردنەوەی پێشوو")}
               </button>
             ))}
           </div>
@@ -337,7 +342,7 @@ export function PartyEditor({ lang, profile, done }: Props) {
             {message}
           </div>
         )}
-        <button type="submit" className="pc-primary" disabled={busy}>
+        <button type={ver ? "button" : "submit"} onClick={ver ? () => void save() : undefined} className="pc-primary" disabled={busy}>
           {busy
             ? "…"
             : ver

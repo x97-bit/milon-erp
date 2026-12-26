@@ -16,7 +16,7 @@ describe("journal numbering on isolated MySQL", () => {
 
   async function load() {
     if (!db) ({ db, schema } = await import("./db"));
-    const { addJournalEntry } = await import("./cashRegisterRouter");
+    const { addJournalEntry } = await import("./financePostingService");
     return addJournalEntry;
   }
   function newStore(prefix: string) {

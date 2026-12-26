@@ -1,0 +1,249 @@
+{
+  "client/src/components/statements/Hub.tsx": {
+    "sha256": "d6063b12b73e9f6e6d36b4bf2f0d604cdc3585b4c16f74b1dac4c3159ce4c7f4",
+    "previous": "aeabf458d036ecc2a2df89fe50258e0655c28cf10f314ab667eac61dc1390806",
+    "edits": [
+      [
+        0,
+        1,
+        "import { GlobalPartySelector,partyUrl } from './GlobalPartySelector';\n"
+      ],
+      [
+        21,
+        1,
+        ""
+      ],
+      [
+        199,
+        3,
+        ""
+      ],
+      [
+        211,
+        1,
+        "    all: t(\"الحسابات النشطة\", \"Active accounts\", \"هەژمارە چالاکەکان\"),\n"
+      ],
+      [
+        233,
+        1,
+        "    due: t(\"المستحق لنا\", \"Due to us\", \"ماوە بۆ ئێمە\"),\n"
+      ],
+      [
+        258,
+        14,
+        "  const openUnified=(id:string)=>navigate(partyUrl(id));\n"
+      ],
+      [
+        298,
+        2,
+        "    [full, setFull] = useState(false);\n"
+      ],
+      [
+        315,
+        1,
+        ""
+      ],
+      [
+        324,
+        1,
+        ""
+      ],
+      [
+        326,
+        1,
+        "    waiting || directory.isError || filter === \"direct\"\n"
+      ],
+      [
+        330,
+        0,
+        "  const refreshing = waiting || directory.isLoading || directory.isFetching;\n"
+      ],
+      [
+        342,
+        1,
+        "        ? t(\"بطاقات نشطة دون سجلات المراجعة\", \"Active cards excluding review records\", \"کارتە چالاکەکان بەبێ تۆمارەکانی پێداچوونەوە\")\n"
+      ],
+      [
+        346,
+        1,
+        "  const reviewAvailable = filter !== \"review\" && (unlinkedCount ?? 0) > 0;\n"
+      ],
+      [
+        387,
+        5,
+        ""
+      ],
+      [
+        394,
+        1,
+        ""
+      ],
+      [
+        405,
+        1,
+        ""
+      ],
+      [
+        407,
+        1,
+        ""
+      ],
+      [
+        427,
+        1,
+        ""
+      ],
+      [
+        429,
+        2,
+        ""
+      ],
+      [
+        443,
+        1,
+        "        <button type=\"button\" onClick={()=>navigate('/account-statements')}>{t(\"الكشوفات\", \"Statements\", \"کەشفەکان\")}</button>\n"
+      ],
+      [
+        445,
+        3,
+        "        {cap.data?.write&&!create&&<button type=\"button\" onClick={()=>openUnified('create')}>{t(\"إنشاء حساب\", \"Create account\", \"دروستکردنی هەژمار\")}</button>}\n"
+      ],
+      [
+        480,
+        1,
+        "      {cap.data?.enabled && current.key.startsWith('party:') && !current.archived && <button type=\"button\" className=\"sh-open\" onClick={()=>openUnified(current.key.slice(6))}>{t(\"فتح الحساب الموحّد\", \"Open unified account\", \"کردنەوەی هەژماری یەکگرتوو\")}</button>}\n"
+      ],
+      [
+        488,
+        1,
+        ""
+      ],
+      [
+        501,
+        8,
+        "            <button\n              aria-pressed={filter !== \"direct\"}\n              onClick={() => select(\"all\")}\n            >\n              {\" \"}\n              <Users />\n              {t(\"الحسابات\", \"Accounts\", \"هەژمارەکان\")}\n            </button>\n            {cap.data?.enabled&&<button type=\"button\" data-filter=\"unified\" onClick={()=>openUnified('all')}><ContactRound/>{t(\"الحساب الموحّد\", \"Unified account\", \"هەژماری یەکگرتوو\")}</button>}\n            {extra.includes(\"direct\") && (\n              <div className=\"sh-audiences\" role=\"group\" aria-label={labels.direct}>\n                <button\n                  type=\"button\"\n                  data-filter=\"direct\"\n                  aria-pressed={filter === \"direct\" && directAudience !== \"guest\"}\n                  onClick={() => select(\"direct\")}\n                >\n                  <ReceiptText />\n                  {labels.direct}\n                </button>\n                <button\n                  type=\"button\"\n                  data-filter=\"guest\"\n                  aria-pressed={filter === \"direct\" && directAudience === \"guest\"}\n                  title={t(\n                    \"يفتح كشف المباشر بمرشح الزائر الموثّق فقط؛ قراءة دون تغييرات مالية\",\n                    \"Open the direct statement for proven walk-ins only; read only, no financial changes\",\n                    \"کەشفی ڕاستەوخۆ تەنها بۆ میوانی سەلمێنراو؛ خوێندنەوە بەبێ گۆڕینی دارایی\",\n                  )}\n                  onClick={() => select(\"direct\", \"guest\")}\n                >\n                  <Users />\n                  {t(\"مبيعات العابرين فقط\", \"Walk-in sales only\", \"فرۆشتنی میوانان · تەنها\")}\n                </button>\n              </div>\n"
+      ],
+      [
+        511,
+        1,
+        "          {cap.data?.enabled&&cap.data.write ? <button type=\"button\" onClick={()=>openUnified('create')}>{t('إنشاء حساب','Create account','دروستکردنی هەژمار')}</button> : <NewParty\n"
+      ],
+      [
+        513,
+        1,
+        "            done={(s) => {\n"
+      ],
+      [
+        516,
+        1,
+        "              select(\"all\");\n"
+      ],
+      [
+        519,
+        1,
+        "          />}\n"
+      ],
+      [
+        540,
+        3,
+        "                placeholder={t(\n"
+      ],
+      [
+        577,
+        4,
+        ""
+      ],
+      [
+        584,
+        0,
+        "                  \"all\",\n"
+      ],
+      [
+        617,
+        3,
+        ""
+      ],
+      [
+        621,
+        1,
+        ""
+      ],
+      [
+        738,
+        1,
+        ""
+      ],
+      [
+        747,
+        1,
+        "                          ? c.category || single.party\n"
+      ],
+      [
+        752,
+        1,
+        "                        {c.review &&\n                          [\"debt\", \"installment\", \"maintenance\"].includes(\n                            c.kind,\n                          ) && (\n"
+      ],
+      [
+        786,
+        1,
+        "                            <small>{metrics.payable}</small>\n"
+      ],
+      [
+        792,
+        1,
+        "                      (c.debtCount ||\n                        c.contractCount ||\n                        c.repairCount ||\n                        (c.kind === \"party\" && c.roles?.length)) ? (\n"
+      ],
+      [
+        795,
+        0,
+        "                            c.kind === \"party\" && c.roles?.includes(\"supplier\")\n                              ? single.supplier\n                              : \"\",\n                            c.kind === \"party\" && c.roles?.includes(\"customer\")\n                              ? single.customer\n                              : \"\",\n"
+      ],
+      [
+        835,
+        1,
+        "            {(offset > 0 || directory.data?.more) && (\n"
+      ]
+    ]
+  },
+  "client/src/components/SalesForm.tsx": {
+    "sha256": "5b196777e87fc8bee7e87729f14c62e9b9965b821d294446bc70729ac8ac5570",
+    "previous": "22822838c529640806c72d7ae0c63b6e828cb0efb2d7a7cd25b36acdf78e458c",
+    "edits": [
+      [
+        136,
+        1,
+        "  const { text: workspaceText, isRtl, language } = useWorkspaceLanguage();\n"
+      ],
+      [
+        158,
+        1,
+        ""
+      ],
+      [
+        189,
+        1,
+        ""
+      ],
+      [
+        325,
+        1,
+        "  const changeCustomer = () => { setCustomerProfile(null); setCustomerName(\"\"); setCustomerPhone(\"\"); setGuestMode(false); reviewBalance.current = null; };\n"
+      ],
+      [
+        504,
+        1,
+        ""
+      ],
+      [
+        1015,
+        1,
+        "            {directoryEnabled && <PosUnifiedCustomerSelector\n"
+      ],
+      [
+        1032,
+        16,
+        "            {trustedCustomerProfile ? <CustomerCard profile={trustedCustomerProfile} disabled={isSubmitting || refreshingCheckout || unifiedCustomerPending} onChange={changeCustomer} onSaved={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || \"\"); reviewBalance.current = null; }} onOpenChange={setCustomerOverlayOpen} /> : directoryEnabled ? <PosCustomerPicker key={customerDraftGeneration} name={guestMode && saleType === \"delivery\" ? \"\" : customerName} phone={guestMode && saleType === \"delivery\" ? \"\" : customerPhone} selected={null} inputRef={fieldRefs.customer} scope=\"sale\" optionalForCash={saleType === \"cash\"} disabled={isSubmitting || refreshingCheckout || unifiedCustomerPending} required={requiresProfile} onOpenChange={setCustomerOverlayOpen} onDirtyChange={setCustomerSearchDirty} onClear={changeCustomer} onSelect={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || \"\"); setGuestMode(false); setCustomerSearchDirty(false); setExistingDebtId(\"\"); clearInvalid(\"customer\"); reviewBalance.current = null; }} /> : !directoryUnverified ? <p role=\"status\">{text(\"دليل الزبائن غير متاح؛ أعد التحقق.\", \"Customer directory unavailable; retry verification.\")}</p> : null}\n"
+      ]
+    ]
+  }
+}

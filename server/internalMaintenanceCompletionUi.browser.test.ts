@@ -304,6 +304,20 @@ function startButton(entry: "mobile" | "table" | "expanded") {
 }
 
 describe("internal maintenance completion UI", () => {
+  it("shows the authoritative second-cycle accumulated valuation, not original purchase plus current cycle", async () => {
+    Object.assign(state.items[0], { purchaseCostDinar: 200000, accumulatedDeviceCostDinar: 235000, partsCostTotal: 20000, laborCostDinar: 15000, totalMaintenanceCostDinar: 35000, totalDeviceCostDinar: 270000 });
+    await render();
+    await expandRow();
+    const details = container!.querySelectorAll("tbody tr")[1].textContent || "";
+    expect(details).toContain("تكلفة الجهاز المتراكمة:");
+    expect(details).toContain("270,000 IQD");
+    expect(details).toContain("200,000 IQD");
+    expect(details).toContain("20,000 IQD");
+    expect(details).toContain("15,000 IQD");
+    expect(state.complete).not.toHaveBeenCalled();
+    expectNoCompletionEffects();
+  });
+
   it("keeps the confirmation footer outside the bounded scroll body", async () => {
     await render();
     await openCompletion("إكمال");

@@ -31,6 +31,8 @@ import { MobileSaleCard } from "@/components/MobileSaleCard";
 import { SaleVoidDialog } from "@/components/SaleVoidDialog";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
+import { SalePaymentTags1221, SalePaymentTotals1221 } from "@/components/sales/SalePaymentDisplay1221";
+import { saleCustomerDisplayName } from "@/hooks/useSalesStore";
 
 interface SalesTableProps {
   entries: SalesEntry[];
@@ -286,7 +288,7 @@ export function SalesTable({
                         )}
                       </td>
                       <td>{entry.sellerName}</td>
-                      <td>{entry.customerName}</td>
+                      <td>{saleCustomerDisplayName(entry, dateLanguage ?? language)}</td>
                       <td>
                         {hasMultipleItems ? (
                           <button
@@ -323,6 +325,8 @@ export function SalesTable({
                         <bdi dir="ltr">
                           {entry.priceDinar.toLocaleString("en-US")} IQD
                         </bdi>
+                        <SalePaymentTags1221 entry={entry} locale={dateLanguage ?? language} />
+                        <SalePaymentTotals1221 entry={entry} locale={dateLanguage ?? language} />
                       </td>
                       <td className="counter-num">
                         {entry.discountAmount && entry.discountAmount > 0 ? (

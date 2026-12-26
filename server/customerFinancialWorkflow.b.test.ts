@@ -29,7 +29,7 @@ vi.mock("./db", async () => {
 });
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: fixture.cash, addJournalEntry: fixture.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: fixture.cash, addJournalEntry: fixture.journal }));
 vi.mock("./customerStatementDirectory", () => ({ readInstallmentCustomerProfile: vi.fn(async () => "profile-a") }));
 const { debtRouter } = await import("./debtRouter");
 const { installmentsInlineRouter } = await import("./installmentsInlineRouter");

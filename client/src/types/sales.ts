@@ -87,6 +87,7 @@ export interface SalesEntry {
 
 // Form data for creating/updating sales
 export interface SalesFormData {
+  bank?: import("@shared/v4bankSelection").BankDocumentSelection;
   requestId?: string;
   customerBalanceVersion?: string;
   sellerName: string;

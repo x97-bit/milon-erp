@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { schema } from "./db";
+import type { schema as Schema } from "./db";
+import type { TransactionExecutor } from "./financePostingExecutor";
 
 /**
  * Per-store finance lock.
@@ -23,9 +24,17 @@ import { schema } from "./db";
  * Only call it with a transaction executor: outside a transaction the lock
  * would be released immediately and protect nothing.
  */
-export async function lockStoreFinance(storeId: string, executor: any): Promise<void> {
-  await executor.select({ id: schema.stores.id }).from(schema.stores)
-    .where(eq(schema.stores.id, storeId))
-    .limit(1)
-    .for("update");
+export function createStoreFinanceLock(schema: Pick<typeof Schema, "stores">) {
+  return async (storeId: string, executor: TransactionExecutor): Promise<void> => {
+    await executor.select({ id: schema.stores.id }).from(schema.stores)
+      .where(eq(schema.stores.id, storeId))
+      .limit(1)
+      .for("update");
+  };
+}
+
+/** Importing the lock contract/factory alone never initializes a pool or cache. */
+export async function lockStoreFinance(storeId: string, executor: TransactionExecutor): Promise<void> {
+  const { schema } = await import("./db");
+  await createStoreFinanceLock(schema)(storeId, executor);
 }

@@ -1,0 +1,97 @@
+.xm-party-find,
+.xm-party-space {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+.xm-party-space {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(0.5rem, 2vw, 1.5rem);
+  grid-template-columns: minmax(0, 1fr);
+}
+.xm-party-space > nav,
+.xm-party-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.xm-party-find > div {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.xm-party-find :is(input, button, select),
+.xm-party-space > nav button {
+  background: var(--background, #fff);
+  color: inherit;
+  min-height: 42px;
+  max-width: 100%;
+  border: 1px solid #8886;
+  border-radius: 10px;
+  font: inherit;
+  padding: 0.55rem 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  text-align: start;
+}
+.xm-party-find input {
+  width: 100%;
+}
+.xm-party-find .xm-party-result {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0.7rem;
+  border-block-end: 1px solid #8885;
+}
+.xm-party-result bdi {
+  font: 500 0.88rem monospace;
+  direction: ltr;
+}
+.xm-party-result small {
+  margin-inline-start: auto;
+}
+.xm-party-find button:hover,
+.xm-party-space > nav button:hover {
+  background: #86868612;
+}
+.xm-party-find :focus-visible,
+.xm-party-space > nav button:focus-visible {
+  outline: 2px solid #c62828;
+  outline-offset: 2px;
+}
+.xm-party-find button:disabled {
+  opacity: 0.6;
+}
+.xm-party-result a {
+  color: #ba2528;
+  text-decoration: underline;
+}
+.xm-party-space > nav button {
+  cursor: pointer;
+}
+.xm-party-space > nav strong {
+  margin-inline-end: auto;
+}
+@media (max-width: 480px) {
+  .xm-party-find .xm-party-result {
+    gap: 0.3rem 0.6rem;
+  }
+  .xm-party-result strong {
+    width: 100%;
+  }
+}
+@media print {
+  .xm-party-space > nav,
+  .xm-party-find,
+  .xm-party-space > details {
+    display: none;
+  }
+}

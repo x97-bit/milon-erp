@@ -33,6 +33,8 @@ beforeAll(async () => {
   });
   actualDb = await import("./db");
   ({ loadDailyMoneyReport } = await import("./dailyMoneyReport"));
+  expect(driver.createPool).not.toHaveBeenCalled();
+  expect(driver.redis.ping).not.toHaveBeenCalled();
 });
 afterAll(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 beforeEach(() => { pending.length = 0; reuseConnection = undefined; acquisitionError = null; });
@@ -84,10 +86,31 @@ function emptyInput(): DailyMoneyInput {
 
 describe("R11 database UTC transport", () => {
   it("sets mysql2 Date serialization/parsing explicitly to UTC, independent of host TZ", () => {
+    // Pool construction is intentionally lazy: import is not a DB operation.
+    expect(actualDb.pool.pool).toBe(driver.core);
+    expect(driver.createPool).toHaveBeenCalledTimes(1);
     expect(driver.createPool.mock.calls[0][0].timezone).toBe("Z");
+    expect(driver.redis.ping).not.toHaveBeenCalled();
+  });
+
+  it.each(["UTC", "Asia/Baghdad", "America/Los_Angeles"])("serializes raw mysql2 Date parameters identically on host %s", tz => {
+    const previous = process.env.TZ;
+    process.env.TZ = tz;
+    try {
+      expect(actualDb.pool.pool).toBe(driver.core);
+      const instant = new Date("2026-12-31T21:00:00.123Z");
+      expect(format("SELECT ?", [instant], false, driver.createPool.mock.calls[0][0].timezone)).toBe("SELECT '2026-12-31 21:00:00.123'");
+      expect(syntheticDates.instant.mapToDriverValue(instant)).toBe("2026-12-31 21:00:00.123");
+      expect(syntheticDates.utcDateTime.mapFromDriverValue("2026-12-31 21:00:00.123").toISOString()).toBe(instant.toISOString());
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
   });
 
   it("preserves UTC for raw mysql2 Date parameters as well as Drizzle TIMESTAMP and DATETIME", async () => {
+    // Also works when this case is run alone rather than after the options case.
+    expect(actualDb.pool.pool).toBe(driver.core);
     const instant = new Date("2026-12-31T20:59:59.123Z");
     const text = "2026-12-31 20:59:59.123";
     expect(format("SELECT ?", [instant], false, driver.createPool.mock.calls[0][0].timezone)).toBe(`SELECT '${text}'`);
@@ -152,6 +175,39 @@ describe("R11 database UTC transport", () => {
     expect(pending[0].connection.destroy).toHaveBeenCalledOnce();
     expect(acquired.mock.calls[0][0]).toBe(error);
     expect(acquired.mock.calls.some(([err]) => err === null)).toBe(false);
+  });
+
+  it("rejects synchronous UTC setup failure even when disposal throws, preserving the original error", () => {
+    const c = connection();
+    const error = new Error("synthetic synchronous timezone failure");
+    c.query.mockImplementationOnce(() => { throw error; });
+    c.destroy.mockImplementationOnce(() => { throw new Error("synthetic disposal failure"); });
+    reuseConnection = c;
+    const acquired = vi.fn();
+    expect(() => actualDb.pool.pool.getConnection(acquired)).not.toThrow();
+    expect(acquired).toHaveBeenCalledOnce();
+    expect(acquired).toHaveBeenCalledWith(error, c);
+    expect(c.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("publishes an initialized checkout only once even if the driver calls setup completion twice", () => {
+    const acquired = vi.fn();
+    actualDb.pool.pool.getConnection(acquired);
+    finishInitialization();
+    pending[0].connection.query.mock.calls[0][1](new Error("late duplicate setup callback"));
+    expect(acquired).toHaveBeenCalledOnce();
+    expect(pending[0].connection.destroy).not.toHaveBeenCalled();
+  });
+
+  it("does not reinterpret a consumer callback exception as timezone setup failure", () => {
+    const c = connection();
+    const consumerError = new Error("synthetic caller failure");
+    c.query.mockImplementationOnce((_sql, callback) => callback(null));
+    reuseConnection = c;
+    const acquired = vi.fn(() => { throw consumerError; });
+    expect(() => actualDb.pool.pool.getConnection(acquired)).toThrow(consumerError);
+    expect(acquired).toHaveBeenCalledOnce();
+    expect(c.destroy).not.toHaveBeenCalled();
   });
 });
 

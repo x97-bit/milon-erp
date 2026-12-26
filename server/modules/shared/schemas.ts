@@ -1,3 +1,4 @@
+import "../retiredBoundary"; // XM-14-02: historical source, never an application service.
 /**
  * Milon ERP: Shared Zod Schemas with Strict Validation
  * 

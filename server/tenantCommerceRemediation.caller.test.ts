@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   inserts: [] as Write[],
   updates: [] as Write[],
   deletes: [] as Write[],
-  selects: [] as { table: string; predicate?: Predicate }[],
+  selects: [] as { table: string; predicate?: Predicate; lock?: string }[],
   select: vi.fn(),
   insert: vi.fn(),
   update: vi.fn(),
@@ -23,6 +23,8 @@ const table = (name: string, fields: string[]) => Object.assign(
 );
 
 const schema = {
+  stores: table("stores", ["id"]),
+  accountingPeriods: table("accountingPeriods", ["id", "storeId", "status", "periodStart", "periodEnd"]),
   accessoriesCategories: table("accessoriesCategories", ["id", "storeId", "name", "nameAr", "description", "icon"]),
   accessoriesInventory: table("accessoriesInventory", ["id", "storeId", "categoryId", "createdAt", "name", "brand", "model", "barcode", "status", "quantity", "minQuantity"]),
   accessoriesSales: table("accessoriesSales", ["id", "storeId", "saleDate", "createdAt", "customerName", "sellerName"]),
@@ -49,7 +51,11 @@ function selectChain(): any {
   result.orderBy = vi.fn(() => result);
   result.groupBy = vi.fn(() => result);
   result.limit = vi.fn(() => result);
-  result.for = vi.fn(() => result);
+  result.for = vi.fn((lock: string) => {
+    const read = mocks.selects.at(-1);
+    if (read) read.lock = lock;
+    return result;
+  });
   result.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
     Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
   return result;
@@ -169,8 +175,11 @@ describe("tenant commerce remediation", () => {
 
   it("serializes concurrent draws and returns the persisted winner without another stock mutation", async () => {
     mocks.queue.push(
+      [{ id: "store-a" }],
       [{ id: 7, userId: "owner-a", storeId: "store-a", status: "upcoming", inventoryId: null }],
+      [{ id: "store-a" }], [],
       [{ phone: "07700000000", name: "الفائز", lifetimePoints: 10 }],
+      [{ id: "store-a" }],
       [{ id: 7, userId: "owner-a", storeId: "store-a", status: "completed", winnerPhone: "07700000000", winnerName: "الفائز" }],
     );
 
@@ -198,6 +207,10 @@ describe("tenant commerce remediation", () => {
     expect(second).toMatchObject({ success: true, winner: { phone: "07700000000", name: "الفائز" }, alreadyCompleted: true });
     expect(mocks.update).toHaveBeenCalledTimes(1);
     expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.selects.filter(read => read.table === "stores")).toHaveLength(3);
+    expect(mocks.selects.filter(read => read.table === "stores").every(read => read.lock === "update")).toBe(true);
+    expect(mocks.selects.filter(read => read.lock === "update")).toHaveLength(5);
+    expect(mocks.queue).toEqual([]);
   });
 
   it("does not delete entries before proving prediction-contest ownership", async () => {
@@ -253,7 +266,7 @@ describe("tenant commerce remediation", () => {
   });
 
   it("rejects a foreign legacy accessory category before creating inventory under it", async () => {
-    mocks.queue.push([]);
+    mocks.queue.push([{ id: "store-a" }], [], []);
 
     await expect(accessoriesRouter.createCaller(context).inventory.create({
       categoryId: "category-b",
@@ -264,5 +277,6 @@ describe("tenant commerce remediation", () => {
     })).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     expect(mocks.inserts).toHaveLength(0);
+    expect(mocks.queue).toEqual([]);
   });
 });

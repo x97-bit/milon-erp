@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { describeSalesTill as describeSharedSalesTill, type SalesTillState } from "../shared/saleRules";
 export type { SalesTillState } from "../shared/saleRules";
 import { router, protectedProcedure } from "./trpc";
 import { requireAnyPermission, requirePermission, userHasPermission } from "./permissionMiddleware";
@@ -12,284 +11,16 @@ import { lockStoreFinance } from "./storeFinanceLock";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { businessDate, isCanonicalBusinessDate, isBusinessDateRangeOrdered } from "../shared/businessDate";
 
-const finiteNonNegativeMoney = z.number().finite().nonnegative();
+import { cashWriteAmount, cashMinor, cashNumber, assertCashCapacity, cashDifference, displayCashAmount } from "../shared/cashMoney";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { operationSettlementDates } from "./operationSettlement";
+import { getActiveSession, calculateExpectedBalance, describeSalesTill, addJournalEntry, addCashTransaction } from "./financePostingService";
+export { reserveJournalSequence, assertSalesTillOpen, getLiveTillBalance, addJournalEntry, addCashTransaction, requireCashTransaction, describeSalesTill, SALES_TILL_CLOSED_MESSAGE, salesTillStaleMessage, CASH_REGISTER_CLOSED_MESSAGE, cashTillStaleMessage } from "./financePostingService";
 
-function assertFiniteNonNegativeAmount(value: number | undefined, field: string): number {
-  const amount = value ?? 0;
-  if (!Number.isFinite(amount) || amount < 0) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: `${field} يجب أن يكون مبلغاً غير سالب ومحدوداً` });
-  }
-  return amount;
-}
-
-function affectedRowCount(result: any): number {
-  return Number((Array.isArray(result) ? result[0]?.affectedRows : result?.affectedRows) ?? 0);
-}
-
-function isMissingTableError(error: any): boolean {
-  for (let e = error, depth = 0; e && depth < 4; e = e.cause, depth++) {
-    if (e.errno === 1146 || e.code === "ER_NO_SUCH_TABLE") return true;
-  }
-  return false;
-}
-
-let missingCounterWarned = false;
-
-/**
- * Reserve the next journal sequence number for a store. Must run inside the
- * posting transaction.
- *
- * One INSERT ... ON DUPLICATE KEY UPDATE creates the store's counter (seeded
- * from its highest existing number, so numbering continues) or increments it.
- * It locks only the counter row and keeps the lock until commit, so concurrent
- * postings queue on it; it takes no gap lock, so first postings of a new store
- * cannot deadlock each other on MySQL, and it behaves the same on TiDB.
- * Reading the row afterwards returns this transaction's own write.
- *
- * Self-correction: if entries were written without the counter (the previous
- * release during a deploy window, or a restore of older data), the reserved
- * number may already be used; the still-locked counter is then moved past the
- * highest existing number. The unique (store_id, sequence_number) index is the
- * final guard.
- */
-export async function reserveJournalSequence(storeId: string, executor: any): Promise<number> {
-  const [top] = await executor.select({ seq: sql<number | null>`MAX(${schema.journalEntries.sequenceNumber})` })
-    .from(schema.journalEntries)
-    .where(eq(schema.journalEntries.storeId, storeId));
-  const highestExisting = Number(top?.seq) || 0;
-  let affected: number;
-  try {
-    affected = affectedRowCount(await executor.execute(sql`INSERT INTO journal_sequences (store_id, last_sequence, updated_at) VALUES (${storeId}, ${highestExisting + 1}, NOW()) ON DUPLICATE KEY UPDATE last_sequence = last_sequence + 1, updated_at = NOW()`));
-  } catch (error) {
-    if (!isMissingTableError(error)) throw error;
-    // Migration 0061 not applied yet (deploy ordering): keep the previous
-    // numbering so postings never stop; the counter takes over once it exists.
-    if (!missingCounterWarned) {
-      missingCounterWarned = true;
-      console.warn("[Journal] journal_sequences table missing; apply migration 0061. Using legacy numbering.");
-    }
-    return highestExisting + 1;
-  }
-  const [row] = await executor.select({ lastSequence: schema.journalSequences.lastSequence })
-    .from(schema.journalSequences)
-    .where(eq(schema.journalSequences.storeId, storeId))
-    .limit(1);
-  let seq = Number(row?.lastSequence);
-  if (affected < 1 || !Number.isInteger(seq) || seq < 1) {
-    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "تعذر حجز رقم القيد اليومي" });
-  }
-  if (seq <= highestExisting) {
-    seq = highestExisting + 1;
-    await executor.update(schema.journalSequences)
-      .set({ lastSequence: seq, updatedAt: new Date() })
-      .where(eq(schema.journalSequences.storeId, storeId));
-  }
-  return seq;
-}
-
-// Helper: the store's open session (latest). With `lock`, the row is locked
-// FOR UPDATE until the caller's transaction ends, so a sale and a close of
-// the same session never interleave.
-async function getActiveSession(storeId: string, executor: any = db, options: { lock?: boolean } = {}) {
-  const query = executor.select().from(schema.cashRegisterSessions)
-    .where(and(
-      eq(schema.cashRegisterSessions.storeId, storeId),
-      eq(schema.cashRegisterSessions.status, "open")
-    ))
-    .orderBy(desc(schema.cashRegisterSessions.openedAt));
-  const [session] = await (options.lock ? query.for("update") : query).limit(1);
-  return session || null;
-}
-
-/** Only an exact Baghdad business-date match may accept new activity. */
-export function describeSalesTill(
-  session: Parameters<typeof describeSharedSalesTill>[0],
-  today: string = businessDate(),
-): SalesTillState {
-  const till = describeSharedSalesTill(session, today);
-  // Missing/future dates are unsafe too; never silently treat them as today's.
-  return session && till.sessionDate !== today ? { ...till, state: "stale" } : till;
-}
-
-export const SALES_TILL_CLOSED_MESSAGE = "القاصة مغلقة: لا يُسجَّل أي بيع قبل فتح قاصة اليوم. افتح القاصة (أو اطلب ذلك من المسؤول) ثم أعد المحاولة";
-
-export function salesTillStaleMessage(sessionDate: string | null): string {
-  return `قاصة يوم ${sessionDate || "سابق"} ما زالت مفتوحة: أغلقها بعد عدّ النقد ثم افتح قاصة اليوم قبل تسجيل أي بيع`;
-}
-
-/**
- * Every sale (cash, electronic, credit, instalment or delivery) needs today's
- * till open, so each business day's sales sit inside one counted session.
- * Must run inside the sale transaction: the session row stays locked until
- * the sale commits, so a concurrent close waits for the sale (and its cash
- * movement) instead of computing the expected balance without it.
- */
-export async function assertSalesTillOpen(storeId: string, executor: any): Promise<{ sessionId: string }> {
-  await lockStoreFinance(storeId, executor);
-  const session = await getActiveSession(storeId, executor, { lock: true });
-  const till = describeSalesTill(session);
-  if (till.state === "closed") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: SALES_TILL_CLOSED_MESSAGE });
-  }
-  if (till.state === "stale") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: salesTillStaleMessage(till.sessionDate) });
-  }
-  return { sessionId: session.id };
-}
-
-// Helper: calculate expected balance from transactions
-async function calculateExpectedBalance(sessionId: string, openingIQD: number, openingUSD: number, executor: any = db) {
-  const txns = await executor.select({
-    totalInIQD: sql<number>`COALESCE(SUM(CASE WHEN direction = 'in' THEN amount_iqd ELSE 0 END), 0)`,
-    totalOutIQD: sql<number>`COALESCE(SUM(CASE WHEN direction = 'out' THEN amount_iqd ELSE 0 END), 0)`,
-    totalInUSD: sql<number>`COALESCE(SUM(CASE WHEN direction = 'in' THEN amount_usd ELSE 0 END), 0)`,
-    totalOutUSD: sql<number>`COALESCE(SUM(CASE WHEN direction = 'out' THEN amount_usd ELSE 0 END), 0)`,
-  }).from(schema.cashRegisterTransactions)
-    .where(eq(schema.cashRegisterTransactions.sessionId, sessionId));
-
-  const r = txns[0];
-  return {
-    expectedIQD: openingIQD + (Number(r?.totalInIQD) || 0) - (Number(r?.totalOutIQD) || 0),
-    expectedUSD: openingUSD + (Number(r?.totalInUSD) || 0) - (Number(r?.totalOutUSD) || 0),
-    totalInIQD: Number(r?.totalInIQD) || 0,
-    totalOutIQD: Number(r?.totalOutIQD) || 0,
-    totalInUSD: Number(r?.totalInUSD) || 0,
-    totalOutUSD: Number(r?.totalOutUSD) || 0,
-  };
-}
-
-/**
- * Live till figure for screens that only need "is a till open and what should
- * it hold": the store's open session with its expected balances computed from
- * the till ledger (never the `expected_balance_*` columns, which are written
- * only when the till is closed and read as 0 while it is open).
- */
-export async function getLiveTillBalance(storeId: string, executor: any = db) {
-  const session = await getActiveSession(storeId, executor);
-  if (!session) return null;
-  const balances = await calculateExpectedBalance(session.id, session.openingBalanceIQD, Number(session.openingBalanceUSD) || 0, executor);
-  return { session, ...balances };
-}
-// Helper: add journal entry
-export async function addJournalEntry(params: {
-  storeId: string;
-  userId: string;
-  entryType: string;
-  description: string;
-  debitAmountIQD?: number;
-  creditAmountIQD?: number;
-  debitAmountUSD?: number;
-  creditAmountUSD?: number;
-  referenceType?: string;
-  referenceId?: string;
-  relatedParty?: string;
-  entryDate?: string;
-  executor?: any;
-}): Promise<{ id: string; sequenceNumber: number }> {
-  if (!params.executor || params.executor === db) {
-    // Sequence reservation relies on the counter-row lock held until commit;
-    // a pooled autocommit executor would run each statement separately.
-    return db.transaction((tx) => addJournalEntry({ ...params, executor: tx }));
-  }
-  const executor = params.executor;
-  const debitAmountIQD = assertFiniteNonNegativeAmount(params.debitAmountIQD, "مدين الدينار");
-  const creditAmountIQD = assertFiniteNonNegativeAmount(params.creditAmountIQD, "دائن الدينار");
-  const debitAmountUSD = assertFiniteNonNegativeAmount(params.debitAmountUSD, "مدين الدولار");
-  const creditAmountUSD = assertFiniteNonNegativeAmount(params.creditAmountUSD, "دائن الدولار");
-  const entryDate = params.entryDate
-    ? parseCanonicalBusinessDate(params.entryDate)
-    : businessDate();
-  const attribution = await resolveOperationalAttribution({ storeId: params.storeId, userId: params.userId, executor });
-  const nextSeq = await reserveJournalSequence(params.storeId, executor);
-
-  const entryId = nanoid();
-  await executor.insert(schema.journalEntries).values({
-    id: entryId,
-    storeId: params.storeId,
-    userId: params.userId,
-    employeeId: attribution.employeeId,
-    sequenceNumber: nextSeq,
-    entryDate,
-    entryType: params.entryType,
-    description: params.description,
-    debitAmountIQD,
-    creditAmountIQD,
-    debitAmountUSD: String(debitAmountUSD),
-    creditAmountUSD: String(creditAmountUSD),
-    referenceType: params.referenceType,
-    referenceId: params.referenceId,
-    relatedParty: params.relatedParty,
-  });
-  return { id: entryId, sequenceNumber: nextSeq };
-}
-
-/**
- * Cash register movement (called from other routers too).
- *
- * The till session is read FOR UPDATE and the row stays locked until the
- * caller's transaction ends, so a movement can never be written into a till
- * that a concurrent close has already counted, and a close waits for every
- * movement still in flight. Without a caller transaction the movement runs in
- * its own short transaction so the lock still covers the insert.
- * Lock order: store finance row, till session, then journal counter (see
- * storeFinanceLock.ts). Closed or non-current tills reject the entire caller
- * transaction, never save the source event while silently skipping its cash.
- */
-export async function addCashTransaction(params: {
-  storeId: string;
-  userId: string;
-  transactionType: string;
-  direction: "in" | "out";
-  amountIQD: number;
-  amountUSD?: number;
-  currency?: string;
-  referenceType?: string;
-  referenceId?: string;
-  description?: string;
-  /** Optional guidance for a closed till; stale-day guidance is always central. */
-  closedMessage?: string;
-  executor?: any;
-}): Promise<{ id: string; sessionId: string }> {
-  if (!params.executor || params.executor === db) {
-    return db.transaction((tx) => addCashTransaction({ ...params, executor: tx }));
-  }
-  const executor = params.executor;
-  const amountIQD = assertFiniteNonNegativeAmount(params.amountIQD, "مبلغ الدينار");
-  const amountUSD = assertFiniteNonNegativeAmount(params.amountUSD, "مبلغ الدولار");
-  await lockStoreFinance(params.storeId, executor);
-  const session = await getActiveSession(params.storeId, executor, { lock: true });
-  if (!session) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: params.closedMessage || CASH_REGISTER_CLOSED_MESSAGE });
-  }
-  const attribution = await resolveOperationalAttribution({ storeId: params.storeId, userId: params.userId, executor });
-  // Check after all awaited reads: attribution may span Baghdad midnight too.
-  const till = describeSalesTill(session);
-  if (till.state !== "open") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: cashTillStaleMessage(till.sessionDate) });
-  }
-  const transactionId = nanoid();
-  await executor.insert(schema.cashRegisterTransactions).values({
-    id: transactionId,
-    storeId: params.storeId,
-    sessionId: session.id,
-    userId: params.userId,
-    employeeId: attribution.employeeId,
-    transactionType: params.transactionType,
-    direction: params.direction,
-    amountIQD,
-    amountUSD: String(amountUSD),
-    currency: params.currency || "IQD",
-    referenceType: params.referenceType,
-    referenceId: params.referenceId,
-    description: params.description,
-  });
-  return { id: transactionId, sessionId: session.id };
-}
-export const CASH_REGISTER_CLOSED_MESSAGE = "القاصة مغلقة: افتح قاصة اليوم بعد عدّ النقد أولاً ثم أعد تنفيذ العملية النقدية، أو اختر طريقة دفع غير نقدية";
-
-export function cashTillStaleMessage(sessionDate: string | null): string {
-  return `القاصة المفتوحة بتاريخ ${sessionDate || "غير محدد"} ليست قاصة يوم بغداد الحالي (${businessDate()}): عُدّ النقد وأغلق هذه القاصة ثم افتح قاصة اليوم قبل أي قبض أو صرف نقدي جديد`;
-}
+const moneyInput = (currency: "IQD" | "USD") => z.number().finite().nonnegative().refine(value => {
+  try { cashWriteAmount(value, currency); return true; } catch { return false; }
+}, { message: currency === "IQD" ? "الدينار يجب أن يكون عدداً صحيحاً ضمن سعة التخزين" : "الدولار يقبل منزلتين فقط ضمن سعة التخزين" });
+const iqdInput = moneyInput("IQD"), usdInput = moneyInput("USD");
 
 function formatIqd(value: number): string {
   return `${Math.abs(Math.round(value)).toLocaleString("en-US")} IQD`;
@@ -301,6 +32,8 @@ function formatUsd(value: number): string {
 
 /** Arabic one-line summary of a till difference, e.g. «عجز 5,000 IQD». */
 export function describeCashDifference(differenceIQD: number, differenceUSD: number): string {
+  differenceIQD = displayCashAmount(differenceIQD, "IQD");
+  differenceUSD = displayCashAmount(differenceUSD, "USD");
   const parts: string[] = [];
   if (differenceIQD !== 0) parts.push(`${differenceIQD < 0 ? "عجز" : "فائض"} ${formatIqd(differenceIQD)}`);
   if (differenceUSD !== 0) parts.push(`${differenceUSD < 0 ? "عجز" : "فائض"} ${formatUsd(differenceUSD)}`);
@@ -344,12 +77,6 @@ async function notifyCashDifference(params: {
  * transaction is rejected instead of saving the business event without its
  * cash effect (which made the till and the cash-flow report wrong).
  */
-export async function requireCashTransaction(
-  params: Parameters<typeof addCashTransaction>[0] & { closedMessage?: string },
-): Promise<{ id: string; sessionId: string }> {
-  return addCashTransaction(params);
-}
-
 export const cashRegisterRouter = router({
   // Till status for the sales screen: whether a sale can be recorded now.
   // Carries no balances, so sellers without accounting access can see it.
@@ -366,7 +93,7 @@ export const cashRegisterRouter = router({
     const balances = await calculateExpectedBalance(
       session.id,
       session.openingBalanceIQD,
-      Number(session.openingBalanceUSD) || 0
+      session.openingBalanceUSD || "0"
     );
 
     return { ...session, ...balances };
@@ -413,10 +140,11 @@ export const cashRegisterRouter = router({
 
   // Open a new session
   openSession: protectedProcedure.use(requireAnyPermission("accountingManage", "cashRegisterOperate")).input(z.object({
-    openingBalanceIQD: finiteNonNegativeMoney,
-    openingBalanceUSD: finiteNonNegativeMoney.optional(),
+    requestId: operationRequestId.optional(),
+    openingBalanceIQD: iqdInput,
+    openingBalanceUSD: usdInput.optional(),
     notes: z.string().optional(),
-  })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "cashRegister.openSession", input, async () => {
     // Serialize concurrent opens of the same store: the check below reads "no
     // till open" and the insert follows, so without this lock two requests can
     // both pass the check and leave two open tills (one store, two cash drawers).
@@ -440,15 +168,18 @@ export const cashRegisterRouter = router({
       debitAmountUSD: input.openingBalanceUSD || 0, referenceType: "cash_session", referenceId: id, executor: tx,
     });
     return { id, journalEntryId: journalEntry.id };
-  })),
+  }))),
 
   // Close session
   closeSession: protectedProcedure.use(requireAnyPermission("accountingManage", "cashRegisterOperate")).input(z.object({
-    closingBalanceIQD: finiteNonNegativeMoney,
-    closingBalanceUSD: finiteNonNegativeMoney.optional(),
+    requestId: operationRequestId.optional(),
+    closingBalanceIQD: iqdInput,
+    closingBalanceUSD: usdInput.optional(),
     notes: z.string().optional(),
   })).mutation(async ({ input, ctx }) => {
-    const result = await db.transaction(async (tx) => {
+    const mayViewBalances = await userHasPermission(ctx.user, "accountingView");
+    let differenceNotification: Parameters<typeof notifyCashDifference>[0] | undefined;
+    const result = await db.transaction(async (tx) => withOperation(tx, ctx.user, "cashRegister.closeSession", input, async () => {
     // Locked: a sale still in flight finishes (with its cash movement) before
     // the expected balance is computed, and no sale lands after the close.
     await lockStoreFinance(ctx.user.storeId, tx); // lock order: store finance lock before the till row
@@ -456,9 +187,13 @@ export const cashRegisterRouter = router({
     if (!session) throw new TRPCError({ code: "NOT_FOUND", message: "لا توجد قاصة مفتوحة" });
     const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
-    const balances = await calculateExpectedBalance(session.id, session.openingBalanceIQD, Number(session.openingBalanceUSD) || 0, tx);
-    const diffIQD = input.closingBalanceIQD - balances.expectedIQD;
-    const diffUSD = (input.closingBalanceUSD || 0) - balances.expectedUSD;
+    const balances = await calculateExpectedBalance(session.id, session.openingBalanceIQD, session.openingBalanceUSD || "0", tx);
+    const diffIQD = cashDifference(input.closingBalanceIQD, balances.expectedIQD, "IQD");
+    const diffUSD = cashDifference(input.closingBalanceUSD || 0, balances.expectedUSD, "USD");
+    for (const [value, currency] of [[balances.expectedIQD, "IQD"], [balances.expectedUSD, "USD"], [diffIQD, "IQD"], [diffUSD, "USD"]] as const) {
+      try { assertCashCapacity(cashMinor(value, currency), currency, true); }
+      catch { throw new TRPCError({ code: "BAD_REQUEST", message: "الرصيد المتوقع أو الفرق يتجاوز سعة التخزين؛ يلزم تسوية موثقة" }); }
+    }
     await tx.update(schema.cashRegisterSessions).set({
       status: "closed", closedBy: ctx.user.name || ctx.user.userId, closedByUserId: attribution.userId, closedByEmployeeId: attribution.employeeId, closingBalanceIQD: input.closingBalanceIQD,
       closingBalanceUSD: String(input.closingBalanceUSD || 0), expectedBalanceIQD: balances.expectedIQD,
@@ -467,20 +202,25 @@ export const cashRegisterRouter = router({
       notes: [session.notes, input.notes?.trim()].filter((part): part is string => Boolean(part && part.trim())).join("\n") || null,
       closedAt: new Date(),
     }).where(and(eq(schema.cashRegisterSessions.id, session.id), eq(schema.cashRegisterSessions.storeId, ctx.user.storeId), eq(schema.cashRegisterSessions.status, "open")));
-    const status = diffIQD === 0 && diffUSD === 0 ? "متطابق" : diffIQD > 0 ? "فائض" : "عجز";
+    const status = describeCashDifference(diffIQD, diffUSD);
     const journalEntry = await addJournalEntry({
       storeId: ctx.user.storeId, userId: ctx.user.userId, entryType: "cash_register_close",
-      description: `إغلاق القاصة — الفعلي: ${input.closingBalanceIQD.toLocaleString()} IQD | المتوقع: ${balances.expectedIQD.toLocaleString()} IQD | ${status}: ${Math.abs(diffIQD).toLocaleString()} IQD`,
+      description: `إغلاق القاصة — الفعلي: ${formatIqd(input.closingBalanceIQD)} و${formatUsd(input.closingBalanceUSD || 0)} | المتوقع: ${formatIqd(balances.expectedIQD)} و${formatUsd(balances.expectedUSD)} | ${status}`,
       creditAmountIQD: input.closingBalanceIQD, creditAmountUSD: input.closingBalanceUSD || 0,
       referenceType: "cash_session", referenceId: session.id, executor: tx,
     });
-    return { sessionId: session.id, sessionDate: session.sessionDate as string, expectedIQD: balances.expectedIQD, expectedUSD: balances.expectedUSD, actualIQD: input.closingBalanceIQD, actualUSD: input.closingBalanceUSD || 0, differenceIQD: diffIQD, differenceUSD: diffUSD, journalEntryId: journalEntry.id };
-    });
+    const closed = { sessionId: session.id, sessionDate: session.sessionDate as string, expectedIQD: balances.expectedIQD, expectedUSD: balances.expectedUSD, actualIQD: input.closingBalanceIQD, actualUSD: input.closingBalanceUSD || 0, differenceIQD: diffIQD, differenceUSD: diffUSD, journalEntryId: journalEntry.id };
+    if (diffIQD !== 0 || diffUSD !== 0) differenceNotification = { storeId: ctx.user.storeId, closedByUserId: ctx.user.userId, closedByName: ctx.user.name || ctx.user.userId, ...closed };
+    // Persist the operator's blind DTO, not privileged balances in a receipt.
+    return mayViewBalances ? { ...closed, balancesHidden: false as const } : {
+      ...closed, expectedIQD: null, expectedUSD: null, differenceIQD: null, differenceUSD: null, balancesHidden: true as const,
+    };
+    }));
     // Owner alert on any shortage or surplus (non-critical: the close is
     // already committed, a notification failure must not undo it).
-    if (result.differenceIQD !== 0 || result.differenceUSD !== 0) {
+    if (differenceNotification) {
       try {
-        await notifyCashDifference({ storeId: ctx.user.storeId, closedByUserId: ctx.user.userId, closedByName: ctx.user.name || ctx.user.userId, ...result });
+        await notifyCashDifference(differenceNotification);
       } catch (error) {
         console.warn("[CashRegister] difference notification failed", error);
       }
@@ -488,7 +228,7 @@ export const cashRegisterRouter = router({
     // A till operator without accounting access closes blind: they get their
     // own count back, never the expected balance or the difference (the owner
     // is notified of any difference above and reviews it).
-    if (!(await userHasPermission(ctx.user, "accountingView"))) {
+    if (!mayViewBalances) {
       return {
         sessionId: result.sessionId,
         sessionDate: result.sessionDate,
@@ -502,53 +242,61 @@ export const cashRegisterRouter = router({
         balancesHidden: true as const,
       };
     }
-    return { ...result, balancesHidden: false as const };
+    return result;
   }),
 
   // Manual deposit
   deposit: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
-    amountIQD: finiteNonNegativeMoney.optional(),
-    amountUSD: finiteNonNegativeMoney.optional(),
+    requestId: operationRequestId.optional(),
+    amountIQD: iqdInput.optional(),
+    amountUSD: usdInput.optional(),
     description: z.string(),
     notes: z.string().optional(),
-  }).refine((value) => (value.amountIQD || 0) > 0 || (value.amountUSD || 0) > 0, { message: "أدخل مبلغ إيداع أكبر من صفر" })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  }).refine((value) => (value.amountIQD || 0) > 0 || (value.amountUSD || 0) > 0, { message: "أدخل مبلغ إيداع أكبر من صفر" })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "cashRegister.deposit", input, async () => {
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
     const cashTransaction = await addCashTransaction({
       storeId: ctx.user.storeId, userId: ctx.user.userId, transactionType: "deposit", direction: "in",
       amountIQD: input.amountIQD || 0, amountUSD: input.amountUSD || 0, referenceType: "manual", description: input.description, executor: tx,
     });
+    const dates = await operationSettlementDates(tx, ctx.user.storeId, businessDate(), cashTransaction);
     const journalEntry = await addJournalEntry({
       storeId: ctx.user.storeId, userId: ctx.user.userId, entryType: "deposit", description: `إيداع في القاصة: ${input.description}`,
-      debitAmountIQD: input.amountIQD || 0, debitAmountUSD: input.amountUSD || 0, referenceType: "cash_transaction", referenceId: cashTransaction.id, executor: tx,
+      debitAmountIQD: input.amountIQD || 0, debitAmountUSD: input.amountUSD || 0, referenceType: "cash_transaction", referenceId: cashTransaction.id, entryDate: dates.settlementDate!, executor: tx,
     });
-    return { success: true, cashTransactionId: cashTransaction.id, journalEntryId: journalEntry.id, sessionId: cashTransaction.sessionId };
-  })),
+    return { success: true, cashTransactionId: cashTransaction.id, journalEntryId: journalEntry.id, ...dates, effectiveDate: dates.settlementDate! };
+  }))),
 
   // Manual withdrawal
   withdraw: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
-    amountIQD: finiteNonNegativeMoney.optional(),
-    amountUSD: finiteNonNegativeMoney.optional(),
+    requestId: operationRequestId.optional(),
+    amountIQD: iqdInput.optional(),
+    amountUSD: usdInput.optional(),
     description: z.string(),
     notes: z.string().optional(),
-  }).refine((value) => (value.amountIQD || 0) > 0 || (value.amountUSD || 0) > 0, { message: "أدخل مبلغ سحب أكبر من صفر" })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  }).refine((value) => (value.amountIQD || 0) > 0 || (value.amountUSD || 0) > 0, { message: "أدخل مبلغ سحب أكبر من صفر" })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "cashRegister.withdraw", input, async () => {
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
     const cashTransaction = await addCashTransaction({
       storeId: ctx.user.storeId, userId: ctx.user.userId, transactionType: "withdrawal", direction: "out",
       amountIQD: input.amountIQD || 0, amountUSD: input.amountUSD || 0, referenceType: "manual", description: input.description, executor: tx,
     });
+    const dates = await operationSettlementDates(tx, ctx.user.storeId, businessDate(), cashTransaction);
     const journalEntry = await addJournalEntry({
       storeId: ctx.user.storeId, userId: ctx.user.userId, entryType: "withdrawal", description: `سحب من القاصة: ${input.description}`,
-      creditAmountIQD: input.amountIQD || 0, creditAmountUSD: input.amountUSD || 0, referenceType: "cash_transaction", referenceId: cashTransaction.id, executor: tx,
+      creditAmountIQD: input.amountIQD || 0, creditAmountUSD: input.amountUSD || 0, referenceType: "cash_transaction", referenceId: cashTransaction.id, entryDate: dates.settlementDate!, executor: tx,
     });
-    return { success: true, cashTransactionId: cashTransaction.id, journalEntryId: journalEntry.id, sessionId: cashTransaction.sessionId };
-  })),
+    return { success: true, cashTransactionId: cashTransaction.id, journalEntryId: journalEntry.id, ...dates, effectiveDate: dates.settlementDate! };
+  }))),
 
   voidManualTransaction: protectedProcedure.use(requirePermission("accountingManage")).input(z.object({
+    requestId: operationRequestId.optional(),
     id: z.string(),
     reason: z.string().trim().min(3).max(500),
     reversalDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
-  })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+  })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "cashRegister.voidManualTransaction", input, async () => {
     const reversalDate = parseCanonicalBusinessDate(input.reversalDate || businessDate());
+    // The effective business date may legitimately be historical. Physical cash
+    // settles in today's locked till (enforced centrally by addCashTransaction),
+    // and the DTO states both dates instead of silently rewriting either one.
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: reversalDate, executor: tx });
     const [source] = await tx.select().from(schema.cashRegisterTransactions).where(and(
       eq(schema.cashRegisterTransactions.id, input.id),
@@ -615,8 +363,8 @@ export const cashRegisterRouter = router({
       reversalJournalEntryId: reversalJournal.id,
       reversedBy: ctx.user.userId,
     });
-    return { success: true, reversalId, reversalCashTransactionId: reversalTransaction.id, reversalJournalEntryId: reversalJournal.id };
-  })),
+    return { success: true, reversalId, reversalDate, settlementDate: businessDate(), reversalCashTransactionId: reversalTransaction.id, reversalJournalEntryId: reversalJournal.id };
+  }))),
 
   // List transactions for current session
   transactions: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
@@ -693,7 +441,7 @@ export const cashRegisterRouter = router({
       .groupBy(schema.cashRegisterTransactions.transactionType, schema.cashRegisterTransactions.direction);
     const sessions = await Promise.all(daySessions.map(async (row) => ({
       ...row,
-      balances: await calculateExpectedBalance(row.id, row.openingBalanceIQD, Number(row.openingBalanceUSD) || 0),
+      balances: await calculateExpectedBalance(row.id, row.openingBalanceIQD, row.openingBalanceUSD || "0"),
     })));
     const balances = sessions[sessions.length - 1].balances;
     return {
@@ -703,8 +451,8 @@ export const cashRegisterRouter = router({
       breakdown: breakdown.map(b => ({
         type: b.transactionType,
         direction: b.direction,
-        totalIQD: Number(b.totalIQD) || 0,
-        totalUSD: Number(b.totalUSD) || 0,
+        totalIQD: cashNumber(cashMinor(b.totalIQD, "IQD"), "IQD"),
+        totalUSD: cashNumber(cashMinor(b.totalUSD, "USD"), "USD"),
         count: Number(b.txnCount) || 0,
       })),
     };
@@ -753,16 +501,16 @@ export const cashRegisterRouter = router({
     ]);
 
     const totals = totalsRows[0];
-    const roundUsd = (value: unknown) => Math.round((Number(value) || 0) * 100) / 100;
+    const exactTotal = (value: string | number | null | undefined, currency: "IQD" | "USD") => cashNumber(cashMinor(value, currency), currency);
     return {
       entries: rows.slice(0, input.limit),
       hasMore: rows.length > input.limit,
       totals: {
         count: Number(totals?.count) || 0,
-        debitIQD: Number(totals?.debitIQD) || 0,
-        creditIQD: Number(totals?.creditIQD) || 0,
-        debitUSD: roundUsd(totals?.debitUSD),
-        creditUSD: roundUsd(totals?.creditUSD),
+        debitIQD: exactTotal(totals?.debitIQD, "IQD"),
+        creditIQD: exactTotal(totals?.creditIQD, "IQD"),
+        debitUSD: exactTotal(totals?.debitUSD, "USD"),
+        creditUSD: exactTotal(totals?.creditUSD, "USD"),
       },
       entryTypes: typeRows.map((row) => row.entryType).filter(Boolean).sort(),
     };

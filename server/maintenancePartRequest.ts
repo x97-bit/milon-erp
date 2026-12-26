@@ -20,7 +20,11 @@ export function assertPartRequestTransition(from: string, to: MaintenancePartReq
 }
 
 export function assertInventoryReservationAvailable(input: { quantity: number; reservedQuantity: number; requestedQuantity: number }) {
-  const available = Math.max(0, Math.trunc(input.quantity) - Math.trunc(input.reservedQuantity));
+  if (!Number.isSafeInteger(input.quantity) || !Number.isSafeInteger(input.reservedQuantity) ||
+      input.quantity < 0 || input.reservedQuantity < 0 || input.reservedQuantity > input.quantity) {
+    throw new TRPCError({ code: "CONFLICT", message: "رصيد المخزون أو الحجز غير متسق؛ راجع السجل قبل حجز القطعة" });
+  }
+  const available = input.quantity - input.reservedQuantity;
   if (!Number.isSafeInteger(input.requestedQuantity) || input.requestedQuantity < 1 || input.requestedQuantity > available) {
     throw new TRPCError({ code: "CONFLICT", message: "الكمية المتاحة للحجز لا تكفي طلب الصيانة" });
   }

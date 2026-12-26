@@ -24,7 +24,7 @@ vi.mock("./db", async () => ({
 vi.mock("./auth", () => ({
   logAuditEvent: vi.fn(async () => undefined), credentialVersion: vi.fn(), credentialsMatch: vi.fn(), isSessionActive: vi.fn(),
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: mocks.cash,
   addJournalEntry: mocks.journal,
   assertSalesTillOpen: vi.fn(async () => ({ sessionId: "till-test" })),
@@ -77,7 +77,7 @@ beforeEach(() => {
   mocks.insert.mockImplementation((table: unknown) => ({
     values: vi.fn(async (value: any) => { mocks.writes.push({ table, value }); return {}; }),
   }));
-  mocks.update.mockImplementation(() => ({ set: vi.fn(() => ({ where: vi.fn(async () => ({})) })) }));
+  mocks.update.mockImplementation(() => ({ set: vi.fn(() => ({ where: vi.fn(async () => [{affectedRows:1}]) })) }));
   mocks.transaction.mockImplementation(async (callback: any) => callback({ execute: vi.fn(async () => ({ affectedRows: 1 })),
     select: mocks.select, insert: mocks.insert, update: mocks.update,
   }));

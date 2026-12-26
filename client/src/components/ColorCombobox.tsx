@@ -3,7 +3,7 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  * Color Selection Combobox with Search
  * Searchable dropdown with color options and manual input
  */
-import { useState } from "react";
+import { useState, type ButtonHTMLAttributes } from "react";
 import { Check, ChevronsUpDown, Palette, PenLine } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,7 @@ const COLOR_MAP: Record<string, string> = {
   "وردي فاتح": "#f9a8d4",
 };
 
-interface ColorComboboxProps {
+interface ColorComboboxProps extends Pick<ButtonHTMLAttributes<HTMLButtonElement>, "id" | "aria-labelledby" | "aria-required"> {
   colors: string[];
   value: string;
   onValueChange: (value: string) => void;
@@ -63,6 +63,9 @@ export function ColorCombobox({
   placeholder = "ابحث واختر اللون...",
   disabled = false,
   className,
+  id,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-required": ariaRequired,
 }: ColorComboboxProps) {
   const uiCopy = useDisplayCopy();
   const [open, setOpen] = useState(false);
@@ -79,6 +82,10 @@ export function ColorCombobox({
           <Button
             variant="outline"
             role="combobox"
+            id={id}
+            aria-labelledby={ariaLabelledBy}
+            aria-required={ariaRequired}
+            type="button"
             aria-expanded={open}
             disabled={disabled}
             className={cn(
@@ -158,6 +165,10 @@ export function ColorCombobox({
       </Popover>
       {(isManual || value === "manual") && (
         <Input
+          id={id ? `${id}-manual` : undefined}
+          aria-labelledby={ariaLabelledBy}
+          aria-required={ariaRequired}
+          disabled={disabled}
           placeholder={uiCopy("أدخل اللون يدوياً")}
           value={manualValue}
           onChange={(e) => {

@@ -23,7 +23,7 @@
  *   for being unvisited.
  */
 
-import { MAX_PART_NAME, normalizeRouteLabel } from "./vitals";
+import { MAX_PART_NAME, normalizeRouteLabel } from "./partName";
 import { transmitLabelHasPII } from "./no-pii";
 
 /** Router families this kit can ask. The server holds the same closed list;

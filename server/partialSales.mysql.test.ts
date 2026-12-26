@@ -170,7 +170,11 @@ async function closePeriod() { await q("INSERT INTO accounting_periods (id,store
     expect(await cashTotals()).toEqual({incoming:method==="cash"?100000:70000,outgoing:method==="cash"?100000:70000,net:0});
   });
   it("shared-account later payments are retained on other invoices, refund only unavoidable account excess", async () => {
-    const id=await account(50000,20000); const sale=await make({existingDebtId:id});
+    const id=await account(50000,20000);
+    // MySQL timestamps here are accurate to a second. A later payment must be
+    // chronologically distinct, not ordered by its random receipt ID.
+    await new Promise(resolve=>setTimeout(resolve,1100));
+    const sale=await make({existingDebtId:id});
     await debts.recordPayment({debtId:id,amount:70000,paymentDate:day,paymentMethod:"cash"});
     await refund(sale,1,60000); expect(await evidence(id)).toMatchObject({total_amount:"60000.00",paid_amount:"60000.00",remaining_amount:"0.00"});
     expect((await cashTotals()).outgoing).toBe(30000); // only account overpayment; upfront retained

@@ -1,3 +1,4 @@
+import "./v4sessionTestAdapter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableConfig, MySqlDialect } from "drizzle-orm/mysql-core";
 import { STORE_DELETE_PLAN, plannedTables } from "./storeHardDelete";

@@ -1,3 +1,5 @@
+import { PosCustomerPicker } from '../sales/pos/PosCustomerPicker';
+import type { PosCustomerProfile } from '../sales/pos/customerDirectoryContract';
 import { useDisplayCopy } from "@/lib/displayCopy";
 /**
  * «شراء من زبون» — buying a (usually used) device from a walk-in customer.
@@ -48,6 +50,7 @@ import {
 import { computePaymentSplit, type PurchasePaymentMethod } from "@shared/purchasePayment";
 import { PurchasePaymentSection, emptyPurchasePayment, validatePurchasePayment, type PurchasePaymentValue } from "@/components/purchases/PurchasePaymentSection";
 import { trpc } from "@/lib/trpc";
+import { CustomerPurchaseSubmission, isDefinitePurchaseRejection, refreshCommittedCustomerPurchase, type CustomerPurchaseSubmissionState } from "./customerPurchaseSubmission";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { useBusinessSettings } from "@/hooks/useBusinessSettings";
 import { blobToBase64 } from "@/lib/uploadImage";
@@ -276,7 +279,7 @@ function ImeiHistoryPanel({ imei }: { imei: string }) {
 export interface CustomerPurchaseDialogProps {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: () => void | Promise<unknown>;
   onSwitchToSupplier: () => void;
   canUsePayable: boolean;
 }
@@ -288,6 +291,9 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
   const { settings } = useBusinessSettings();
   const { permissions } = usePermissions();
   const [form, setForm] = useState<CustomerPurchaseFormState>(emptyForm);
+  const [seller, setSeller] = useState<PosCustomerProfile|null>(null);
+  const onCredit = canUsePayable && form.payment.method !== 'cash';
+  const directory = trpc.customerDirectory?.workflowAvailability?.useQuery({scope:'debt'}, {enabled:open && onCredit && permissions.purchasesManage, retry:false});
   const [idPhoto, setIdPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -310,10 +316,23 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
   const isPhone = form.productType === "phone";
   const deviceName = isPhone ? form.model.trim() : form.name.trim();
 
-  const create = trpc.customerPurchases.create.useMutation();
-  const busy = create.isPending;
+  const [submission, setSubmission] = useState<CustomerPurchaseSubmissionState>({ phase: "editing" });
+  const submissionRef = useRef<CustomerPurchaseSubmission | null>(null);
+  if (!submissionRef.current) submissionRef.current = new CustomerPurchaseSubmission(setSubmission);
+  const lifecycle = submissionRef.current;
+  const create = trpc.customerPurchases.create.useMutation({ retry: false });
+  const busy = create.isPending || submission.phase === "submitting";
+  const uncertain = submission.phase === "uncertain";
 
+  const selectSeller = (next: PosCustomerProfile|null) => {
+    if (busy || uncertain) return;
+    setSeller(next); setDirty(true); setError(null);
+    if (next?.id!==seller?.id) {setIdPhoto(null); if(fileInput.current) fileInput.current.value='';}
+    setForm(old=>({...old,sellerName:next?.name??'',sellerPhone:next?.phone??'',sellerIdNumber:next?.id===seller?.id?old.sellerIdNumber:''}));
+  };
   const validationError = useMemo(() => {
+    if (onCredit && directory && (directory.isError || !directory.data || ((seller || directory.data.required) && !directory.data.enabled))) return text('تعذّر تأكيد دليل البائعين. تحقّق من الصلاحية والاتصال.', 'Cannot verify seller directory. Check access and connectivity.');
+    if (onCredit && directory?.data?.required && !seller) return text('اختر ملف البائع من دليل الزبائن.', 'Select the seller from the customer directory.');
     if (form.sellerName.trim().length < 2) return text("اكتب اسم البائع", "Enter the seller's name");
     if (!/^[0-9+\-\s]{7,20}$/.test(form.sellerPhone.trim())) return text("رقم هاتف البائع غير صالح", "Seller phone number is invalid");
     if (!deviceName) return isPhone ? text("اختر موديل الجهاز", "Select the device model") : text("اكتب اسم الجهاز", "Enter the device name");
@@ -326,7 +345,7 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
     if (form.currency === "IQD" && !Number.isInteger(price)) return text("سعر الدينار بلا كسور", "IQD price must be a whole number");
     if (form.payment.method !== "cash" && !canUsePayable) return text("الدفع الآجل أو الجزئي يحتاج صلاحية إدارة الديون", "Credit or partial payment needs the debts permission");
     return validatePurchasePayment({ value: form.payment, total: price, currency: form.currency, purchaseDate: form.purchaseDate, allowBankTransfer: false, lang });
-  }, [form, deviceName, isPhone, normalizedImei, canUsePayable, text, lang]);
+  }, [form, deviceName, isPhone, normalizedImei, canUsePayable, text, lang, directory, seller, onCredit]);
 
   useWorkspaceLeaveGuard(open && dirty && !created, text("تجاهل البيانات غير المحفوظة؟", "Discard unsaved data?"));
 
@@ -352,20 +371,23 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!permissions.purchasesManage || busy) return;
+    if (!permissions.purchasesManage || busy || uncertain || created) return;
     if (validationError) { setError(validationError); return; }
+    if (!lifecycle.send({ type: "submit" })) return;
     setError(null);
+    let requestSent = false;
     try {
       const photo = idPhoto ? { contentType: idPhoto.file.type as IdPhotoType, base64: await blobToBase64(idPhoto.file) } : undefined;
       const battery = form.batteryHealth.trim() ? Number(form.batteryHealth) : undefined;
       const salePrice = form.salePriceDinar.trim() ? Math.round(Number(form.salePriceDinar)) : undefined;
       const price = Number(form.price);
       const split = computePaymentSplit({ total: price, currency: form.currency, method: form.payment.method, paidAmount: form.payment.paidAmount === "" ? undefined : Number(form.payment.paidAmount) });
-      if (!split.ok) { setError(validationError); return; }
+      if (!split.ok) { lifecycle.send({ type: "rejected" }); setError(validationError); return; }
       const settlement = SETTLEMENT_FROM_METHOD[form.payment.method];
+      requestSent = true;
       const result = await create.mutateAsync({
         purchaseDate: form.purchaseDate,
-        seller: { name: form.sellerName.trim(), phone: form.sellerPhone.trim(), idNumber: form.sellerIdNumber.trim() || undefined },
+        seller: { ...(onCredit && seller ? {customerProfileId:seller.id} : {}), name: form.sellerName.trim(), phone: form.sellerPhone.trim(), idNumber: form.sellerIdNumber.trim() || undefined },
         device: {
           productType: form.productType,
           name: deviceName,
@@ -384,6 +406,7 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
         salePriceDinar: salePrice && salePrice > 0 ? salePrice : undefined,
         idPhoto: photo,
       });
+      lifecycle.send({ type: "committed" });
       setCreated({
         destination: result.destination,
         priorSalesCount: result.priorSalesCount,
@@ -414,8 +437,15 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
       });
       setDirty(false);
       toast.success(text("تم تسجيل الشراء من الزبون", "Customer purchase recorded"));
-      onCreated();
+      const refreshed = await refreshCommittedCustomerPurchase(onCreated);
+      lifecycle.send({ type: "refresh", ok: refreshed });
     } catch (cause) {
+      // A failure after the confirmed response is never a failed purchase.
+      if (lifecycle.state.phase === "committed") {
+        lifecycle.send({ type: "refresh", ok: false });
+        return;
+      }
+      lifecycle.send({ type: !requestSent || isDefinitePurchaseRejection(cause) ? "rejected" : "unknown" });
       const message = cause instanceof Error ? cause.message : text("تعذر حفظ الشراء", "Unable to save the purchase");
       setError(message);
       toast.error(message);
@@ -423,7 +453,9 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
   };
 
   const startAnother = () => {
+    if (!lifecycle.send({ type: "another" })) return;
     setCreated(null);
+    setSeller(null);
     setForm(emptyForm());
     if (idPhoto) URL.revokeObjectURL(idPhoto.preview);
     setIdPhoto(null);
@@ -473,6 +505,7 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
         {created ? (
           <div className="workspace-v7-dialog-form">
             <div className="workspace-v7-dialog-body milon-v8-dialog-body space-y-4" data-cpur-state="created">
+              {submission.phase === "committed" && submission.refresh === "failed" && <p role="status">{text("الشراء مثبت؛ تعذر تحديث العرض. حدّث البيانات ولا تكرر تسجيل الشراء.", "Purchase committed; refresh failed. Refresh the view, do not record the purchase again.")}</p>}
               <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#bbf7d0] bg-[#f0fdf4] p-6 text-center">
                 <CheckCircle2 className="h-10 w-10 text-[#16a34a]" />
                 <p className="text-base font-bold text-foreground">{text("تم تسجيل الشراء", "Purchase recorded")}</p>
@@ -510,7 +543,7 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
           </div>
         ) : (
           <form onSubmit={submit} className="workspace-v7-dialog-form" noValidate>
-            <fieldset disabled={busy} className="workspace-v7-dialog-body milon-v8-dialog-body space-y-6">
+            <fieldset disabled={busy || uncertain} className="workspace-v7-dialog-body milon-v8-dialog-body space-y-6">
               <PurchaseSourceToggle value="customer" onChange={() => {
                 if (busy || !permissions.purchasesManage) return;
                 if (dirty && !created) { discardActionRef.current = onSwitchToSupplier; setConfirmDiscard(true); }
@@ -519,14 +552,16 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
 
               <div className="pearl05-form-section">
                 <SectionTitle icon={IdCard}>{text("البائع", "Seller")}</SectionTitle>
+                {onCredit && directory?.data?.enabled && <PosCustomerPicker scope="debt" required name={form.sellerName} phone={form.sellerPhone} selected={seller} onSelect={selectSeller} onClear={()=>selectSeller(null)} disabled={busy||uncertain} />}
+                {seller && !onCredit && <p>{text('الدفع نقداً لا ينشئ ديناً على الملف.', 'Cash does not create a profile debt.')} <button type="button" onClick={()=>selectSeller(null)}>{text('مسح بيانات البائع','Clear seller')}</button></p>}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <Label htmlFor="cpur-seller-name" className="text-[0.8125rem] font-medium text-foreground/80">{text("اسم البائع *", "Seller name *")}</Label>
-                    <Input id="cpur-seller-name" className="mt-1.5 h-11" autoComplete="off" maxLength={255} value={form.sellerName} onChange={e => update("sellerName", e.target.value)} placeholder={text("الاسم الثلاثي", "Full name")} />
+                    <Input readOnly={!!seller} id="cpur-seller-name" className="mt-1.5 h-11" autoComplete="off" maxLength={255} value={form.sellerName} onChange={e => update("sellerName", e.target.value)} placeholder={text("الاسم الثلاثي", "Full name")} />
                   </div>
                   <div>
                     <Label htmlFor="cpur-seller-phone" className="text-[0.8125rem] font-medium text-foreground/80">{text("رقم الهاتف *", "Phone *")}</Label>
-                    <Input id="cpur-seller-phone" className="mt-1.5 h-11" dir="ltr" inputMode="tel" autoComplete="off" maxLength={20} value={form.sellerPhone} onChange={e => update("sellerPhone", e.target.value)} placeholder="07xx xxx xxxx" />
+                    <Input readOnly={!!seller?.phone} id="cpur-seller-phone" className="mt-1.5 h-11" dir="ltr" inputMode="tel" autoComplete="off" maxLength={20} value={form.sellerPhone} onChange={e => update("sellerPhone", e.target.value)} placeholder="07xx xxx xxxx" />
                   </div>
                   <div>
                     <Label htmlFor="cpur-seller-id" className="text-[0.8125rem] font-medium text-foreground/80">{text("رقم الهوية (اختياري)", "ID number (optional)")}</Label>
@@ -674,11 +709,12 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
                 </div>
               </div>
             </fieldset>
-            {error && <p className="workspace-v7-inline-error mx-4" role="alert">{error}</p>}
+            {uncertain && <p className="workspace-v7-inline-error mx-4" role="alert">{text("نتيجة الشراء غير مؤكدة. احتفظ بالمسودة وتحقّق من سجل الشراء أو إيصال العملية؛ لا تكرر الشراء أو الدفع.", "Purchase outcome unknown. Keep the draft and verify the purchase history or operation receipt; do not repeat the purchase or payment.")}</p>}
+            {!uncertain && error && <p className="workspace-v7-inline-error mx-4" role="alert">{error}</p>}
             <div className="pearl05-form-footer workspace-v7-dialog-footer milon-v8-dialog-footer">
               <div className="flex gap-3">
                 <Button type="button" variant="outline" onClick={requestClose} disabled={busy} className="counter-action-secondary h-11 flex-1">{text("إلغاء", "Cancel")}</Button>
-                <Button type="submit" disabled={busy} className="counter-action-primary h-11 flex-[2] rounded-xl font-semibold">
+                <Button type="submit" disabled={busy || uncertain} className="counter-action-primary h-11 flex-[2] rounded-xl font-semibold">
                   {busy ? text("جارِ الحفظ…", "Saving…") : text("تسجيل الشراء", "Record purchase")}
                 </Button>
               </div>
@@ -695,17 +731,22 @@ export function CustomerPurchaseDialog({ open, onClose, onCreated, onSwitchToSup
 }
 
 /** Documented void with a reason; replaces delete for customer purchases. */
-export function CustomerPurchaseVoidDialog({ purchaseId, name, onClose, onVoided }: { purchaseId: string; name: string; onClose: () => void; onVoided: () => void }) {
+export function CustomerPurchaseVoidDialog({ purchaseId, name, onClose, onVoided }: { purchaseId: string; name: string; onClose: () => void; onVoided: () => void | Promise<unknown> }) {
   const { text, isRtl } = useWorkspaceLanguage();
   const { permissions } = usePermissions();
   const [reason, setReason] = useState("");
   useWorkspaceLeaveGuard(reason.trim().length > 0, text("تجاهل سبب إلغاء الشراء؟", "Discard the purchase void reason?"));
   const [error, setError] = useState<string | null>(null);
+  const [committed, setCommitted] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const voidPurchase = trpc.customerPurchases.void.useMutation({
-    onSuccess: () => {
+    retry: false,
+    onSuccess: async () => {
+      setCommitted(true);
       toast.success(text("تم إلغاء الشراء وعكس أثره المالي", "Purchase voided and its money effect reversed"));
-      onVoided();
-      onClose();
+      const refreshed = await refreshCommittedCustomerPurchase(onVoided);
+      if (refreshed) await refreshCommittedCustomerPurchase(onClose);
+      else setRefreshFailed(true);
     },
     onError: err => setError(err.message),
   });
@@ -728,14 +769,15 @@ export function CustomerPurchaseVoidDialog({ purchaseId, name, onClose, onVoided
             <Textarea id="cpur-void-reason" className="mt-1.5" rows={3} maxLength={500} value={reason} disabled={busy} onChange={e => { setReason(e.target.value); setError(null); }} />
           </div>
           {error && <p className="workspace-v7-inline-error" role="alert">{error}</p>}
+          {committed && refreshFailed && <p role="status">{text("الإلغاء مثبت؛ تعذر تحديث العرض. لا تكرر الإلغاء.", "Void committed; refresh failed. Do not void again.")}</p>}
           <div className="flex gap-2">
             <Button type="button" variant="outline" className="h-11 flex-1" disabled={busy} onClick={onClose}>{text("رجوع", "Back")}</Button>
             <Button
               type="button"
               variant="destructive"
               className="h-11 flex-1"
-              disabled={busy || reason.trim().length < 3}
-              onClick={() => { if (!permissions.purchasesManage || busy || reason.trim().length < 3) return; voidPurchase.mutate({ id: purchaseId, reason: reason.trim() }); }}
+              disabled={busy || committed || reason.trim().length < 3}
+              onClick={() => { if (!permissions.purchasesManage || busy || committed || reason.trim().length < 3) return; voidPurchase.mutate({ id: purchaseId, reason: reason.trim() }); }}
             >
               {busy ? text("جارِ الإلغاء…", "Voiding…") : text("تأكيد الإلغاء", "Confirm void")}
             </Button>

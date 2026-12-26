@@ -1,4 +1,10 @@
+import { bankDocumentSelection } from "../shared/v4bankSelection";
+import { prepareV5BankDocument, postV5BankDocument, reverseV5BankDocument, withV5BankOperation } from "./v5bankDocument";
+import { withOperation, operationRequestId } from "./operationReceipt";
+import { operationSettlementDates } from "./operationSettlement";
+import { limits, withinMoney } from "../shared/operationMoney";
 import { approvedPrimary } from "./customerMergeDecision";
+import { attachPartyObligation } from "./partyObligation";
 import { debtReliefProcedure } from "./debtRelief";
 import { debtReceiptDisplay } from "../shared/debtReceiptDisplay";
 import { router, protectedProcedure } from "./trpc";
@@ -11,13 +17,16 @@ import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
-import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry } from "./financePostingService";
 import { businessDate, isCanonicalBusinessDate } from "../shared/businessDate";
 import { assertCustomerSaleRollout, assertProfileSnapshotUnchanged, assertDebtProfileSelection, lockCustomerSaleIdentity } from "./customerSaleIdentity";
 import { customerWorkflowEnabled } from "./customerWorkflow";
 import { customerDirectoryEnabled } from "./customerProfileGate";
 import { isNull } from "drizzle-orm";
 import { storeCustomers } from "../drizzle/customerDirectorySchema";
+import { sql } from "drizzle-orm";
+import { escapeCustomerLike } from "../shared/customerDirectory";
+import { aliasMatch } from "./accountAlias";
 import { calculateFinancialStatement, isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
 import {
   DEBT_DIRECTIONS,
@@ -180,12 +189,16 @@ export const debtRouter = router({
     if ((input.creator || input.document !== "all") && ctx.user.role !== "store_admin") {
       throw new TRPCError({ code: "FORBIDDEN", message: "فلاتر منشئ الحساب وروابط الحركات متاحة لمالك المتجر فقط" });
     }
-    // Read-only consistent snapshot: count/totals and page share exactly one predicate.
-    return db.transaction(tx => readDebtSearchPage(tx, input, ctx.user.storeId), {
-      // InnoDB REPEATABLE READ takes its snapshot on the first SELECT. Drizzle joins
-      // multiple START modifiers without the comma MySQL requires; use READ ONLY alone.
-      isolationLevel: "repeatable read", accessMode: "read only",
-    });
+    // Match only the current name already authorized by the manual account
+    // picker. View-only callers retain historical/ID search, not profile access.
+    const currentCustomerName = Boolean(input.search) && customerDirectoryEnabled()
+      && await userHasPermission(ctx.user, "debtsManage");
+    // TiDB rejects START TRANSACTION READ ONLY. Use BEGIN with one repeatable
+    // snapshot for both reads and expose only SELECT to the page reader.
+    return db.transaction(
+      tx => readDebtSearchPage({ select: tx.select.bind(tx) }, input, ctx.user.storeId, undefined, currentCustomerName),
+      { isolationLevel: "repeatable read" },
+    );
   }),
 
   searchCreators: protectedProcedure.use(requirePermission("debtsView")).query(async ({ ctx }) => {
@@ -220,7 +233,12 @@ export const debtRouter = router({
     // Only the explicit debt-movement dialog opts in; POS/maintenance stay legacy.
     scope: z.literal("manual-adjustment").optional(),
     customerProfileId: z.string().trim().min(1).max(64).optional(),
-  }).strict()).query(async ({ input, ctx }) => {
+    offset: z.number().int().min(0).max(100_000).optional(),
+  }).strict().superRefine((input, issue) => {
+    if (input.offset !== undefined && (input.scope !== "manual-adjustment" || !input.search || input.customerProfileId)) {
+      issue.addIssue({ code: z.ZodIssueCode.custom, path: ["offset"], message: "التصفح متاح لبحث حسابات حركة الدين فقط دون تحديد ملف" });
+    }
+  })).query(async ({ input, ctx }) => {
     const search = input.search?.trim();
     if (input.customerProfileId && (input.scope !== "manual-adjustment" || input.direction !== "receivable" || !customerDirectoryEnabled())) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن اختيار ملف الزبون في هذا المسار" });
@@ -231,11 +249,17 @@ export const debtRouter = router({
       }
       // OFF must not reference the profile column or table, even for an opt-in.
       if (customerDirectoryEnabled()) {
+        const pattern = search ? `%${escapeCustomerLike(search)}%` : undefined;
         const searchCondition = search ? or(
-          like(schema.debts.id, `%${search}%`),
-          like(schema.debts.customerName, `%${search}%`),
-          like(schema.debts.customerPhone, `%${search}%`),
-          like(storeCustomers.publicCode, `%${search}%`),
+          sql`${schema.debts.id} LIKE ${pattern} ESCAPE '!'`,
+          sql`${schema.debts.customerName} LIKE ${pattern} ESCAPE '!'`,
+          sql`${schema.debts.customerPhone} LIKE ${pattern} ESCAPE '!'`,
+          sql`${storeCustomers.name} LIKE ${pattern} ESCAPE '!'`,
+          sql`${storeCustomers.phone} LIKE ${pattern} ESCAPE '!'`,
+          sql`${storeCustomers.publicCode} LIKE ${pattern} ESCAPE '!'`,
+          // The helper owns authorization and verified A- party membership.
+          // Keep its OR inside the same-store/direction/currency search bounds.
+          await aliasMatch(ctx, search),
         ) : undefined;
         const options = await db.select({
           id: schema.debts.id,
@@ -263,7 +287,7 @@ export const debtRouter = router({
             searchCondition,
           ))
           .orderBy(desc(schema.debts.updatedAt), asc(schema.debts.id))
-          .limit(50);
+          .limit(50).offset(input.offset ?? 0);
         // Only a complete, unfiltered membership can prove a primary. A manual
         // increase still requires an explicit account choice and its usual guards.
         if (input.customerProfileId && !search && customerWorkflowEnabled() && options.length > 1) {
@@ -281,7 +305,12 @@ export const debtRouter = router({
       customerDirectoryEnabled() ? isNull(schema.debts.customerProfileId) : undefined,
       inArray(schema.debts.status, ["active", "paid", "overdue"]),
     ];
-    const searchCondition = search ? or(
+    const manualPattern = search ? `%${escapeCustomerLike(search)}%` : undefined;
+    const searchCondition = search && input.scope === "manual-adjustment" ? or(
+      sql`${schema.debts.id} LIKE ${manualPattern} ESCAPE '!'`,
+      sql`${schema.debts.customerName} LIKE ${manualPattern} ESCAPE '!'`,
+      sql`${schema.debts.customerPhone} LIKE ${manualPattern} ESCAPE '!'`,
+    ) : search ? or(
       like(schema.debts.id, `%${search}%`),
       like(schema.debts.customerName, `%${search}%`),
       like(schema.debts.customerPhone, `%${search}%`),
@@ -297,7 +326,7 @@ export const debtRouter = router({
     }).from(schema.debts)
       .where(searchCondition ? and(...base, searchCondition) : and(...base))
       .orderBy(desc(schema.debts.updatedAt), asc(schema.debts.id))
-      .limit(50);
+      .limit(50).offset(input.offset ?? 0);
   }),
 
   // Get a single debt with its payments
@@ -319,6 +348,9 @@ export const debtRouter = router({
 
   // Create a new debt
   create: protectedProcedure.use(requirePermission("debtsManage")).input(z.object({
+    partyId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+    relationship: z.enum(["creditor", "debtor", "service_provider"]).optional(),
+    sourceReference: z.string().trim().min(1).max(128).optional(),
     customerProfileId: z.string().trim().min(1).max(64).optional(),
     // "receivable" = لنا (they owe the store), "payable" = علينا (the store owes them).
     direction: z.enum(DEBT_DIRECTIONS).default("receivable"),
@@ -326,7 +358,7 @@ export const debtRouter = router({
     customerPhone: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
     description: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
     currency: z.enum(["IQD", "USD"]).default("IQD"),
-    totalAmount: z.number().finite().min(0.01).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, { message: "يجب ألا يزيد المبلغ عن منزلتين عشريتين" }),
+    totalAmount: z.number().finite().min(0.01).refine((value) => withinMoney(value, "USD", limits.debt), { message: "يجب ألا يزيد المبلغ عن منزلتين عشريتين" }),
     dueDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
     notes: z.string().optional().transform(v => v ? sanitizeInput(v) : v),
   })).mutation(async ({ input, ctx }) => {
@@ -335,16 +367,18 @@ export const debtRouter = router({
     const transactionDate = businessDate();
     await db.transaction(async (tx) => {
       assertCustomerSaleRollout(input);
-      if (input.direction === "payable" && input.customerProfileId) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن ربط دين علينا بملف عميل" });
-      }
-      if (customerWorkflowEnabled() && input.direction === "receivable" && !input.customerProfileId) {
+      if (customerWorkflowEnabled() && input.direction === "receivable" && !input.customerProfileId && !input.partyId) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "اختر ملف عميل محفوظ لتسجيل دين لنا" });
       }
       // The period guard takes the store finance lock. Match checkout's lock order:
       // store -> profile -> account. Reversing the first two can deadlock a sale.
       await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: transactionDate, executor: tx });
       const identity = await lockCustomerSaleIdentity(tx, ctx.user.storeId, input);
+      if (input.partyId) await attachPartyObligation(tx, ctx, {
+        partyId: input.partyId, debtId: id, customerProfileId: identity.customerProfileId,
+        relationship: input.relationship || (input.direction === "payable" ? "creditor" : "debtor"),
+        sourceReference: input.sourceReference || id, reason: input.description || "إنشاء التزام موثق للطرف",
+      });
       if (identity.customerProfileId && input.direction === "receivable") {
         // Like checkout, serialize on the actual profile, not an empty index range.
         // Use a current read even after a snapshot read. A paid account is reusable.
@@ -451,13 +485,16 @@ export const debtRouter = router({
 
   // Record a payment against a debt
   recordPayment: protectedProcedure.use(requirePermission("debtsManage")).input(z.object({
+    requestId: operationRequestId.optional(),
+    bank: bankDocumentSelection.optional(),
     debtId: z.string(),
     customerProfileId: z.string().trim().min(1).max(64).nullable().optional(),
-    amount: z.number().finite().min(0.01).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, { message: "يجب ألا يزيد مبلغ الدفعة عن منزلتين عشريتين" }),
+    amount: z.number().finite().min(0.01).refine((value) => withinMoney(value, "USD", limits.debt), { message: "يجب ألا يزيد مبلغ الدفعة عن منزلتين عشريتين" }),
     paymentDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
     paymentMethod: z.string().optional(),
     notes: z.string().optional(),
   })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    const result = await withV5BankOperation(tx,ctx.user,"debts.recordPayment",input,async()=>{
     const paymentMethod = input.paymentMethod || "cash";
     if (!["cash", "transfer", "card"].includes(paymentMethod)) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "طريقة دفع الدين غير مدعومة" });
@@ -482,9 +519,10 @@ export const debtRouter = router({
     // Amount columns are decimal(14,2); calculate in minor units to avoid floating-point
     // residue incorrectly leaving a fully paid IQD or USD debt in an active state.
     assertDebtAmountForCurrency(debt.currency, input.amount, "مبلغ الدفعة");
-    const totalMinor = Math.round(Number(debt.totalAmount || 0) * 100);
-    const currentPaidMinor = Math.round(Number(debt.paidAmount || 0) * 100);
-    const paymentMinor = Math.round(input.amount * 100);
+    const totalMinor = Number(decimalStringToMinor(debt.totalAmount));
+    const currentPaidMinor = Number(decimalStringToMinor(debt.paidAmount));
+    if (!withinMoney(input.amount, debt.currency === 'USD' ? 'USD' : 'IQD', debt.currency === 'USD' ? limits.journalUSD : limits.int)) throw new TRPCError({code:'BAD_REQUEST',message:'مبلغ الدفعة يتجاوز سعة اليومية'});
+    const paymentMinor = Number(decimalNumberToMinor(input.amount, 'مبلغ الدفعة'));
     const remainingMinor = Math.max(0, totalMinor - currentPaidMinor);
     if (remainingMinor <= 0 || paymentMinor > remainingMinor) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ الدفعة أكبر من الرصيد المتبقي للدين" });
@@ -496,6 +534,7 @@ export const debtRouter = router({
     const newRemaining = newRemainingMinor / 100;
     const newStatus = newRemainingMinor === 0 ? "paid" : "active";
     const currency = debt.currency === "USD" ? "USD" : "IQD";
+    await prepareV5BankDocument(tx,ctx.user,{...input,paymentMethod,currency});
     const amountIQD = currency === "IQD" ? paymentMinor / 100 : 0;
     const amountUSD = currency === "USD" ? paymentMinor / 100 : 0;
 
@@ -557,7 +596,12 @@ export const debtRouter = router({
       executor: tx,
     });
 
-    return { id: paymentId, newStatus, direction, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
+    const bankPosting = await postV5BankDocument(tx,ctx.user,{...input,paymentMethod,currency,journalEntryId:journalEntry.id,reason:movementText});
+    const dates = await operationSettlementDates(tx, ctx.user.storeId, input.paymentDate, cashTransaction);
+    return { id: paymentId, bankPosting, newStatus, direction, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id, ...dates };
+    });
+    if(result.direction==='payable'&&!await userHasPermission(ctx.user,'accountingManage'))throw new TRPCError({code:'FORBIDDEN'});
+    return result;
   })),
 
   // Approved payments remain immutable; corrections must retain an auditable reversal trail.

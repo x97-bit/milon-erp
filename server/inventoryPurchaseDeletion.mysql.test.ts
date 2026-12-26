@@ -447,12 +447,15 @@ describe.skipIf(!safeLocalUrl)("purchase-linked inventory deletion on strictly i
     const { supplierPurchasesRouter } = await import("./supplierRouter");
     const { inventoryMovementsRouter } = await import("./settingsRouter");
     const purchase = await receipt();
-    const movement = {inventoryItemId:purchase.inventoryId, movementType:"adjustment", productName:"fixture", movementDate:today};
+    const movement = {inventoryItemId:purchase.inventoryId, movementType:"in" as const, quantity:1, productName:"fixture", movementDate:today};
     const writer = inventoryMovementsRouter.createCaller(ctxFor(A));
+    // An invalid legacy payload must never count as the losing side of a race.
+    await expect(writer.create({...movement,movementType:"adjustment" as never})).rejects.toMatchObject({code:"BAD_REQUEST"});
     await expect(writer.create({...movement,source:"purchase",referenceType:"purchase"})).rejects.toMatchObject({code:"BAD_REQUEST"});
     const outcomes = await Promise.allSettled([supplierPurchasesRouter.createCaller(ctxFor(A)).delete(deletionInput(purchase)),writer.create(movement)]);
     expect(outcomes.filter(r=>r.status==="fulfilled")).toHaveLength(1);
     const deleted = outcomes[0].status === "fulfilled";
+    if (deleted) expect(outcomes[1]).toMatchObject({status:"rejected",reason:{code:"NOT_FOUND"}});
     expect((await originalRows(purchase)).movements).toHaveLength(deleted ? 0 : 2);
     expect((await originalRows(purchase)).inventory).toHaveLength(deleted ? 0 : 1);
     if (deleted) await expect(writer.create(movement)).rejects.toMatchObject({code:"NOT_FOUND"});

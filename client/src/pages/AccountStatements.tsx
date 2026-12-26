@@ -1,5 +1,10 @@
+import { ClaimSourceBoundary } from "@/components/statements/ClaimSource";
 import {Hub} from "@/components/statements/Hub";
 import {words} from "@/components/statements/words";
+import PartyFinancialPanel from "@/components/v2/party";
+import { useStatementPages } from "@/components/statements/v4statementPages";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../server/routers";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import "@/styles/pearl-09-statements.css";
@@ -295,6 +300,7 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
   const selected = selectedCustomer
     ? (allCustomers.find(customer => statementKey(customer) === selectedCustomer) ?? null)
     : null;
+  const movementPages = useStatementPages<inferRouterOutputs<AppRouter>["accounting"]["statements"]["customer"]>(JSON.stringify([selectedCustomer, dateFrom, dateTo]));
   const customerLedger = trpc.accounting.statements.customer.useQuery(
     {
       // The profile ID is part of the tRPC/React Query cache key. Never fall
@@ -304,6 +310,7 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
         : { customerName: selected?.customerName ?? selected?.name ?? "" }),
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
+      page: movementPages.page,
     },
     { enabled: Boolean(selected) }
   );
@@ -325,9 +332,12 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
       : customer.publicCode ? `${text("رمز العميل", "Customer code")}: ${customer.publicCode}` : "";
   const statementTitle = selected
     ? [selected.name, identityLabel(selected)].filter(Boolean).join(" — ") : "";
+  const movementResult = movementPages.result(customerLedger.data, Boolean(selected) &&
+    (!selected?.statementKey || customerLedger.data?.statementKey === selected.statementKey));
   const ledgerReady = Boolean(selected) && customerLedger.isSuccess && !customerLedger.isFetching &&
-    (!selected?.statementKey || customerLedger.data?.statementKey === selected.statementKey);
-  const filteredTxns = ledgerReady ? customerLedger.data?.entries || [] : [];
+    movementResult.valid;
+  const exportReady = ledgerReady && movementResult.complete;
+  const filteredTxns = ledgerReady ? movementResult.data?.entries || [] : [];
   const transactionLabel = (type: string) =>
     type === "debt_payment"
       ? text("سداد دين", "Debt payment")
@@ -364,7 +374,7 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
   ];
 
   const handleExportPDF = () => {
-    if (!selected || !ledgerReady) return;
+    if (!selected || !exportReady) return;
     generatePDF(
       "كشف حساب",
       statementTitle,
@@ -391,7 +401,7 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
   };
 
   const handleExportExcel = () => {
-    if (!selected || !ledgerReady) return;
+    if (!selected || !exportReady) return;
     generateExcel(
       "كشف حساب",
       statementTitle,
@@ -593,7 +603,7 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
                     <Button
                       variant="outline"
                       onClick={handleExportPDF}
-                      disabled={!ledgerReady}
+                      disabled={!exportReady}
                       className="counter-action-secondary h-12 gap-2 px-4"
                     >
                       <Download className="h-4 w-4" aria-hidden="true" />
@@ -602,7 +612,7 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
                     <Button
                       variant="outline"
                       onClick={handleExportExcel}
-                      disabled={!ledgerReady}
+                      disabled={!exportReady}
                       className="counter-action-secondary h-12 gap-2 px-4"
                     >
                       <Download className="h-4 w-4" aria-hidden="true" />
@@ -698,6 +708,11 @@ export function CustomerStatement({ profileId }: { profileId?: string } = {}) {
                     </>
                   ) : null}
                 </h4>
+                {ledgerReady && !movementResult.complete && <div role="status" className="p-3">
+                  <p>{text("الكشف غير مكتمل؛ الأرصدة لكل الفترة والتصدير متوقف. الصفحات قراءات مستقلة.", "Statement incomplete; balances cover the period and export is disabled. Pages are independent reads.")}</p>
+                  {customerLedger.data?.paging.nextPage != null && <Button onClick={() => movementPages.next(customerLedger.data!)}>{text("تحميل الصفحة التالية من الحركات", "Load next movement page")}</Button>}
+                </div>}
+                {!!customerLedger.data && !movementResult.valid && !customerLedger.isFetching && <div role="alert">{text("تغير الكشف؛ أعد تحميله قبل التصدير.", "Statement changed; restart before export.")}<Button onClick={() => { movementPages.restart(); void customerLedger.refetch(); }}>{text("إعادة التحميل", "Restart")}</Button></div>}
                 {customerLedger.isError ? (
                   <OperationalQueryState
                     kind="error"
@@ -924,6 +939,7 @@ function SupplierStatement() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const movementPages = useStatementPages<inferRouterOutputs<AppRouter>["accounting"]["statements"]["supplier"]>(JSON.stringify([selectedId, dateFrom, dateTo]));
 
   const suppliersQuery = trpc.suppliers.list.useQuery();
   const suppliers =
@@ -936,6 +952,7 @@ function SupplierStatement() {
       supplierId: selectedId || "",
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
+      page: movementPages.page,
     },
     { enabled: Boolean(selectedId) }
   );
@@ -947,8 +964,10 @@ function SupplierStatement() {
     ? (suppliers || []).find((s: any) => s.id === selectedId)
     : null;
 
-  const ledgerReady = supplierLedger.isSuccess && !supplierLedger.isFetching;
-  const transactions = ledgerReady ? supplierLedger.data?.entries || [] : [];
+  const movementResult = movementPages.result(supplierLedger.data, supplierLedger.data?.supplier?.id === selectedId);
+  const ledgerReady = supplierLedger.isSuccess && !supplierLedger.isFetching && movementResult.valid;
+  const exportReady = ledgerReady && movementResult.complete;
+  const transactions = ledgerReady ? movementResult.data?.entries || [] : [];
   const sumByCurrency = (type: string, field: "debit" | "credit") => {
     const totals = { IQD: 0, USD: 0 };
     for (const transaction of transactions as any[]) {
@@ -963,7 +982,13 @@ function SupplierStatement() {
   const totalPurchases = sumByCurrency("purchase", "debit");
   const totalPaid = sumByCurrency("payment", "credit");
   const totalReversed = sumByCurrency("payment_reversal", "debit");
-  const totalQuantity = transactions
+  const periodTotals = supplierLedger.data?.periodTotalsByCurrency;
+  if (periodTotals) for (const currency of ["IQD", "USD"] as const) {
+    totalPurchases[currency] = periodTotals[currency].purchases;
+    totalPaid[currency] = periodTotals[currency].payments;
+    totalReversed[currency] = periodTotals[currency].reversals;
+  }
+  const totalQuantity = periodTotals ? periodTotals.IQD.purchaseQuantity + periodTotals.USD.purchaseQuantity : transactions
     .filter((transaction: any) => transaction.type === "purchase")
     .reduce(
       (sum: number, transaction: any) =>
@@ -988,11 +1013,13 @@ function SupplierStatement() {
   const typeLabelAr = (type: string) =>
     type === "purchase"
       ? "مشتريات"
+      : type === "purchase_correction"
+        ? "تصحيح شراء"
       : type === "payment_reversal"
         ? "عكس دفعة"
         : "دفعة";
   const handleExportPDF = () => {
-    if (!selected || !ledgerReady) return;
+    if (!selected || !exportReady) return;
     generatePDF(
       "كشف حساب",
       (selected as any).name,
@@ -1037,7 +1064,7 @@ function SupplierStatement() {
   };
 
   const handleExportExcel = () => {
-    if (!selected || !ledgerReady) return;
+    if (!selected || !exportReady) return;
     generateExcel(
       "كشف حساب",
       (selected as any).name,
@@ -1162,9 +1189,14 @@ function SupplierStatement() {
         <div className="lg:col-span-2">
           {selected ? (
             !ledgerReady ? (
-              <StatementQueryFeedback query={supplierLedger} />
+              <><StatementQueryFeedback query={supplierLedger} />{!!supplierLedger.data && !movementResult.valid && <Button onClick={() => { movementPages.restart(); void supplierLedger.refetch(); }}>{text("تغير الكشف؛ إعادة التحميل", "Statement changed; restart")}</Button>}</>
             ) : (
               <div className="counter-panel milon-v8-panel overflow-hidden">
+                {!movementResult.complete && <div role="status" className="p-3">
+                  <p>{text("الكشف غير مكتمل؛ المجاميع لكل الفترة والتصدير متوقف. الصفحات قراءات مستقلة.", "Statement incomplete; totals cover the period and export is disabled. Pages are independent reads.")}</p>
+                  {supplierLedger.data?.paging.nextPage != null && <Button onClick={() => movementPages.next(supplierLedger.data!)}>{text("تحميل الصفحة التالية من الحركات", "Load next movement page")}</Button>}
+                </div>}
+
                 <div className="border-b border-[var(--counter-grid)] bg-[var(--counter-bar)] p-4">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-4">
@@ -1184,7 +1216,7 @@ function SupplierStatement() {
                       <Button
                         variant="outline"
                         onClick={handleExportPDF}
-                        disabled={!ledgerReady}
+                        disabled={!exportReady}
                         className="counter-action-secondary h-12 gap-2 px-4"
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
@@ -1193,7 +1225,7 @@ function SupplierStatement() {
                       <Button
                         variant="outline"
                         onClick={handleExportExcel}
-                        disabled={!ledgerReady}
+                        disabled={!exportReady}
                         className="counter-action-secondary h-12 gap-2 px-4"
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
@@ -1366,6 +1398,8 @@ function SupplierStatement() {
                                   <span className="text-sm font-bold">
                                     {txn.type === "purchase"
                                       ? text("مشتريات", "Purchases")
+                                      : txn.type === "purchase_correction"
+                                        ? text("تصحيح شراء", "Purchase correction")
                                       : txn.type === "payment_reversal"
                                         ? text("عكس دفعة", "Payment reversal")
                                         : text("دفعة", "Payment")}
@@ -2237,13 +2271,15 @@ function EmployeeStatement() {
 export default function AccountStatements() {
   const {locale,isRtl}=useWorkspaceLanguage();
   const {canView,isLoading,isError}=usePermissions();
+  const search=useSearch();
+  const partyId=new URLSearchParams(search).get('partyStatement');
   const t=words(locale==='ckb'||locale==='en'?locale:'ar');
   const ready=!isLoading&&!isError&&canView('accounting');
   if(!ready)return <ClassicStatements/>;
   return <div data-milon-page="AccountStatements" className="min-w-0" dir={isRtl?'rtl':'ltr'}>
     <CounterPage page="account-statements" className="sh-page milon-v8-page">
       <CounterPageHeader title={t('الحسابات والكشوفات','Accounts & statements','هەژمار و کەشفەکان')} icon={FileText}/>
-      <Hub/>
+      <ClaimSourceBoundary lang={locale === "ckb" || locale === "en" ? locale : "ar"}>{partyId&&/^[A-Za-z0-9_-]{1,64}$/.test(partyId)?<><a href="/account-statements">{t('العودة إلى الحسابات','Back to accounts','گەڕانەوە بۆ هەژمارەکان')}</a><PartyFinancialPanel key={partyId} normal partyId={partyId}/></>:<Hub/>}</ClaimSourceBoundary>
     </CounterPage></div>;
 }
 export function ClassicStatements() {

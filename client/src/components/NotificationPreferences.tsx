@@ -18,6 +18,14 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 
+const THRESHOLDS = [
+  { key: "lowStockThreshold", fallback: 5, label: ["حد المخزون العام", "General stock minimum", "کەمترین کۆگای گشتی"] },
+  { key: "installmentOverdueDays", fallback: 1, label: ["أيام تأخير القسط", "Installment overdue days", "ڕۆژەکانی دواخستنی قیست"] },
+  { key: "debtOverdueDays", fallback: 7, label: ["أيام تأخير الدين", "Debt overdue days", "ڕۆژەکانی دواخستنی قەرز"] },
+] as const;
+type ThresholdKey = typeof THRESHOLDS[number]["key"];
+const MAX_THRESHOLD = 2_147_483_647;
+
 const DEFAULT_PREFS = [
   {
     key: "installmentOverdue",
@@ -86,16 +94,17 @@ const DEFAULT_PREFS = [
     key: "dailySummary",
     label: ["ملخص يومي", "Daily summary"],
     description: [
-      "ملخص نهاية اليوم بعدد المبيعات والإيرادات",
-      "End-of-day summary of sales count and revenue",
+      "لقطة مبيعات اليوم مع وقت القطع بتوقيت بغداد، تتحدث عند كل فحص وليست إقفالاً",
+      "Today's sales snapshot with Baghdad cutoff time, refreshed on each check; not a final close",
     ],
     icon: BarChart3,
   },
 ];
 
 export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
-  const { text, isRtl } = useWorkspaceLanguage();
+  const { text, isRtl, locale } = useWorkspaceLanguage();
   const [prefs, setPrefs] = useState<Record<string, boolean>>({});
+  const [thresholds, setThresholds] = useState<Record<ThresholdKey, string>>({ lowStockThreshold: "5", installmentOverdueDays: "1", debtOverdueDays: "7" });
   const [hasChanges, setHasChanges] = useState(false);
   const [saveError, setSaveError] = useState("");
   useEffect(() => {
@@ -138,6 +147,7 @@ export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (di
         : true;
     });
     setPrefs(prefMap);
+    setThresholds(Object.fromEntries(THRESHOLDS.map(field => [field.key, String(savedPrefs?.[field.key] ?? field.fallback)])) as Record<ThresholdKey, string>);
   }, [savedPrefs, isLoading, isError]);
   const togglePref = (key: string) => {
     if (updatePrefsMutation.isPending) return;
@@ -156,8 +166,12 @@ export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (di
   const handleSave = () => {
     if (updatePrefsMutation.isPending || isError || isLoading) return;
     setSaveError("");
-    // Original individual boolean fields matching the backend schema.
-    updatePrefsMutation.mutate(prefs as any);
+    const values = Object.fromEntries(THRESHOLDS.map(field => [field.key, Number(thresholds[field.key])])) as Record<ThresholdKey, number>;
+    if (THRESHOLDS.some(field => thresholds[field.key].trim() === "" || !Number.isSafeInteger(values[field.key]) || values[field.key] < 0 || values[field.key] > MAX_THRESHOLD)) {
+      setSaveError(locale === "ckb" ? "ژمارەیەکی تەواوی نەنەرێنی بۆ سنوورەکان بنووسە." : text("أدخل أعداداً صحيحة غير سالبة للعتبات.", "Enter non-negative whole numbers for thresholds."));
+      return;
+    }
+    updatePrefsMutation.mutate({ ...prefs, ...values });
   };
   if (isLoading)
     return (
@@ -239,6 +253,24 @@ export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (di
           "Notification preferences are saved separately from invoice details."
         )}
       </p>
+      <fieldset className="grid gap-3 rounded-xl border border-[var(--milon-line)] p-3" disabled={updatePrefsMutation.isPending}>
+        <legend className="px-1 font-semibold">{locale === "ckb" ? "سنوورەکانی ئاگادارکردنەوە" : text("عتبات التنبيهات", "Alert thresholds")}</legend>
+        <p className="text-base milon-v8-muted">
+          {locale === "ckb" ? "سنووری تایبەتی کاڵا ئەگەر لە سفر گەورەتر بێت پێشەنگە؛ سفر یان بەتاڵ سنووری گشتی بەکاردەهێنێت. دواخستن بە ڕۆژی بەغدا هەژمار دەکرێت؛ سفر واتە یەکەم ڕۆژی دوای بەرواری دانەوە." : text(
+            "حد الصنف الموجب له الأولوية؛ الصفر أو القيمة الفارغة يرث الحد العام. التأخير بأيام بغداد؛ 0 يعني أول يوم بعد الاستحقاق وليس يوم الاستحقاق.",
+            "A positive product minimum takes precedence; zero or empty inherits the general minimum. Overdue days use Baghdad dates; 0 means the first day after the due date, never the due date itself."
+          )}
+        </p>
+        {THRESHOLDS.map(field => (
+          <label key={field.key} className="grid gap-2 text-base" htmlFor={`notification-${field.key}`}>
+            {locale === "ckb" ? field.label[2] : text(field.label[0], field.label[1])}
+            <input id={`notification-${field.key}`} type="number" min={0} max={MAX_THRESHOLD} step={1} inputMode="numeric" dir="ltr"
+              className="min-h-12 rounded-xl border border-[var(--milon-line)] bg-[var(--milon-surface)] px-3"
+              value={thresholds[field.key]}
+              onChange={event => { setThresholds(previous => ({ ...previous, [field.key]: event.target.value })); setHasChanges(true); }} />
+          </label>
+        ))}
+      </fieldset>
       <div className="grid gap-3">
         {DEFAULT_PREFS.map(pref => {
           const Icon = pref.icon;
@@ -263,7 +295,9 @@ export function NotificationPreferences({ onDirtyChange }: { onDirtyChange?: (di
                     id={`notification-${pref.key}-description`}
                     className="text-base milon-v8-muted mt-1"
                   >
-                    {text(pref.description[0], pref.description[1])}
+                    {locale === "ckb" && pref.key === "dailySummary"
+                      ? "وێنەی فرۆشتنی ئەمڕۆ بە کاتی بەغدا؛ لە هەر پشکنینێکدا نوێ دەکرێتەوە و داخستنی کۆتایی نییە."
+                      : text(pref.description[0], pref.description[1])}
                   </p>
                 </div>
               </div>

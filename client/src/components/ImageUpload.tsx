@@ -1,6 +1,6 @@
 import { Spinner } from "@/components/ui/spinner";
-import { useDisplayCopy } from "@/lib/displayCopy";
-import { useState, useRef } from "react";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
+import { useState, useRef, useEffect } from "react";
 import { Camera, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -14,8 +14,20 @@ interface ImageUploadProps {
 
 export function ImageUpload({ value, onChange, className = "" }: ImageUploadProps) {
   const uiCopy = useDisplayCopy();
+  const locale = useDisplayLocale();
+  const changeLabel = locale === "en" ? "Change image" : locale === "ckb" ? "گۆڕینی وێنە" : "تغيير الصورة";
+  const removeLabel = locale === "en" ? "Remove image" : uiCopy("إزالة الصورة");
+  const uploadingLabel = locale === "en" ? "Uploading…" : uiCopy("جاري الرفع...");
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusAfterRemove = useRef(false);
+  useEffect(() => {
+    if (!value && restoreFocusAfterRemove.current) {
+      restoreFocusAfterRemove.current = false;
+      uploadButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [value]);
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -50,50 +62,59 @@ export function ImageUpload({ value, onChange, className = "" }: ImageUploadProp
     }
   };
 
-  const handleRemove = () => {
+  const handleRemove = (event: React.MouseEvent<HTMLButtonElement>) => {
+    restoreFocusAfterRemove.current = document.activeElement === event.currentTarget;
     onChange(null);
   };
 
   return (
-    <div className={`relative ${className}`}>
+    <div className={`relative ${className}`} aria-busy={uploading}>
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
         onChange={handleFileSelect}
+        disabled={uploading}
         className="hidden"
       />
 
       {value ? (
-        <div className="relative group">
+        <div className="space-y-2">
           <img
             src={value}
-            alt="Product"
+            alt={locale === "en" ? "Product image" : uiCopy("صورة المنتج")}
             className="w-full h-32 object-cover rounded-lg border border-white/10"
           />
-          <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
-              variant="ghost"
-              className="text-muted-foreground hover:bg-accent"
+              variant="outline"
+              aria-label={changeLabel}
+              disabled={uploading}
+              className="min-h-11 gap-2"
               onClick={() => fileInputRef.current?.click()}
             >
-              <Camera className="w-4 h-4" />
+              <Camera aria-hidden="true" className="w-4 h-4" />
+              {changeLabel}
             </Button>
-            <Button aria-label={uiCopy("إزالة الصورة")}
+            <Button aria-label={removeLabel}
               type="button"
               size="sm"
               variant="ghost"
-              className="text-red-400 hover:bg-red-500/20"
+              disabled={uploading}
+              className="min-h-11 gap-2 text-red-400 hover:bg-red-500/20"
               onClick={handleRemove}
             >
-              <X className="w-4 h-4" />
+              <X aria-hidden="true" className="w-4 h-4" />
+              {removeLabel}
             </Button>
           </div>
+          {uploading && <p role="status" className="text-xs text-muted-foreground">{uploadingLabel}</p>}
         </div>
       ) : (
         <button
+          ref={uploadButtonRef}
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={uploading}
@@ -102,7 +123,7 @@ export function ImageUpload({ value, onChange, className = "" }: ImageUploadProp
           {uploading ? (
             <>
               <Spinner className="w-6 h-6" />
-              <span className="text-xs text-muted-foreground">{uiCopy("جاري الرفع...")}</span>
+              <span role="status" className="text-xs text-muted-foreground">{uploadingLabel}</span>
             </>
           ) : (
             <>

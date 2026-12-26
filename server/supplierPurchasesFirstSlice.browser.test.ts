@@ -12,11 +12,12 @@ const mocks = vi.hoisted(() => ({
   purchaseQuery: vi.fn(),
   grants: { data: {} as Record<string, boolean>, isLoading: false, isError: false, refetch: vi.fn() },
   mutate: vi.fn(),
+  updateOptions: {} as any,
 }));
 
 const mutation = () => ({ mutate: mocks.mutate, isPending: false });
 function mockRouter(list?: { useQuery: (...args: any[]) => unknown }) {
-  return new Proxy({}, { get: (_target, key: string) => key === "list" && list ? list : { useMutation: mutation } });
+  return new Proxy({}, { get: (_target, key: string) => key === "list" && list ? list : { useMutation: (options: any) => { if (key === "update") mocks.updateOptions = options; return mutation(); } } });
 }
 vi.mock("@/lib/trpc", () => ({ trpc: {
   useUtils: () => ({ inventory: { invalidate: vi.fn() }, trash: { invalidate: vi.fn() } }),
@@ -107,6 +108,36 @@ async function selectStatus(value: string) {
 }
 
 describe("unified purchases screen", () => {
+  it("submits dated correction from the real editor with stable identity and guards a double submit", async () => {
+    mocks.purchase.data.items = [{ ...samplePurchase, correctionCount: 2 }];
+    mocks.suppliers.data = [{ id: "supplier-synthetic", name: "مورد اختبار", preferredCurrency: "IQD" }];
+    await render();
+    const edit = document.querySelector<HTMLButtonElement>('button[aria-label="تعديل سعر جراب اصطناعي"]')!;
+    await act(async () => edit.click());
+    expect(document.body.textContent).toContain("يحفظ أصل الشراء");
+    const setInput = async (id: string, value: string) => act(async () => {
+      const input = document.getElementById(id)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await setInput("milon-v8-edit-purchase-price", "6000");
+    await setInput("supplier-correction-reason", "فرق مورد موثق");
+    await setInput("supplier-correction-date", "2026-12-24");
+    const form = document.getElementById("supplier-correction-reason")!.closest("form")!;
+    await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(mocks.mutate).toHaveBeenCalledTimes(1);
+    const sent = mocks.mutate.mock.calls[0][0];
+    expect(sent).toMatchObject({ id: samplePurchase.id, requestId: expect.any(String), expectedCorrectionCount: 2, correctionDate: "2026-12-24", correctionReason: "فرق مورد موثق", data: { priceOriginal: 6000, purchaseCurrency: "IQD" } });
+    await act(async () => mocks.updateOptions.onError(Object.assign(new Error("lost response"), { data: { code: "INTERNAL_SERVER_ERROR" } })));
+    expect(document.body.textContent).toContain("نتيجة التصحيح غير مؤكدة");
+    expect((document.getElementById("supplier-correction-reason") as HTMLInputElement).disabled).toBe(true);
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(mocks.mutate).toHaveBeenCalledTimes(2); expect(mocks.mutate.mock.calls[1][0]).toEqual(sent);
+    await act(async () => mocks.updateOptions.onSuccess());
+    expect(mocks.purchase.refetch).toHaveBeenCalledOnce(); expect(mocks.suppliers.refetch).toHaveBeenCalledOnce();
+    expect(document.getElementById("supplier-correction-reason")).toBeNull();
+  });
+
   it("blocks stale purchase/supplier amounts and offers retry on primary query failure", async () => {
     mocks.purchase.data.items = [samplePurchase];
     mocks.purchase.isError = true;

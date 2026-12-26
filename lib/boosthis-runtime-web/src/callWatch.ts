@@ -35,7 +35,7 @@ import {
   noteRouteOutcomeByLabel,
   noteRouteBodyFailure,
 } from "./routeOutcomes";
-import { spanLabel } from "./spanEmitter";
+import { spanLabel } from "./spanLabel";
 import {
   noteBodyFailure,
   noteCallSettled,

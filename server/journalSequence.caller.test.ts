@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import * as schema from "../drizzle/schema";
+import { createFinancePostingService } from "./financePostingService";
 
 /**
  * Journal numbering must be gap-free per store and safe under concurrency.
@@ -11,7 +13,16 @@ import { readFileSync } from "node:fs";
  * server/journalSequence.integration.ts.
  */
 
-const { reserveJournalSequence } = await import("./cashRegisterRouter");
+// Exercise the real reservation implementation, without constructing pool/cache
+// dependencies that are unrelated to numbering. All SQL still uses real metadata.
+const { reserveJournalSequence } = createFinancePostingService({
+  schema,
+  db: {} as any,
+  lockStoreFinance: vi.fn(),
+  resolveOperationalAttribution: vi.fn(),
+  assertAccountingPeriodOpen: vi.fn(),
+  parseCanonicalBusinessDate: vi.fn(),
+});
 
 type Step = { kind: "update" | "select" | "execute"; result: unknown; reject?: boolean };
 
@@ -33,6 +44,7 @@ function executor(steps: Step[]) {
   };
   return {
     calls,
+    rollback: vi.fn(() => { throw new Error("caller owns rollback"); }),
     update: vi.fn(() => ({ set: () => ({ where: () => next("update") }) })),
     select: vi.fn(selectChain),
     execute: vi.fn(() => next("execute")),
@@ -117,6 +129,7 @@ describe("journal numbering schema and migration contract", () => {
   const schemaSource = readFileSync("drizzle/schema.ts", "utf8");
   const migration = readFileSync("drizzle/migrations/0061_fantastic_wind_dancer.sql", "utf8");
   const routerSource = readFileSync("server/cashRegisterRouter.ts", "utf8");
+  const serviceSource = readFileSync("server/financePostingService.ts", "utf8");
 
   it("enforces one journal number per store at the database level", () => {
     expect(schemaSource).toContain('uniqueIndex("journal_store_seq_unique").on(table.storeId, table.sequenceNumber)');
@@ -139,10 +152,11 @@ describe("journal numbering schema and migration contract", () => {
   });
 
   it("reserves with one atomic upsert instead of an unlocked MAX()+1 read", () => {
-    const body = routerSource.slice(routerSource.indexOf("export async function reserveJournalSequence"));
+    expect(routerSource).toMatch(/export \{[^}]*reserveJournalSequence[^}]*\} from "\.\/financePostingService"/);
+    const body = serviceSource.slice(serviceSource.indexOf("async function reserveJournalSequence("));
     expect(body).toContain("ON DUPLICATE KEY UPDATE last_sequence = last_sequence + 1");
     expect(body).not.toContain("INSERT IGNORE INTO journal_sequences");
-    const add = routerSource.slice(routerSource.indexOf("export async function addJournalEntry"));
+    const add = serviceSource.slice(serviceSource.indexOf("async function addJournalEntry("));
     expect(add).toContain("reserveJournalSequence(");
     expect(add).toContain("db.transaction(");
     expect(add.slice(0, 2500)).not.toMatch(/MAX\(\$\{schema\.journalEntries\.sequenceNumber\}\)\s*\+\s*1/);

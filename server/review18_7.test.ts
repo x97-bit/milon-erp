@@ -113,7 +113,7 @@ describe("review18 #7 supplier settlement currency", () => {
     await input("supplier-payment-amount", "4000"); expect(submitButton().disabled).toBe(false);
     await submit();
     expect(mocks.mutate).toHaveBeenCalledOnce();
-    expect(mocks.mutate.mock.calls[0][0]).toEqual({ supplierId: "synthetic-supplier", amountOriginal: 4000, paymentCurrency: "IQD", paymentDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), paymentMethod: "cash", reference: undefined, notes: "" });
+    expect(mocks.mutate.mock.calls[0][0]).toEqual({ requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i), supplierId: "synthetic-supplier", amountOriginal: 4000, paymentCurrency: "IQD", paymentDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), paymentMethod: "cash", reference: undefined, notes: "" });
     expect(supplier().preferredCurrency).toBe("USD"); expect(mocks.otherMutation).not.toHaveBeenCalled();
     await submit(); expect(mocks.mutate).toHaveBeenCalledOnce(); // Synchronous duplicate-submit guard.
   });

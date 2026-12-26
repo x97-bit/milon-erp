@@ -520,6 +520,38 @@ export function buildDirectStatement(
 }
 export type DirectStatementResult = ReturnType<typeof buildDirectStatement>;
 
+/** The write-workflow gate is not evidence that historical guest rows are absent.
+ * Probe only optional schema metadata, after report/store/source authorization.
+ * No cache or error fallback: a failed/partial probe must not become NULL evidence.
+ */
+async function storedGuestEvidenceAvailable(): Promise<boolean> {
+  const columns = await db
+    .select({ columnName: sql<string>`COLUMN_NAME` })
+    .from(sql`information_schema.COLUMNS`)
+    .where(sql`TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'customer_guest_sales'`)
+    .limit(3);
+  if (
+    !Array.isArray(columns) ||
+    columns.some(
+      (column) => !column || !["store_id", "sale_id"].includes(column.columnName),
+    )
+  )
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "تعذر التحقق من مخطط إثبات الضيف",
+    });
+  if (columns.length === 0) return false; // Directory-only legacy schema.
+  if (
+    columns.length !== 2 ||
+    new Set(columns.map((column) => column.columnName)).size !== 2
+  )
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "مخطط إثبات الضيف غير مكتمل",
+    });
+  return true;
+}
+
 export const directStatementsRouter = router({
   report: protectedProcedure
     .input(directStatementsInput)
@@ -585,6 +617,9 @@ export const directStatementsRouter = router({
         delivery: salesView,
         costs: salesView && purchasesView && reportsView,
       };
+      const readGuestEvidence =
+        sections.sales &&
+        (customerWorkflowEnabled() || (await storedGuestEvidenceAvailable()));
       const {
         sales: s,
         returns: r,
@@ -614,7 +649,7 @@ export const directStatementsRouter = router({
               profileId: s.customerProfileId,
               validProfileId: storeCustomers.id,
               profileCode: storeCustomers.publicCode,
-              guestSaleId: customerWorkflowEnabled()
+              guestSaleId: readGuestEvidence
                 ? sql<
                     string | null
                   >`(SELECT ${customerGuestSales.saleId} FROM ${customerGuestSales} WHERE ${customerGuestSales.storeId} = ${storeId} AND ${customerGuestSales.saleId} = ${s.id})`

@@ -17,7 +17,7 @@ vi.mock("./auth", () => ({ logAuditEvent: state.audit }));
 vi.mock("./accountingPeriodGuard", async original => ({
   ...await original<typeof import("./accountingPeriodGuard")>(), assertAccountingPeriodOpen: state.period,
 }));
-vi.mock("./cashRegisterRouter", () => ({ assertSalesTillOpen: state.till, addCashTransaction: state.cash,
+vi.mock("./financePostingService", () => ({ assertSalesTillOpen: state.till, addCashTransaction: state.cash,
   requireCashTransaction: state.cash, addJournalEntry: state.journal }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: vi.fn(async ({ userId }: any) => ({ userId, employeeId: null })) }));
 vi.mock("./notificationRouter", () => ({ createStoreNotification: vi.fn() }));
@@ -55,6 +55,7 @@ function adapter() {
       if (!state.rows.has(schema.settings)) state.rows.set(schema.settings, [{
         id: "system:sales:SN:sequence", storeId: "system", key: "sales_sn_sequence_lock", value: "0",
       }]);
+      return [{ affectedRows: 1 }, []];
     },
     select(..._fields: any[]) {
       let table: any, condition: any, count: number | undefined;
@@ -78,10 +79,13 @@ function adapter() {
         rows.push({ ...value });
       }
       state.rows.set(table, rows);
+      return [{ affectedRows: batch.length }, []];
     } }; },
     update(table: any) { return { set(values: any) { return { async where(condition: any) {
       state.writes.push({ table, values });
+      let affectedRows = 0;
       for (const row of state.rows.get(table) || []) if (matches(table, condition, row)) {
+        affectedRows++;
         for (const [key, value] of Object.entries(values)) {
           if (value && typeof value === "object" && "queryChunks" in value) {
             const compiled = new MySqlDialect().sqlToQuery(value as any);
@@ -91,6 +95,7 @@ function adapter() {
           } else row[key] = value;
         }
       }
+      return [{ affectedRows }, []];
     } }; } }; },
   };
 }

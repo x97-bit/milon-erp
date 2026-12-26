@@ -40,7 +40,7 @@ describe("ExcelJS export and import security", () => {
 
   it("keeps the unpatched SheetJS package out of source and production dependencies", () => {
     const packageJson = readFileSync(new URL("../package.json", import.meta.url), "utf8");
-    const inventorySource = readFileSync(new URL("../client/src/pages/Inventory.tsx", import.meta.url), "utf8");
+    const inventorySource = readFileSync(new URL("../client/src/pages/Inventory.tsx", import.meta.url), "utf8") + readFileSync(new URL("../client/src/hooks/v4containerInventoryImport.ts", import.meta.url), "utf8");
     const reportSource = readFileSync(new URL("../client/src/utils/reportExports.ts", import.meta.url), "utf8");
 
     expect(packageJson).not.toMatch(/"xlsx"\s*:/);

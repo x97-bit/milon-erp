@@ -1,3 +1,5 @@
+import { loadHrAdvanceMoneySources } from "./hrMoneySources";
+import { withPayrollEventMoneySources } from "./hrPayrollMoneySources";
 import { and, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { CUSTOMER_PURCHASE_SUPPLIER_ID, isCustomerPurchaseNote } from "../shared/customerPurchase";
 import { EXISTING_STOCK_SUPPLIER_ID } from "../shared/existingStock";
@@ -111,7 +113,7 @@ async function loadSources(executor: Executor, storeId: string, refs: Array<{ re
     byIds(idsOf("financial_reversal"), (ids) => executor.select({ id: T.financialReversals.id, cashTx: T.financialReversals.reversalCashTransactionId })
       .from(T.financialReversals).where(and(eq(T.financialReversals.storeId, storeId), inArray(T.financialReversals.id, ids)))),
     byIds(idsOf("delivery_settlement"), (ids) => executor.select({ id: T.deliveryTransactions.id, ref: T.deliveryTransactions.reference, party: T.deliveryCompanies.name })
-      .from(T.deliveryTransactions).leftJoin(T.deliveryCompanies, eq(T.deliveryCompanies.id, T.deliveryTransactions.deliveryCompanyId))
+      .from(T.deliveryTransactions).leftJoin(T.deliveryCompanies, and(eq(T.deliveryCompanies.id, T.deliveryTransactions.deliveryCompanyId), eq(T.deliveryCompanies.storeId, storeId)))
       .where(and(eq(T.deliveryTransactions.storeId, storeId), inArray(T.deliveryTransactions.id, ids)))),
   ]);
 
@@ -133,6 +135,7 @@ async function loadSources(executor: Executor, storeId: string, refs: Array<{ re
   for (const r of expenseRows) sources[sourceKey("expense", r.id)] = { method: r.method, reference: r.ref || null, party: r.category || null };
   for (const r of reversalRows) sources[sourceKey("financial_reversal", r.id)] = { reversalHasCash: Boolean(r.cashTx) };
   for (const r of deliveryRows) sources[sourceKey("delivery_settlement", r.id)] = { method: "cash", reference: r.ref || null, party: r.party || null };
+  Object.assign(sources, await loadHrAdvanceMoneySources(executor, storeId, refs));
   return sources;
 }
 
@@ -142,25 +145,28 @@ async function loadDeferred(executor: Executor, storeId: string, date: string, d
     executor.select({ id: T.debtTransactions.id, type: T.debtTransactions.type, amount: T.debtTransactions.amount, description: T.debtTransactions.description, notes: T.debtTransactions.notes, saleId: T.debtTransactions.saleId, maintenanceId: T.debtTransactions.externalMaintenanceId, createdAt: T.debtTransactions.createdAt, currency: T.debts.currency, direction: T.debts.direction, party: T.debts.customerName })
       .from(T.debtTransactions).innerJoin(T.debts, eq(T.debts.id, T.debtTransactions.debtId))
       .where(and(eq(T.debts.storeId, storeId), eq(T.debtTransactions.transactionDate, date), inArray(T.debtTransactions.type, ["purchase", "manual_correction"])))
-      .limit(DAILY_MONEY_ROW_LIMIT),
+      .limit(DAILY_MONEY_ROW_LIMIT + 1),
     executor.select({ id: T.installments.id, total: T.installments.totalPrice, down: T.installments.downPayment, currency: T.installments.currency, party: T.installments.customerName, item: T.installments.itemDescription, status: T.installments.status, createdAt: T.installments.createdAt })
       .from(T.installments).where(and(eq(T.installments.storeId, storeId), eq(T.installments.startDate, date)))
-      .limit(DAILY_MONEY_ROW_LIMIT),
+      .limit(DAILY_MONEY_ROW_LIMIT + 1),
     executor.select({ id: T.deliveryTransactions.id, iqd: T.deliveryTransactions.amountDinar, usd: T.deliveryTransactions.amountUSD, fee: T.deliveryTransactions.deliveryFee, ref: T.deliveryTransactions.reference, notes: T.deliveryTransactions.notes, party: T.deliveryCompanies.name, createdAt: T.deliveryTransactions.createdAt })
-      .from(T.deliveryTransactions).leftJoin(T.deliveryCompanies, eq(T.deliveryCompanies.id, T.deliveryTransactions.deliveryCompanyId))
+      .from(T.deliveryTransactions).leftJoin(T.deliveryCompanies, and(eq(T.deliveryCompanies.id, T.deliveryTransactions.deliveryCompanyId), eq(T.deliveryCompanies.storeId, storeId)))
       .where(and(eq(T.deliveryTransactions.storeId, storeId), eq(T.deliveryTransactions.transactionDate, date), eq(T.deliveryTransactions.transactionType, "sale")))
-      .limit(DAILY_MONEY_ROW_LIMIT),
+      .limit(DAILY_MONEY_ROW_LIMIT + 1),
     executor.select({ id: T.supplierPurchases.id, name: T.supplierPurchases.name, model: T.supplierPurchases.model, qty: T.supplierPurchases.quantity, currency: T.supplierPurchases.purchaseCurrency, priceIQD: T.supplierPurchases.priceIQD, priceUSD: T.supplierPurchases.priceUSD, party: T.suppliers.name, createdAt: T.supplierPurchases.createdAt })
-      .from(T.supplierPurchases).leftJoin(T.suppliers, eq(T.suppliers.id, T.supplierPurchases.supplierId))
+      .from(T.supplierPurchases).leftJoin(T.suppliers, and(eq(T.suppliers.id, T.supplierPurchases.supplierId), eq(T.suppliers.storeId, storeId)))
       // Customer buys are settled in cash (till) or as a payable debt (listed via debt rows), never on a supplier account.
       .where(and(eq(T.supplierPurchases.storeId, storeId), eq(T.supplierPurchases.purchaseDate, date), ne(T.supplierPurchases.supplierId, CUSTOMER_PURCHASE_SUPPLIER_ID), ne(T.supplierPurchases.supplierId, EXISTING_STOCK_SUPPLIER_ID), ne(T.supplierPurchases.status, "voided")))
-      .limit(DAILY_MONEY_ROW_LIMIT),
+      .limit(DAILY_MONEY_ROW_LIMIT + 1),
     executor.select({ id: T.hrAdvances.id, amount: T.hrAdvances.amount, currency: T.hrAdvances.currency, reason: T.hrAdvances.reason, party: T.hrEmployees.name, approvedAt: T.hrAdvances.approvedAt })
-      .from(T.hrAdvances).leftJoin(T.hrEmployees, eq(T.hrEmployees.id, T.hrAdvances.employeeId))
+      .from(T.hrAdvances).leftJoin(T.hrEmployees, and(eq(T.hrEmployees.id, T.hrAdvances.employeeId), eq(T.hrEmployees.storeId, storeId)))
       .where(and(eq(T.hrAdvances.storeId, storeId), gte(T.hrAdvances.approvedAt, dayStart), lt(T.hrAdvances.approvedAt, dayEnd), inArray(T.hrAdvances.status, ["approved", "deducted"])))
-      .limit(DAILY_MONEY_ROW_LIMIT),
+      .limit(DAILY_MONEY_ROW_LIMIT + 1),
   ]);
 
+  if ([debtRows,installmentRows,deliveryRows,purchaseRows,advanceRows].some(list => list.length > DAILY_MONEY_ROW_LIMIT)) {
+    throw new Error("تجاوزت التزامات اليوم حد العرض؛ لا يمكن اعتماد تقرير ناقص");
+  }
   const saleIds = uniq(debtRows.map((r) => r.saleId));
   const saleRows = await byIds(saleIds, (ids) => executor.select({ id: T.sales.id, invoice: T.sales.invoiceNumber, status: T.sales.status, saleType: T.sales.saleType })
     .from(T.sales).where(and(eq(T.sales.storeId, storeId), inArray(T.sales.id, ids))));
@@ -308,10 +314,11 @@ export async function loadDailyMoneyReport(params: { storeId: string; date: stri
       closedAt: T.cashRegisterSessions.closedAt,
     }).from(T.cashRegisterSessions)
       .where(and(eq(T.cashRegisterSessions.storeId, storeId), or(...sessionFilters)))
-      .limit(50),
+      .limit(51),
     loadDeferred(executor, storeId, date, dayStart, dayEnd),
     executor.select({ name: T.stores.name }).from(T.stores).where(eq(T.stores.id, storeId)).limit(1),
   ]);
+  if (sessionsRaw.length > 50) throw new Error("تجاوز عدد جلسات القاصة حد العرض؛ لا يمكن اعتماد تقرير ناقص");
   const sessions = sessionsRaw as SessionInput[];
 
   const sessionTotals = await byIds(uniq(sessions.map((s) => s.id)), (ids) => executor.select({
@@ -346,7 +353,7 @@ export async function loadDailyMoneyReport(params: { storeId: string; date: stri
   }
   for (const e of employeeRows) if (e.name?.trim()) names[`e:${e.id}`] = e.name.trim();
 
-  return buildDailyMoneyReport({
+  return buildDailyMoneyReport(withPayrollEventMoneySources({
     date,
     today,
     generatedAt: now.toISOString(),
@@ -361,5 +368,5 @@ export async function loadDailyMoneyReport(params: { storeId: string; date: stri
     names,
     deferred,
     truncated,
-  });
+  }));
 }

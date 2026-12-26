@@ -63,6 +63,8 @@ const debtStats = {
 };
 
 function queryData(path: string, input?: unknown) {
+  // These permission cases exercise the confirmed legacy workflow, not an unread directory.
+  if (path === "customerDirectory.workflowAvailability") return { enabled: false, required: false };
   if (path === "installments.list") return { items: [installment] };
   if (path === "installments.stats") {
     return {

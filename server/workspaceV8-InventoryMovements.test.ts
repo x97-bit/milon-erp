@@ -5,7 +5,8 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { businessDate } from "../shared/businessDate";
 
 const source = readFileSync(
   resolve(process.cwd(), "client/src/pages/InventoryMovements.tsx"),
@@ -73,9 +74,17 @@ function renderPage({
       ),
   };
   const imports: Record<string, unknown> = {
+    sonner: { toast: { success: vi.fn(), error: vi.fn() } },
+    "@/hooks/usePermissions": { usePermissions: () => ({ permissions: { inventoryView: true, inventoryManage: false }, isAdmin: false }) },
+    "@shared/businessDate": { businessDate },
     react: {
       ...React,
-      useState: () => [draft[stateIndex++], () => undefined],
+      // Keep the four write-off fields and ledger identity at their real defaults.
+      // Only the following four history-filter states receive this test's draft.
+      useState: (initial: unknown) => {
+        const index = stateIndex++;
+        return [index < 5 ? initial : draft[index - 5], () => undefined];
+      },
       useMemo: (get: () => unknown) => get(),
     },
     "react/jsx-runtime": jsxRuntime,
@@ -91,7 +100,9 @@ function renderPage({
     },
     "@/lib/trpc": {
       trpc: {
+        inventory: { writeOff: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) } },
         inventoryMovements: {
+          ledger: { useQuery: () => ({ data: undefined, isFetching: false, isError: false, refetch: vi.fn() }) },
           list: {
             useQuery: (input: unknown) => {
               queryInput = input;

@@ -10,7 +10,7 @@ vi.mock("./db", async () => ({
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
 vi.mock("./auth", () => ({ credentialVersion: vi.fn(), credentialsMatch: vi.fn(), isSessionActive: vi.fn(), logAuditEvent: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), assertSalesTillOpen: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), assertSalesTillOpen: vi.fn(), requireCashTransaction: vi.fn() }));
 vi.mock("./partialSaleSettlement", () => ({ decreasePartialSaleCharge: vi.fn(), loadPartialSaleSummaries: vi.fn(async () => new Map()), runPartialSaleTransaction: vi.fn() }));
 const { salesRouter } = await import("./salesRouter");
 const dialect = new MySqlDialect();

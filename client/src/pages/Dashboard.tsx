@@ -1,11 +1,14 @@
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { usePermissions } from "@/hooks/usePermissions";
+import { businessDate, addBusinessDays } from "@shared/businessDate";
+import StoreAppLauncher from "./StoreAppLauncher";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /*
  * DESIGN: Xstate - Premium Enterprise Theme
  * Clean dashboard with charts, analytics, and profit report
  */
 
-import { useMemo } from "react";
+import React, { useMemo } from "react";
 import { motion } from "framer-motion";
 import {
   TrendingUp,
@@ -43,114 +46,50 @@ import {
   Area,
 } from "recharts";
 
+/**
+ * Compatibility entry only. /dashboard is the app launcher, not a second
+ * financial dashboard. Old lazy imports must resolve to that same permission-
+ * filtered entry; Reports owns sales profit and Accounting owns store profit.
+ */
 export default function Dashboard() {
+  return <StoreAppLauncher />;
+}
+
+// Retained for historical reference, deliberately private and never mounted.
+// Its projection still uses the authoritative report (not available inventory).
+function LegacyDashboardAnalytics() {
   const uiCopy = useDisplayCopy();
   const { text, locale } = useWorkspaceLanguage();
   const copy = (arabic: string, english: string, kurdish: string) => locale === "ckb" ? kurdish : text(arabic, english);
   const { entries, totalRevenueDinar, totalRevenueUSD, summary } = useSalesStore({ includeSummary: true });
   const customers = salesRegisterCustomerMetrics1218(summary);
-  const { data: inventoryItems = [] } = trpc.inventory.listAvailable.useQuery();
+  const { canView } = usePermissions();
+  const salesReportQuery = trpc.reports.sales.useQuery({}, { enabled: canView("reports") && canView("sales"), retry: false });
+  const authoritativeReport = canView("reports") && canView("sales") && !salesReportQuery.isError ? salesReportQuery.data : undefined;
   const { data: paymentSummary } = trpc.sales.paymentSummary.useQuery();
   const { data: pendingBalances } = trpc.sales.pendingBalances.useQuery();
   const { data: decisionToday } = trpc.accounting.decisionToday.useQuery(undefined, { retry: false });
 
-  // Calculate profit data
+  // Full-period server aggregates, independent of paginated entries and available
+  // inventory. USD revenue is not USD profit: there is no historical USD cost basis.
   const profitData = useMemo(() => {
-    // Map inventory items by saleId for quick lookup
-    const soldItemsMap = new Map<string, typeof inventoryItems[0]>();
-    inventoryItems
-      .filter((item) => item.status === "sold" && item.saleId)
-      .forEach((item) => {
-        if (item.saleId) {
-          soldItemsMap.set(item.saleId, item);
-        }
-      });
-
-    // Calculate profit for each sale
-    const salesWithProfit = entries.map((sale) => {
-      const inventoryItem = soldItemsMap.get(sale.id);
-      if (inventoryItem) {
-        const costDinar = Number(inventoryItem.purchasePriceDinar) || 0;
-        const costUSD = Number(inventoryItem.purchasePriceUSD) || 0;
-        const profitDinar = sale.priceDinar - costDinar;
-        const profitUSD = sale.priceUSD - costUSD;
-        const profitMarginDinar =
-          costDinar > 0
-            ? (profitDinar / costDinar) * 100
-            : 0;
-        const profitMarginUSD =
-          costUSD > 0
-            ? (profitUSD / costUSD) * 100
-            : 0;
-        return {
-          ...sale,
-          purchasePriceDinar: costDinar,
-          purchasePriceUSD: costUSD,
-          profitDinar,
-          profitUSD,
-          profitMarginDinar,
-          profitMarginUSD,
-          hasInventoryData: true,
-        };
-      }
-      return {
-        ...sale,
-        purchasePriceDinar: 0,
-        purchasePriceUSD: 0,
-        profitDinar: sale.priceDinar,
-        profitUSD: sale.priceUSD,
-        profitMarginDinar: 100,
-        profitMarginUSD: 100,
-        hasInventoryData: false,
-      };
-    });
-
-    // Calculate totals
-    const totalProfitDinar = salesWithProfit.reduce((sum, s) => sum + s.profitDinar, 0);
-    const totalProfitUSD = salesWithProfit.reduce((sum, s) => sum + s.profitUSD, 0);
-    const totalCostDinar = salesWithProfit.reduce((sum, s) => sum + s.purchasePriceDinar, 0);
-    const totalCostUSD = salesWithProfit.reduce((sum, s) => sum + Number(s.purchasePriceUSD), 0);
-    const avgProfitMarginDinar =
-      totalCostDinar > 0 ? (totalProfitDinar / totalCostDinar) * 100 : 0;
-    const avgProfitMarginUSD = totalCostUSD > 0 ? (totalProfitUSD / totalCostUSD) * 100 : 0;
-
-    // Top profitable items
-    const topProfitableItems = [...salesWithProfit]
-      .filter((s) => s.hasInventoryData)
-      .sort((a, b) => b.profitUSD - a.profitUSD)
-      .slice(0, 5);
-
-    // Profit by item model
-    const profitByModel = new Map<string, { profitDinar: number; profitUSD: number; count: number }>();
-    salesWithProfit.forEach((s) => {
-      const current = profitByModel.get(s.item) || { profitDinar: 0, profitUSD: 0, count: 0 };
-      current.profitDinar += s.profitDinar;
-      current.profitUSD += s.profitUSD;
-      current.count++;
-      profitByModel.set(s.item, current);
-    });
-    const profitByModelArray = Array.from(profitByModel.entries())
-      .map(([model, data]) => ({
-        model,
-        profitDinar: data.profitDinar,
-        profitUSD: data.profitUSD,
-        count: data.count,
-      }))
-      .sort((a, b) => b.profitUSD - a.profitUSD)
-      .slice(0, 5);
-
+    const data = authoritativeReport;
+    const known = data && data.summary.profitStatus !== "incomplete";
+    const salesWithProfit = known ? data.rows.map((sale) => ({
+      id: sale.id, item: sale.invoiceNumber, color: "", customerName: sale.customerName,
+      saleDate: sale.saleDate, priceDinar: sale.netRevenueDinar, priceUSD: sale.totalUSD,
+      purchasePriceDinar: sale.costDinar,
+      profitDinar: sale.profitDinar,
+      profitMarginDinar: sale.netRevenueDinar > 0 ? sale.profitDinar / sale.netRevenueDinar * 100 : 0,
+    })) : [];
     return {
       salesWithProfit,
-      totalProfitDinar,
-      totalProfitUSD,
-      totalCostDinar,
-      totalCostUSD,
-      avgProfitMarginDinar,
-      avgProfitMarginUSD,
-      topProfitableItems,
-      profitByModelArray,
+      totalProfitDinar: known ? data.summary.profitDinar : null,
+      totalCostDinar: known ? data.summary.costDinar : null,
+      avgProfitMarginDinar: known ? data.summary.marginPercent : null,
+      profitByModelArray: known ? data.topItems.map((item) => ({ model: item.label, profitDinar: item.profitDinar, count: item.quantity })) : [],
     };
-  }, [entries, inventoryItems]);
+  }, [authoritativeReport]);
 
   // Calculate analytics data
   const analytics = useMemo(() => {
@@ -187,13 +126,11 @@ export default function Dashboard() {
       .slice(0, 6);
 
     // Daily sales trend (last 14 days)
-    const dailyMap = new Map<string, { count: number; dinar: number; usd: number; profitUSD: number }>();
-    const today = new Date();
+    const dailyMap = new Map<string, { count: number; dinar: number; usd: number; profitDinar: number }>();
+    const today = businessDate();
     for (let i = 13; i >= 0; i--) {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split("T")[0];
-      dailyMap.set(dateStr, { count: 0, dinar: 0, usd: 0, profitUSD: 0 });
+      const dateStr = addBusinessDays(today, -i);
+      dailyMap.set(dateStr, { count: 0, dinar: 0, usd: 0, profitDinar: 0 });
     }
     profitData.salesWithProfit.forEach((e) => {
       if (dailyMap.has(e.saleDate)) {
@@ -201,7 +138,7 @@ export default function Dashboard() {
         current.count++;
         current.dinar += e.priceDinar || 0;
         current.usd += e.priceUSD || 0;
-        current.profitUSD += e.profitUSD || 0;
+        current.profitDinar += e.profitDinar || 0;
       }
     });
     const dailyTrend = Array.from(dailyMap.entries()).map(([date, data]) => ({
@@ -209,7 +146,7 @@ export default function Dashboard() {
       sales: data.count,
       dinar: data.dinar,
       usd: data.usd,
-      profit: data.profitUSD,
+      profit: data.profitDinar,
     }));
 
     // Unique counts
@@ -285,30 +222,34 @@ export default function Dashboard() {
             </div>
           </section>
         )}
-        {/* Profit Stats - NEW SECTION */}
+        {/* Profit Stats: server scope is sales only, not store operating profit. */}
+        <p className="mb-3 text-sm text-muted-foreground" role="status">
+          {text("ربح المبيعات فقط؛ لا يشمل صافي المتجر والصيانة والمصروفات. الدولار إيراد منفصل لا يُعامل كربح. الجداول تعرض الفواتير المحمّلة؛ الملخص يشمل جميع الفواتير.", "Sales profit only; excludes store operating profit, maintenance and expenses. USD revenue is not profit. Tables show loaded invoices; summary covers all invoices.")}
+          {!authoritativeReport || authoritativeReport.summary.profitStatus === "incomplete" ? text(" الربح غير متاح: تحقق من الصلاحية أو اكتمال التكلفة أو أعد التحميل.", " Profit unavailable: check permission, cost completeness, or reload.") : ""}
+        </p>
         <div className="mb-8">
           <h2 className="text-[1.25rem] font-semibold text-foreground mb-4 flex items-center gap-2">
             <TrendingUp className="w-5 h-5 text-primary" />{uiCopy("تقرير الأرباح")}</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <StatsCard
-              title={uiCopy("إجمالي الربح (دينار)")}
-              value={`${profitData.totalProfitDinar.toLocaleString("en-US")} IQD`}
+              title={text("ربح المبيعات (دينار)", "Sales profit (IQD)")}
+              value={profitData.totalProfitDinar === null ? "—" : `${profitData.totalProfitDinar.toLocaleString("en-US")} IQD`}
               icon={Banknote}
-              glow={profitData.totalProfitDinar >= 0 ? "emerald" : "red"}
+              glow={(profitData.totalProfitDinar ?? 0) >= 0 ? "emerald" : "red"}
               isText
               delay={0.1}
             />
             <StatsCard
-              title={uiCopy("إجمالي الربح (USD)")}
-              value={`$${profitData.totalProfitUSD.toFixed(2)}`}
+              title={text("ربح الدولار غير متاح", "USD profit unavailable")}
+              value="—"
               icon={DollarSign}
-              glow={profitData.totalProfitUSD >= 0 ? "emerald" : "red"}
+              glow="gold"
               isText
               delay={0.15}
             />
             <StatsCard
               title={uiCopy("إجمالي التكلفة (دينار)")}
-              value={`${profitData.totalCostDinar.toLocaleString("en-US")} IQD`}
+              value={profitData.totalCostDinar === null ? "—" : `${profitData.totalCostDinar.toLocaleString("en-US")} IQD`}
               icon={ShoppingBag}
               glow="gold"
               isText
@@ -316,9 +257,9 @@ export default function Dashboard() {
             />
             <StatsCard
               title={uiCopy("هامش الربح")}
-              value={`${profitData.avgProfitMarginUSD.toFixed(1)}%`}
+              value={profitData.avgProfitMarginDinar === null ? "—" : `${profitData.avgProfitMarginDinar.toFixed(1)}%`}
               icon={Percent}
-              glow={profitData.avgProfitMarginUSD >= 20 ? "teal" : "gold"}
+              glow={(profitData.avgProfitMarginDinar ?? 0) >= 20 ? "teal" : "gold"}
               isText
               delay={0.25}
             />
@@ -506,16 +447,16 @@ export default function Dashboard() {
 
         {/* Profit Table - NEW SECTION */}
         <div className="unified-card p-5 mb-8">
-          <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("الربح لكل جهاز")}</h3>
+          <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{text("ربح الفواتير المحمّلة — دينار", "Loaded invoice profit — IQD")}</h3>
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border">
                   <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("العنصر")}</th>
                   <th className="hidden sm:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("الزبون")}</th>
-                  <th className="hidden md:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("سعر الشراء (USD)")}</th>
-                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("سعر البيع (USD)")}</th>
-                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("الربح (USD)")}</th>
+                  <th className="hidden md:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{text("التكلفة الصافية (دينار)", "Net cost (IQD)")}</th>
+                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{text("صافي إيراد الفاتورة (دينار)", "Net invoice revenue (IQD)")}</th>
+                  <th className="text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{text("الربح (دينار)", "Profit (IQD)")}</th>
                   <th className="hidden sm:table-cell text-right py-3 px-4 text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">{uiCopy("الهامش")}</th>
                 </tr>
               </thead>
@@ -529,36 +470,36 @@ export default function Dashboard() {
                       </td>
                       <td className="hidden sm:table-cell py-3 px-4 text-[0.875rem] text-foreground">{sale.customerName}</td>
                       <td className="hidden md:table-cell py-3 px-4 text-right text-[0.875rem] text-muted-foreground">
-                        ${Number(sale.purchasePriceUSD).toFixed(2)}
+                        {sale.purchasePriceDinar.toLocaleString("en-US")} IQD
                       </td>
                       <td className="py-3 px-4 text-right text-[0.875rem] text-foreground">
-                        ${sale.priceUSD.toFixed(2)}
+                        {sale.priceDinar.toLocaleString("en-US")} IQD
                       </td>
                       <td className="py-3 px-4 text-right">
                         <span
                           className={`inline-flex items-center gap-1 text-[0.875rem] font-medium ${
-                            sale.profitUSD >= 0 ? "text-primary" : "text-destructive"
+                            sale.profitDinar >= 0 ? "text-primary" : "text-destructive"
                           }`}
                         >
-                          {sale.profitUSD >= 0 ? (
+                          {sale.profitDinar >= 0 ? (
                             <ArrowUpRight className="w-3 h-3" />
                           ) : (
                             <ArrowDownRight className="w-3 h-3" />
                           )}
-                          ${Math.abs(sale.profitUSD).toFixed(2)}
+                          {Math.abs(sale.profitDinar).toLocaleString("en-US")} IQD
                         </span>
                       </td>
                       <td className="hidden sm:table-cell py-3 px-4 text-right">
                         <span
                           className={`inline-block px-2 py-1 rounded-full text-[0.75rem] font-medium ${
-                            sale.profitMarginUSD >= 20
+                            sale.profitMarginDinar >= 20
                               ? "bg-primary/10 text-primary"
-                              : sale.profitMarginUSD >= 0
+                              : sale.profitMarginDinar >= 0
                               ? "bg-amber-500/10 text-amber-600"
                               : "bg-destructive/10 text-destructive"
                           }`}
                         >
-                          {sale.profitMarginUSD.toFixed(1)}%
+                          {sale.profitMarginDinar.toFixed(1)}%
                         </span>
                       </td>
                     </tr>
@@ -577,7 +518,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
           {/* Daily Profit Trend - NEW CHART */}
           <div className="unified-card p-5">
-            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("الربح اليومي (آخر 14 يوم)")}</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{text("ربح الفواتير المحمّلة لآخر 14 يوماً — بعد مرتجعاتها الحالية", "Loaded invoices from last 14 days — net of their current returns")}</h3>
             <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={analytics.dailyTrend}>
@@ -594,7 +535,7 @@ export default function Dashboard() {
                   <Area
                     type="monotone"
                     dataKey="profit"
-                    name="الربح (USD)"
+                    name={text("ربح الفاتورة (دينار)", "Invoice profit (IQD)")}
                     stroke="#ffffff"
                     strokeWidth={2}
                     fillOpacity={1}
@@ -607,7 +548,7 @@ export default function Dashboard() {
 
           {/* Profit by Model - NEW CHART */}
           <div className="unified-card p-5">
-            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{uiCopy("الربح حسب الموديل (USD)")}</h3>
+            <h3 className="text-[0.9375rem] font-semibold text-foreground mb-4">{text("ربح الأكثر مبيعاً (دينار) — صافي أحداث الفترة", "Top-selling item profit (IQD) — net period events")}</h3>
             <div className="h-48 sm:h-64">
               {profitData.profitByModelArray.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
@@ -623,7 +564,7 @@ export default function Dashboard() {
                       tickLine={false}
                     />
                     <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="profitUSD" name="الربح (USD)" fill="#ffffff" radius={[0, 6, 6, 0]} />
+                    <Bar dataKey="profitDinar" name={text("ربح الفاتورة (دينار)", "Invoice profit (IQD)")} fill="#ffffff" radius={[0, 6, 6, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
@@ -773,3 +714,8 @@ export default function Dashboard() {
     </>
   );
 }
+
+// No route or production consumer receives the historic component. Keep its
+// independent regression assertions executable exclusively inside Vitest.
+export const dashboardRegressionFixture = import.meta.env.MODE === 'test' && !import.meta.env.PROD
+  ? LegacyDashboardAnalytics : undefined;

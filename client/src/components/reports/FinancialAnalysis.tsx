@@ -23,6 +23,7 @@ import { Progress } from "@/components/ui/progress";
 import { Link } from "wouter";
 import { OperationalQueryState } from "@/components/OperationalQueryState";
 import { DailyMoneyReportPanel } from "@/components/reports/DailyMoneyReport";
+import { AccountingReportDiagnostics, AccountingReportFailure } from "@/components/accounting/AccountingReportStatus";
 import { DailyProfitSummary, type DailyProfitData } from "@/components/reports/daily-money/DailyProfitSummary";
 import { businessDate } from "@shared/businessDate";
 import { allowedFinancialAnalysisViews, type FinancialAnalysisView } from "@/lib/financialAnalysisViews";
@@ -661,24 +662,25 @@ function MerchandiseCategoryTable({ data }: { data: MerchandiseBreakdown }) {
 // ===== P&L SECTION =====
 export function ProfitAndLossSection({ dateFrom, dateTo }: { dateFrom: string; dateTo: string }) {
   const uiCopy = useDisplayCopy();
-  const { data, isLoading, isFetching, isError, refetch } = trpc.accounting.profitAndLoss.useQuery(
+  const { data, error, isLoading, isFetching, isError, refetch } = trpc.accounting.profitAndLoss.useQuery(
     dateFrom && dateTo ? { dateFrom, dateTo } : undefined
   );
   const catLabels: Record<string, string> = { rent: "إيجار", electricity: "كهرباء", internet: "إنترنت", salaries: "رواتب", supplies: "مستلزمات", marketing: "تسويق", maintenance_shop: "صيانة المحل", transport: "نقل", taxes: "ضرائب", other: "أخرى" };
 
-  if (isError) return <OperationalQueryState kind="error" title={uiCopy("تعذر تحميل تقرير الأرباح والخسائر")} description={uiCopy("لم تُعرض قيم قديمة أو أصفار بديلة عن هذا النطاق.")} onRetry={() => { void refetch(); }} />;
+  if (isError) return <AccountingReportFailure path="accounting.profitAndLoss" startDate={dateFrom} endDate={dateTo} error={error} retrying={isFetching} onRetry={() => { void refetch(); }} />;
   if (isLoading || isFetching) return <OperationalQueryState kind="loading" title={uiCopy("جارٍ التحقق من تقرير الأرباح والخسائر")} />;
-  if (!data) return <OperationalQueryState kind="error" title={uiCopy("تقرير الأرباح والخسائر غير متاح")} onRetry={() => { void refetch(); }} />;
+  if (!data) return <AccountingReportFailure path="accounting.profitAndLoss" startDate={dateFrom} endDate={dateTo} onRetry={() => { void refetch(); }} />;
 
   return (
     <div className="space-y-4">
+      <AccountingReportDiagnostics report={data} />
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         <Card className="counter-panel"><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("الإيرادات")}</p><p className="counter-num text-xl font-bold text-primary">{data.revenue.total.toLocaleString("en-US")}</p></CardContent></Card>
         <Card className="counter-panel"><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("تكلفة المبيعات")}</p><p className="counter-num text-xl font-bold text-red-600">{data.cost.total.toLocaleString("en-US")}</p></CardContent></Card>
-        <Card className="counter-panel"><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("الربح الإجمالي")}</p><p className="counter-num text-xl font-bold">{data.grossProfit.toLocaleString("en-US")}</p></CardContent></Card>
+        <Card className="counter-panel"><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("الربح الإجمالي")}</p><p className="counter-num text-xl font-bold">{data.grossProfit == null ? uiCopy("غير محسوب") : data.grossProfit.toLocaleString("en-US")}</p></CardContent></Card>
         <Card className="counter-panel"><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("المصروفات والتكاليف التشغيلية")}</p><p className="counter-num text-xl font-bold text-orange-600">{(data.expenses.total + (data.operatingCosts?.total || 0)).toLocaleString("en-US")}</p></CardContent></Card>
-        <Card className={`counter-panel ${data.netProfit >= 0 ? "border-primary/20 bg-primary/5" : "border-red-200 bg-red-50"}`}><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("صافي الربح")}</p><p className={`counter-num text-xl font-bold ${data.netProfit >= 0 ? "text-primary" : "text-red-700"}`}>{data.netProfit.toLocaleString("en-US")} IQD</p></CardContent></Card>
+        <Card className={`counter-panel ${data.netProfit == null || data.netProfit >= 0 ? "border-primary/20 bg-primary/5" : "border-red-200 bg-red-50"}`}><CardContent className="pt-6 text-center"><p className="text-xs text-muted-foreground">{uiCopy("صافي الربح")}</p><p className={`counter-num text-xl font-bold ${data.netProfit == null || data.netProfit >= 0 ? "text-primary" : "text-red-700"}`}>{data.netProfit == null ? uiCopy("غير محسوب") : `${data.netProfit.toLocaleString("en-US")} IQD`}</p></CardContent></Card>
       </div>
 
       <MerchandiseCategoryTable data={data.itemBreakdown} />

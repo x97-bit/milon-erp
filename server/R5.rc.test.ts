@@ -23,23 +23,35 @@ vi.mock("./db", () => {
   const schema = Object.fromEntries(tables.map((table) => [table, new Proxy({ table }, {
     get: (target, property) => property === "table" ? target.table : `${table}.${String(property)}`,
   })]));
+  function tableName(source: any): string {
+    const name = typeof source.table === "string" ? source.table : source[Symbol.for("drizzle:Name")];
+    if (typeof name !== "string") throw new Error("Unknown Drizzle table in fixture");
+    return name;
+  }
+  function columnKey(column: any): string {
+    if (typeof column === "string") return column.split(".").at(-1)!;
+    const columns = column?.table?.[Symbol.for("drizzle:Columns")];
+    const key = columns && Object.keys(columns).find(key => columns[key] === column);
+    if (!key) throw new Error("Unknown Drizzle column in fixture");
+    return key;
+  }
   function matches(row: any, condition: any): boolean {
     if (!condition) return true;
     if (condition.op === "and") return condition.args.every((part: any) => matches(row, part));
-    const value = row[condition.column.split(".").at(-1)];
+    const value = row[columnKey(condition.column)];
     if (condition.op === "eq") return value === condition.value;
     if (condition.op === "ne") return value !== condition.value;
     if (condition.op === "in") return condition.value.includes(value);
     throw new Error(`Unimplemented predicate: ${condition.op}`);
   }
   const db: any = {
-    select(projection?: Record<string, string>) {
+    select(projection?: Record<string, any>) {
       let table = "", condition: any, limit: number | undefined;
       const result = () => (state.rows[table] || []).filter((row) => matches(row, condition)).slice(0, limit).map((row) => projection
-        ? Object.fromEntries(Object.entries(projection).map(([key, column]) => [key, row[column.split(".").at(-1)!]]))
+        ? Object.fromEntries(Object.entries(projection).map(([key, column]) => [key, row[columnKey(column)]]))
         : { ...row });
       const chain: any = {
-        from: (source: any) => { table = source.table; return chain; },
+        from: (source: any) => { table = tableName(source); return chain; },
         where: (where: any) => { condition = where; return chain; },
         limit: (value: number) => { limit = value; return chain; },
         for: (mode: string) => {
@@ -54,19 +66,21 @@ vi.mock("./db", () => {
     insert(source: any) {
       return { values: async (value: any) => {
         const rows = Array.isArray(value) ? value : [value];
-        state.writes.push({ table: source.table, values: structuredClone(value) });
-        (state.rows[source.table] ||= []).push(...structuredClone(rows));
-        return { affectedRows: rows.length };
+        const table = tableName(source);
+        state.writes.push({ table, values: structuredClone(value) });
+        (state.rows[table] ||= []).push(...structuredClone(rows));
+        return [{ affectedRows: rows.length }, []];
       } };
     },
     update(source: any) {
       return { set: (values: any) => ({ where: async (where: any) => {
-        state.writes.push({ table: source.table, values: structuredClone(values), where });
+        const table = tableName(source);
+        state.writes.push({ table, values: structuredClone(values), where });
         let affectedRows = 0;
-        for (const row of state.rows[source.table] || []) {
+        for (const row of state.rows[table] || []) {
           if (matches(row, where)) { Object.assign(row, structuredClone(values)); affectedRows++; }
         }
-        return { affectedRows };
+        return [{ affectedRows }, []];
       } }) };
     },
     async transaction(callback: any) {
@@ -89,7 +103,7 @@ vi.mock("./accountingPeriodGuard", () => ({
   assertAccountingPeriodOpen: async () => undefined,
   parseCanonicalBusinessDate: (date: string) => date,
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: async () => ({ id: "cash" }),
   requireCashTransaction: async () => ({ id: "cash" }),
   assertSalesTillOpen: async () => ({ sessionId: "session" }),

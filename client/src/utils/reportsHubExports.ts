@@ -7,6 +7,7 @@
  * IQD and USD stay in separate columns; nothing is converted or recomputed.
  */
 import { addCanvasAsA4Pages, measurePageBreakpoints } from "@/utils/pdfA4Pages";
+import { reportVectorOrientation, type ReportPdfLayoutOptions } from "./v4pdfLayout";
 
 export type ReportCell = string | number | null;
 export type ReportColumn = { label: string; kind?: "text" | "iqd" | "usd" | "number" | "signed"; width?: number };
@@ -109,14 +110,11 @@ export function paginateReport(doc: ReportDocument): Array<Array<{ table: Report
   return pages;
 }
 
-export function buildReportPdfHtml(doc: ReportDocument, cairoFontBase64 = "") {
-  requireCompleteSales1218(doc);
+type ReportPageBlocks = ReturnType<typeof paginateReport>[number];
+function buildReportPdfPage(doc: ReportDocument, blocks: ReportPageBlocks, index: number, total: number) {
   const header = `<header class="brand"><div><div class="brand-name">${escapeHtml(doc.storeName)}</div><div class="muted" dir="ltr">Powered by X-Milon</div></div><div><div class="document-title">${escapeHtml(doc.title)}</div><div class="meta"><span><b>الفترة:</b> <span class="ltr">${escapeHtml(doc.periodLabel)}</span></span></div></div></header>`;
   const metrics = `<div class="summary">${doc.metrics.slice(0, 4).map((metric) => `<div class="metric"><span>${escapeHtml(metric.label)}</span><strong>${escapeHtml(metric.value)}</strong>${metric.helper ? `<em>${escapeHtml(metric.helper)}</em>` : ""}</div>`).join("")}</div>`;
-  const pages = paginateReport(doc);
-  const total = pages.length;
-  const html = pages.map((blocks, index) => {
-    const tables = blocks.map(({ table, rows, continued }) => {
+  const tables = blocks.map(({ table, rows, continued }) => {
       const head = table.columns.map((column) => `<th${column.width ? ` style="width:${column.width}%"` : ""}>${escapeHtml(columnHeader(column))}</th>`).join("");
       const body = rows.length
         ? rows.map((row) => `<tr>${table.columns.map((column, cellIndex) => {
@@ -128,7 +126,8 @@ export function buildReportPdfHtml(doc: ReportDocument, cairoFontBase64 = "") {
     }).join("");
     const truncated = doc.truncated && index === total - 1 ? `<div class="notice">عرض أحدث 1000 سطر في الجداول؛ الإجماليات في البطاقات تشمل الفترة كاملة.</div>` : "";
     return `<section class="page${index > 0 ? " page-break" : ""}">${header}${index === 0 ? metrics : ""}${tables}${truncated}<div class="footer"><span>تقرير صادر من Milon ERP — للقراءة فقط</span><span class="ltr">${escapeHtml(doc.generatedAt)} · ${index + 1}/${total}</span></div></section>`;
-  }).join("");
+}
+function reportPdfShell(html: string, cairoFontBase64: string) {
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"/><style>
     ${cairoFontBase64 ? `@font-face{font-family:Cairo;src:url(data:font/truetype;base64,${cairoFontBase64}) format('truetype');font-weight:400 800;}` : ""}
     *{box-sizing:border-box} body{margin:0;background:#fff;color:#111827;font-family:Cairo,Arial,sans-serif;font-size:10.5px;line-height:1.5;direction:rtl}
@@ -144,6 +143,56 @@ export function buildReportPdfHtml(doc: ReportDocument, cairoFontBase64 = "") {
   </style></head><body>${html}</body></html>`;
 }
 
+
+/** Kept for callers that explicitly require the synchronous full print HTML. */
+export function buildReportPdfHtml(doc: ReportDocument, cairoFontBase64 = "") {
+  requireCompleteSales1218(doc);
+  const pages = paginateReport(doc);
+  return reportPdfShell(pages.map((blocks, index) => buildReportPdfPage(doc, blocks, index, pages.length)).join(""), cairoFontBase64);
+}
+
+export type ReportPdfProgress = { completed: number; total: number };
+export type ReportPdfOptions = ReportPdfLayoutOptions & {
+  signal?: AbortSignal;
+  onProgress?: (progress: ReportPdfProgress) => void;
+  /** Localized presentation only (AR/EN/CKB); never changes report values. */
+  labels?: { cancel: string; preparing: string; dir?: "rtl" | "ltr" };
+  /** A macrotask, not a resolved Promise: allow input/paint between pages. */
+  yieldToUi?: () => Promise<void>;
+  /** Large text tables use vector by default; raster remains an explicit compatibility path. */
+  renderer?: "auto" | "vector" | "raster";
+  /** Instrumentation only; no report data is changed or sent anywhere. */
+  onRenderer?: (value: { renderer: "vector" | "raster"; fallbackReason?: string }) => void;
+  onRowRendered?: (value: { table: ReportTable; row: ReportCell[]; physicalPage: number }) => void;
+};
+function assertNotCancelled(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    const error = new Error("REPORT_PDF_CANCELLED");
+    error.name = "AbortError";
+    throw error;
+  }
+}
+const yieldToBrowser = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+
+/** Only one formatted page is retained at a time. Render may release the DOM
+ * and canvas before returning. Cancellation is checked around every await.
+ */
+export async function renderReportPdfPages(doc: ReportDocument,
+  render: (html: string, index: number, total: number) => Promise<void>, options: ReportPdfOptions = {}) {
+  requireCompleteSales1218(doc);
+  assertNotCancelled(options.signal);
+  const pages = paginateReport(doc);
+  options.onProgress?.({ completed: 0, total: pages.length });
+  for (let index = 0; index < pages.length; index++) {
+    await (options.yieldToUi ?? yieldToBrowser)();
+    assertNotCancelled(options.signal);
+    const html = buildReportPdfPage(doc, pages[index], index, pages.length);
+    await render(html, index, pages.length);
+    assertNotCancelled(options.signal);
+    options.onProgress?.({ completed: index + 1, total: pages.length });
+  }
+}
+
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -155,35 +204,115 @@ function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function downloadReportPdf(doc: ReportDocument, filename: string, beforeDownload?: () => void | Promise<void>) {
+export async function downloadReportPdf(doc: ReportDocument, filename: string, beforeDownload?: () => void | Promise<void>, options: ReportPdfOptions = {}) {
   requireCompleteSales1218(doc);
   if (doc.key === "sales" && !beforeDownload) throw new Error("SALES_EXPORT_VERIFICATION_REQUIRED");
-  const [{ default: html2canvas }, { default: jsPDF }, { CAIRO_FONT_BASE64 }] = await Promise.all([
-    import("html2canvas"),
-    import("jspdf"),
-    import("@/utils/cairoFont"),
+  assertNotCancelled(options.signal);
+  const [{ default: jsPDF }, { CAIRO_FONT_BASE64 }] = await Promise.all([
+    import("jspdf"), import("@/utils/cairoFont"),
   ]);
+  assertNotCancelled(options.signal);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) abort();
   const iframe = document.createElement("iframe");
   iframe.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;";
-  document.body.appendChild(iframe);
+  iframe.setAttribute("aria-hidden", "true");
+  const progress = document.createElement("div");
+  progress.setAttribute("data-report-pdf-progress", "");
+  const ckb = document.documentElement.lang === "ckb";
+  const en = document.documentElement.lang === "en";
+  const labels = options.labels ?? { cancel: ckb ? "هەڵوەشاندنەوە" : en ? "Cancel" : "إلغاء", preparing: ckb ? "ئامادەکردنی PDF" : en ? "Preparing PDF" : "تجهيز PDF", dir: en ? "ltr" : "rtl" };
+  progress.dir = labels.dir ?? "rtl";
+  progress.style.cssText = "position:fixed;bottom:16px;inset-inline-end:16px;max-width:calc(100vw - 32px);z-index:2147483647;background:white;color:#111827;border:1px solid #d1d5db;padding:12px;display:flex;align-items:center;flex-wrap:wrap;gap:12px";
+  const label = document.createElement("span");
+  label.setAttribute("role", "status"); label.setAttribute("aria-live", "polite");
+  const cancel = document.createElement("button");
+  cancel.type = "button"; cancel.textContent = labels.cancel;
+  cancel.style.cssText = "min-height:44px;min-width:44px;padding:8px 12px;cursor:pointer";
+  cancel.addEventListener("click", abort);
+  progress.append(label, cancel);
+  document.body.append(progress);
+  const renderOptions: ReportPdfOptions = { ...options, signal: controller.signal, onProgress: value => {
+    label.textContent = `${labels.preparing}: ${value.completed}/${value.total}`;
+    options.onProgress?.(value);
+  } };
   try {
-    iframe.contentDocument?.open();
-    iframe.contentDocument?.write(buildReportPdfHtml(doc, CAIRO_FONT_BASE64));
-    iframe.contentDocument?.close();
-    await new Promise<void>((resolve) => { iframe.onload = () => resolve(); setTimeout(resolve, 500); });
-    await iframe.contentDocument?.fonts?.ready;
-    const pages = Array.from(iframe.contentDocument?.querySelectorAll<HTMLElement>(".page") || []);
-    if (!pages.length) throw new Error("REPORT_PDF_RENDER_EMPTY");
+    assertNotCancelled(controller.signal);
+    const wantsVector = options.renderer === "vector" || (options.renderer !== "raster" && (options.layout !== undefined || options.orientation !== undefined || doc.tables.reduce((sum, table) => sum + table.rows.length, 0) >= 500));
+    let fallbackReason: string | undefined;
+    if (wantsVector) {
+      // Lazy font/renderer setup: no html2canvas, canvas or iframe in this path.
+      await (options.yieldToUi ?? yieldToBrowser)();
+      assertNotCancelled(controller.signal);
+      const { embedReportArabicFont, reportVectorUnsupportedReason, renderReportVectorPdf } = await import("./reportsHubVectorPdf");
+      const vectorPdf = new jsPDF({ orientation: reportVectorOrientation(doc, options), unit: "mm", format: "a4", compress: true, putOnlyUsedFonts: true });
+      const font = embedReportArabicFont(vectorPdf, CAIRO_FONT_BASE64);
+      fallbackReason = await reportVectorUnsupportedReason(doc, vectorPdf, font, renderOptions);
+      assertNotCancelled(controller.signal);
+      if (!fallbackReason) {
+        options.onRenderer?.({ renderer: "vector" });
+        await renderReportVectorPdf(doc, vectorPdf, renderOptions);
+        assertNotCancelled(controller.signal);
+        const blob = vectorPdf.output("blob");
+        await beforeDownload?.();
+        assertNotCancelled(controller.signal);
+        downloadBlob(blob, filename);
+        return;
+      }
+    }
+    options.onRenderer?.({ renderer: "raster", ...(fallbackReason ? { fallbackReason } : {}) });
+    const { default: html2canvas } = await import("html2canvas");
+    assertNotCancelled(controller.signal);
+    document.body.append(iframe);
+    const frame = iframe.contentDocument;
+    if (!frame) throw new Error("REPORT_PDF_RENDER_EMPTY");
+    frame.open(); frame.write(reportPdfShell("", CAIRO_FONT_BASE64)); frame.close();
+    await frame.fonts?.ready;
+    assertNotCancelled(controller.signal);
     const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-    for (let index = 0; index < pages.length; index += 1) {
-      const canvas = await html2canvas(pages[index], { scale: 1.7, backgroundColor: "#ffffff", useCORS: true, logging: false });
-      // UIX-07: a page that ran longer than A4 continues on further A4 pages at its natural scale.
-      addCanvasAsA4Pages(pdf, canvas, { startOnNewPage: index > 0, breakpoints: measurePageBreakpoints(pages[index], canvas.height), topPadPx: 40 * 1.7, bottomPadPx: 40 * 1.7 });
+    const observedPages = options.onRowRendered ? paginateReport(doc) : undefined;
+    await renderReportPdfPages(doc, async (html, index) => {
+      frame.body.innerHTML = html;
+      try {
+        // FontFaceSet.ready can already be resolved while an empty body has not
+        // requested Cairo yet. Explicitly load the face used by this page.
+        await frame.fonts?.load?.("400 10.5px Cairo");
+        await frame.fonts?.ready;
+        assertNotCancelled(controller.signal);
+        const page = frame.querySelector<HTMLElement>(".page");
+        if (!page) throw new Error("REPORT_PDF_RENDER_EMPTY");
+        // One logical section can spill onto several physical A4 sheets. Keep
+        // the timestamp but defer numbering until every split has been made.
+        const footer = page.querySelector<HTMLElement>(".footer .ltr");
+        if (footer) footer.textContent = doc.generatedAt;
+        const canvas = await html2canvas(page, { scale: 1.7, backgroundColor: "#ffffff", useCORS: true, logging: false });
+        try {
+          assertNotCancelled(controller.signal);
+          // Preserve A4 overflow splitting and natural Arabic/RTL layout.
+          addCanvasAsA4Pages(pdf, canvas, { startOnNewPage: index > 0, breakpoints: measurePageBreakpoints(page, canvas.height), topPadPx: 40 * 1.7, bottomPadPx: 40 * 1.7 });
+          for (const block of observedPages?.[index] ?? []) {
+            for (const row of block.rows) options.onRowRendered?.({ table: block.table, row, physicalPage: pdf.getNumberOfPages() });
+          }
+        } finally { canvas.width = 0; canvas.height = 0; }
+      } finally { frame.body.replaceChildren(); }
+    }, renderOptions);
+    assertNotCancelled(controller.signal);
+    const sheets = pdf.getNumberOfPages();
+    pdf.setFontSize(8);
+    pdf.setTextColor(80, 80, 80);
+    for (let sheet = 1; sheet <= sheets; sheet++) {
+      pdf.setPage(sheet);
+      pdf.text(`${sheet}/${sheets}`, 105, 294, { align: "center" });
     }
     await beforeDownload?.();
+    assertNotCancelled(controller.signal);
     downloadBlob(pdf.output("blob"), filename);
   } finally {
-    iframe.remove();
+    options.signal?.removeEventListener("abort", abort);
+    cancel.removeEventListener("click", abort);
+    iframe.remove(); progress.remove();
   }
 }
 
@@ -221,7 +350,7 @@ export function buildReportSheets(doc: ReportDocument): Array<{ name: string; ro
 export async function downloadReportExcel(doc: ReportDocument, filename: string, beforeDownload?: () => void | Promise<void>) {
   requireCompleteSales1218(doc);
   if (doc.key === "sales" && !beforeDownload) throw new Error("SALES_EXPORT_VERIFICATION_REQUIRED");
-  const { createExcelWorkbook, addWorksheetFromRows, downloadExcelWorkbook } = await import("@/utils/excelWorkbook");
+  const { createExcelWorkbook, addWorksheetFromRows } = await import("@/utils/excelWorkbook");
   const workbook = await createExcelWorkbook();
   workbook.subject = doc.title;
   workbook.title = `Milon ${doc.title}`;
@@ -230,13 +359,10 @@ export async function downloadReportExcel(doc: ReportDocument, filename: string,
     for (const { column, format } of sheet.numberFormats) worksheet.getColumn(column).numFmt = format;
     for (const row of sheet.headerRows) worksheet.getRow(row).font = { bold: true };
   }
-  if (doc.key === "sales") {
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    await beforeDownload?.();
-    downloadBlob(blob, filename);
-    return;
-  }
+  // Serialization can yield for a long report: revalidate only after it has
+  // finished, immediately before exposing any bytes to the user.
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   await beforeDownload?.();
-  await downloadExcelWorkbook(workbook, filename);
+  downloadBlob(blob, filename);
 }

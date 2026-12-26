@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { businessDate } from "@shared/businessDate";
+import { usePermissions } from "@/hooks/usePermissions";
 
 const statusColors: Record<string, string> = {
   pending: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
@@ -22,12 +23,19 @@ const statusColors: Record<string, string> = {
 
 export function HRAdvances() {
   const uiCopy = useDisplayCopy();
+  const { canManage } = usePermissions();
+  const canFundAdvance = canManage("hrAdvances") && canManage("accounting");
   const statusLabels: Record<string, string> = {
     pending: uiCopy("معلق"), approved: uiCopy("مقبول"), rejected: uiCopy("مرفوض"), deducted: uiCopy("تم الخصم"),
   };
   const [statusFilter, setStatusFilter] = useState("all");
   const [showForm, setShowForm] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [fundingTarget, setFundingTarget] = useState<string | null>(null);
+  const [fundingKind, setFundingKind] = useState<"cash" | "bank_transfer" | "opening">("cash");
+  const [fundingReference, setFundingReference] = useState("");
+  const [reversalTarget, setReversalTarget] = useState<string | null>(null);
+  const [fundingDate, setFundingDate] = useState(businessDate());
   const [form, setForm] = useState({
     employeeId: "",
     amount: 0,
@@ -53,6 +61,17 @@ export function HRAdvances() {
     onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate(); toast.success(uiCopy("تم رفض السلفة")); },
     onError: (e: any) => toast.error(e.message),
   });
+  const fundingSaved = () => {
+    utils.hr.advances.invalidate(); utils.hr.employees.stats.invalidate();
+    utils.hr.payroll.invalidate(); utils.hr.installments.invalidate();
+    setFundingTarget(null); toast.success(uiCopy("تم توثيق صرف السلفة"));
+  };
+  const disburseMutation = trpc.hr.advances.disburse.useMutation({ onSuccess: fundingSaved, onError: e => toast.error(e.message) });
+  const openingMutation = trpc.hr.advances.documentOpening.useMutation({ onSuccess: fundingSaved, onError: e => toast.error(e.message) });
+  const reverseFundingMutation = trpc.hr.advances.voidDisbursement.useMutation({
+    onSuccess: () => { setReversalTarget(null); fundingSaved(); }, onError: e => toast.error(e.message),
+  });
+  const fundingPending = disburseMutation.isPending || openingMutation.isPending;
 
   const payInstallmentMutation = trpc.hr.installments.markPaid.useMutation({
     onSuccess: () => { utils.hr.advances.invalidate(); utils.hr.installments.invalidate(); toast.success(uiCopy("تم تسجيل دفع القسط")); },
@@ -138,6 +157,13 @@ export function HRAdvances() {
                     <Badge className={`text-[0.75rem] ${statusColors[adv.status]}`}>
                       {statusLabels[adv.status]}
                     </Badge>
+                    {canFundAdvance && adv.status === "approved" && !adv.funding && (
+                      <Button size="sm" variant="outline" onClick={() => {
+                        setFundingTarget(adv.id); setFundingReference(""); setFundingKind("cash"); setFundingDate(businessDate());
+                      }}>{uiCopy("توثيق الصرف")}</Button>
+                    )}
+                    {adv.funding && <Badge variant="outline">{adv.funding.reversedAt ? uiCopy("عُكس دليل الصرف") : adv.funding.kind === "opening" ? uiCopy("رصيد سابق موثق") : uiCopy("مصروفة")}</Badge>}
+                    {canFundAdvance && adv.funding && !adv.funding.reversedAt && Number(adv.totalPaid) === 0 && <Button size="sm" variant="outline" onClick={() => { setReversalTarget(adv.id); setFundingReference(""); }}>{uiCopy("عكس الصرف")}</Button>}
                     {adv.status === "pending" && (
                       <div className="flex gap-1">
                         <Button size="icon" variant="ghost" className="h-8 w-8 text-[#2b7a4b] hover:bg-[#eef5f3]" aria-label={uiCopy("قبول السلفة")} onClick={() => approveMutation.mutate({ id: adv.id })}>
@@ -160,6 +186,8 @@ export function HRAdvances() {
                 {adv.reason && (
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 pr-[52px]">{uiCopy("السبب: ")}{adv.reason}</p>
                 )}
+                {adv.status === "approved" && !adv.funding && <p className="text-xs text-amber-700 mt-2">{uiCopy("الاعتماد لا يعني التسليم؛ لن تسترد السلفة قبل توثيق صرفها أو رصيدها السابق.")}</p>}
+                {adv.funding && <p className="text-xs text-muted-foreground mt-2">{formatDate(adv.funding.effectiveDate)} · {adv.funding.reference}</p>}
                 {adv.numberOfInstallments > 1 && (
                   <div className="mt-2 pr-[52px]">
                     <div className="flex items-center gap-2 text-xs">
@@ -237,6 +265,44 @@ export function HRAdvances() {
             <Button onClick={handleSubmit} disabled={createMutation.isPending}>
               {createMutation.isPending ? uiCopy("جاري الحفظ...") : uiCopy("تسجيل السلفة")}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={fundingTarget !== null} onOpenChange={open => { if (!open && !fundingPending) setFundingTarget(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{uiCopy("توثيق صرف السلفة")}</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{uiCopy("الصرف الجديد يخرج أصل السلفة مرة واحدة. إذا سبق تسليمها فلا تصرفها ثانية؛ اختر رصيداً سابقاً موثقاً وأدخل مرجع السند السابق.")}</p>
+          <Label htmlFor="hr-funding-kind">{uiCopy("طريقة التوثيق")}</Label>
+          <select id="hr-funding-kind" className="h-11 border rounded px-3" value={fundingKind} disabled={fundingPending} onChange={e => setFundingKind(e.target.value as typeof fundingKind)}>
+            <option value="cash">{uiCopy("نقدي من قاصة اليوم")}</option>
+            <option value="bank_transfer">{uiCopy("تحويل بنكي")}</option>
+            <option value="opening">{uiCopy("رصيد سابق موثق — بلا صرف جديد")}</option>
+          </select>
+          <Label htmlFor="hr-funding-reference">{uiCopy("مرجع السند أو التحويل وسبب التوثيق")}</Label>
+          <Textarea id="hr-funding-reference" maxLength={500} disabled={fundingPending} value={fundingReference} onChange={e => setFundingReference(e.target.value)} />
+          {fundingKind === "opening" && <>
+            <Label htmlFor="hr-funding-date">{uiCopy("تاريخ التسليم السابق")}</Label>
+            <Input id="hr-funding-date" type="date" max={businessDate()} disabled={fundingPending} value={fundingDate} onChange={e => setFundingDate(e.target.value)} />
+          </>}
+          <DialogFooter>
+            <Button variant="outline" disabled={fundingPending} onClick={() => setFundingTarget(null)}>{uiCopy("إلغاء")}</Button>
+            <Button disabled={fundingPending || fundingReference.trim().length < (fundingKind === "opening" ? 10 : 3)} onClick={() => {
+              if (!fundingTarget || fundingPending) return;
+              if (fundingKind === "opening") openingMutation.mutate({ id: fundingTarget, reference: fundingReference, effectiveDate: fundingDate });
+              else disburseMutation.mutate({ id: fundingTarget, paymentMethod: fundingKind, reference: fundingReference });
+            }}>{fundingPending ? uiCopy("جاري الحفظ...") : uiCopy("تأكيد التوثيق")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={reversalTarget !== null} onOpenChange={open => { if (!open && !reverseFundingMutation.isPending) setReversalTarget(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{uiCopy("عكس صرف السلفة")}</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{uiCopy("يسجل العكس بتاريخ اليوم ويحفظ دليل الصرف الأصلي. لا يمكن عكس سلفة لها استردادات قائمة، ولا يعاد صرف نفس الطلب بعد عكسه. عكس رصيد سابق يلغـي توثيقه فقط ولا يولد نقداً.")}</p>
+          <Label htmlFor="hr-funding-reversal-reason">{uiCopy("سبب العكس")}</Label>
+          <Textarea id="hr-funding-reversal-reason" maxLength={500} disabled={reverseFundingMutation.isPending} value={fundingReference} onChange={e => setFundingReference(e.target.value)} />
+          <DialogFooter>
+            <Button variant="outline" disabled={reverseFundingMutation.isPending} onClick={() => setReversalTarget(null)}>{uiCopy("إلغاء")}</Button>
+            <Button disabled={reverseFundingMutation.isPending || fundingReference.trim().length < 3} onClick={() => { if (reversalTarget) reverseFundingMutation.mutate({ id: reversalTarget, reason: fundingReference }); }}>{uiCopy("تأكيد العكس")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

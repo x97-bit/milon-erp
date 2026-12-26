@@ -13,10 +13,12 @@ const mocks = vi.hoisted(() => ({
   invalidations: { sales: vi.fn(), inventory: vi.fn(), suppliers: vi.fn() },
   success: vi.fn(),
   error: vi.fn(),
+  exact: vi.fn(), receipt: vi.fn(),
 }));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
+      client: {inventory:{findAvailableExact:{query:mocks.exact}},sales:{receiptStatus:{query:mocks.receipt}}},
       sales: { list: { invalidate: mocks.invalidations.sales } },
       inventory: { list: { invalidate: mocks.invalidations.inventory } },
       suppliers: { list: { invalidate: mocks.invalidations.suppliers } },
@@ -71,6 +73,7 @@ beforeEach(() => {
   mocks.supplier.mockResolvedValue(undefined);
   mocks.inventory.mockResolvedValue(undefined);
   mocks.sale.mockResolvedValue(undefined);
+  mocks.exact.mockResolvedValue({id:"migrated-stock"}); mocks.receipt.mockResolvedValue({state:"unknown"});
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => {
@@ -85,6 +88,30 @@ afterEach(async () => {
 });
 
 describe("Workspace v8 MigrateData bounded UI state", () => {
+  it("retries an unknown saved operation with its exact identity without inspecting changed stock",async()=>{
+    const payload={...sale,requestId:crypto.randomUUID(),items:[{...sale.items[0],inventoryId:"old-stock",productType:"phone",name:"Synthetic phone",quantity:1}]};
+    localStorage.setItem("milon-sales",JSON.stringify([{...sale,requestId:payload.requestId,xmMigration:{scope:":synthetic-user",payload}}]));
+    await render();await click(scan);await click(start);
+    expect(mocks.receipt).toHaveBeenCalledWith(payload);expect(mocks.sale).toHaveBeenCalledWith(payload);expect(mocks.exact).not.toHaveBeenCalled();
+  });
+  it("refuses to send a saved operation owned by a different actor or store",async()=>{
+    localStorage.setItem("milon-sales",JSON.stringify([{...sale,requestId:crypto.randomUUID(),xmMigration:{scope:"other-store:other-user",payload:sale}}]));
+    await render();await click(scan);await click(start);
+    expect(mocks.sale).not.toHaveBeenCalled();expect(mocks.receipt).not.toHaveBeenCalled();expect(button("انتهت المحاولة مع أخطاء").disabled).toBe(true);
+  });
+  it("does not submit a financial sale when persisting its identity fails",async()=>{
+    localStorage.setItem("milon-sales",JSON.stringify([sale]));await render();await click(scan);
+    const original=Storage.prototype.setItem;vi.spyOn(Storage.prototype,"setItem").mockImplementation(function(key,value){if(key==="milon-sales")throw Error("quota");return original.call(this,key,value)});
+    await click(start);expect(mocks.sale).not.toHaveBeenCalled();expect(mocks.exact).not.toHaveBeenCalled();expect(button("انتهت المحاولة مع أخطاء").disabled).toBe(true);
+  });
+  it("reconciles a persisted committed migration after reopening without resending or resolving sold stock",async()=>{
+    const payload={...sale,requestId:crypto.randomUUID(),items:[{...sale.items[0],inventoryId:"sold-stock",productType:"phone",name:"Synthetic phone",quantity:1}]};
+    localStorage.setItem("milon-sales",JSON.stringify([{...sale,requestId:payload.requestId,xmMigration:{scope:":synthetic-user",payload}}]));
+    mocks.receipt.mockResolvedValue({state:"committed",result:{id:"committed"}});
+    await render();await click(scan);await click(start);
+    expect(mocks.receipt).toHaveBeenCalledWith(payload);expect(mocks.sale).not.toHaveBeenCalled();expect(mocks.exact).not.toHaveBeenCalled();
+    expect(button("تم النقل بنجاح").disabled).toBe(true);
+  });
   it("awaits each group, freezes the scanned snapshot, and keeps all three payloads unchanged", async () => {
     seed();
     const supplierRequest = deferred();
@@ -117,7 +144,11 @@ describe("Workspace v8 MigrateData bounded UI state", () => {
     expect(container!.querySelector('[role="status"]')?.textContent).toContain("المخزون");
     await act(async () => inventoryRequest.resolve());
     expect(mocks.sale).toHaveBeenCalledOnce();
-    expect(mocks.sale).toHaveBeenCalledWith(sale);
+    const saved = JSON.parse(localStorage.getItem("milon-sales")!)[0];
+    expect(saved.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(saved.xmMigration.scope).toBe(":synthetic-user");
+    expect(mocks.sale).toHaveBeenCalledWith({ ...sale, requestId:saved.requestId, items:[{...sale.items[0],inventoryId:"migrated-stock",productType:"phone",name:"Synthetic phone",quantity:1}] });
+    expect(saved.xmMigration.payload).toEqual(mocks.sale.mock.calls[0][0]);
     expect(mocks.success).not.toHaveBeenCalled();
     expect(container!.querySelector('[role="status"]')?.textContent).toContain("المبيعات");
     await act(async () => saleRequest.resolve());
@@ -126,7 +157,7 @@ describe("Workspace v8 MigrateData bounded UI state", () => {
     expect(button("تم النقل بنجاح").disabled).toBe(true);
     expect(container!.querySelector("ol")?.getAttribute("aria-busy")).toBe("false");
     for (const invalidate of Object.values(mocks.invalidations)) expect(invalidate).toHaveBeenCalledOnce();
-    expect(localStorage.getItem("milon-sales")).toBe(JSON.stringify([sale]));
+    expect(JSON.parse(localStorage.getItem("milon-sales")!)[0].xmMigration.payload).toEqual(mocks.sale.mock.calls[0][0]);
     expect(localStorage.getItem("milon-inventory")).toBe(JSON.stringify([item]));
   });
 

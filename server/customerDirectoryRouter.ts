@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { directoryRights, linkedAlias, unassignedParties } from './accountAlias';
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
@@ -8,7 +9,7 @@ import { customerDirectoryEnabled, customerDirectoryWritesEnabled } from "./cust
 import { customerWorkflowEnabled } from "./customerWorkflow";
 import { customerIdentityReviewSchema, customerDirectoryCreateSchema, customerDirectorySearchSchema, customerDirectoryDetailSchema, customerDirectoryExactPhoneSchema, customerDirectoryUpdateSchema, normalizeNewCustomerPhone, type CustomerDirectoryScope } from "../shared/customerDirectory";
 import { reviewDirectoryIdentity } from "./customerIdentityGuard";
-import { createDirectoryCustomer, searchCustomerDirectory, exactDirectoryPhone, readDirectoryCustomer, updateDirectoryCustomer } from "./customerDirectoryService";
+import { createDirectoryCustomer, searchCustomerDirectory, exactDirectoryPhone, readDirectoryCustomer, readMaintenanceDirectoryCustomer, updateDirectoryCustomer } from "./customerDirectoryService";
 
 async function activeStoreId(ctx: TRPCContext): Promise<string> {
   const storeId = ctx.user?.storeId;
@@ -60,7 +61,25 @@ export const customerDirectoryRouter = router({
   }),
   search: directoryProcedure.input(customerDirectorySearchSchema).query(async ({ ctx, input }) => {
     await authorizeScope(ctx, input.scope);
-    return searchCustomerDirectory(db, await activeStoreId(ctx), input);
+    const store = await activeStoreId(ctx);
+    const rights = await directoryRights(ctx);
+    if (!rights) return { ...await searchCustomerDirectory(db, store, input), unlinkedHasMore: false };
+    const [result, unlinkedPage] = await Promise.all([
+      searchCustomerDirectory(db, store, input, linkedAlias(rights, input.query)),
+      unassignedParties(db, rights, input.query, input.unlinkedOffset ?? 0),
+    ]);
+    return { ...result, ...unlinkedPage };
+  }),
+  debtById: directoryProcedure.input(customerDirectoryDetailSchema).query(async ({ctx,input})=>{
+    await authorizeScope(ctx,'debt');
+    return readMaintenanceDirectoryCustomer(db,await activeStoreId(ctx),input.id);
+  }),
+  // Intake identity gets only the fields already visible in maintenance search.
+  // Keep the sales-only detail permission and private profile fields separate.
+  maintenanceById: directoryProcedure.input(customerDirectoryDetailSchema).query(async ({ ctx, input }) => {
+    if (!customerWorkflowEnabled()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "دليل الزبائن غير مفعّل" });
+    await authorizeScope(ctx, "maintenance");
+    return readMaintenanceDirectoryCustomer(db, await activeStoreId(ctx), input.id);
   }),
   exactPhone: directoryProcedure.input(customerDirectoryExactPhoneSchema).query(async ({ ctx, input }) => {
     if (!customerWorkflowEnabled()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "دليل الزبائن غير مفعّل" });
@@ -73,7 +92,8 @@ export const customerDirectoryRouter = router({
     if (input.id) {
       if (!(await profileOwner(ctx, storeId))) throw new TRPCError({ code: "FORBIDDEN", message: "تعديل الملف مخصص لمالك المتجر" });
     } else await authorizeScope(ctx, input.scope);
-    return reviewDirectoryIdentity(db, storeId, ctx.user.userId, input);
+    const rights = await directoryRights(ctx);
+    return reviewDirectoryIdentity(db, storeId, ctx.user.userId, input, false, input.id ? rights ?? false : Boolean(rights?.manage && rights.phone));
   }),
   create: directoryProcedure.input(customerDirectoryCreateSchema).mutation(async ({ ctx, input }) => {
     await authorizeScope(ctx, input.scope);
@@ -83,7 +103,8 @@ export const customerDirectoryRouter = router({
       if (!phone) throw new TRPCError({ code: "BAD_REQUEST", message: "أدخل رقم هاتف عراقي صحيح" });
       input = { ...input, phone };
     }
-    return createDirectoryCustomer(db, await activeStoreId(ctx), input, ctx.user.userId);
+    const rights = await directoryRights(ctx);
+    return createDirectoryCustomer(db, await activeStoreId(ctx), input, ctx.user.userId, Boolean(rights?.manage && rights.phone));
   }),
   detail: detailProcedure.input(customerDirectoryDetailSchema).query(async ({ ctx, input }) => {
     const storeId = await activeStoreId(ctx);
@@ -94,6 +115,7 @@ export const customerDirectoryRouter = router({
     if (!customerWorkflowEnabled()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "دليل الزبائن غير مفعّل" });
     const storeId = await activeStoreId(ctx);
     if (!await profileOwner(ctx, storeId)) throw new TRPCError({ code: "FORBIDDEN", message: "تعديل الملف مخصص لمالك المتجر" });
-    return updateDirectoryCustomer(db, storeId, ctx.user!.userId, input);
+    const rights = await directoryRights(ctx);
+    return updateDirectoryCustomer(db, storeId, ctx.user!.userId, input, rights);
   }),
 });

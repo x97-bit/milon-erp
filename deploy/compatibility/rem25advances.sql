@@ -1,0 +1,52 @@
+CREATE TABLE IF NOT EXISTS xm_v2_advances_funds (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  store_id VARCHAR(64) NOT NULL,
+  supplier_id VARCHAR(64) NOT NULL,
+  kind VARCHAR(24) NOT NULL,
+  currency VARCHAR(3) NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  effective_date VARCHAR(10) NOT NULL,
+  source_reference VARCHAR(128) NOT NULL,
+  party_advance_id VARCHAR(64),
+  party_id VARCHAR(64),
+  cash_transaction_id VARCHAR(64),
+  journal_entry_id VARCHAR(64),
+  reason TEXT NOT NULL,
+  user_id VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY xm_v2_advances_source_uq (store_id,supplier_id,kind,currency,source_reference),
+  UNIQUE KEY xm_v2_advances_party_uq (store_id,party_advance_id),
+  KEY xm_v2_advances_supplier_idx (store_id,supplier_id,effective_date)
+);
+CREATE TABLE IF NOT EXISTS xm_v2_advances_events (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  store_id VARCHAR(64) NOT NULL,
+  supplier_id VARCHAR(64) NOT NULL,
+  fund_id VARCHAR(64) NOT NULL,
+  kind VARCHAR(24) NOT NULL,
+  currency VARCHAR(3) NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  effective_date VARCHAR(10) NOT NULL,
+  reversal_of VARCHAR(64),
+  cash_transaction_id VARCHAR(64),
+  journal_entry_id VARCHAR(64),
+  reason TEXT NOT NULL,
+  user_id VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY xm_v2_advances_reversal_uq (store_id,reversal_of),
+  KEY xm_v2_advances_fund_idx (store_id,fund_id,effective_date)
+);
+CREATE TABLE IF NOT EXISTS xm_v2_advances_allocations (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  store_id VARCHAR(64) NOT NULL,
+  supplier_id VARCHAR(64) NOT NULL,
+  fund_id VARCHAR(64) NOT NULL,
+  event_id VARCHAR(64) NOT NULL,
+  purchase_id VARCHAR(64) NOT NULL,
+  payment_id VARCHAR(64) NOT NULL,
+  currency VARCHAR(3) NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  UNIQUE KEY xm_v2_advances_invoice_event_uq (store_id,event_id,purchase_id),
+  UNIQUE KEY xm_v2_advances_payment_uq (store_id,payment_id),
+  KEY xm_v2_advances_invoice_idx (store_id,purchase_id)
+);

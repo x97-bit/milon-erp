@@ -9,10 +9,13 @@ export async function loadAccountingItemBreakdown(conditions: { invoices: SQL | 
   const [invoiceRows, returnRows, legacyRows] = await Promise.all([
     db.select({
       invoiceId: sales.id, invoiceRevenue: sales.totalPriceDinar, invoiceRevenueUSD: sales.totalPriceUSD,
-      itemId: saleItems.id, productType: saleItems.productType, quantity: saleItems.quantity,
+      // TiDB rejects subqueries in ON. A WHERE filter would lose fully exchanged
+      // invoices. The breakdown counts each invoice but ignores lines with no ID.
+      itemId: sql<string | null>`CASE WHEN ${saleItemNotExchangedOut()} THEN ${saleItems.id} ELSE NULL END`,
+      productType: saleItems.productType, quantity: saleItems.quantity,
       priceDinar: saleItems.priceDinar, purchaseCostDinar: saleItems.purchaseCostDinar,
     }).from(sales).leftJoin(saleItems, and(
-      eq(saleItems.saleId, sales.id), eq(saleItems.storeId, sales.storeId), saleItemNotExchangedOut(),
+      eq(saleItems.saleId, sales.id), eq(saleItems.storeId, sales.storeId),
     )).where(conditions.invoices),
     db.select({
       returnId: returns.id, refundAmountDinar: returns.refundAmountDinar, refundAmountUSD: returns.refundAmountUSD,

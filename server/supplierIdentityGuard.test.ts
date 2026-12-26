@@ -17,7 +17,7 @@ vi.mock("./auth", () => ({
   logAuditEvent: async () => undefined, credentialVersion: () => "synthetic",
   credentialsMatch: () => true, isSessionActive: async () => true,
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: () => { throw new Error("Unexpected financial write"); },
   requireCashTransaction: () => { throw new Error("Unexpected financial write"); },
   addJournalEntry: () => { throw new Error("Unexpected financial write"); },

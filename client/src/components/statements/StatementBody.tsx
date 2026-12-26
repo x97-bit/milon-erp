@@ -1,12 +1,17 @@
-import { useState, useEffect } from "react";
+import { ClaimSource } from "./ClaimSource";
+import React, { useState, useEffect } from "react";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../../server/routers";
 import { trpc } from "@/lib/trpc";
 import type { Card } from "../../../../server/statementDirectory";
 import type { FinancialStatement } from "@shared/financialStatement";
 import { Report, type ReportData, type Money } from "./Report";
-import { previousReportPeriod, reportDocumentKey } from "./reportModel";
+import { previousReportPeriod, reportDocumentKey, reportLabels } from "./reportModel";
 import type { StatementActivityResult } from "../../../../server/statementActivity";
-import { words, type Lang } from "./words";
+import { englishStatementDate, words, type Lang } from "./words";
+import { buildCarrierStatement, carrierStatementSignature, CARRIER_STATEMENT_PAGE_SIZE, validCarrierStatement, type CarrierStatement } from "./deliveryStatement";
 export type Context = {
+  parentKey?: string;
   card: Card;
   lang: Lang;
   compact: boolean;
@@ -73,9 +78,9 @@ function Pending({
     </div>
   );
 }
-function renderData(p: Context, data: ReportData) {
+function renderData(p: Context, data: ReportData, exportBlocked = false) {
   return (
-    <Report key={p.period} data={data} lang={p.lang} compact={p.compact} />
+    <Report key={p.period} data={data} lang={p.lang} compact={p.compact} exportBlocked={exportBlocked} />
   );
 }
 const currencies = ["IQD", "USD"] as const;
@@ -94,9 +99,12 @@ function ledger(
   data: ReportData,
   entries: LedgerRow[],
   totals: Record<Money, { opening: number; closing: number; current: number }>,
+  periodTotals?: Record<Money, { increases: number; decreases: number; entryCount: number }>,
 ) {
   const t = words(p.lang),
     supplier = p.card.kind === "supplier";
+  const labels = reportLabels(p.lang);
+  data.balanceScope = "period-and-current";
   const types: Record<string, string> = {
     purchase: supplier
       ? t("مشتريات", "Purchase", "کڕین")
@@ -123,16 +131,16 @@ function ledger(
   for (const c of currencies) {
     const u = totals[c];
     const by = entries.filter((r) => r.currency === c);
-    if (!u.current && !u.opening && !u.closing && !by.length && entries.length)
+    if (!u.current && !u.opening && !u.closing && !by.length && !periodTotals?.[c].entryCount && entries.length)
       continue;
     const sum = (f: "debit" | "credit") =>
       by.reduce((x, r) => x + Math.round(r[f] * 100), 0) / 100;
     for (const [label, n] of [
       [t("أول الفترة", "Opening", "سەرەتا"), u.opening],
-      [t("الزيادات", "Increases", "زیادبوون"), sum("debit")],
-      [t("التخفيضات", "Decreases", "کەمبوونەوە"), sum("credit")],
-      [t("آخر الفترة", "Closing", "کۆتایی"), u.closing],
-      [t("الحالي", "Current", "ئێستا"), u.current],
+      [t("الزيادات", "Increases", "زیادبوون"), periodTotals?.[c].increases ?? sum("debit")],
+      [t("التخفيضات", "Decreases", "کەمبوونەوە"), periodTotals?.[c].decreases ?? sum("credit")],
+      [labels.periodClosing, u.closing],
+      [labels.currentBalance, u.current],
     ] as const)
       data.summary.push({ label, value: money(n, c) });
   }
@@ -148,16 +156,19 @@ function Customer(p: Context) {
   const [store] = useState(activeStore);
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState<{ documents: NonNullable<ReportData["documents"]>; last: number; next: number | null; storeId?: string; incomplete: boolean }>({ documents: [], last: -1, next: null, incomplete: false });
+  const [ledgerPages, setLedgerPages] = useState<inferRouterOutputs<AppRouter>["accounting"]["statements"]["customer"][]>([]);
+  const ledgerPage = ledgerPages.length;
   const identity = legacy ? { customerName: card.legacyName } : { customerProfileId: card.id };
   const q = trpc.accounting.statements.customer.useQuery(
     {
       ...period(p),
       ...identity,
+      page: ledgerPage,
     },
     opts,
   );
   const comparison = trpc.accounting.statements.customer.useQuery(
-    { ...identity, ...p.comparisonPeriod },
+    { ...identity, ...p.comparisonPeriod, page: 0 },
     { ...opts, enabled: !compact && !!p.comparisonPeriod },
   );
   const refs = trpc.statementActivity.documents.useQuery(
@@ -185,12 +196,23 @@ function Customer(p: Context) {
   const a = q.data;
   const expectedIdentity = legacy ? "legacy:" + card.legacyName : "profile:" + card.id;
   const comparing = !compact && !!p.comparisonPeriod;
+  const ledgerEntries = [...ledgerPages.flatMap(value => value.entries), ...(a?.entries ?? [])];
+  const seenEntries = new Set<string>();
+  const duplicate = ledgerEntries.some(value => seenEntries.has(value.id) || !seenEntries.add(value.id));
+  const signature = (value: typeof a) => JSON.stringify([value?.totalsByCurrency, value && "periodTotalsByCurrency" in value ? value.periodTotalsByCurrency : null, value?.warnings, value?.auditStatus]);
+  const paging = a && "paging" in a ? a.paging : undefined;
+  const expectedCount = a && "periodTotalsByCurrency" in a ? a.periodTotalsByCurrency.IQD.entryCount + a.periodTotalsByCurrency.USD.entryCount : undefined;
   const bad =
     q.isError ||
+    activeStore() !== store || duplicate ||
+    (!!paging && paging.page !== ledgerPage) ||
+    (!!paging && paging.nextPage !== null && paging.nextPage !== ledgerPage + 1) ||
+    (!!paging && paging.nextPage === null && !paging.incomplete && expectedCount !== undefined && ledgerEntries.length !== expectedCount) ||
+    ledgerPages.some(value => signature(value) !== signature(a)) ||
     (!!a && a.statementKey !== expectedIdentity) ||
     (comparing && (comparison.isError || (!!comparison.data && comparison.data.statementKey !== expectedIdentity)));
   if (bad || q.isFetching || !a)
-    return <Pending lang={lang} error={bad} retry={() => { void q.refetch(); if (comparing) void comparison.refetch(); }} />;
+    return <Pending lang={lang} error={bad} retry={() => { if (ledgerPages.length) setLedgerPages([]); else void q.refetch(); if (comparing) void comparison.refetch(); }} />;
   if (comparing && (comparison.isFetching || !comparison.data))
     return <Pending lang={lang} error={false} retry={comparison.refetch} />;
   const data = base(
@@ -248,7 +270,7 @@ function Customer(p: Context) {
   }
   if (comparing && comparison.data) {
     const prior = comparison.data;
-    const priorData = ledger(p, base(p, data.title), prior.entries, prior.totalsByCurrency);
+    const priorData = ledger(p, base(p, data.title), prior.entries, prior.totalsByCurrency, "periodTotalsByCurrency" in prior ? prior.periodTotalsByCurrency : undefined);
     data.comparison = {
       period: `${p.comparisonPeriod!.dateFrom} — ${p.comparisonPeriod!.dateTo}`,
       status: legacy && prior.auditStatus === "matched" ? "legacy" : prior.auditStatus || "unchecked",
@@ -257,34 +279,55 @@ function Customer(p: Context) {
     };
     data.notes = [...(data.notes ?? []), t("المقارنة قراءتان مستقلتان وليست لقطة واحدة. الرصيد الحالي يشمل كل الفترات، ولا تُحسب فروق مالية جديدة.", "Comparison uses independent reads, not one snapshot. Current balances cover all dates; no new financial differences are calculated.", "بەراورد خوێندنەوەی سەربەخۆیە، نە یەک وێنە. باڵانسی ئێستا بۆ هەموو ماوەکانە؛ جیاوازی دارایی نوێ حیساب ناکرێت.")];
   }
-  return <>{renderData(p, ledger(p, data, a.entries, a.totalsByCurrency))}{!compact && !legacy && pages.next !== null && <div className="sh-dates"><p role="status">{t("مستندات محمّلة", "Loaded reference documents", "بەڵگە بارکراوەکان")}: {pages.documents.length}</p><button type="button" onClick={() => {
+  const incompleteLedger = !!paging && (paging.nextPage !== null || paging.incomplete);
+  if (incompleteLedger) {
+    data.status = "incomplete";
+    data.warnings.push(t("حركات الكشف غير مكتملة. الأرصدة ومجاميع الفترة تشمل كل النتائج؛ التصدير متوقف حتى تحميل الباقي.", "Movements incomplete. Balances and period totals cover all results; export blocked until remaining pages load.", "جووڵەکان تەواو نین؛ باڵانس و کۆی ماوە بۆ هەموو ئەنجامەکانە. هەناردە وەستاوە."));
+  }
+  if (ledgerPages.length) data.notes = [...(data.notes ?? []), t("صفحات الحركات قراءات مستقلة؛ يُرفض الجمع إذا تغيرت المجاميع أو تكررت المعرفات. ليست لقطة ثابتة بين الطلبات.", "Movement pages are independent reads; changed totals or duplicate IDs require restart. Not a cross-request snapshot.", "لاپەڕەکان خوێندنەوەی سەربەخۆن؛ گۆڕانی کۆ یان دووبارەبوونەوە دەستپێکردنەوە دەوێت.")];
+  return <>{renderData(p, ledger(p, data, ledgerEntries, a.totalsByCurrency, "periodTotalsByCurrency" in a ? a.periodTotalsByCurrency : undefined), incompleteLedger)}{!compact && paging?.nextPage !== null && paging?.nextPage !== undefined && <div className="sh-dates"><p role="status">{t("حركات محمّلة", "Loaded movements", "جووڵە بارکراوەکان")}: {ledgerEntries.length}</p><button type="button" onClick={() => {
+    if (paging.nextPage === ledgerPage + 1) setLedgerPages(previous => previous.length === ledgerPage ? [...previous, a] : previous);
+  }}>{t("تحميل الصفحة التالية من الحركات", "Load next movement page", "بارکردنی لاپەڕەی دواتری جووڵە")}</button></div>}{!compact && !legacy && pages.next !== null && <div className="sh-dates"><p role="status">{t("مستندات محمّلة", "Loaded reference documents", "بەڵگە بارکراوەکان")}: {pages.documents.length}</p><button type="button" onClick={() => {
     if (validRefs(refs.data) && pages.next !== null && pages.next === page + 1) setPage(pages.next);
   }}>{t("تحميل الصفحة التالية من المستندات", "Load next document page", "بارکردنی لاپەڕەی دواتری بەڵگە")}</button></div>}</>;
 }
 function Supplier(p: Context) {
   const { card, lang } = p,
     t = words(lang);
+  const [store] = useState(activeStore);
+  const [pages, setPages] = useState<inferRouterOutputs<AppRouter>["accounting"]["statements"]["supplier"][]>([]);
+  const page = pages.length;
   const q = trpc.accounting.statements.supplier.useQuery(
-    { supplierId: card.id, ...period(p) },
+    { supplierId: card.id, ...period(p), page },
     opts,
   );
   const a = q.data;
-  const bad = q.isError || (!!a && a.supplier.id !== card.id);
+  const entries = [...pages.flatMap(value => value.entries), ...(a?.entries ?? [])];
+  const seen = new Set<string>();
+  const duplicate = entries.some(value => seen.has(value.id) || !seen.add(value.id));
+  const signature = (value: typeof a) => JSON.stringify([value?.totalsByCurrency, value && "periodTotalsByCurrency" in value ? value.periodTotalsByCurrency : null, value?.supplier, value?.openingProofId]);
+  const paging = a && "paging" in a ? a.paging : undefined;
+  const expectedCount = a && "periodTotalsByCurrency" in a ? a.periodTotalsByCurrency.IQD.entryCount + a.periodTotalsByCurrency.USD.entryCount : undefined;
+  const bad = q.isError || activeStore() !== store || duplicate || (!!paging && paging.page !== page) ||
+    (!!paging && paging.nextPage !== null && paging.nextPage !== page + 1) ||
+    (!!paging && paging.nextPage === null && !paging.incomplete && expectedCount !== undefined && entries.length !== expectedCount) ||
+    pages.some(value => signature(value) !== signature(a)) || (!!a && a.supplier.id !== card.id);
   if (bad || q.isFetching || !a)
-    return <Pending lang={lang} error={bad} retry={q.refetch} />;
+    return <Pending lang={lang} error={bad} retry={() => { if (pages.length) setPages([]); else void q.refetch(); }} />;
   const data = base(p, t("كشف المورد", "Supplier statement", "کەشفی دابینکەر"));
+  const totals = "periodTotalsByCurrency" in a ? a.periodTotalsByCurrency : undefined;
   data.summary.push({
     label: t("الكمية المشتراة", "Units purchased", "ژمارەی کڕدراو"),
     value: String(
-      a.entries.reduce(
+      totals ? totals.IQD.purchaseQuantity + totals.USD.purchaseQuantity : entries.reduce(
         (n, r) => n + (r.type === "purchase" ? r.quantity : 0),
         0,
       ),
     ),
   });
   for (const c of currencies) {
-    const all = a.entries.filter((r) => r.currency === c);
-    if (!all.length) continue;
+    const all = entries.filter((r) => r.currency === c);
+    if (!all.length && !totals?.[c].entryCount) continue;
     for (const [type, name] of [
       ["purchase", t("المشتريات", "Purchases", "کڕین")],
       ["payment", t("المدفوع", "Paid", "دراو")],
@@ -295,10 +338,19 @@ function Supplier(p: Context) {
           .filter((r) => r.type === type)
           .reduce((n, r) => n + Math.round((r.debit || r.credit) * 100), 0) /
         100;
-      data.summary.push({ label: name, value: money(amount, c) });
+      const total = totals ? type === "purchase" ? totals[c].purchases : type === "payment" ? totals[c].payments : totals[c].reversals : amount;
+      data.summary.push({ label: name, value: money(total, c) });
     }
   }
-  return renderData(p, ledger(p, data, a.entries, a.totalsByCurrency));
+  const incomplete = !!paging && (paging.nextPage !== null || paging.incomplete);
+  if (incomplete) {
+    data.status = "incomplete";
+    data.warnings.push(t("حركات الكشف غير مكتملة. المجاميع تشمل كل الفترة؛ التصدير متوقف حتى تحميل الباقي.", "Movements incomplete. Totals cover the full period; export blocked until remaining pages load.", "جووڵەکان تەواو نین؛ کۆ بۆ هەموو ماوەیە. هەناردە وەستاوە."));
+  }
+  if (pages.length) data.notes = [t("صفحات مستقلة وليست لقطة ثابتة بين الطلبات. تغيّر المجاميع أو تكرار المعرفات يتطلب إعادة التحميل.", "Independent pages, not a cross-request snapshot. Changed totals or duplicate IDs require restart.", "لاپەڕەکان سەربەخۆن؛ گۆڕانی کۆ یان دووبارە دەستپێکردنەوە دەوێت.")];
+  return <>{renderData(p, ledger(p, data, entries, a.totalsByCurrency, totals), incomplete)}{!p.compact && paging?.nextPage !== null && paging?.nextPage !== undefined && <div className="sh-dates"><p role="status">{t("حركات محمّلة", "Loaded movements", "جووڵە بارکراوەکان")}: {entries.length}</p><button type="button" onClick={() => {
+    if (paging.nextPage === page + 1) setPages(previous => previous.length === page ? [...previous, a] : previous);
+  }}>{t("تحميل الصفحة التالية من الحركات", "Load next movement page", "بارکردنی لاپەڕەی دواتری جووڵە")}</button></div>}</>;
 }
 export function recordReport(
   a: FinancialStatement,
@@ -306,6 +358,7 @@ export function recordReport(
   label: string,
 ): ReportData {
   const t = words(lang);
+  const labels = reportLabels(lang);
   const c = a.currency;
   const title =
     a.kind === "installment"
@@ -318,8 +371,8 @@ export function recordReport(
       [t("أول الفترة", "Opening", "سەرەتا"), a.openingBalance],
       [t("الزيادات", "Increases", "زیادبوون"), a.periodIncreases],
       [t("التخفيضات", "Decreases", "کەمبوونەوە"), a.periodDecreases],
-      [t("إقفال الفترة", "Closing", "کۆتایی"), a.closingBalance],
-      [t("الرصيد الحالي", "Current", "ئێستا"), a.currentBalance],
+      [labels.periodClosing, a.closingBalance],
+      [labels.currentBalance, a.currentBalance],
       [
         t("الإجمالي المسجل", "Registered total", "کۆی تۆمارکراو"),
         a.registeredTotal,
@@ -341,10 +394,15 @@ export function recordReport(
     period: label,
     status,
     warnings: a.warnings,
+    balanceScope: "period-and-current",
     summary,
     notes: a.schedule
       ? [
+          `${t("تاريخ بداية العقد", "Contract start date", "بەرواری دەستپێکی گرێبەست")}: ${englishStatementDate(a.schedule.startDate) || labels.unknown}`,
           `${t("عدد الأشهر", "Months", "مانگ")}: ${a.schedule.numberOfMonths} · ${t("القسط الشهري", "Monthly payment", "قیستی مانگانە")}: ${money(a.schedule.monthlyPayment, c)}`,
+          `${t("الدفعة المقدمة", "Down payment", "پێشەکی")}: ${money(a.schedule.downPayment, c)}`,
+          `${t("موعد القسط القادم", "Next due date", "بەرواری قیستی داهاتوو")}: ${a.schedule.nextPaymentDate ? englishStatementDate(a.schedule.nextPaymentDate) : labels.unknown}`,
+          t("بيانات خطة العقد كما وردت من المصدر، وليست حركات إضافية ولا تُجمع مع الأرصدة. موعد القسط القادم حالي وليس إقفال الفترة.", "Contract-plan facts as supplied, not additional movements or amounts to add to balances. Next due date is current, not period closing.", "زانیاری پلانی گرێبەست وەک سەرچاوەکەیە، جووڵەی زیادە نییە و لەگەڵ باڵانس کۆ ناکرێتەوە. بەرواری قیستی داهاتوو هی ئێستایە، نە داخستنی ماوە."),
         ]
       : [],
     rows: a.rows.map((r) => ({
@@ -380,96 +438,51 @@ function RecordView(p: Context) {
         a.period.dateTo !== (p.dateTo ?? null)));
   if (bad || q.isFetching || !a)
     return <Pending lang={lang} error={bad} retry={q.refetch} />;
-  return renderData(p, recordReport(a, lang, p.period));
+  return <>
+    {!a.warnings.length && (a.status === "active" || a.status === "overdue") &&
+      <ClaimSource lang={lang} claim={{ kind: a.kind, id: a.id, direction: a.direction,
+        currency: a.currency, remaining: a.currentBalance, parentKey: p.parentKey }} />}
+    {renderData(p, recordReport(a, lang, p.period))}
+  </>;
 }
 function Delivery(p: Context) {
-  const { card, lang } = p,
-    t = words(lang);
-  const q = trpc.delivery.listTransactions.useQuery(
-    { companyId: card.id, limit: 2001 },
+  const { card, lang } = p, t = words(lang);
+  const [store] = useState(activeStore);
+  const [pages, setPages] = useState<CarrierStatement[]>([]);
+  const page = pages.length + 1;
+  const q = trpc.delivery.statement.useQuery(
+    { companyId: card.id, from: p.dateFrom, to: p.dateTo, page, limit: CARRIER_STATEMENT_PAGE_SIZE },
     opts,
   );
-  const all = q.data;
-  const bad = q.isError || !!all?.some((r) => r.deliveryCompanyId !== card.id);
-  if (bad || q.isFetching || !all)
-    return <Pending lang={lang} error={bad} retry={q.refetch} />;
-  const data = base(p, t("كشف التوصيل", "Delivery statement", "کەشفی گەیاندن"));
-  if (all.length > 2000) {
-    data.status = "incomplete";
-    data.warnings.push(
-      t(
-        "أحدث 2000 حركة فقط.",
-        "Latest 2,000 records only.",
-        "تەنیا ٢٠٠٠ جووڵەی کۆتایی.",
-      ),
-    );
-  }
-  const rows = all
-    .slice(0, 2000)
-    .filter(
-      (r) =>
-        (!p.dateFrom || r.transactionDate >= p.dateFrom) &&
-        (!p.dateTo || r.transactionDate <= p.dateTo),
-    )
-    .reverse();
-  for (const c of currencies) {
-    const value = c === "IQD" ? card.iqd : card.usd;
-    if (value != null)
-      data.summary.push({
-        label: t(
-          "المعلّق الحالي · كل الفترات",
-          "Current pending · all time",
-          "هەڵپەسێردراوی ئێستا",
-        ),
-        value: money(value, c),
-      });
-    let settled = 0,
-      issued = 0;
-    for (const r of rows) {
-      const paid = r.transactionType === "settlement";
-      const n = c === "IQD" ? r.amountDinar : r.amountUSD;
-      if (
-        n == null ||
-        !Number.isFinite(Number(n)) ||
-        (!paid && r.transactionType !== "sale")
-      ) {
-        data.status = "incomplete";
-        continue;
-      }
-      const amount = Number(n);
-      if (!amount) continue;
-      if (paid) settled += amount;
-      else issued += amount;
-      data.rows.push({
-        date: r.transactionDate,
-        type: paid
-          ? t("تسوية", "Settlement", "یەکلاییکردنەوە")
-          : t("توصيل", "Delivery", "گەیاندن"),
-        description: r.notes || "",
-        reference: r.reference || r.saleId || r.id,
-        amount: (paid ? -1 : 1) * amount,
-        balance: null,
-        currency: c,
-      });
-    }
-    if (issued || settled)
-      data.summary.push(
-        {
-          label: t("توصيل الفترة", "Deliveries in period", "گەیاندنی ماوە"),
-          value: money(issued, c),
-        },
-        {
-          label: t(
-            "تسويات الفترة",
-            "Settlements in period",
-            "یەکلاییکردنەوەی ماوە",
-          ),
-          value: money(settled, c),
-        },
-      );
-  }
-  data.rows.sort((a, b) => a.date.localeCompare(b.date));
-  return renderData(p, data);
+  const a = q.data;
+  const seen = new Set<string>();
+  const items = [...pages.flatMap(value => value.items), ...(Array.isArray(a?.items) ? a.items : [])];
+  const duplicate = items.some((row, index) => {
+    const previous = items[index - 1];
+    if (previous && ((previous.date ?? "") > (row.date ?? "") ||
+      (previous.date === row.date && previous.eventKey >= row.eventKey))) return true;
+    if (seen.has(row.eventKey)) return true;
+    seen.add(row.eventKey); return false;
+  });
+  const bad = q.isError || activeStore() !== store || (!!a && (
+    !validCarrierStatement(a, card.id, page, p.dateFrom, p.dateTo) || duplicate ||
+    pages.some(value => carrierStatementSignature(value) !== carrierStatementSignature(a))));
+  const restart = () => {
+    if (pages.length) setPages([]);
+    else void q.refetch();
+  };
+  if (bad || q.isFetching || !a)
+    return <Pending lang={lang} error={bad} retry={restart} />;
+  const statement = { ...a, items };
+  return <>
+    {renderData(p, buildCarrierStatement({ ...p, statement, multipleReads: pages.length > 0 }))}
+    {!p.compact && a.hasMore && <div className="sh-dates">
+      <p role="status">{t("حركات محمّلة", "Loaded movements", "جووڵە بارکراوەکان")}: {items.length}/{a.total}</p>
+      <button type="button" onClick={() => setPages(previous => previous.length === page - 1 ? [...previous, a] : previous)}>
+        {t("تحميل الصفحة التالية من الحركات", "Load next movement page", "بارکردنی لاپەڕەی دواتری جووڵە")}
+      </button>
+    </div>}
+  </>;
 }
 function Repair(p: Context) {
   const { card, lang } = p,
@@ -593,10 +606,12 @@ function Staff(p: Context) {
   return renderData(p, data);
 }
 export function StatementBody({
+  parentKey,
   card,
   lang,
   compact,
 }: {
+  parentKey?: string;
   card: Card;
   lang: Lang;
   compact: boolean;
@@ -635,6 +650,7 @@ export function StatementBody({
   }
   const previous = customer && compare && !asOf ? previousReportPeriod(effectiveFrom, to) : undefined;
   const p = {
+    parentKey,
     card,
     lang,
     compact,
@@ -664,6 +680,8 @@ export function StatementBody({
             {t("من", "From", "لە")}
             <input
               type="date"
+              lang="en"
+              dir="ltr"
               value={from}
               max={to || "9999-12-31"}
               onChange={(e) => fromSet(e.target.value)}
@@ -673,6 +691,8 @@ export function StatementBody({
             {asOf ? t("حتى تاريخ", "As of", "تا بەرواری") : t("إلى", "To", "بۆ")}
             <input
               type="date"
+              lang="en"
+              dir="ltr"
               value={to}
               min={effectiveFrom}
               max="9999-12-31"

@@ -1,5 +1,6 @@
 /* @vitest-environment jsdom */
 import { containsCode } from "./fixtures/sourceSyntaxContains";
+import { evaluate, nodes, parse, ts, variable } from "./fixtures/css/sourceBehavior";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as React from "react";
@@ -189,9 +190,31 @@ describe("design pass 4 contracts", () => {
     expect(containsCode(bell, 'const canSeeHr = canView("hrEmployees")'), 'const canSeeHr = canView("hrEmployees")').toBe(true);
     expect(bell).toMatch(/hr\.notifications\.unreadCount\.useQuery\(undefined, \{\s*refetchInterval: 30000,\s*enabled: canSeeHr/);
     expect(containsCode(bell, "trpc.hr.notifications.list.useQuery(undefined, { enabled: open && includeHr })"), "trpc.hr.notifications.list.useQuery(undefined, { enabled: open && includeHr })").toBe(true);
-    const hrBranch = bell.slice(bell.indexOf('if (entry.source === "hr")'), bell.indexOf("const notification = entry.item;"));
-    expect(containsCode(hrBranch, "setSelectedHr(entry.item)"), "setSelectedHr(entry.item)").toBe(true);
-    expect(hrBranch).not.toContain("navigate(");
+    const bellAst = parse(bell);
+    const hrQueries = nodes(bellAst, ts.isCallExpression).filter(call => call.expression.getText() === "trpc.hr.notifications.list.useQuery");
+    expect(hrQueries).toHaveLength(1);
+    for (const open of [false, true]) for (const includeHr of [false, true]) {
+      expect(evaluate<{ enabled: boolean }>(hrQueries[0].arguments[1], { open, includeHr }).enabled).toBe(open && includeHr);
+    }
+    const openFeedItem = variable(bellAst, "openFeedItem");
+    for (const keyboard of [false, true]) {
+      const markEntryRead = vi.fn(), setOpen = vi.fn(), setSelectedHr = vi.fn(), navigate = vi.fn();
+      const leave = vi.fn(() => true);
+      const hrOpeningLocation = { current: "" }, hrFocusReturnAllowed = { current: false };
+      const entry = { source: "hr", item: { id: "synthetic-hr", isRead: false, actionUrl: "/hr" } };
+      evaluate<(entry: unknown, keyboard: boolean) => void>(openFeedItem, {
+        markEntryRead, setOpen, setSelectedHr, navigate, hrOpeningLocation, hrFocusReturnAllowed,
+        currentHref: "/sales", internalWorkspaceHref: (url: string) => url,
+        confirmWorkspaceLeave: leave, supportTicketNotificationHref: () => null,
+      })(entry, keyboard);
+      expect(markEntryRead).toHaveBeenCalledWith(entry);
+      expect(setOpen).toHaveBeenCalledWith(false);
+      expect(setSelectedHr).toHaveBeenCalledWith(entry.item);
+      expect(hrOpeningLocation.current).toBe("/sales");
+      expect(hrFocusReturnAllowed.current).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(leave).not.toHaveBeenCalled();
+    }
     const dialog = read("client/src/components/HRNotificationDetailDialog.tsx");
     expect(containsCode(dialog, 'advance: "hrAdvances"'), 'advance: "hrAdvances"').toBe(true);
     expect(containsCode(dialog, "canView(PERMISSION_FOR_KIND[kind])"), "canView(PERMISSION_FOR_KIND[kind])").toBe(true);

@@ -1,3 +1,4 @@
+import { DesktopSessionBridge } from "./DesktopSessionBridge";
 import { Spinner } from "@/components/ui/spinner";
 import { createContext, lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -333,7 +334,7 @@ export function StoreAccessBoundary({ children }: { children: ReactNode }) {
   const waiting = disconnected ? <ConnectionLost retry={() => { void onVerify(); }} /> : <PendingAccess />;
   if ((access === "active" || access === "rechecking") && state.subscription) return <>
     <RetainedStoreTree key={`${state.stamp}:${state.subscription.actorId}:${state.subscription.storeId}:${state.subscription.audience}:${state.permissionRevision}`} active={access === "active"}>
-      <StoreAccessContext.Provider value={state.subscription}>{children}</StoreAccessContext.Provider>
+      <StoreAccessContext.Provider value={state.subscription}>{access === "active" && typeof window !== "undefined" && "electronAPI" in window && <DesktopSessionBridge actor={state.subscription.actorId} store={state.subscription.storeId} owner={state.subscription.audience === "owner"} revision={`${state.stamp}:${state.permissionRevision}`} />}{children}</StoreAccessContext.Provider>
     </RetainedStoreTree>
     {access === "rechecking" ? waiting : null}
   </>;

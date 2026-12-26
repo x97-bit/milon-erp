@@ -16,10 +16,13 @@ vi.mock("./db", async () => ({
   queryCache: { get: async () => undefined, set: async () => undefined },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
-vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: async () => undefined }));
+vi.mock("./accountingPeriodGuard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./accountingPeriodGuard")>(),
+  assertAccountingPeriodOpen: async () => undefined,
+}));
 vi.mock("./accountingHistoryGuard", () => ({ assertSaleHistoryWritable: async () => undefined }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: async () => undefined }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn(), assertSalesTillOpen: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn(), assertSalesTillOpen: vi.fn() }));
 vi.mock("./middleware/auditTrail", () => ({
   auditInventoryCreate: async ({ next }: any) => next(),
   auditInventoryUpdate: async ({ next }: any) => next(),
@@ -30,6 +33,8 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 const { inventoryRouter } = await import("./inventoryRouter");
 const { exchangesRouter } = await import("./returnsRouter");
 const { clearPermissionsCache } = await import("./permissionMiddleware");
+const schema = await import("../drizzle/schema");
+const { requireCashTransaction, addJournalEntry } = await import("./financePostingService");
 const context = { req: {} as any, res: {} as any, user: { userId: "owner-r13", storeId: "store-r13", role: "store_admin" as const, name: "Owner" } };
 const dialect = new MySqlDialect();
 
@@ -42,7 +47,7 @@ function selectChain() {
   chain.limit = (limit: number) => { query.limit = limit; return chain; };
   chain.offset = (offset: number) => { query.offset = offset; return chain; };
   chain.for = (lock: string) => { query.lock = lock; return chain; };
-  chain.then = (resolve: any, reject: any) => Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+  chain.then = (resolve: any, reject: any) => Promise.resolve(query.table === schema.warranties && query.lock === "update" ? [] : mocks.queue.shift() || []).then(resolve, reject);
   mocks.queries.push(query);
   return chain;
 }
@@ -108,12 +113,55 @@ describe("R13 replacement inventory lookup", () => {
 });
 
 describe("R13 confirm-time replacement validation", () => {
-  function queueExchange(replacement: unknown[]) {
-    const sale = { id: "sale-r13", invoiceNumber: "SN13", storeId: "store-r13", saleType: "cash", totalPriceDinar: 100, subtotalDinar: 100, saleDate: "2026-12-18" };
-    const original = { id: "line-r13", storeId: "store-r13", inventoryId: "original-r13", quantity: 1, returnedQuantity: 0, priceDinar: 100, status: "sold" };
+  function queueExchange(replacement: unknown[], receipt = true) {
+    const sale = { id: "sale-r13", invoiceNumber: "SN13", storeId: "store-r13", status: "posted", saleType: "cash", paymentMethod: "cash", totalPriceDinar: 100, subtotalDinar: 100, saleDate: "2026-12-18" };
+    const original = { id: "line-r13", saleId: "sale-r13", storeId: "store-r13", inventoryId: "original-r13", productType: "phone", name: "Original", quantity: 1, returnedQuantity: 0, priceDinar: 100, status: "sold" };
     // Original context, then the real R1 history adapter's item/exchange/return reads.
-    mocks.queue.push([sale], [original], [original], [], [], [{ direction: "in", amountIQD: 100, amountUSD: 0 }], replacement);
+    mocks.queue.push([sale], [original], [original], [], [], receipt ? [{ direction: "in", amountIQD: 100, amountUSD: 0 }] : [], replacement);
   }
+
+  const validReplacement = { id: "replacement-r13", storeId: "store-r13", name: "Replacement", productType: "phone", status: "in_stock", itemStatus: "in_stock", quantity: 1, reservedQuantity: 0, totalCostDinar: 60 };
+  const exchangeInput = { saleId: "sale-r13", originalItemId: "line-r13", newInventoryId: "replacement-r13", exchangeDate: "2026-12-18", priceDifferenceDinar: 0 };
+
+  it("rejects an otherwise valid replacement when the sale has no evidenced receipt before any write", async () => {
+    queueExchange([validReplacement], false);
+    await expect(exchangesRouter.createCaller(context).create(exchangeInput)).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("السجل المالي") });
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(requireCashTransaction).not.toHaveBeenCalled();
+    expect(addJournalEntry).not.toHaveBeenCalled();
+    expect(mocks.queries.some(query => query.where.params.includes("replacement-r13"))).toBe(false);
+  });
+
+  it("completes the full evidenced replacement, restoring the original once and preserving invoice value without fictional cash", async () => {
+    queueExchange([validReplacement]);
+    mocks.queue.push([{ id: "original-r13", storeId: "store-r13", productType: "phone", status: "sold", quantity: 1, reservedQuantity: 0 }]);
+    const result = await exchangesRouter.createCaller(context).create(exchangeInput);
+    expect(result).toEqual({ id: expect.any(String), newItemId: expect.any(String) });
+    const writes = mocks.insert.mock.calls.map(([table], index) => ({ table, row: mocks.values.mock.calls[index][0] }));
+    expect(writes).toHaveLength(6);
+    const movementRows = writes.filter(w=>w.table === schema.inventoryMovements).map(w=>w.row);
+    expect(writes.filter(w=>w.row.postingId).map(w=>[w.row.postingId,w.row.eventType])).toEqual(movementRows.map(w=>[w.id,w.movementType]));
+    expect(writes.filter(write => write.table === schema.inventoryMovements).map(write => write.row)).toEqual([
+      expect.objectContaining({ inventoryItemId: "original-r13", movementType: "in", quantity: 1, storeId: "store-r13", referenceId: result.id }),
+      expect.objectContaining({ inventoryItemId: "replacement-r13", movementType: "out", quantity: 1, storeId: "store-r13", referenceId: result.id }),
+    ]);
+    expect(writes.find(write => write.table === schema.saleItems)?.row).toMatchObject({ id: result.newItemId, saleId: "sale-r13", storeId: "store-r13", inventoryId: "replacement-r13", quantity: 1, priceDinar: 100, purchaseCostDinar: 60 });
+    expect(writes.find(write => write.table === schema.exchanges)?.row).toMatchObject({ id: result.id, originalItemId: "line-r13", newItemId: result.newItemId, status: "completed", priceDifferenceDinar: 0 });
+    expect(mocks.update).toHaveBeenCalledTimes(5);
+    expect(mocks.set.mock.calls.map(([row]) => row)).toEqual([
+      { status: "in_stock", saleId: null, itemStatus: "in_stock" },
+      { status: "returned", returnedQuantity: 1 },
+      expect.objectContaining({ saleItemId: result.newItemId, deviceName: "Replacement" }),
+      { status: "sold", saleId: "sale-r13", itemStatus: "sold" },
+      expect.objectContaining({ totalPriceDinar: 100, subtotalDinar: 100, invoiceNumber: "SE13" }),
+    ]);
+    expect(mocks.queries.find(query => query.where.params.includes("replacement-r13"))?.lock).toBe("update");
+    expect(mocks.queries.find(query => query.where.params.includes("original-r13"))?.lock).toBe("update");
+    expect(mocks.queue).toHaveLength(0);
+    expect(requireCashTransaction).not.toHaveBeenCalled();
+    expect(addJournalEntry).not.toHaveBeenCalled();
+  });
 
   it("rechecks the full availability predicate under a store-scoped row lock before any inventory or financial write", async () => {
     queueExchange([]); // Found at lookup, no longer eligible at confirmation.

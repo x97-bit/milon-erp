@@ -9,8 +9,9 @@ type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const systemStore = "system";
 // Keep the counter out of the tenant-editable settings namespace, as for SN.
 // The prefix plus SHA-256 hex digest would exceed settings.id's 64 characters.
+export const warrantyStoreDigest = (storeId: string) => createHash("sha256").update(storeId).digest("hex");
 function sequenceKey(storeId: string, year: string) {
-  const hash = createHash("sha256").update(storeId).digest("hex");
+  const hash = warrantyStoreDigest(storeId);
   return { id: `sys:wr:${year}:${hash.slice(0, 48)}`, key: `warranty_sequence:${year}:${hash}` };
 }
 

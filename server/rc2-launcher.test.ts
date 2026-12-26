@@ -72,7 +72,7 @@ const stock = { id: "RC2-SYNTHETIC-STOCK", name: "RC2 synthetic charger", produc
 const subscription = () => ({ status: "active", reason: null, endDate: null, storeName: "RC2 synthetic store", actorId: fixture.actor, storeId: fixture.store, audience: fixture.audience, expiryOrigin: "unknown" });
 const transport = {
   client: {
-    users: { checkSubscription: { query: async () => { fixture.subscriptionCalls(); return fixture.subscriptionRead ? fixture.subscriptionRead() : subscription(); } } },
+    users: { me: { query: async () => ({ openId: fixture.actor, storeId: fixture.store }) }, checkSubscription: { query: async () => { fixture.subscriptionCalls(); return fixture.subscriptionRead ? fixture.subscriptionRead() : subscription(); } } },
     permissions: { get: { query: async () => { fixture.permissionCalls(); return fixture.permissionsRead ? fixture.permissionsRead() : fixture.permissions; } } },
   },
   users: { checkSubscription: { setData: vi.fn() } },

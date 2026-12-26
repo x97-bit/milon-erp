@@ -843,9 +843,11 @@ function employeeOverviewRows(employee: HRPayrollAttendanceReportEmployee): PdfC
     [{ value: "العمل الإضافي المخزن" }, { value: formatMoney(payroll.overtime, employee.currency), direction: "ltr", align: "right" }],
     [{ value: "المكافآت المخزنة" }, { value: formatMoney(payroll.bonuses, employee.currency), direction: "ltr", align: "right" }],
     [{ value: "الخصومات المخزنة" }, { value: formatMoney(payroll.deductions, employee.currency), direction: "ltr", align: "right" }],
+    [{ value: "الاستحقاق قبل السلف" }, { value: formatMoney(payroll.net + payroll.advances, employee.currency), direction: "ltr", align: "right" }],
     [{ value: "السلف المخزنة" }, { value: formatMoney(payroll.advances, employee.currency), direction: "ltr", align: "right" }],
     [{ value: "آخر تحديث للكشف المحفوظ (بتوقيت بغداد)" }, { value: formatDateTime(payroll.updatedAt), direction: "ltr", align: "right", noWrap: true }],
     [{ value: "الصافي المخزن" }, { value: formatMoney(payroll.net, employee.currency), direction: "ltr", align: "right", color: PDF_RGB.navy }],
+    [{ value: "سياسة تكلفة الرواتب" }, { value: "استرداد السلفة لا يخفض تكلفة الراتب. الكشف قيم حالية؛ أحداث الصرف والعكس المؤرخة في التقرير المالي." }],
   );
   return rows;
 }
@@ -1167,10 +1169,12 @@ export function buildHRPayrollAttendancePdfHtml(report: HRPayrollAttendanceRepor
     const initialGraces = employee.attendance.days.filter(day => !!day.administrativeInitialGrace).map(day => `<article><h3>${escapeHtml(dayStatusLabel(day, report.period.throughDate))} — ${escapeHtml(day.date)}</h3><pre>${escapeHtml(day.administrativeInitialGrace?.reason)}. ${escapeHtml(day.deduction?.reason)}</pre></article>`).join("");
     const overtimePolicy = storedOvertimePolicyLabel(employee);
     const policyNotice = overtimePolicy ? `<p>${escapeHtml(overtimePolicy)}</p>` : "";
+    const payroll = employee.payroll;
+    const compensation = payroll ? `<dl><dt>الاستحقاق قبل السلف</dt><dd>${escapeHtml(formatMoney(payroll.net + payroll.advances, employee.currency))}</dd><dt>السلف المخزنة</dt><dd>${escapeHtml(formatMoney(payroll.advances, employee.currency))}</dd><dt>الصافي المخزن</dt><dd>${escapeHtml(formatMoney(payroll.net, employee.currency))}</dd></dl><p>استرداد السلفة لا يخفض تكلفة الراتب. الكشف قيم حالية؛ أحداث الصرف والعكس المؤرخة في التقرير المالي.</p>` : "";
     const missingCheckoutNotice = employee.attendance.days.some((day) => day.missingCheckout)
       ? `<p class="review-notice"><strong>انصراف غير مسجل — يحتاج معالجة.</strong> لا يُعامل كغياب أو نصف يوم تلقائياً، ولا يُفترض منه انصراف مبكر أو عمل إضافي. اتبع مسار الحضور القائم لتصحيح الانصراف الإداري. لا يثبت التقرير جاهزية الاعتماد أو الصرف.</p>`
       : "";
-    return `<section><h2>${escapeHtml(employee.name)}</h2>${policyNotice}${missingCheckoutNotice}<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الدوام المجدول</th><th>البصمة الفعلية</th><th>العمل والتأخير</th><th>أساس/سبب المبلغ</th><th>المبلغ أو حالة المراجعة</th></tr></thead><tbody>${days}</tbody></table>${corrections}${initialGraces}</section>`;
+    return `<section><h2>${escapeHtml(employee.name)}</h2>${compensation}${policyNotice}${missingCheckoutNotice}<table><thead><tr><th>التاريخ</th><th>الحالة</th><th>الدوام المجدول</th><th>البصمة الفعلية</th><th>العمل والتأخير</th><th>أساس/سبب المبلغ</th><th>المبلغ أو حالة المراجعة</th></tr></thead><tbody>${days}</tbody></table>${corrections}${initialGraces}</section>`;
   }).join("");
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>body{font-family:Cairo,Arial,sans-serif;color:#111827;padding:24px;line-height:1.55}.brand{display:flex;gap:12px;align-items:center;border-bottom:2px solid #112B4F;padding-bottom:12px}.brand img{height:44px;max-width:100px;object-fit:contain}.brand span{display:block;color:#64748b;font-size:12px}.generated-at{margin-top:-10px;color:#475569;font-size:.9em}.review-notice{border:1px solid #f1b7b1;background:#fdf1f0;color:#8c2d25;padding:10px}table{width:100%;border-collapse:collapse;margin:16px 0}th{background:#233F63;color:#fff}th,td{padding:7px;border:1px solid #cbd5e1;text-align:right;vertical-align:top}pre{white-space:pre-wrap;font:inherit}article{border:1px solid #cbd5e1;padding:12px;margin-top:12px}</style></head><body><header class="brand">${lockup}<div><strong>${escapeHtml(report.store.name)}</strong><div>تقرير حضور ورواتب الموظفين</div></div></header><p>الفترة: ${escapeHtml(formatDate(report.period.from))} — ${escapeHtml(formatDate(report.period.to))} | الحضور حتى: ${escapeHtml(report.period.throughDate)}</p><p class="generated-at">أُصدر: <bdi dir="ltr">${escapeHtml(formatDateTime(report.generatedAt))}</bdi> بتوقيت بغداد</p><p>الأرقام أدناه قيم رواتب مخزنة من الخادم؛ لا يجمع التقرير العملات ولا يعيد حساب الأجور.</p><table><thead><tr><th>العملة</th><th>الصافي المخزن</th><th>عدد الموظفين</th></tr></thead><tbody>${totals}</tbody></table>${employees}</body></html>`;
 }
@@ -1271,6 +1275,8 @@ export async function downloadHRPayrollAttendanceExcel(report: HRPayrollAttendan
     const payroll = employee.payroll;
     const payrollRows: Array<[string, string | number]> = payroll ? [
       ["العملة", employee.currency], ["الحالة", statusLabel(payroll.status)], ["الراتب الأساسي", payroll.base], ["الإضافي المخزن", payroll.overtime], ["المكافآت", payroll.bonuses], ["الخصومات", payroll.deductions], ["السلف", payroll.advances], ["الصافي المخزن", payroll.net], ["آخر تحديث كشف", `${formatDateTime(payroll.updatedAt)} بتوقيت بغداد`], ["مقفل", payroll.locked ? "نعم" : "لا"], ["تاريخ الصرف", payroll.paidAt ? `${formatDateTime(payroll.paidAt)} بتوقيت بغداد` : "—"],
+      ["الاستحقاق قبل السلف", payroll.net + payroll.advances],
+      ["سياسة تكلفة الرواتب", "استرداد السلفة لا يخفض تكلفة الراتب. الكشف قيم حالية؛ أحداث الصرف والعكس المؤرخة في التقرير المالي."],
     ] : [["كشف الراتب", "لا يوجد كشف مخزن لهذه الفترة"]];
     const overtimePolicy = storedOvertimePolicyLabel(employee);
     if (overtimePolicy) payrollRows.push(["دليل سياسة أجر الإضافي المحفوظ", overtimePolicy]);

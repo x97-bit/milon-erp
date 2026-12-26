@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { db, schema } from "./db";
 import { storeCustomers } from "../drizzle/customerDirectorySchema";
-import { xmParties } from "../drizzle/partyDirectory";
+import { xmParties, xmPartyLinks } from "../drizzle/partyDirectory";
 import { userHasPermission } from "./permissionMiddleware";
 import type { TRPCContext } from "./trpc";
 import { customerDirectoryWritesEnabled } from "./customerProfileGate";
@@ -69,8 +69,9 @@ export async function requireParty(
   ctx: TRPCContext,
   partyKey: string,
   write: boolean,
+  lock = write,
 ) {
-  const storeId = await requirePartyStore(reader, ctx, write);
+  const storeId = await requirePartyStore(reader, ctx, write, lock);
   const match =
     /^(customer|supplier|party|employee|delivery):([A-Za-z0-9_-]{1,64})$/.exec(
       partyKey,
@@ -91,9 +92,21 @@ export async function requireParty(
         "hrAdvancesView",
         "hrRewardsView",
       ))) ||
+    (kind === "employee" && write && !(await allowed("hrEmployeesManage"))) ||
     (kind === "delivery" && !(await allowed("salesView")))
   )
     return partyDenied();
+  // Physical links remain sensitive even when the new UI is disabled. Otherwise
+  // a legacy party detail/document endpoint would bypass the source's HR rights.
+  if (kind === "party") {
+    const roles = await reader.select({ role: xmPartyLinks.role }).from(xmPartyLinks)
+      .where(and(eq(xmPartyLinks.storeId, storeId), eq(xmPartyLinks.partyId, id),
+        inArray(xmPartyLinks.role, ["employee", "delivery"])));
+    if (roles.some(row => row.role === "employee") &&
+        (!(await allowed("hrEmployeesView", "hrPayrollView", "hrAdvancesView", "hrRewardsView")) ||
+          write && !(await allowed("hrEmployeesManage")))) return partyDenied();
+    if (roles.some(row => row.role === "delivery") && !(await allowed("salesView"))) return partyDenied();
+  }
   const t =
     kind === "customer"
       ? storeCustomers
@@ -121,7 +134,7 @@ export async function requireParty(
       ),
     )
     .limit(1);
-  const [row] = write ? await q.for("update") : await q;
+  const [row] = lock ? await q.for("update") : await q;
   if (!row || row.id !== id || row.store !== storeId || !row.name.trim())
     return partyDenied();
   return { storeId, name: row.name };

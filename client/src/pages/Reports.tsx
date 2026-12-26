@@ -44,7 +44,8 @@ import {
   type DocumentContext,
   type ReportKey,
 } from "@/utils/reportsHubDocuments";
-import { collectSalesExport1218, verifySalesExport1218, type SalesExportRequest1218 } from "@/utils/reportsSalesExport1218";
+import { assembleReportExport, ReportExportScopeRevision } from "@/utils/v4exportsSource";
+import { sessionChangeStamp, subscribeToSessionChanges } from "@/lib/sessionEvents";
 import type { ReportColumn, ReportDocument, ReportTable } from "@/utils/reportsHubExports";
 import "@/styles/reports-hub.css";
 
@@ -72,9 +73,9 @@ const PERIOD_LABELS: Record<ReportPeriod, [string, string]> = {
 };
 const METRIC_STYLE: Record<ReportKey, Array<{ icon: LucideIcon; tone: WorkspaceMetricTone }>> = {
   sales: [{ icon: ReceiptText, tone: "navy" }, { icon: Banknote, tone: "green" }, { icon: DollarSign, tone: "neutral" }, { icon: TrendingUp, tone: "orange" }],
-  purchases: [{ icon: Package, tone: "navy" }, { icon: Banknote, tone: "green" }, { icon: DollarSign, tone: "neutral" }, { icon: Wallet, tone: "orange" }],
+  purchases: [{ icon: Package, tone: "navy" }, { icon: Banknote, tone: "green" }, { icon: DollarSign, tone: "neutral" }, { icon: ArrowLeftRight, tone: "orange" }, { icon: Wallet, tone: "orange" }],
   returns: [{ icon: RotateCcw, tone: "navy" }, { icon: Banknote, tone: "green" }, { icon: DollarSign, tone: "neutral" }, { icon: ArrowLeftRight, tone: "orange" }],
-  stock: [{ icon: Boxes, tone: "navy" }, { icon: Banknote, tone: "green" }, { icon: AlertTriangle, tone: "orange" }, { icon: ClipboardCheck, tone: "neutral" }],
+  stock: [{ icon: Boxes, tone: "navy" }, { icon: Banknote, tone: "green" }, { icon: AlertTriangle, tone: "orange" }, { icon: ClipboardCheck, tone: "neutral" }, { icon: Wallet, tone: "navy" }],
 };
 
 // Next step offered when the chosen period has no records at all.
@@ -91,12 +92,13 @@ export function allowedReportDestinations(canView: (page: string) => boolean) {
 }
 
 /** UI-only export lifecycle: awaits the task, blocks repeats, never reports success after a failure. */
-export async function runReportExport({ lock, task, onPending, onSuccess, onError }: {
+export async function runReportExport({ lock, task, onPending, onSuccess, onError, onCancelled }: {
   lock: { current: boolean };
   task: () => void | Promise<void>;
   onPending: (pending: boolean) => void;
   onSuccess: () => void;
   onError: () => void;
+  onCancelled?: () => void;
 }) {
   if (lock.current) return;
   lock.current = true;
@@ -104,8 +106,9 @@ export async function runReportExport({ lock, task, onPending, onSuccess, onErro
   try {
     await task();
     onSuccess();
-  } catch {
-    onError();
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError" && onCancelled) onCancelled();
+    else onError();
   } finally {
     lock.current = false;
     onPending(false);
@@ -121,6 +124,12 @@ const TABLE_SLICE = 200;
 
 function readStoreName() {
   try { return sessionStorage.getItem("authStoreName") || "Milon"; } catch { return "Milon"; }
+}
+
+function readExportIdentity() {
+  // No credentials retained; these UI hints only invalidate an in-flight export.
+  try { return JSON.stringify([sessionStorage.getItem("authOpenId"), sessionStorage.getItem("currentStoreId"), sessionStorage.getItem("authRole"), sessionStorage.getItem("authStoreName"), sessionChangeStamp()]); }
+  catch { return sessionChangeStamp(); }
 }
 
 function cellDisplay(value: string | number | null, column: ReportColumn) {
@@ -171,7 +180,7 @@ function ReportTableView({ table, emptyLabel, unitLabel }: { table: ReportTable;
       )}
       {shown.length < table.rows.length ? (
         <div className="reports-hub-more">
-          <span>{text(uiCopy`معروض ${shown.length.toLocaleString("en-US")} من ${table.rows.length.toLocaleString("en-US")} — ملفا PDF وExcel يحملان القائمة كاملة.`, `Showing ${shown.length.toLocaleString("en-US")} of ${table.rows.length.toLocaleString("en-US")} — PDF and Excel contain the full list.`)}</span>
+          <span>{text(uiCopy`معروض ${shown.length.toLocaleString("en-US")} من ${table.rows.length.toLocaleString("en-US")} — هذه القائمة المحمّلة؛ راجع ملاحظات النطاق أدناه.`, `Showing ${shown.length.toLocaleString("en-US")} of ${table.rows.length.toLocaleString("en-US")} — this is the loaded list; see scope notes below.`)}</span>
           <Button type="button" className="counter-action-secondary min-h-11" onClick={() => setVisible((current) => current + TABLE_SLICE)}>{text("عرض المزيد", "Show more")}</Button>
           <Button type="button" className="counter-action-secondary min-h-11" onClick={() => setVisible(table.rows.length)}>{text("عرض الكل", "Show all")}</Button>
         </div>
@@ -183,7 +192,7 @@ function ReportTableView({ table, emptyLabel, unitLabel }: { table: ReportTable;
 
 export default function Reports() {
   const uiCopy = useDisplayCopy();
-  const { text } = useWorkspaceLanguage();
+  const { text, locale } = useWorkspaceLanguage();
   const { canView, isLoading: permissionsLoading, isError: permissionsError, refetch: refetchPermissions } = usePermissions();
   const search = useSearch();
   const [, navigate] = useLocation();
@@ -207,12 +216,18 @@ export default function Reports() {
   const requestedSource = params.get("source");
   const stockSource: StockSource = STOCK_SOURCES.includes(requestedSource as StockSource) ? (requestedSource as StockSource) : "all";
   const stockInput = useMemo(() => ({ ...input, ...(stockType === "all" ? {} : { productType: stockType }), ...(stockSource === "all" ? {} : { source: stockSource }) }), [input, stockType, stockSource]);
-  const canQuery = !permissionsLoading && rangeError === null;
+  const canQuery = !permissionsLoading && !permissionsError && rangeError === null;
   const utils = trpc.useUtils();
-  const exportScope = useRef("");
-  exportScope.current = `${search}|${active}|${canQuery}|${permissionsError}|${rangeKey}`;
+  const exportScope = useRef(new ReportExportScopeRevision());
+  const exportController = useRef<AbortController | null>(null);
+  const scopeRevision = exportScope.current.update(JSON.stringify([search, active, canQuery, permissionsError, rangeKey, locale, readExportIdentity()]));
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    const unsubscribe = subscribeToSessionChanges(() => exportController.current?.abort());
+    return () => { mounted.current = false; exportController.current?.abort(); unsubscribe(); };
+  }, []);
+  useEffect(() => { exportController.current?.abort(); }, [scopeRevision]);
 
   const salesQuery = trpc.reports.sales.useQuery(input, { enabled: canQuery && active === "sales", staleTime: 30_000 });
   const purchasesQuery = trpc.reports.purchases.useQuery(input, { enabled: canQuery && active === "purchases", staleTime: 30_000 });
@@ -239,34 +254,40 @@ export default function Reports() {
   function runExport(format: "pdf" | "xlsx") {
     const current = document;
     if (!current || !canQuery || permissionsError || activeQuery?.isError) return Promise.resolve();
-    const scope = exportScope.current;
-    const checkScope = () => { if (!mounted.current || exportScope.current !== scope) throw new Error("REPORT_EXPORT_FILTER_CHANGED"); };
+    const identity = readExportIdentity();
+    const checkScope = () => {
+      if (!mounted.current || exportController.current?.signal.aborted) {
+        const error = new Error("REPORT_EXPORT_CANCELLED"); error.name = "AbortError"; throw error;
+      }
+      exportScope.current.assert(scopeRevision);
+      if (identity !== readExportIdentity()) throw new Error("REPORT_EXPORT_SESSION_CHANGED");
+    };
     return runReportExport({
       lock: exportLock,
       task: async () => {
+        const controller = new AbortController();
+        exportController.current = controller;
+        try {
         const exportsModule = await import("@/utils/reportsHubExports");
         checkScope();
-        let complete = current;
-        let beforeDownload: () => void | Promise<void> = checkScope;
-        if (current.key === "sales") {
-          // Direct RPC avoids staleTime/cache reuse, including the final verification.
-          const fetchPage = (request: SalesExportRequest1218) => utils.client.reports.sales.query(request);
-          const data = await collectSalesExport1218(input, fetchPage);
-          checkScope();
-          complete = buildSalesDocument(data, { text, storeName: current.storeName, periodLabel, generatedAt: new Date().toLocaleString("en-GB", { timeZone: "Asia/Baghdad" }) });
-          beforeDownload = async () => {
-            checkScope();
-            await verifySalesExport1218(data, input, fetchPage);
-            checkScope();
-          };
-        }
+        const exportContext = { text, storeName: current.storeName, periodLabel, generatedAt: new Date().toLocaleString("en-GB", { timeZone: "Asia/Baghdad" }) };
+        // Direct RPC avoids staleTime/cache reuse, including final verification.
+        const { document: complete, beforeDownload } = await assembleReportExport(current.key, input, stockInput, exportContext, {
+          sales: request => utils.client.reports.sales.query(request),
+          purchases: request => utils.client.reports.purchases.query(request),
+          returns: request => utils.client.reports.returns.query(request),
+          stock: request => utils.client.reports.stock.query(request),
+        }, checkScope);
+        checkScope();
         const filename = exportsModule.reportFilename(complete, range ?? {}, format);
-        if (format === "pdf") await exportsModule.downloadReportPdf(complete, filename, beforeDownload);
+        if (format === "pdf") await exportsModule.downloadReportPdf(complete, filename, beforeDownload, { signal: controller.signal });
         else await exportsModule.downloadReportExcel(complete, filename, beforeDownload);
+        } finally { if (exportController.current === controller) exportController.current = null; }
       },
-      onPending: (pending) => setExporting(pending ? format : null),
-      onSuccess: () => toast.success(text("تم تجهيز الملف", "File ready")),
-      onError: () => toast.error(text("تعذر تجهيز ملف كامل: قد تكون البيانات تغيّرت أو الفترة كبيرة؛ ضيّق الفترة وأعد المحاولة.", "Could not prepare a complete file: data may have changed or the period is too large; narrow the period and try again.")),
+      onPending: (pending) => { if (mounted.current) setExporting(pending ? format : null); },
+      onSuccess: () => { if (mounted.current) toast.success(text("تم تجهيز الملف", "File ready")); },
+      onError: () => { if (mounted.current) toast.error(text("تعذر تجهيز ملف كامل: قد تكون البيانات تغيّرت أو الفترة كبيرة؛ ضيّق الفترة وأعد المحاولة.", "Could not prepare a complete file: data may have changed or the period is too large; narrow the period and try again.")); },
+      onCancelled: () => { if (mounted.current) toast.info(text("أُلغي تجهيز الملف دون تنزيل.", "File preparation cancelled without downloading.")); },
     });
   }
 
@@ -359,14 +380,15 @@ export default function Reports() {
           subtitle={text("تقارير المبيعات والمشتريات والمرتجعات والمخزن — للقراءة فقط.", "Sales, purchases, returns and stock reports — read only.")}
           actions={
             <div className="reports-hub-actions">
-              <Button type="button" className="counter-action-secondary min-h-11 gap-2" disabled={!document || exporting !== null} aria-busy={exporting === "pdf"} onClick={() => void runExport("pdf")}>
+              <Button type="button" className="counter-action-secondary min-h-11 gap-2" disabled={!document || !canQuery || permissionsError || activeQuery?.isError || exporting !== null} aria-busy={exporting === "pdf"} onClick={() => void runExport("pdf")}>
                 <FileText className="h-4 w-4" aria-hidden="true" />
                 {exporting === "pdf" ? text("جارٍ التجهيز…", "Preparing…") : "PDF"}
               </Button>
-              <Button type="button" className="counter-action-secondary min-h-11 gap-2" disabled={!document || exporting !== null} aria-busy={exporting === "xlsx"} onClick={() => void runExport("xlsx")}>
+              <Button type="button" className="counter-action-secondary min-h-11 gap-2" disabled={!document || !canQuery || permissionsError || activeQuery?.isError || exporting !== null} aria-busy={exporting === "xlsx"} onClick={() => void runExport("xlsx")}>
                 <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
                 {exporting === "xlsx" ? text("جارٍ التجهيز…", "Preparing…") : "Excel"}
               </Button>
+              {exporting !== null ? <Button type="button" data-report-export-cancel className="counter-action-secondary min-h-11" onClick={() => exportController.current?.abort()}>{text("إلغاء التصدير", "Cancel export")}</Button> : null}
             </div>
           }
         />

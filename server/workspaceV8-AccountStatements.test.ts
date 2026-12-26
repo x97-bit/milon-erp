@@ -3,6 +3,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { v4statementFixture } from "./v4statementFixtures";
 
 const state = vi.hoisted(() => ({
   language: "ar",
@@ -84,13 +85,28 @@ function customer() {
     salesTotal: { IQD: 1234, USD: 10 }, openDebt: { IQD: 100, USD: 0 },
     openInstallments: { IQD: 0, USD: 5 },
   }]);
-  state.queries["accounting.statements.customer"] = query({ entries: [{
+  state.queries["accounting.statements.customer"] = query(v4statementFixture({ entries: [{
     id: "synthetic-entry", type: "purchase", description: "SYNTHETIC-ENTRY",
     date: "2026-11-01", debit: 100, credit: 0, runningBalance: 100,
-  }] });
+  }] }));
 }
 
 describe("Workspace v8 AccountStatements presentation", () => {
+  it("loads bounded customer pages explicitly and exports only after exact period completeness", async () => {
+    customer(); state.language = "en";
+    const initial = state.queries["accounting.statements.customer"].data as any;
+    initial.paging.nextPage = 1; initial.periodTotalsByCurrency.IQD.entryCount = 2;
+    await render(); await select("SYNTHETIC-CUSTOMER");
+    const exports = () => [...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => /PDF|CSV/.test(b.textContent || ""));
+    expect(exports().every(b => b.disabled)).toBe(true);
+    expect(state.inputs.filter(v => v.path === "accounting.statements.customer").at(-1)?.input).toMatchObject({ page: 0 });
+    state.queries["accounting.statements.customer"] = query({ ...initial, entries: [{ ...initial.entries[0], id: "second", description: "SECOND-PAGE" }], paging: { ...initial.paging, page: 1, nextPage: null } });
+    const next = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Load next movement page");
+    expect(next).toBeDefined(); await act(async () => next!.click());
+    expect(state.inputs.filter(v => v.path === "accounting.statements.customer").at(-1)?.input).toMatchObject({ page: 1 });
+    expect(container.textContent).toContain("SYNTHETIC-ENTRY"); expect(container.textContent).toContain("SECOND-PAGE");
+    expect(exports().every(b => !b.disabled)).toBe(true);
+  });
   it("labels balances, states export limits and provides a named keyboard-scroll table", async () => {
     customer();
     await render();
@@ -130,7 +146,7 @@ describe("Workspace v8 AccountStatements presentation", () => {
     expect(container.textContent).not.toContain("SYNTHETIC-ENTRY");
     await typeDate(to, "2026-11-20");
     expect(state.inputs.filter(v => v.path === "accounting.statements.customer").at(-1)?.input).toEqual({
-      customerName: "SYNTHETIC-CUSTOMER", dateFrom: "2026-11-01", dateTo: "2026-11-20",
+      customerName: "SYNTHETIC-CUSTOMER", dateFrom: "2026-11-01", dateTo: "2026-11-20", page: 0,
     });
     state.queries["accounting.statements.customer"] = query({ entries: [{ description: "REJECTED-STALE-ENTRY" }] }, { isSuccess: false, isFetching: false, isError: true });
     await render();
@@ -181,7 +197,7 @@ it("loads only the selected supplier statement, with no extra list of purchases 
   state.grants = ["accounting", "purchases", "suppliers"];
   window.history.replaceState(null, "", "/account-statements?tab=suppliers");
   state.queries["suppliers.list"] = query([{ id: "s-one", name: "TEST-SUPPLIER" }]);
-  state.queries["accounting.statements.supplier"] = query({ entries: [], totalsByCurrency: {} });
+  state.queries["accounting.statements.supplier"] = query(v4statementFixture({ entries: [] }, { id: "s-one" }));
   await render();
   await select("TEST-SUPPLIER");
   expect(state.inputs).toContainEqual(expect.objectContaining({

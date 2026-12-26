@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readSchemaMetadataEngine, schemaMetadataDefault, type SchemaMetadataEngine } from "./schemaMetadata";
 /**
  * Real-SQL proof for «إضافة مخزون موجود». Runs ONLY against an explicitly allowlisted
  * local MySQL test database (REPORTS_TEST_DATABASE_URL, loopback, name contains "test");
@@ -52,9 +53,11 @@ let router: ReturnType<(typeof import("./existingStockRouter"))["existingStockRo
 const caller = async (c = ctx()) => (await import("./existingStockRouter")).existingStockRouter.createCaller(c);
 type ColorColumnMetadata = { columnType: string; isNullable: "YES" | "NO"; columnDefault: string | null };
 let originalColorColumn: ColorColumnMetadata | null = null;
+let metadataEngine: SchemaMetadataEngine;
 async function colorColumnMetadata() {
-  return q<ColorColumnMetadata>(`SELECT COLUMN_TYPE AS columnType, IS_NULLABLE AS isNullable, COLUMN_DEFAULT AS columnDefault
+  const rows = await q<ColorColumnMetadata>(`SELECT COLUMN_TYPE AS columnType, IS_NULLABLE AS isNullable, COLUMN_DEFAULT AS columnDefault
     FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'supplier_purchases' AND COLUMN_NAME = 'color'`);
+  return rows.map(row => ({ ...row, columnDefault: schemaMetadataDefault(row.columnDefault, metadataEngine) as string | null }));
 }
 
 describe.skipIf(!enabled)("existing stock on an isolated local MySQL", () => {
@@ -62,6 +65,7 @@ describe.skipIf(!enabled)("existing stock on an isolated local MySQL", () => {
     const mysql = await import("mysql2/promise"); const { drizzle } = await import("drizzle-orm/mysql2"); const schema = await import("../drizzle/schema");
     holder.pool = mysql.createPool({ uri: url, connectionLimit: 12 }); holder.db = drizzle(holder.pool, { schema, mode: "default" });
     day = (await import("../shared/businessDate")).businessDate();
+    metadataEngine = await readSchemaMetadataEngine(holder.pool);
     await cleanup();
     if (!enabled) return;
     const [column] = await colorColumnMetadata();

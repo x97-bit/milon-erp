@@ -158,7 +158,10 @@ export default defineConfig(({ command }) => ({
   },
   envDir: path.resolve(import.meta.dirname),
   root: path.resolve(import.meta.dirname, "client"),
+  // Native and hosted consumers share this local CJS contract.
+  optimizeDeps: { include: ["../electron/contract.cjs"] },
   build: {
+    commonjsOptions: { include: [/node_modules/, /electron[\\/]contract\.cjs$/] },
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
     // Reduce memory usage during build

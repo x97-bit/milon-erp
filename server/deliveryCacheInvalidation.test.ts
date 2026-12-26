@@ -29,17 +29,19 @@ describe("delivery financial cache invalidation", () => {
     }
 
     expect(source).toMatch(/createCompany\.useMutation\(\{\s*onSuccess: async \(\) => \{\s*await invalidateDeliveryFinancialQueries\(\);/);
-    expect(source).toMatch(/recordSettlement\.useMutation\(\{\s*onSuccess: async \(result, variables\) => \{\s*await invalidateDeliveryFinancialQueries\(\);/);
+    expect(source).toMatch(/recordSettlement\.useMutation\(\{\s*onSuccess: async \(result, variables\) => \{\s*settlementRequest\.current=undefined;\s*setSettlementBank\(undefined\);\s*await invalidateDeliveryFinancialQueries\(\);/);
   });
 
   it("keeps company creation and settlement server-authoritative and operable", () => {
     expect(containsCode(source, "await createCompany.mutateAsync(companyForm);"), "await createCompany.mutateAsync(companyForm);").toBe(true);
-    expect(containsCode(source, "await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm });"), "await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm });").toBe(true);
+    expect(containsCode(source, "await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm, ...bankPayment });"), "await recordSettlement.mutateAsync({ companyId: selectedCompanyId, ...settlementForm, ...bankPayment });").toBe(true);
+    expect(source).toContain('const bankPayment = bankEnabled ? {requestId:settlementRequest.current,paymentMethod:settlementMethod,...(settlementMethod === "bank_transfer" && settlementBank ? {bank:settlementBank} : {})} : {};');
+    expect(source.match(/recordSettlement\.mutateAsync\(\{ companyId: selectedCompanyId, \.\.\.settlementForm, \.\.\.bankPayment/g)).toHaveLength(3);
     expect(source).not.toContain("setCompanies(");
     expect(source).not.toContain("setStats(");
     expect(containsCode(source, "onClick={handleAddCompany}"), "onClick={handleAddCompany}").toBe(true);
     expect(containsCode(source, "onClick={handleSettlement}"), "onClick={handleSettlement}").toBe(true);
-    expect(containsCode(source, "disabled={createCompany.isPending}"), "disabled={createCompany.isPending}").toBe(true);
+    expect(containsCode(source, "onClick={handleAddCompany} className=\"counter-action-primary min-h-12 w-full\" disabled={createCompany.isPending || selectionPending}"), "creation must lock for save and identity lookup").toBe(true);
     expect(containsCode(source, "disabled={recordSettlement.isPending"), "disabled={recordSettlement.isPending").toBe(true);
   });
 });

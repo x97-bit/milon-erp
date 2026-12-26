@@ -16,7 +16,9 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/trpc", () => {
-  const queryUtils = new Proxy({}, { get: () => ({ invalidate: state.invalidate }) });
+  const queryUtils = (scope: string) => new Proxy({}, { get: (_target, key) => ({
+    invalidate: () => state.invalidate(`${scope}.${String(key)}`),
+  }) });
   function useMutation(operation: typeof state.settle, options: any) {
     const [pending, setPending] = React.useState(false);
     const [error, setError] = React.useState<Error | null>(null);
@@ -44,7 +46,14 @@ vi.mock("@/lib/trpc", () => {
     };
   }
   return { trpc: {
-    useUtils: () => ({ delivery: queryUtils, cashRegister: queryUtils, accounting: queryUtils }),
+    unified: {
+      capabilities: { useQuery: () => ({ data: { enabled: false, write: false, visible: [] }, isError: false }) },
+      search: { useQuery: (_input: unknown, options: { enabled: boolean }) => {
+        if (options.enabled) throw new Error('Unexpected unified search with feature disabled');
+        return { data: undefined, isFetching: false };
+      } },
+    },
+    useUtils: () => ({ delivery: queryUtils("delivery"), cashRegister: queryUtils("cashRegister"), accounting: queryUtils("accounting") }),
     permissions: { get: { useQuery: () => state.grants } },
     delivery: {
       listCompanies: { useQuery: () => state.companies },
@@ -113,7 +122,7 @@ beforeEach(() => {
   Object.assign(state.companies, { data: [{ id: "company-1", name: "شركة الاختبار", phone: "07701234567", contactPerson: "المسؤول", pendingBalanceDinar: 5000, totalDeliveries: 2 }], isFetching: false, isError: false });
   Object.assign(state.stats, { data: { totalPending: 5000, totalDeliveries: 2, companiesCount: 1 }, isFetching: false, isError: false });
   state.invalidate.mockResolvedValue(undefined);
-  state.settle.mockResolvedValue({ cashTransactionId: null });
+  state.settle.mockResolvedValue({ cashTransactionId: "cash-confirmed" });
   state.create.mockResolvedValue({ id: "company-2" });
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -127,6 +136,18 @@ afterEach(async () => {
 });
 
 describe("Workspace v8 Delivery isolated UI", () => {
+  it.each([0, null])("distinguishes IQD %s from a separate pending USD balance", async dinar => {
+    Object.assign(state.companies.data[0], { pendingBalanceDinar: dinar, pendingBalanceUSD: 75.25 });
+    await render();
+    const row = container.querySelector("tbody tr")!;
+    expect(row.textContent).toContain("75.25 USD");
+    expect(row.textContent).toContain(dinar === null ? "— IQD" : "0 IQD");
+    const note = row.querySelector("[id^=delivery-no-balance-]");
+    if (dinar === null) expect(note).toBeNull();
+    else expect(note?.textContent).toContain("(IQD)");
+    expect(row.querySelector<HTMLButtonElement>("button[aria-label]")?.disabled).toBe(true);
+    expect(state.settle).not.toHaveBeenCalled();
+  });
   it("keeps delivery balances readable for a viewer while requiring each independent mutation grant", async () => {
     sessionStorage.setItem("authRole", "user");
     state.grants.data = { salesView: true, salesAdd: false, accountingManage: false };
@@ -185,7 +206,7 @@ describe("Workspace v8 Delivery isolated UI", () => {
     const date = input("delivery-settlement-date").value;
     await act(async () => button("تسجيل التحصيل").click());
     expect(state.settle).toHaveBeenCalledTimes(1);
-    expect(state.settle).toHaveBeenCalledWith({ companyId: "company-1", amountDinar: 3000, settlementDate: date, reference: "REF-7", notes: "مسودة" });
+    expect(state.settle).toHaveBeenCalledWith({ companyId: "company-1", amountDinar: 3000, feeDinar: 0, feeReason: "", settlementDate: date, reference: "REF-7", notes: "مسودة" });
     expect(container.querySelector('[role="dialog"]')).toBeTruthy();
     expect(input("delivery-settlement-amount").value).toBe("3000");
     expect(input("delivery-settlement-reference").value).toBe("REF-7");
@@ -196,34 +217,56 @@ describe("Workspace v8 Delivery isolated UI", () => {
     expect(container.textContent).not.toContain("إخفاء التأكيد");
   });
 
-  it("keeps pending draft/context locked until the mutation and invalidations finish, then shows the real journal-only result", async () => {
-    const response = deferred<{ cashTransactionId: null }>();
+  it.each(["cash", "noncash"] as const)("keeps pending draft/context locked through all invalidations and reports only the confirmed %s result", async mode => {
+    const response = deferred<{ cashTransactionId: string | null }>();
     const invalidation = deferred<void>();
     state.settle.mockReturnValueOnce(response.promise);
     state.invalidate.mockReturnValue(invalidation.promise);
     await render();
     await openSettlement();
+    if (mode === "noncash") {
+      await type("delivery-settlement-amount", "0");
+      await type("delivery-settlement-fee", "5000");
+      expect(input("delivery-settlement-fee-reason").getAttribute("aria-required")).toBe("true");
+      expect(button("تسجيل التحصيل").disabled).toBe(true);
+      await act(async () => button("تسجيل التحصيل").click());
+      expect(state.settle).not.toHaveBeenCalled();
+      await type("delivery-settlement-fee-reason", "استقطاع معتمد على المتجر");
+    }
     await type("delivery-settlement-reference", "WAIT-1");
     await act(async () => button("تسجيل التحصيل").click());
     expect(state.settle).toHaveBeenCalledTimes(1);
+    expect(state.settle).toHaveBeenCalledWith({ companyId: "company-1", amountDinar: mode === "cash" ? 5000 : 0,
+      feeDinar: mode === "cash" ? 0 : 5000, feeReason: mode === "cash" ? "" : "استقطاع معتمد على المتجر",
+      settlementDate: input("delivery-settlement-date").value, reference: "WAIT-1", notes: "" });
     expect(button("جارٍ التسجيل…").disabled).toBe(true);
     expect(input("delivery-settlement-amount").closest("fieldset")?.disabled).toBe(true);
     await act(async () => (container.querySelector("[data-dismiss]") as HTMLButtonElement).click());
     expect(container.querySelector('[role="dialog"]')).toBeTruthy();
     expect(input("delivery-settlement-reference").value).toBe("WAIT-1");
     expect(state.success).not.toHaveBeenCalled();
-    await act(async () => response.resolve({ cashTransactionId: null }));
+    await act(async () => response.resolve({ cashTransactionId: mode === "cash" ? "cash-confirmed" : null }));
     expect(button("جارٍ التسجيل…").disabled).toBe(true);
-    expect(state.invalidate).toHaveBeenCalledTimes(15);
+    expect(state.invalidate).toHaveBeenCalledTimes(18);
+    expect(state.invalidate.mock.calls.map(([path]) => path)).toEqual([
+      "delivery.listCompanies", "delivery.stats", "delivery.listTransactions",
+      "delivery.statement", "delivery.listShipments", "delivery.shipmentHistory",
+      "cashRegister.activeSession", "cashRegister.transactions", "cashRegister.history",
+      "cashRegister.dailySummary", "cashRegister.journal", "accounting.overview",
+      "accounting.reports", "accounting.profitAndLoss", "accounting.cashFlow",
+      "accounting.receivables", "accounting.statements", "accounting.decisionToday",
+    ]);
     expect(state.success).not.toHaveBeenCalled();
     await act(async () => invalidation.resolve(undefined));
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(state.success).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("شركة الاختبار");
     expect(container.textContent).toContain("5,000 IQD");
-    expect(container.textContent).toContain("تم تسجيل المبلغ في اليومية فقط");
+    const confirmation = mode === "cash" ? "تم تسجيل المبلغ في القاصة واليومية." : "سُجّل الاستقطاع غير النقدي دون قبض أو صرف وهمي.";
+    expect(container.textContent).toContain(confirmation);
+    expect(state.success).toHaveBeenCalledWith(mode === "cash" ? "تم تسجيل التحصيل في القاصة واليومية" : "تم تسجيل الاستقطاع غير النقدي دون حركة قاصة");
     await act(async () => button("إخفاء التأكيد").click());
-    expect(container.textContent).not.toContain("تم تسجيل المبلغ في اليومية فقط");
+    expect(container.textContent).not.toContain(confirmation);
   });
 
   it("preserves company draft on rejection and binds all four fields to visible labels", async () => {
@@ -266,9 +309,17 @@ describe("Workspace v8 Delivery isolated UI", () => {
     expect(container.querySelector('[role="region"]')?.getAttribute("tabindex")).toBe("0");
     await act(async () => button("Collect from company").click());
     expect(container.querySelector('[role="dialog"]')?.getAttribute("lang")).toBe("en");
-    expect(Array.from(container.querySelectorAll('[role="dialog"] input')).map((node) => node.getAttribute("name"))).toEqual([
-      "deliverySettlementAmount", "deliverySettlementDate", "deliverySettlementReference", "deliverySettlementNotes",
+    expect(Array.from(container.querySelectorAll('[role="dialog"] input')).map((node) => [node.id, node.getAttribute("name")])).toEqual([
+      ["delivery-settlement-amount", "deliverySettlementAmount"],
+      ["delivery-settlement-fee", null], ["delivery-settlement-fee-reason", null],
+      ["delivery-allocation-shipment", null], ["delivery-allocation-amount", null],
+      ["delivery-settlement-date", "deliverySettlementDate"],
+      ["delivery-settlement-reference", "deliverySettlementReference"],
+      ["delivery-settlement-notes", "deliverySettlementNotes"],
     ]);
+    for (const field of container.querySelectorAll<HTMLInputElement>('[role="dialog"] input')) {
+      expect(container.querySelector(`label[for="${field.id}"]`)?.textContent).toBeTruthy();
+    }
     expect(container.textContent).toContain("شركة الاختبار");
     await type("delivery-settlement-amount", "6000");
     expect(input("delivery-settlement-amount").getAttribute("aria-invalid")).toBe("true");

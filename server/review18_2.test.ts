@@ -80,7 +80,7 @@ vi.mock("./db", () => {
   };
   return { db, schema, queryCache: { get: vi.fn(), set: vi.fn(), invalidate: vi.fn() }, CACHE_TTL: { SUBSCRIPTION: 60_000 } };
 });
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(), parseCanonicalBusinessDate: vi.fn() }));
 vi.mock("./attendance/service", () => ({
   syncPayrollAttendance: state.sync,

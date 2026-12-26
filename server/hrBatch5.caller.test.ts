@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Phase E Batch 5 (HR and payroll): synthetic caller tests with an in-memory database. No production module is touched.
 const state = vi.hoisted(() => ({ data: {} as Record<string, any[]>, cash: vi.fn(), journal: vi.fn(), period: vi.fn(), writes: [] as any[] }));
-const nameOf = (t: any) => t.__tableName;
-const column = (c: string) => c.split(".").at(-1)!;
+const nameOf = (t: any) => t.__tableName ?? t[Symbol.for("drizzle:Name")];
+const column = (c: any): string => typeof c === "string" ? c.split(".").at(-1)! : Object.entries(c?.table ?? {}).find(([, value]) => value === c)?.[0] ?? "";
 function match(row: any, p: any): boolean {
   if (!p) return true;
   if (p.op === "and") return p.parts.filter(Boolean).every((x: any) => match(row, x));
@@ -24,7 +24,7 @@ function select(selection?: any): any {
     where: (p: any) => { predicate = p; return q; },
     limit: (n: number) => { limit = n; return q; },
     for: () => q, orderBy: () => q, groupBy: () => q,
-    then: (resolve: any, reject: any) => Promise.resolve((state.data[table] ?? []).filter(r => match(r, predicate)).slice(0, limit).map(r => selection ? Object.fromEntries(Object.entries(selection).map(([k, v]) => [k, r[column(String(v))]])) : { ...r })).then(resolve, reject),
+    then: (resolve: any, reject: any) => Promise.resolve((state.data[table] ?? []).filter(r => match(r, predicate)).slice(0, limit).map(r => selection ? Object.fromEntries(Object.entries(selection).map(([k, v]) => [k, r[column(v)]])) : { ...r })).then(resolve, reject),
   };
   return q;
 }
@@ -78,12 +78,16 @@ vi.mock("./permissionMiddleware", async () => {
 vi.mock("./attendance/service", () => ({ syncPayrollAttendance: vi.fn(), syncStoreAttendance: vi.fn(), getAttendanceSettings: vi.fn(async () => ({ trackingStartDate: null })), computeEmployeeRange: vi.fn(), isValidAttendanceDate: () => true }));
 vi.mock("./attendance/storePayrollPolicy", () => ({ getStoreAttendancePayrollPolicy: vi.fn(async () => null) }));
 vi.mock("./hrPayrollAttendanceReport", () => ({ buildHrPayrollAttendanceReport: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: state.cash, addJournalEntry: state.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: state.cash, addJournalEntry: state.journal }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: state.period, parseCanonicalBusinessDate: (value: string) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("bad date"); return value; } }));
 const { hrRouter } = await import("./hrRouter");
 const caller = () => hrRouter.createCaller({ req: {} as any, res: {} as any, user: { role: "store_admin", storeId: "synthetic-store", userId: "synthetic-manager", name: "Synthetic" } } as any);
 const employee = { id: "synthetic-employee", storeId: "synthetic-store", name: "Synthetic employee", status: "active", isArchived: false, baseSalary: 300_000, salaryCurrency: "IQD", shiftId: null };
 const payroll = (extra: any = {}) => ({ id: "synthetic-payroll", storeId: "synthetic-store", employeeId: employee.id, month: 10, year: 2026, currency: "IQD", status: "draft", baseSalary: 300_000, overtimePay: 0, bonuses: 0, deductions: 0, advancesDeducted: 0, netSalary: 300_000, calculationSnapshot: null, ...extra });
+function documentSeededFunding() {
+  const advance = state.data.hrAdvances[0];
+  state.data.xm_hr_advance_funding = [{ id: "funding", storeId: advance.storeId, advanceId: advance.id, kind: "opening", amount: advance.amount, currency: advance.currency, effectiveDate: "2026-09-01", reference: "Synthetic documented delivery", actorId: "synthetic-manager", reversedAt: null }];
+}
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-25T10:00:00Z"));
   state.data = { stores: [{ id: "synthetic-store" }], hrEmployees: [{ ...employee }] }; state.writes = [];
@@ -107,11 +111,16 @@ describe("HRP-10 money inputs are whole amounts inside the INT range", () => {
     state.data.hrPayroll = [payroll()];
     await expect(caller().payroll.update({ id: "synthetic-payroll", bonuses: 0.4, deductions: 0.6 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(caller().payroll.update({ id: "synthetic-payroll", bonuses: INT_MAX + 1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    // each input is valid, the gross sum is not
-    await expect(caller().payroll.update({ id: "synthetic-payroll", bonuses: INT_MAX })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(state.data.hrPayroll[0]).toMatchObject({ bonuses: 0, deductions: 0, netSalary: 300_000 });
     await caller().payroll.update({ id: "synthetic-payroll", bonuses: 50_000, deductions: 10_000 });
     expect(state.data.hrPayroll[0]).toMatchObject({ bonuses: 50_000, deductions: 10_000, netSalary: 340_000 });
+  });
+  it("rejects a gross sum outside INT range even when each adjustment is valid", async () => {
+    state.data.hrPayroll = [payroll()];
+    // Keep this contract separate so an error-classification defect cannot hide
+    // the valid whole-amount success path above.
+    await expect(caller().payroll.update({ id: "synthetic-payroll", bonuses: INT_MAX })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.data.hrPayroll[0]).toMatchObject({ bonuses: 0, deductions: 0, netSalary: 300_000 });
   });
   it("reward and penalty amounts reject fractions and overflow", async () => {
     await expect(caller().rewardsPenalties.create({ employeeId: employee.id, type: "reward", amount: 10.5, date: "2026-10-01" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -189,13 +198,14 @@ describe("HRP-03 advance balances are initialised and settled consistently", () 
   });
   it("a single advance deducted from payroll ends with nothing remaining and the full amount paid", async () => {
     state.data.hrAdvances = [{ id: "advance", storeId: "synthetic-store", employeeId: employee.id, status: "approved", amount: 50_000, currency: "IQD", numberOfInstallments: 1, totalPaid: 0, remainingAmount: 50_000, deductedFromPayrollId: null }];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 10 });
     expect(state.data.hrAdvances[0]).toMatchObject({ status: "deducted", totalPaid: 50_000, remainingAmount: 0 });
   });
 });
 
 describe("HRP-04 advance status transitions are one-way", () => {
-  const advance = (status: string, extra: Record<string, unknown> = {}) => ({ id: "advance", storeId: "synthetic-store", employeeId: employee.id, status, amount: 100_000, currency: "IQD", totalPaid: 0, remainingAmount: 100_000, ...extra });
+  const advance = (status: string, extra: Record<string, unknown> = {}) => ({ id: "advance", storeId: "synthetic-store", employeeId: employee.id, status, amount: 100_000, currency: "IQD", numberOfInstallments: 1, totalPaid: 0, remainingAmount: 100_000, ...extra });
   it("a pending advance can be approved and then cannot be approved or rejected again", async () => {
     state.data.hrAdvances = [advance("pending")];
     await caller().advances.approve({ id: "advance" });
@@ -203,6 +213,20 @@ describe("HRP-04 advance status transitions are one-way", () => {
     await expect(caller().advances.approve({ id: "advance" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(caller().advances.reject({ id: "advance" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(state.data.hrAdvances[0].status).toBe("approved");
+  });
+  it("refuses an incomplete installment plan, then approves the same complete exact plan", async () => {
+    state.data.hrAdvances = [advance("pending", { numberOfInstallments: 2 })];
+    await expect(caller().advances.approve({ id: "advance" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(state.data.hrAdvances[0].status).toBe("pending");
+    expect(state.data.hrAdvanceInstallments ?? []).toHaveLength(0);
+    state.data.hrAdvanceInstallments = [
+      { id: "i1", advanceId: "advance", installmentNumber: 1, amount: 50_000, dueDate: "2026-10-01", isPaid: false },
+      { id: "i2", advanceId: "advance", installmentNumber: 2, amount: 50_000, dueDate: "2026-11-01", isPaid: false },
+    ];
+    await caller().advances.approve({ id: "advance" });
+    expect(state.data.hrAdvances[0]).toMatchObject({ status: "approved", totalPaid: 0, remainingAmount: 100_000 });
+    expect(state.data.hrAdvanceInstallments).toHaveLength(2);
+    expect(state.data.hrAdvanceInstallments.every(row => row.isPaid === false)).toBe(true);
   });
   it("a pending advance can be rejected and then cannot be approved", async () => {
     state.data.hrAdvances = [advance("pending")];
@@ -327,7 +351,20 @@ describe("HRP-11 a saved draft cutoff cannot hide a later open check-in", () => 
 });
 
 describe("HRP-07 and HRP-06 payroll payment reversals", () => {
-  const paid = (extra: Record<string, unknown> = {}) => payroll({ status: "paid", paymentMethod: "cash", cashTransactionId: "cash-1", journalEntryId: "journal-1", ...extra });
+  const paid = (extra: Record<string, unknown> = {}) => payroll({ status: "paid", paidAt: new Date("2026-09-25T10:00:00Z"), paymentMethod: "cash", cashTransactionId: "cash-1", journalEntryId: "journal-1", ...extra });
+  it("does not invent the original cost date for an undated legacy payment, then preserves its documented date", async () => {
+    state.data.hrPayroll = [paid({ paidAt: null })];
+    await expect(caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Undocumented legacy payment" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("بلا تاريخ") });
+    expect(state.data.hrPayroll[0].status).toBe("paid");
+    expect(state.data.xm_hr_payroll_cost_events ?? []).toHaveLength(0);
+    expect(state.data.financialReversals ?? []).toHaveLength(0);
+    state.data.hrPayroll[0].paidAt = new Date("2026-09-25T10:00:00Z");
+    await expect(caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Documented legacy payment" })).resolves.toMatchObject({ success: true });
+    expect(state.data.hrPayroll[0].status).toBe("confirmed");
+    expect(state.data.xm_hr_payroll_cost_events).toHaveLength(2);
+    expect(state.data.xm_hr_payroll_cost_events[0]).toMatchObject({ kind: "payment", effectiveDate: "2026-09-25", amount: 300_000 });
+    expect(state.data.xm_hr_payroll_cost_events[1]).toMatchObject({ kind: "reversal", effectiveDate: "2026-11-25", amount: -300_000 });
+  });
   it("HRP-07: a payroll that was reversed, paid again and paid out can be reversed a second time, each only once", async () => {
     state.data.hrPayroll = [paid()];
     state.data.financialReversals = [];
@@ -341,6 +378,12 @@ describe("HRP-07 and HRP-06 payroll payment reversals", () => {
     expect(keys[0]).toBe("synthetic-payroll:journal-1");
     expect(keys[1]).toBe("synthetic-payroll:journal-2");
     await expect(caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Third attempt" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.data.xm_hr_payroll_cost_events.map(row => ({ event: row.paymentEventId, kind: row.kind, day: row.effectiveDate, amount: row.amount }))).toEqual([
+      { event: "synthetic-payroll:journal-1", kind: "payment", day: "2026-09-25", amount: 300_000 },
+      { event: "synthetic-payroll:journal-1", kind: "reversal", day: "2026-11-25", amount: -300_000 },
+      { event: "synthetic-payroll:journal-2", kind: "payment", day: "2026-11-25", amount: 300_000 },
+      { event: "synthetic-payroll:journal-2", kind: "reversal", day: "2026-11-25", amount: -300_000 },
+    ]);
   });
   it("HRP-07: the same payment event cannot be reversed twice even if the payroll is forced back to paid", async () => {
     state.data.hrPayroll = [paid()];
@@ -362,11 +405,12 @@ describe("HRP-07 and HRP-06 payroll payment reversals", () => {
     expect(payrollPaymentReversalSourceId({ id: "legacy-row" })).toBe("legacy-row");
   });
   it("HRP-06: reversing payroll checks the accounting period of the reversal date and stops before any effect when it is closed", async () => {
-    state.data.hrPayroll = [paid()];
+    // A noncash payment permits an explicitly dated reversal; cash is today-only.
+    state.data.hrPayroll = [paid({ paymentMethod: "bank_transfer", cashTransactionId: null })];
     state.data.financialReversals = [];
     await caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Synthetic audit reversal", reversalDate: "2026-10-01" });
     expect(state.period).toHaveBeenCalledWith(expect.objectContaining({ effectiveDate: "2026-10-01" }));
-    state.data.hrPayroll = [paid()];
+    state.data.hrPayroll = [paid({ paymentMethod: "bank_transfer", cashTransactionId: null })];
     state.period.mockRejectedValueOnce(Object.assign(new Error("closed"), { code: "CONFLICT" }));
     state.cash.mockClear(); state.journal.mockClear();
     await expect(caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Closed period reversal", reversalDate: "2026-09-01" })).rejects.toThrow();
@@ -374,18 +418,45 @@ describe("HRP-07 and HRP-06 payroll payment reversals", () => {
     expect(state.journal).not.toHaveBeenCalled();
     expect(state.data.hrPayroll[0].status).toBe("paid");
   });
+  it("refuses a backdated cash reversal but still reverses the same payment on today's date", async () => {
+    state.data.hrPayroll = [paid()];
+    await expect(caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Backdated cash reversal", reversalDate: "2026-10-01" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(state.cash).not.toHaveBeenCalled();
+    expect(state.journal).not.toHaveBeenCalled();
+    expect(state.data.hrPayroll[0].status).toBe("paid");
+    await expect(caller().payroll.voidPayment({ id: "synthetic-payroll", reason: "Today's cash reversal", reversalDate: "2026-11-25" })).resolves.toMatchObject({ success: true });
+    expect(state.cash).toHaveBeenCalledTimes(1);
+    expect(state.data.hrPayroll[0]).toMatchObject({ status: "confirmed", cashTransactionId: null, journalEntryId: null });
+  });
 });
 
 describe("HRP-01 advance recovery is capped at earnings and the rest is carried", () => {
   const single = (extra: Record<string, unknown> = {}) => ({ id: "advance", storeId: "synthetic-store", employeeId: employee.id, status: "approved", amount: 500_000, currency: "IQD", numberOfInstallments: 1, totalPaid: 0, remainingAmount: 500_000, requestDate: "2026-09-01", deductedFromPayrollId: null, ...extra });
+  it("does not recover an approved but unfunded advance, then recovers after documented delivery", async () => {
+    state.data.hrAdvances = [single()];
+    await expect(caller().payroll.generate({ year: 2026, month: 10 })).resolves.toMatchObject({ success: true, count: 1, warning: expect.stringContaining("غير الموثق") });
+    const id = state.data.hrPayroll[0].id;
+    expect(state.data.hrPayroll[0]).toMatchObject({ advancesDeducted: 0, netSalary: 300_000 });
+    expect(state.data.hrAdvances[0]).toMatchObject({ totalPaid: 0, remainingAmount: 500_000 });
+    expect(state.data.xm_hr_payroll_recoveries ?? []).toHaveLength(0);
+    documentSeededFunding();
+    await caller().payroll.generate({ year: 2026, month: 10 });
+    expect(state.data.hrPayroll).toHaveLength(1);
+    expect(state.data.hrPayroll[0]).toMatchObject({ id, advancesDeducted: 300_000, netSalary: 0 });
+    expect(state.data.hrAdvances[0]).toMatchObject({ totalPaid: 300_000, remainingAmount: 200_000 });
+    expect(state.data.xm_hr_payroll_recoveries).toHaveLength(1);
+    expect(state.data.xm_hr_payroll_recoveries[0]).toMatchObject({ payrollId: id, advanceId: "advance", amount: 300_000, released: 0, installmentId: null });
+  });
   it("a 500,000 advance against a 300,000 salary recovers 300,000 and keeps 200,000 owed", async () => {
     state.data.hrAdvances = [single()];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 10 });
     expect(state.data.hrPayroll[0]).toMatchObject({ advancesDeducted: 300_000, netSalary: 0 });
     expect(state.data.hrAdvances[0]).toMatchObject({ status: "approved", totalPaid: 300_000, remainingAmount: 200_000, deductedFromPayrollId: null });
   });
   it("regenerating the same draft does not recover the same money twice", async () => {
     state.data.hrAdvances = [single()];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 10 });
     await caller().payroll.generate({ year: 2026, month: 10 });
     expect(state.data.hrPayroll).toHaveLength(1);
@@ -394,6 +465,7 @@ describe("HRP-01 advance recovery is capped at earnings and the rest is carried"
   });
   it("the next month's payroll collects the carried balance and closes the advance", async () => {
     state.data.hrAdvances = [single({ totalPaid: 300_000, remainingAmount: 200_000 })];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 11 });
     const november = state.data.hrPayroll.find((row: any) => row.month === 11);
     expect(november).toMatchObject({ advancesDeducted: 200_000, netSalary: 100_000 });
@@ -402,6 +474,7 @@ describe("HRP-01 advance recovery is capped at earnings and the rest is carried"
   it("deductions and earnings are respected: penalties reduce what can be recovered", async () => {
     state.data.hrAdvances = [single({ amount: 100_000, remainingAmount: 100_000 })];
     state.data.hrRewardsPenalties = [{ id: "pen", storeId: "synthetic-store", employeeId: employee.id, payrollId: null, type: "penalty", amount: 250_000, date: "2026-10-05" }];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 10 });
     expect(state.data.hrPayroll[0]).toMatchObject({ deductions: 250_000, advancesDeducted: 50_000, netSalary: 0 });
     expect(state.data.hrAdvances[0]).toMatchObject({ status: "approved", totalPaid: 50_000, remainingAmount: 50_000 });
@@ -412,6 +485,7 @@ describe("HRP-01 advance recovery is capped at earnings and the rest is carried"
       { id: "i1", advanceId: "advance", installmentNumber: 1, amount: 400_000, dueDate: "2026-10-15", isPaid: false, payrollId: null },
       { id: "i2", advanceId: "advance", installmentNumber: 2, amount: 400_000, dueDate: "2026-11-15", isPaid: false, payrollId: null },
     ];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 10 });
     expect(state.data.hrPayroll[0]).toMatchObject({ advancesDeducted: 0, netSalary: 300_000 });
     expect(state.data.hrAdvanceInstallments[0]).toMatchObject({ isPaid: false, payrollId: null });
@@ -424,13 +498,15 @@ describe("HRP-01 advance recovery is capped at earnings and the rest is carried"
       { id: "i2", advanceId: "advance", installmentNumber: 2, amount: 120_000, dueDate: "2026-10-15", isPaid: false, payrollId: null },
       { id: "i3", advanceId: "advance", installmentNumber: 3, amount: 120_000, dueDate: "2026-11-15", isPaid: false, payrollId: null },
     ];
+    documentSeededFunding();
     await caller().payroll.generate({ year: 2026, month: 10 });
     expect(state.data.hrPayroll[0]).toMatchObject({ advancesDeducted: 240_000, netSalary: 60_000 });
     expect(state.data.hrAdvanceInstallments.map((row: any) => row.isPaid)).toEqual([true, true, false]);
     expect(state.data.hrAdvances[0]).toMatchObject({ status: "approved", totalPaid: 240_000, remainingAmount: 120_000 });
   });
   it("an advance in another currency is still rejected, never converted", async () => {
-    state.data.hrAdvances = [single({ currency: "USD", amount: 100 })];
+    state.data.hrAdvances = [single({ currency: "USD", amount: 100, remainingAmount: 100 })];
+    documentSeededFunding();
     await expect(caller().payroll.generate({ year: 2026, month: 10 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
   it("the pure planner never exceeds capacity and never goes negative", async () => {
@@ -445,8 +521,13 @@ describe("HRP-01 advance recovery is capped at earnings and the rest is carried"
 
 describe("HRP-05 manual installment repayment reaches the till and the journal", () => {
   const seed = (advanceExtra: Record<string, unknown> = {}) => {
-    state.data.hrAdvances = [{ id: "advance", storeId: "synthetic-store", employeeId: employee.id, status: "approved", amount: 100_000, currency: "IQD", totalPaid: 0, remainingAmount: 100_000, ...advanceExtra }];
-    state.data.hrAdvanceInstallments = [{ id: "installment", advanceId: "advance", installmentNumber: 1, amount: 50_000, isPaid: false, payrollId: null }];
+    state.data.hrAdvances = [{ id: "advance", storeId: "synthetic-store", employeeId: employee.id, status: "approved", amount: 100_000, currency: "IQD", numberOfInstallments: 2, totalPaid: 0, remainingAmount: 100_000, ...advanceExtra }];
+    const part = state.data.hrAdvances[0].amount / 2;
+    state.data.hrAdvanceInstallments = [
+      { id: "installment", advanceId: "advance", installmentNumber: 1, amount: part, dueDate: "2026-11-01", isPaid: false, payrollId: null },
+      { id: "installment-2", advanceId: "advance", installmentNumber: 2, amount: part, dueDate: "2026-12-01", isPaid: false, payrollId: null },
+    ];
+    documentSeededFunding();
   };
   it("records a cash-in till row and a debit journal entry, then marks the installment paid", async () => {
     seed();
@@ -457,9 +538,25 @@ describe("HRP-05 manual installment repayment reaches the till and the journal",
     expect(state.data.hrAdvanceInstallments[0]).toMatchObject({ isPaid: true, paidDate: "2026-11-25" });
     expect(state.data.hrAdvances[0]).toMatchObject({ totalPaid: 50_000, remainingAmount: 50_000 });
   });
+  it("refuses repayment without delivery evidence, then accepts the same complete funded loan", async () => {
+    seed();
+    state.data.xm_hr_advance_funding = [];
+    await expect(caller().installments.markPaid({ installmentId: "installment" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(state.cash).not.toHaveBeenCalled();
+    expect(state.journal).not.toHaveBeenCalled();
+    expect(state.data.hrAdvanceInstallments[0].isPaid).toBe(false);
+    expect(state.data.hrAdvances[0]).toMatchObject({ totalPaid: 0, remainingAmount: 100_000 });
+    documentSeededFunding();
+    await expect(caller().installments.markPaid({ installmentId: "installment" })).resolves.toEqual({ success: true });
+    expect(state.cash).toHaveBeenCalledTimes(1);
+    expect(state.journal).toHaveBeenCalledTimes(1);
+    expect(state.data.hrAdvanceInstallments[0].isPaid).toBe(true);
+    expect(state.data.hrAdvances[0]).toMatchObject({ totalPaid: 50_000, remainingAmount: 50_000 });
+  });
   it("keeps USD separate: a USD advance is received in USD only", async () => {
     seed({ currency: "USD", amount: 200, remainingAmount: 200 });
     state.data.hrAdvanceInstallments[0].amount = 50;
+    state.data.hrAdvanceInstallments[1].amount = 150;
     await caller().installments.markPaid({ installmentId: "installment" });
     expect(state.cash).toHaveBeenCalledWith(expect.objectContaining({ amountIQD: 0, amountUSD: 50, currency: "USD" }));
     expect(state.journal).toHaveBeenCalledWith(expect.objectContaining({ debitAmountIQD: 0, debitAmountUSD: 50 }));

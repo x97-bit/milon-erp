@@ -51,7 +51,10 @@ describe("export and Electron remediation", () => {
 
     expect(containsCode(main, "function isTrustedRenderer(event)"), "function isTrustedRenderer(event)").toBe(true);
     expect(containsCode(main, "event.sender !== mainWindow.webContents"), "event.sender !== mainWindow.webContents").toBe(true);
-    expect(containsCode(main, "new URL(senderUrl).origin === (isDev ? DEV_URL : PROD_URL)"), "new URL(senderUrl).origin === (isDev ? DEV_URL : PROD_URL)").toBe(true);
+    expect(containsCode(main, "const parsed = new URL(url)")).toBe(true);
+    expect(containsCode(main, "!parsed.username && !parsed.password && parsed.origin === APP_URL")).toBe(true);
+    expect(containsCode(main, "const APP_URL = nativeAcceptance?.origin ?? (isDev ? DEV_URL : PROD_URL)")).toBe(true);
+    expect(containsCode(main, "return isAppURL(senderUrl) && isAppURL(event.sender.getURL())")).toBe(true);
     expect(containsCode(main, "pendingBackupExports.set(sender.id, request)"), "pendingBackupExports.set(sender.id, request)").toBe(true);
     expect(containsCode(main, "const pending = pendingBackupExports.get(event.sender.id)"), "const pending = pendingBackupExports.get(event.sender.id)").toBe(true);
     expect(containsCode(main, "serializeBackupData(data)"), "serializeBackupData(data)").toBe(true);

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createSimpleMaintenanceSnapshot } from "../shared/simpleMaintenance";
+import { businessDate } from "../shared/businessDate";
 
 const mocks = vi.hoisted(() => ({
   queue: [] as unknown[][],
@@ -17,7 +18,9 @@ const mocks = vi.hoisted(() => ({
 
 function selectChain(): any {
   const chain: any = {};
-  chain.from = vi.fn(() => chain);
+  let table: unknown;
+  chain.from = vi.fn((selectedTable) => { table = selectedTable; return chain; });
+  chain.innerJoin = vi.fn(() => chain);
   chain.where = vi.fn((condition) => {
     mocks.whereConditions.push(condition);
     return chain;
@@ -30,11 +33,11 @@ function selectChain(): any {
     return chain;
   });
   chain.then = (resolve: any, reject: any) =>
-    Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+    Promise.resolve(table === schema.stores ? [{ id: "store-a" }] : mocks.queue.shift() || []).then(resolve, reject);
   return chain;
 }
 
-vi.mock("./db", () => ({
+vi.mock("./db", async () => ({
   db: {
     select: mocks.select,
     insert: mocks.insert,
@@ -45,6 +48,7 @@ vi.mock("./db", () => ({
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
   schema: {
+    stores: (await import("../drizzle/schema")).stores,
     externalMaintenance: {
       id: "repair.id",
       storeId: "repair.storeId",
@@ -74,6 +78,7 @@ vi.mock("./db", () => ({
       storeId: "event.store",
       maintenanceType: "event.type",
       maintenanceId: "event.repair",
+      eventType: "event.eventType",
       createdAt: "event.created",
     },
     inventory: {
@@ -109,7 +114,7 @@ vi.mock("./db", () => ({
       status: "debt.status",
       currency: "debt.currency",
     },
-    debtTransactions: { id: "debtTransaction.id" },
+    debtTransactions: { id: "debtTransaction.id", debtId: "debtTransaction.debtId", externalMaintenanceId: "debtTransaction.repair" },
     users: undefined,
     hrEmployees: undefined,
     subscriptions: { storeId: "subscription.store" },
@@ -152,10 +157,11 @@ vi.mock("./operationalAttribution", () => ({
     employeeId: "employee-a",
   })),
 }));
-vi.mock("./accountingPeriodGuard", () => ({
+vi.mock("./accountingPeriodGuard", async original => ({
+  ...await original<typeof import("./accountingPeriodGuard")>(),
   assertAccountingPeriodOpen: vi.fn(async () => undefined),
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: vi.fn(),
   addJournalEntry: vi.fn(),
   requireCashTransaction: vi.fn(),
@@ -166,6 +172,8 @@ vi.mock("./maintenanceWorkflow", () => ({
 }));
 
 const { externalMaintenanceRouter, maintenanceListRouter } = await import("./maintenanceRouter");
+const { schema } = await import("./db");
+const { appendMaintenanceEvent } = await import("./maintenanceWorkflow");
 
 const context = {
   req: {} as any,
@@ -347,7 +355,7 @@ describe("simple maintenance stock safety", () => {
   });
 
   it("requires maintenance-parts permission to unlink a frozen inventory selection", async () => {
-    queue([repair({ status: "received" })]);
+    queue([repair({ status: "received" })], []);
 
     await expect(
       caller({
@@ -406,6 +414,7 @@ describe("simple maintenance stock safety", () => {
   it("rejects an accessory selected during simple update without changing stock or recording a movement", async () => {
     queue(
       [repair({ status: "received" })],
+      [], // No existing service-deposit events.
       [{
         id: "accessory-a",
         storeId: "store-a",
@@ -503,15 +512,43 @@ describe("simple maintenance stock safety", () => {
         performedByEmployeeId: "employee-a",
       })
     );
+    const outboundMovements = mocks.values.mock.calls
+      .map(([row]) => row)
+      .filter(row => row?.movementType === "out");
+    expect(outboundMovements).toEqual([{
+      id: expect.any(String),
+      storeId: "store-a",
+      inventoryItemId: "part-a",
+      movementType: "out",
+      quantity: 2,
+      productName: "قطعة",
+      productType: "spare_part",
+      imei: null,
+      source: "inventory",
+      destination: "external_maintenance",
+      referenceType: "external_maintenance",
+      referenceId: "repair-a",
+      performedBy: "مالك المتجر",
+      performedByUserId: "owner-a",
+      performedByEmployeeId: "employee-a",
+      notes: "قطعة مستخدمة في صيانة مبسطة: Pixel",
+      movementDate: businessDate(),
+    }]);
 
+    const historicalRepair = repair({ status: "completed" });
     queue(
-      [repair({ status: "completed" })],
+      [historicalRepair],
+      [], // No service deposit to refund before restoring the consumed part.
+      [], // No persisted debt source.
+      [], // No delivery or technician settlement events.
+      [], // No part requests or outstanding part deposits.
       [{
         id: "consumption-a",
         externalMaintenanceId: "repair-a",
         inventoryId: "part-a",
         partName: "ملحق تاريخي",
         quantity: 2,
+        costDinar: 7_000,
       }],
       [{
         id: "part-a",
@@ -524,20 +561,76 @@ describe("simple maintenance stock safety", () => {
       }]
     );
     await expect(
-      caller().simpleCancel({ id: "repair-a", reason: "إلغاء العميل للصيانة" })
-    ).resolves.toMatchObject({ alreadyCancelled: false });
+      caller().simpleCancel({ id: "repair-a", reason: "إلغاء العميل للصيانة", returnedParts: [{ partId: "consumption-a", quantity: 2, confirmationReference: "signed-accessory-return-a" }] })
+    ).resolves.toMatchObject({
+      alreadyCancelled: false,
+      record: { ...historicalRepair, status: "cancelled", cancellationReason: "إلغاء العميل للصيانة" },
+    });
     expect(mocks.values).toHaveBeenCalledWith(
       expect.objectContaining({
         movementType: "in",
         quantity: 2,
         productName: "ملحق تاريخي",
         productType: "accessory",
-        referenceType: "external_maintenance",
+        referenceType: "maintenance_part_return",
         referenceId: "repair-a",
         performedByUserId: "owner-a",
         performedByEmployeeId: "employee-a",
       })
     );
+    const inboundMovements = mocks.values.mock.calls
+      .map(([row]) => row)
+      .filter(row => row?.movementType === "in");
+    expect(inboundMovements).toEqual([{
+      id: expect.any(String),
+      storeId: "store-a",
+      inventoryItemId: "part-a",
+      movementType: "in",
+      quantity: 2,
+      productName: "ملحق تاريخي",
+      productType: "accessory",
+      imei: null,
+      source: "external_maintenance",
+      destination: "inventory",
+      referenceType: "maintenance_part_return",
+      referenceId: "repair-a",
+      performedBy: "مالك المتجر",
+      performedByUserId: "owner-a",
+      performedByEmployeeId: "employee-a",
+      notes: "استرجاع فعلي للقطعة consumption-a — signed-accessory-return-a",
+      movementDate: businessDate(),
+    }]);
+    expect(mocks.set.mock.calls.map(([row]) => row).filter(row => "quantity" in row)).toEqual([
+      { quantity: 3, status: "in_stock" },
+      { quantity: 2, status: "in_stock" },
+    ]);
+    expect(mocks.set.mock.calls.map(([row]) => row).filter(row => row.status === "cancelled")).toEqual([{
+      status: "cancelled",
+      cancellationReason: "إلغاء العميل للصيانة",
+      cancelledAt: expect.any(Date),
+      cancelledByUserId: "owner-a",
+      cancelledByEmployeeId: "employee-a",
+    }]);
+    const cancellationEvents = vi.mocked(appendMaintenanceEvent).mock.calls
+      .map(([, event]) => event)
+      .filter(event => event.eventType === "simple_cancelled");
+    expect(cancellationEvents).toEqual([{
+      storeId: "store-a",
+      maintenanceType: "external",
+      maintenanceId: "repair-a",
+      eventType: "simple_cancelled",
+      fromStatus: "completed",
+      toStatus: "cancelled",
+      reason: "إلغاء العميل للصيانة",
+      metadata: {
+        returnedParts: [{ partId: "consumption-a", inventoryId: "part-a", quantity: 2, unitCostIqd: 7_000, confirmationReference: "signed-accessory-return-a" }],
+        repairRevenueIqd: 0,
+        diagnosticFeeIqd: 0,
+      },
+      performedByUserId: "owner-a",
+      performedByEmployeeId: "employee-a",
+    }]);
+    expect(mocks.remove).not.toHaveBeenCalled();
   });
 
   it("keeps the options contract backward compatible, searches only spare parts, and appends one eligible selected item", async () => {

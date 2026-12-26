@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queuedStatementTransport } from "./statementSqlTransport.mock";
 
 const mocks = vi.hoisted(() => ({
   selectQueue: [] as unknown[][],
@@ -6,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   whereCalls: [] as unknown[][],
 }));
 
+let transport: ReturnType<typeof queuedStatementTransport>;
 function selectChain(): any {
   const chain: any = {};
-  chain.from = vi.fn(() => chain);
+  let table = "";
+  chain.from = vi.fn((value: any) => { table = value?.__name ?? value?.[Symbol.for("drizzle:Name")] ?? (value?.id === "id" ? "suppliers" : "other"); return chain; });
   chain.innerJoin = vi.fn(() => chain);
   chain.where = vi.fn((...conditions) => {
     mocks.whereCalls.push(conditions);
@@ -16,13 +19,18 @@ function selectChain(): any {
   });
   chain.groupBy = vi.fn(() => chain);
   chain.orderBy = vi.fn(() => chain);
-  chain.limit = vi.fn(() => Promise.resolve(mocks.selectQueue.shift() || []));
-  chain.then = (resolve: any, reject: any) => Promise.resolve(mocks.selectQueue.shift() || []).then(resolve, reject);
+  chain.limit = vi.fn(() => chain);
+  chain.then = (resolve: any, reject: any) => Promise.resolve().then(() => {
+    const rows = transport.select(table) ?? mocks.selectQueue.shift() ?? [];
+    transport.selected(table, rows);
+    return rows;
+  }).then(resolve, reject);
   return chain;
 }
 
+vi.mock("../drizzle/rem24opening", () => ({ supplierOpeningProofs: { __name: "xm_supplier_opening_proofs", storeId: "openingStoreId", supplierId: "openingSupplierId" } }));
 vi.mock("./db", () => ({
-  db: { select: mocks.select },
+  db: { select: mocks.select, execute: (query: any) => transport.execute(query), transaction: (callback: any) => callback({ select: mocks.select, execute: (query: any) => transport.execute(query) }) },
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
   schema: {
@@ -44,6 +52,7 @@ vi.mock("./db", () => ({
     suppliers: { id: "id", storeId: "storeId", name: "name" },
     deliveryCompanies: { storeId: "storeId", pendingBalanceDinar: "pendingBalanceDinar" },
     subscriptions: { storeId: "storeId" },
+    auditLog: { id: "auditId", storeId: "auditStoreId", resource: "auditResource", action: "auditAction", resourceId: "auditResourceId" },
     cashRegisterTransactions: {
       storeId: "cashRegisterTransactions.storeId",
       transactionType: "cashRegisterTransactions.transactionType",
@@ -58,7 +67,7 @@ vi.mock("drizzle-orm", () => ({
   eq: vi.fn((...args) => ({ type: "eq", args })),
   and: vi.fn((...args) => ({ type: "and", args })),
   desc: vi.fn((value) => ({ type: "desc", value })),
-  sql: Object.assign(vi.fn((parts: TemplateStringsArray | string) => typeof parts === "string" ? parts : parts.join("?")), { join: vi.fn(() => "joined") }),
+  sql: Object.assign(vi.fn((strings: TemplateStringsArray, ...values: any[]) => ({ strings: Array.from(strings), values })), { join: (values: any[]) => values, raw: (text: string) => ({ strings: [text], values: [] }) }),
   sum: vi.fn(), count: vi.fn(), gte: vi.fn(), lte: vi.fn(), lt: vi.fn(), like: vi.fn(), or: vi.fn(), inArray: vi.fn(),
 }));
 
@@ -88,6 +97,7 @@ describe("accounting behavior for external maintenance delivery", () => {
     vi.clearAllMocks();
     mocks.selectQueue.length = 0;
     mocks.whereCalls.length = 0;
+    transport = queuedStatementTransport(mocks.selectQueue);
     mocks.select.mockImplementation(selectChain);
   });
 
@@ -187,6 +197,9 @@ describe("accounting behavior for external maintenance delivery", () => {
       [{ id: "supplier-a", name: "مورد" }],
       [{ id: "purchase-a", purchaseDate: "2026-09-01", name: "بطارية", priceIQD: 10_000, quantity: 2, imei: null }],
       [{ id: "payment-a", paymentDate: "2026-09-02", paymentCurrency: "IQD", amountOriginal: "5000", exchangeRateAtPayment: "0", reference: "REC-1" }],
+      [], // No payment reversals.
+      [], // No dated purchase corrections.
+      [], // No approved opening carry.
     );
     const caller = accountingRouter.createCaller(ownerContext);
     const ledger = await caller.statements.supplier({ supplierId: "supplier-a" });

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ queue: [] as unknown[][], locks: [] as string[], select: vi.fn(), insert: vi.fn(), values: vi.fn(), update: vi.fn(), set: vi.fn(), delete: vi.fn(), deleteWhere: vi.fn() }));
+const mocks = vi.hoisted(() => ({ queue: [] as unknown[][], locks: [] as string[], deletedTables: [] as unknown[], select: vi.fn(), insert: vi.fn(), values: vi.fn(), update: vi.fn(), set: vi.fn(), delete: vi.fn(), deleteWhere: vi.fn() }));
 function chain(): any {
   const result: any = {};
   result.from = vi.fn(() => result); result.where = vi.fn(() => result); result.limit = vi.fn(() => Promise.resolve(mocks.queue.shift() || []));
@@ -22,16 +22,17 @@ vi.mock("drizzle-orm", () => ({ eq: vi.fn(), ne: vi.fn(), and: vi.fn(), desc: vi
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(async () => undefined) }));
 const __cashMock = vi.hoisted(() => ({ cash: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: __cashMock.cash, addJournalEntry: vi.fn(), requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (__cashMock.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: __cashMock.cash, addJournalEntry: vi.fn(), requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (__cashMock.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 const { maintenanceListRouter } = await import("./maintenanceRouter");
+const { schema } = await import("./db");
 const context = { req: {} as any, res: {} as any, user: { userId: "owner-a", storeId: "store-a", role: "store_admin" as const, name: "مالك" } };
 
 describe("internal maintenance atomic workflow", () => {
   beforeEach(() => {
-    vi.clearAllMocks(); mocks.queue.length = 0; mocks.locks.length = 0; mocks.select.mockImplementation(chain);
+    vi.clearAllMocks(); mocks.queue.length = 0; mocks.locks.length = 0; mocks.deletedTables.length = 0; mocks.select.mockImplementation(chain);
     mocks.values.mockResolvedValue({ affectedRows: 1 }); mocks.insert.mockReturnValue({ values: mocks.values });
     mocks.set.mockReturnValue({ where: vi.fn().mockResolvedValue({ affectedRows: 1 }) }); mocks.update.mockReturnValue({ set: mocks.set });
-    mocks.deleteWhere.mockResolvedValue({ affectedRows: 1 }); mocks.delete.mockReturnValue({ where: mocks.deleteWhere });
+    mocks.deleteWhere.mockResolvedValue({ affectedRows: 1 }); mocks.delete.mockImplementation((table) => { mocks.deletedTables.push(table); return { where: mocks.deleteWhere }; });
   });
 
   it("adds a part only after validating same-store maintenance and stock, then logs consumption", async () => {
@@ -64,7 +65,7 @@ describe("internal maintenance atomic workflow", () => {
     expect(mocks.locks).toEqual(["update", "update", "update", "update", "update"]);
   });
 
-  it("deletes an active maintenance row atomically, restores its parts, and records the compensating movement", async () => {
+  it("archives an active maintenance row atomically, restores its parts, and records the compensating movement", async () => {
     mocks.queue.push(
       [{ id: "maintenance-a", storeId: "store-a", status: "in_progress", purchaseId: "purchase-a", inventoryId: null }],
       [{ id: "used-part-a", maintenanceId: "maintenance-a", inventoryId: "part-a", partName: "شاشة", quantity: 1, costDinar: 20_000 }],
@@ -79,6 +80,44 @@ describe("internal maintenance atomic workflow", () => {
       movementType: "in", referenceType: "maintenance_cancellation", referenceId: "maintenance-a",
     }));
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ eventType: "cancelled", reason: "إيقاف الصيانة قبل الإكمال" }));
-    expect(mocks.deleteWhere).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteWhere).toHaveBeenCalledTimes(1);
+    expect(mocks.deletedTables).toEqual([schema.maintenanceParts]);
+    expect(mocks.set).toHaveBeenCalledWith({ status: "cancelled", activePurchaseId: null });
+    expect(mocks.deletedTables).not.toContain(schema.maintenance);
+  });
+
+  it("keeps the cancelled maintenance row and archives its parts, with no second restoration on retry", async () => {
+    const record = { id: "maintenance-a", storeId: "store-a", status: "in_progress", purchaseId: "purchase-a", inventoryId: null };
+    const part = { id: "used-part-a", maintenanceId: record.id, inventoryId: "part-a", partName: "شاشة", quantity: 1, costDinar: 20_000 };
+    mocks.queue.push([record], [part], [{ id: "part-a", storeId: "store-a", name: "شاشة", quantity: 2, status: "in_stock", productType: "spare_part", imei: null }]);
+    const caller = maintenanceListRouter.createCaller(context);
+    await expect(caller.delete({ id: record.id, reason: "إيقاف الصيانة قبل الإكمال" })).resolves.toEqual({ success: true });
+    expect(mocks.set).toHaveBeenCalledWith({ status: "cancelled", activePurchaseId: null });
+    expect(mocks.deletedTables).toEqual([schema.maintenanceParts]);
+    expect(mocks.deletedTables).not.toContain(schema.maintenance);
+    const trash = mocks.values.mock.calls.find(([row]) => row?.itemType === "maintenance")?.[0];
+    expect(JSON.parse(trash.itemData)).toEqual(record);
+    expect(JSON.parse(trash.relatedData)).toEqual({ parts: [part] });
+    expect(mocks.locks).toEqual(["update", "update"]);
+    const beforeRetry = { values: mocks.values.mock.calls.length, updates: mocks.set.mock.calls.length, deletes: mocks.deleteWhere.mock.calls.length };
+    mocks.queue.push([{ ...record, status: "cancelled" }]);
+    await expect(caller.delete({ id: record.id, reason: "إيقاف الصيانة قبل الإكمال" })).resolves.toEqual({ success: true, alreadyCancelled: true });
+    expect(mocks.values).toHaveBeenCalledTimes(beforeRetry.values);
+    expect(mocks.set).toHaveBeenCalledTimes(beforeRetry.updates);
+    expect(mocks.deleteWhere).toHaveBeenCalledTimes(beforeRetry.deletes);
+    expect(mocks.values.mock.calls.filter(([row]) => row?.movementType === "in")).toHaveLength(1);
+  });
+
+  it("refuses internal cancellation when a consumed part is missing from the store, preserving the repair and consumption", async () => {
+    mocks.queue.push(
+      [{ id: "maintenance-a", storeId: "store-a", status: "in_progress", purchaseId: "purchase-a", inventoryId: null }],
+      [{ id: "used-part-a", maintenanceId: "maintenance-a", inventoryId: "missing-part", partName: "شاشة", quantity: 1, costDinar: 20_000 }],
+      [],
+    );
+    await expect(maintenanceListRouter.createCaller(context).delete({ id: "maintenance-a", reason: "إيقاف الصيانة قبل الإكمال" })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.deleteWhere).not.toHaveBeenCalled();
+    expect(mocks.set).not.toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+    expect(mocks.values.mock.calls.filter(([row]) => row?.movementType === "in")).toHaveLength(0);
   });
 });

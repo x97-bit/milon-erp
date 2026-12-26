@@ -6,7 +6,8 @@ const read = (relativePath: string) => readFileSync(new URL(relativePath, import
 describe("sales and inventory source contracts", () => {
   it("keeps the new-sale page on one server-authoritative inventory mutation", () => {
     const source = read("../client/src/pages/NewSale.tsx");
-    expect(source).toContain("await addEntryAsync(data)");
+    expect(source).toContain("await addEntryAsync(data, { throwOnError: true })");
+    expect(source.match(/await addEntryAsync\(/g)).toHaveLength(1);
     expect(source).not.toContain("markAsSold");
     expect(source).not.toContain("addEntry(data)");
   });

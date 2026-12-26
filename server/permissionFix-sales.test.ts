@@ -7,7 +7,7 @@ const read = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), "utf8");
 const homeSource = read("client/src/pages/Home.tsx");
 const salesTableSource = read("client/src/components/SalesTable.tsx");
-const salesFormSource = read("client/src/components/SalesForm.tsx");
+const salesFormSource = read("client/src/components/SalesForm.tsx") + read("client/src/hooks/v4containerSaleSubmission.ts");
 const salesRouterSource = read("server/salesRouter.ts");
 const returnsRouterSource = read("server/returnsRouter.ts");
 
@@ -42,7 +42,7 @@ describe("sales permission UI contract", () => {
       .split("const submitSale = async")[1]
       .split("// ── Keyboard")[0];
     expect(containsCode(submitSale, "if (!canAddSale) {"), "if (!canAddSale) {").toBe(true);
-    expect(containsCode(submitSale, "await onSubmit(formData, inventoryIds);"), "await onSubmit(formData, inventoryIds);").toBe(true);
+    expect(containsCode(read("client/src/hooks/v4containerSaleSubmission.ts"), "await onSubmit(formData, inventoryIds);"), "await onSubmit(formData, inventoryIds);").toBe(true);
     expect(containsCode(salesFormSource, "if (!canAddSale) {"), "if (!canAddSale) {").toBe(true);
     expect(containsCode(salesRouterSource, 'create: protectedProcedure.use(requirePermission("salesAdd"))'), 'create: protectedProcedure.use(requirePermission("salesAdd"))').toBe(true);
   });

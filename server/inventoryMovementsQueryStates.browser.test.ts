@@ -7,10 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mockState = vi.hoisted(() => ({
   list: { data: [] as unknown[], isLoading: false, isFetching: false, isError: false, refetch: vi.fn() },
   stats: { data: { weeklyIn: 0, weeklyOut: 0 }, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() },
+  writeOff: vi.fn(),
 }));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    permissions: { get: { useQuery: () => ({ data: { inventoryView: true, inventoryManage: false }, isLoading: false, isError: false, refetch: vi.fn() }) } },
+    inventory: { writeOff: { useMutation: () => ({ mutate: mockState.writeOff, isPending: false }) } },
     inventoryMovements: {
+      ledger: { useQuery: () => ({ data: undefined, isFetching: false, isError: false, refetch: vi.fn() }) },
       list: { useQuery: () => mockState.list },
       stats: { useQuery: () => mockState.stats },
     },
@@ -33,9 +37,11 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mockState.list = { data: [], isLoading: false, isFetching: false, isError: false, refetch: vi.fn() };
   mockState.stats = { data: { weeklyIn: 0, weeklyOut: 0 }, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() };
+  mockState.writeOff.mockClear();
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
+  expect(mockState.writeOff).not.toHaveBeenCalled();
   container?.remove();
   root = undefined;
   container = undefined;
@@ -69,10 +75,19 @@ describe("inventory movement request truth", () => {
   });
 
   it("conceals previously cached movement rows during a fresh server request", async () => {
-    mockState.list.data = [{ id: "synthetic", productName: "قديم", movementDate: "2026-10-04", quantity: 1 }];
+    const cachedProduct = "منتج السجل التجريبي المخزن مؤقتاً 104";
+    mockState.list.data = [{ id: "synthetic", productName: cachedProduct, movementDate: "2026-10-04", movementType: "in", quantity: 1 }];
     mockState.list.isFetching = true;
     await render();
-    expect(container?.textContent).not.toContain("قديم");
+    expect(container?.textContent).not.toContain(cachedProduct);
+    expect(container?.textContent).not.toContain("لا توجد حركات مسجلة");
+    expect(container?.textContent).toContain("جارٍ تحديث سجل الحركات");
+
+    mockState.list.isFetching = false;
+    await act(async () => root?.render(createElement(InventoryMovements)));
+    expect(container?.textContent).toContain(cachedProduct);
+    expect(container?.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(container?.querySelector('td[data-label="الكمية"] bdi')?.textContent).toBe("+1");
     expect(container?.textContent).not.toContain("لا توجد حركات مسجلة");
   });
 });

@@ -193,6 +193,8 @@ export function generateIntakeReceipt(item: any, settings: BusinessSettings): st
   const content = `
     ${headerHTML(settings, 'إيصال استلام صيانة', 'Maintenance Intake Receipt')}
 
+    ${trackingIdentityHTML(item.id)}
+
     <!-- Info Grid -->
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
       ${infoCardHTML('بيانات الإيصال', [
@@ -360,6 +362,8 @@ export function generateDeliveryReceipt(item: any, settings: BusinessSettings): 
 
   const content = `
     ${headerHTML(settings, 'فاتورة تسليم صيانة', 'Maintenance Delivery Invoice', '#166534')}
+
+    ${trackingIdentityHTML(item.id)}
 
     <!-- Info Grid -->
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
@@ -596,7 +600,7 @@ export function generateInternalInvoice(item: any, settings: BusinessSettings): 
             <td style="padding:9px 12px;font-size:14px;font-weight:700;text-align:center;direction:ltr;border-bottom:1px solid ${COLORS.border};">${new Intl.NumberFormat('en-US').format(totalCost)} IQD</td>
           </tr>
           <tr style="background:#eff6ff;">
-            <td style="padding:9px 12px;font-size:13px;font-weight:700;color:${COLORS.accent};border-bottom:1px solid ${COLORS.border};border-left:1px solid ${COLORS.border};">المبلغ المحصّل من الزبون</td>
+            <td style="padding:9px 12px;font-size:13px;font-weight:700;color:${COLORS.accent};border-bottom:1px solid ${COLORS.border};border-left:1px solid ${COLORS.border};">قيمة الخدمة (ليست إثبات قبض)</td>
             <td style="padding:9px 12px;font-size:14px;font-weight:700;text-align:center;direction:ltr;color:${COLORS.accent};border-bottom:1px solid ${COLORS.border};">${new Intl.NumberFormat('en-US').format(chargeAmount)} IQD</td>
           </tr>
           <tr style="background:${profit >= 0 ? '#f0fdf4' : '#fef2f2'};">
@@ -619,6 +623,18 @@ export function generateInternalInvoice(item: any, settings: BusinessSettings): 
 
 function safe(value: unknown): string {
   return String(value ?? "").replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char] || char);
+}
+
+/** The portal accepts the saved ID exactly, not the shortened invoice number. */
+function trackingIdentityHTML(id: unknown): string {
+  if (typeof id !== "string" || !id) return "";
+  return `<section data-repair-tracking style="border:1.5px solid ${COLORS.border};border-radius:8px;padding:12px 14px;margin-bottom:16px;break-inside:avoid;">
+    <div style="font-weight:800;">رمز التتبع الكامل / Tracking ID / کۆدی تەواوی بەدواداچوون</div>
+    <bdi data-repair-tracking-id dir="ltr" style="display:block;font-family:monospace;font-size:16px;font-weight:700;overflow-wrap:anywhere;word-break:break-all;">${safe(id)}</bdi>
+    <p lang="ar" dir="rtl">في صفحة تتبع الصيانة، أدخل هذا الرمز كاملًا وآخر 4 أرقام من هاتف الاستلام، وليس رقم الإيصال المختصر.</p>
+    <p lang="en" dir="ltr">On the repair tracking page, enter this full ID and the last 4 intake phone digits, not the shortened receipt number.</p>
+    <p lang="ckb" dir="rtl">لە پەڕەی بەدواداچوونی چاککردنەوە، ئەم کۆدە بە تەواوی و دوا 4 ژمارەی تەلەفۆنی کاتی وەرگرتن بنووسە، نەک ژمارەی کورتی پسووڵە.</p>
+  </section>`;
 }
 
 function jsonList(value: unknown): string[] {
@@ -738,6 +754,7 @@ export function generateSimpleMaintenanceReceipt(item: any, settings: BusinessSe
     </div><p style="margin-top:10px;padding-top:10px;border-top:1px solid ${COLORS.border};font-size:12px;color:${COLORS.textSecondary};">${delivery ? `طريقة الدفع: ${safe(methods[item.paymentMethod] || "محفوظة في السجل")}` : "طلب استلام — لم يسجّل تحصيل"}</p>
   </section>`;
   const content = `${headerHTML(safeSettings, delivery ? "إيصال تسليم صيانة" : "إيصال استلام صيانة", "MILON · Repair Receipt", COLORS.darkHeader)}
+    ${trackingIdentityHTML(item.id)}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
     ${infoCardHTML("بيانات الطلب", [{ label: "رقم الطلب", value: safe(reference), highlight: true }, { label: "تاريخ الاستلام", value: safe(dateEN(item.receivedDate)) }, ...(item.expectedCompletionDate ? [{ label: "الموعد المتوقع", value: safe(dateEN(item.expectedCompletionDate)) }] : [])])}
     ${infoCardHTML("الزبون والجهاز", [{ label: "اسم الزبون", value: safe(item.customerName), highlight: true }, { label: "رقم الهاتف", value: safe(item.customerPhone || "—") }, { label: "الجهاز", value: safe(item.deviceModel) }, ...(item.deviceImei ? [{ label: "IMEI", value: safe(item.deviceImei) }] : [])])}</div>
@@ -747,4 +764,34 @@ export function generateSimpleMaintenanceReceipt(item: any, settings: BusinessSe
     ${delivery ? termsHTML(["يُرجى فحص الجهاز والتأكد من عمله بشكل صحيح قبل المغادرة", "تسري مدة ضمان الصيانة وشروطها وفق ما هو مثبت في سجل الضمان أو الاتفاق المعتمد", "لا يشمل الضمان الأعطال الناتجة عن سوء الاستخدام أو السقوط أو الماء", "يُرجى الاحتفاظ بهذه الفاتورة كمرجع"]) : termsHTML(["يتم تحديد تكلفة الصيانة بعد الفحص وإبلاغ الزبون قبل البدء بالعمل", "المحل غير مسؤول عن أي بيانات مخزنة على الجهاز", "يجب استلام الجهاز خلال 30 يوم من تاريخ إكمال الصيانة", "الإيصال مطلوب عند استلام الجهاز", "لا يتم استرجاع المبلغ بعد إتمام الصيانة"])}
     ${signaturesHTML()}${footerHTML(safeSettings)}`;
   return wrapInvoice(content, `${delivery ? "تسليم" : "استلام"} صيانة - ${safe(reference)}`);
+}
+
+/** A payment document is distinct from the charge-only service receipt. */
+export function generateMaintenancePaymentReceipt(item: any, evidence: any, settings: BusinessSettings): string {
+  const safeSettings = { ...settings, storeNameArabic: safe(settings.storeNameArabic), storeNameEnglish: safe(settings.storeNameEnglish), phone: safe(settings.phone), address: safe(settings.address), storeNumber: safe(settings.storeNumber), logoUrl: safe(settings.logoUrl) };
+  const methods: Record<string, string> = { cash: "نقدي", card: "إلكتروني / بطاقة", credit: "آجل", mixed: "مختلط" };
+  const labels: Record<string, string> = { delivered: "إيصال تسوية وتسليم صيانة", service_deposit: "إيصال عربون خدمة", service_deposit_refund: "إيصال رد عربون خدمة", custody_released: "محضر رد جهاز غير مصلح" };
+  if (!labels[evidence?.eventType]) throw new Error("لا يوجد أثر مالي أو عهدة صالح للطباعة");
+  const lines: Array<{ label: string; value: string }> = [
+    { label: "مرجع الحدث", value: safe(evidence.id) },
+    { label: "العميل", value: safe(item.customerName) },
+    { label: "الجهاز", value: safe(item.deviceModel) },
+    { label: "التاريخ", value: safe(evidence.effectiveDate || evidence.createdAt || "محفوظ في السجل") },
+  ];
+  if (evidence.eventType === "delivered") {
+    const deposit = Number(evidence.depositApplied);
+    const total = Number(evidence.originalChargeAmount);
+    const collected = evidence.allocations ? Number(evidence.amountCollected) : evidence.paymentMethod === "credit" ? 0 : Number(evidence.amount);
+    const credit = evidence.creditAmount ?? (evidence.paymentMethod === "credit" ? Number(evidence.amount) : 0);
+    if (![deposit, total, collected, credit].every(v => Number.isSafeInteger(v) && v >= 0) || deposit + collected + credit !== total) throw new Error("مبالغ إيصال التسليم غير متصالحة");
+    lines.push({ label: "قيمة الخدمة", value: money(total) }, { label: "الوديعة المطبقة سابقاً", value: money(deposit) }, { label: "المقبوض عند التسليم", value: money(collected) }, { label: "المحول إلى ذمة", value: money(credit) });
+    for (const allocation of evidence.allocations || []) lines.push({ label: `قناة الدفع — ${safe(methods[allocation.paymentMethod] || allocation.paymentMethod)}`, value: money(allocation.amountIqd) });
+  } else if (evidence.eventType === "custody_released") {
+    lines.push({ label: "اسم المستلم", value: safe(evidence.recipientName) }, { label: "مرجع إقرار الاستلام", value: safe(evidence.confirmationReference) }, { label: "النتيجة", value: safe(evidence.outcome) }, { label: "إيراد إصلاح", value: money(0) });
+  } else {
+    if (!Number.isSafeInteger(evidence.amountIqd) || evidence.amountIqd <= 0 || !evidence.journalEntryId) throw new Error("إيصال العربون غير موثق");
+    lines.push({ label: "المبلغ", value: money(evidence.amountIqd) }, { label: "قناة الدفع", value: safe(methods[evidence.paymentMethod] || evidence.paymentMethod) }, { label: "مرجع الدفع", value: safe(evidence.paymentReference || evidence.cashTransactionId || "—") });
+  }
+  const content = `${headerHTML(safeSettings, labels[evidence.eventType], "MILON · Documented Payment / Custody", COLORS.darkHeader)}${trackingIdentityHTML(item.id)}${infoCardHTML("الأثر الموثق — لا ينشئ إيراداً إضافياً", lines)}${signaturesHTML()}${footerHTML(safeSettings)}`;
+  return wrapInvoice(content, safe(labels[evidence.eventType]));
 }

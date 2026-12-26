@@ -20,7 +20,11 @@ const emptyData: Record<string, unknown> = {
   "accounting.reports.period": undefined,
   "accounting.expenses.summary": [],
   "accounting.expenses.list": [],
-  "accounting.overview": undefined,
+  "accounting.overview": {
+    revenue: { total: 0, phonesUSD: 0 },
+    costs: { purchases: 0, accessories: 0, externalMaintenance: 0, expenses: 0 },
+    profit: { gross: 0, net: 0 }, counts: {}, returns: { count: 0 },
+  },
   "accounting.receivables": undefined,
   "accounting.periods.list": [],
   "debts.stats": {},
@@ -41,7 +45,10 @@ const fullPermissionSnapshot = Object.fromEntries(
   Object.keys(RESTRICTED_EMPLOYEE_PERMISSIONS).map((key) => [key, true]),
 ) as Record<string, boolean>;
 
+const zeroOverview = emptyData["accounting.overview"];
+const queryRetries = new Map<string, ReturnType<typeof vi.fn>>();
 function queryResult(path: string) {
+  if (!queryRetries.has(path)) queryRetries.set(path, vi.fn().mockResolvedValue({ data: emptyData[path] }));
   return {
     data: path === "permissions.get"
       ? { userId: "synthetic-empty-pages-owner", ...fullPermissionSnapshot }
@@ -51,7 +58,7 @@ function queryResult(path: string) {
     isFetching: false,
     isError: false,
     isSuccess: true,
-    refetch: vi.fn().mockResolvedValue({ data: emptyData[path] }),
+    refetch: queryRetries.get(path),
   };
 }
 
@@ -89,6 +96,8 @@ async function renderPage(component: React.ReactNode, width: number, path: strin
 beforeEach(() => {
   vi.stubGlobal("React", React);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  emptyData["accounting.overview"] = zeroOverview;
+  queryRetries.clear();
   sessionStorage.clear();
   sessionStorage.setItem("authOpenId", "synthetic-empty-pages-owner");
   sessionStorage.setItem("authRole", "user");
@@ -105,7 +114,9 @@ afterEach(async () => {
 describe.each([390, 1280])("actual empty pages at %ipx", (width) => {
   it("renders accounting and receivables guidance instead of a blank panel", async () => {
     await renderPage(createElement(Accounting), width, "/accounting");
-    expect(container?.textContent).toContain("لا توجد بيانات محاسبية لهذه الفترة");
+    expect(container?.textContent).toContain("الفترة المختارة بلا حركة مالية");
+    expect(container?.textContent).toContain("لا توجد مبيعات أو تكاليف أو مصروفات مسجلة");
+    expect(container?.querySelector('[data-accounting-report-failure]')).toBeNull();
     expect(container?.querySelector('a[href="/new-sale"]')).not.toBeNull();
 
     const receivablesTab = Array.from(container?.querySelectorAll("button") || []).find((button) => button.textContent?.includes("الذمم والتحصيل"));
@@ -115,6 +126,20 @@ describe.each([390, 1280])("actual empty pages at %ipx", (width) => {
     expect(container?.textContent).toContain("فترة التصدير لا تغيّر هذه الأرصدة");
     expect(container?.querySelector('a[href="/debts"]')).not.toBeNull();
     expect(container?.querySelector('a[href="/installments"]')).not.toBeNull();
+  });
+
+  it("treats a missing overview response as unavailable, not as an empty financial period", async () => {
+    emptyData["accounting.overview"] = undefined;
+    await renderPage(createElement(Accounting), width, "/accounting");
+    expect(container?.querySelector('[data-accounting-report-failure="accounting.overview"]')).not.toBeNull();
+    expect(container?.textContent).toContain("البيانات غير متاحة، وليست صفراً");
+    expect(container?.textContent).not.toContain("الفترة المختارة بلا حركة مالية");
+    expect(container?.textContent).not.toContain("0 IQD");
+    expect(container?.querySelector('a[href="/new-sale"]')).toBeNull();
+    const retry = Array.from(container!.querySelectorAll("button")).find(button => button.textContent?.includes("إعادة المحاولة"));
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    expect(queryRetries.get("accounting.overview")).toHaveBeenCalledTimes(1);
   });
 
   it("renders the actual report page empty guidance and next actions", async () => {

@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import { getTableName } from "drizzle-orm";
+import { customerStatementSqlResult, statementQuery } from "./statementSqlTransport.mock";
 
 const fixture = vi.hoisted(() => ({
-  select: vi.fn(), rows: {} as Record<string, any[]>, queries: [] as Array<{ sql: string; params: unknown[] }>,
+  select: vi.fn(), execute: vi.fn(), rows: {} as Record<string, any[]>, queries: [] as Array<{ sql: string; params: unknown[] }>,
 }));
 vi.mock("./db", async () => ({
-  db: { select: fixture.select }, schema: await import("../drizzle/schema"),
+  db: { select: fixture.select, execute: fixture.execute, transaction: (callback: any) => callback({ select: fixture.select, execute: fixture.execute }) }, schema: await import("../drizzle/schema"),
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn() }, CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./statementEngine", () => ({ statementUsesTiDB: async () => false }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(), parseCanonicalBusinessDate: (value: string) => value }));
 vi.mock("./accountingExport", () => ({ assembleConsolidatedAccountingExport: vi.fn() }));
 
@@ -84,6 +86,14 @@ beforeEach(() => {
     installment_payments: [receipt("receipt-a", "contract-a"), receipt("receipt-b", "contract-b"), receipt("receipt-h", "historical"), receipt("receipt-hl", "historical-linked"), receipt("receipt-foreign", "foreign-contract")],
     installment_transactions: [], user_permissions: [{ accountingView: false }],
   };
+  fixture.execute.mockImplementation(async (value: any) => {
+    const query = statementQuery(value); fixture.queries.push(query);
+    const installments = fixture.rows.installments.filter(row => row.storeId === storeId && query.params.includes(row.id));
+    const ids = new Set(installments.map(row => row.id));
+    return [customerStatementSqlResult(value, { debts: [], installments, debtHistory: [], debtCollections: [],
+      installmentHistory: fixture.rows.installment_transactions.filter(row => ids.has(row.installmentId)),
+      installmentCollections: fixture.rows.installment_payments.filter(row => ids.has(row.installmentId)).map(payment => ({ payment })) }), []];
+  });
   fixture.select.mockImplementation((selection?: any) => {
     const builder = drizzle.mock().select(selection);
     const original = builder.from.bind(builder);
@@ -108,11 +118,14 @@ describe("profiled installment statement identity (no SQL connection)", () => {
     expect(b.closingBalance).toBe(180);
     expect(a.entries.map(e => e.id)).toEqual(["installment-contract-a", "installment-payment-receipt-a"]);
     expect(b.entries.map(e => e.referenceId)).toEqual(["contract-b", "contract-b"]);
-    const payment = fixture.queries.find(q => q.sql.includes(" from `installment_payments`"))!;
-    expect(payment.sql).toContain("`installments`.`store_id` = ?");
+    const payment = fixture.queries.find(q => q.sql.includes("AS periodRunning"))!;
+    expect(payment.sql).toContain("i.store_id = ?");
     expect(payment.sql).not.toContain("customer_name` =");
     expect(payment.sql).not.toContain("join `sales`");
-    expect(payment.params).toEqual([storeId, "contract-a"]);
+    expect(payment.params).toContain(storeId);
+    expect(payment.params).toContain("contract-a");
+    expect(payment.params).not.toContain("contract-b");
+    expect(payment.sql).toContain("LIMIT 201 OFFSET 0");
   });
 
   it("uses five fixed SQL aggregates, one grouped link per contract, and no duplicated monetary joins", async () => {
@@ -168,9 +181,11 @@ describe("profiled installment statement identity (no SQL connection)", () => {
     const result = await caller().customer({ customerProfileId: "a", dateFrom: "2026-12-02", dateTo: "2026-12-02" });
     expect(result).toMatchObject({ openingBalance: 100, closingBalance: 80, currentBalance: 70, auditStatus: "review", warnings: [{code:"remaining_evidence_mismatch",amount:10,currency:"IQD",referenceId:"contract-a"}] });
     expect(result.entries.map(e => e.id)).toEqual(["installment-payment-receipt-a"]);
-    const history = fixture.queries.find(q => q.sql.includes(" from `installment_transactions`"))!;
-    expect(history.sql).toContain("`installment_transactions`.`installment_id` in (?)");
-    expect(history.params).toEqual(["contract-a"]);
+    const history = fixture.queries.find(q => q.sql.includes("AS periodRunning"))!;
+    expect(history.sql).toContain("installment_transactions h JOIN installments i ON i.id = h.installment_id");
+    expect(history.sql).toContain("i.store_id = ? AND i.id IN (?)");
+    expect(history.params).toContain("contract-a");
+    expect(history.params).not.toContain("contract-b");
   });
 
   it.each(["a", "b", null])("rejects ambiguous sale references even for same owner or historical claimant (%s)", async second => {

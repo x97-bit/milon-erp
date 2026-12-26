@@ -20,7 +20,7 @@ function chain(): any {
   return result;
 }
 vi.mock("./db", () => ({
-  db: { select: mocks.select, insert: mocks.insert, update: mocks.update, transaction: vi.fn(async (callback: any) => callback({ select: mocks.select, insert: mocks.insert, update: mocks.update, execute: mocks.execute })) },
+  db: { select: mocks.select, insert: mocks.insert, update: mocks.update, transaction: vi.fn(async (callback: any) => callback({ rollback: (): never => { throw new Error("synthetic transaction rolled back"); }, select: mocks.select, insert: mocks.insert, update: mocks.update, execute: mocks.execute })) },
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) }, CACHE_TTL: { SUBSCRIPTION: 60_000 },
   schema: {
     stores: { id: "id" },
@@ -62,7 +62,7 @@ describe("cash register atomic operations", () => {
   });
 
   it("writes deposit cash movement and its linked journal entry in one transaction", async () => {
-    queue([{ id: "store-a" }], [openSession], [{ seq: 3 }], [{ lastSequence: 4 }]);
+    queue([{ id: "store-a" }], [openSession], [openSession], [{ seq: 3 }], [{ lastSequence: 4 }]);
     const caller = cashRegisterRouter.createCaller(context);
     await expect(caller.deposit({ amountIQD: 5_000, description: "إيداع اختبار" })).resolves.toMatchObject({ success: true, sessionId: "cash-a", cashTransactionId: expect.any(String), journalEntryId: expect.any(String) });
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ transactionType: "deposit", direction: "in", amountIQD: 5_000 }));
@@ -72,14 +72,18 @@ describe("cash register atomic operations", () => {
       effectiveDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       executor: expect.anything(),
     }));
+    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ entryType: "deposit", entryDate: openSession.sessionDate }));
+    expect(mocks.queue).toHaveLength(0);
   });
 
   it("writes withdrawal cash movement and its linked journal entry in one transaction", async () => {
-    queue([{ id: "store-a" }], [openSession], [{ seq: 4 }], [{ lastSequence: 5 }]);
+    queue([{ id: "store-a" }], [openSession], [openSession], [{ seq: 4 }], [{ lastSequence: 5 }]);
     const caller = cashRegisterRouter.createCaller(context);
     await expect(caller.withdraw({ amountIQD: 3_000, description: "سحب اختبار" })).resolves.toMatchObject({ success: true, sessionId: "cash-a" });
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ transactionType: "withdrawal", direction: "out", amountIQD: 3_000 }));
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ entryType: "withdrawal", referenceType: "cash_transaction" }));
+    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ entryType: "withdrawal", entryDate: openSession.sessionDate }));
+    expect(mocks.queue).toHaveLength(0);
   });
 
   it("reverses a manual deposit rather than deleting the source cash movement", async () => {

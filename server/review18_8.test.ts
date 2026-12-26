@@ -49,7 +49,7 @@ vi.mock("drizzle-orm", async (original) => ({
   inArray: (...args: any[]) => ({ type: "inArray", args }),
   desc: (value: any) => ({ type: "desc", value }),
 }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), assertSalesTillOpen: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), assertSalesTillOpen: vi.fn(), requireCashTransaction: vi.fn() }));
 
 import { useSalesStore } from "@/hooks/useSalesStore";
 import { Invoice } from "@/components/Invoice";

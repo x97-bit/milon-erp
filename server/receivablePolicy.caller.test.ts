@@ -17,7 +17,7 @@ vi.mock("./trpc", async () => {
 });
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => ({ next }: any) => next() }));
 vi.mock("./db", async () => ({ db: { select: state.select }, schema: await import("../drizzle/schema") }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), getLiveTillBalance: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), getLiveTillBalance: vi.fn(), requireCashTransaction: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(), parseCanonicalBusinessDate: vi.fn() }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: vi.fn() }));
 vi.mock("./customerStatement", () => ({ buildCustomerStatement: vi.fn() }));

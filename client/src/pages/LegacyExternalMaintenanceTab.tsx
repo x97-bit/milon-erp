@@ -109,9 +109,14 @@ import { MaintenanceDiagnosisEstimatePanel, type MaintenanceDiagnosisIntake } fr
 import { maintenanceWorkflowCue, type WorkflowCueTone } from "@/lib/maintenanceDiagnosis";
 import { MaintenancePartsQaPanel } from "@/components/maintenance/MaintenancePartsQaPanel";
 import { MaintenanceEngagementPanel } from "@/components/maintenance/MaintenanceEngagementPanel";
+import { MaintenanceCancellationParts, useCancellationPartConfirmation } from "@/components/maintenance/MaintenanceCancellationParts";
+import { MaintenanceFinancialPanel } from "@/components/maintenance/MaintenanceFinancialPanel";
 import { MaintenanceSlaPanel } from "@/components/maintenance/MaintenanceSlaPanel";
 import { MaintenanceKpiCard, MaintenanceListState, MaintenanceQueueHeader, maintenanceHeaderActionClass, maintenanceHeaderBadgeClass } from "@/components/maintenance/MaintenanceWorkspaceUi";
 import { businessDate } from "@shared/businessDate";
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
 
 const parseIntakeAccessories = (value: string) => value.split(/[,،\n]/).map(item => item.trim()).filter(Boolean).slice(0, 20);
 
@@ -190,6 +195,7 @@ function WorkflowCueButton({ status, estimate, compact, onOpen }: {
 export default function LegacyExternalMaintenanceTab({ initialSearch = "", initialRecordId = null }: { initialSearch?: string; initialRecordId?: string | null }) {
   const uiCopy = useDisplayCopy();
   const { text, isRtl } = useWorkspaceLanguage();
+  const utils=trpc.useUtils();
   const editTriggerRef = useRef<HTMLElement | null>(null);
   const deliveryLock = useRef(false);
   const completionLock = useRef(false);
@@ -207,9 +213,21 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
   const [completeId, setCompleteId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [cancellationReason, setCancellationReason] = useState("");
+  const cancellationParts = useCancellationPartConfirmation(deleteId);
+  const cancellationKey = useRef({ fingerprint: "", requestId: "" });
   const [deliverAllConfirm, setDeliverAllConfirm] = useState<{ ids: string[]; count: number; totalAmount: number; customerName: string } | null>(null);
   const [deliverPaymentMethod, setDeliverPaymentMethod] = useState<"cash" | "card" | "credit">("cash");
   const [deliverSingleConfirm, setDeliverSingleConfirm] = useState<{ id: string; deviceModel: string; chargeAmount: number } | null>(null);
+  const bankEnabled=useV5BankEnabled();
+  const [deliveryBank,setDeliveryBank]=useState<BankDocumentSelection>();
+  const deliveryIntent=useRef({fingerprint:"",requestId:""});
+  const deliverySelection=(ids:string[])=>{
+    const bank=bankEnabled && deliverPaymentMethod === "card" ? deliveryBank : undefined;
+    if(bankEnabled) { const problem=bankSelectionProblem(deliverPaymentMethod,"IQD",bank,deliverPaymentMethod === "card"); if(problem) { setDeliveryError(problem); return null; } }
+    const fingerprint=JSON.stringify({ids:ids.slice().sort(),method:deliverPaymentMethod,bank});
+    if(deliveryIntent.current.fingerprint!==fingerprint) deliveryIntent.current={fingerprint,requestId:crypto.randomUUID()};
+    return {...(bankEnabled?{requestId:deliveryIntent.current.requestId}:{}),...(bank?{bank}:{})};
+  };
   const [statsMonth, setStatsMonth] = useState<string>(""); // "" = all time, "YYYY-MM" = specific month
   const [extPage, setExtPage] = useState(1);
   const [extPageLimit] = useState(50);
@@ -390,6 +408,8 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
       setDeliverSingleConfirm(null);
       setDeliverPaymentMethod("cash");
       setDeliveryError("");
+      setDeliveryBank(undefined); deliveryIntent.current={fingerprint:"",requestId:""};
+      if(bankEnabled) void utils.v2bank.invalidate();
     },
     onError: (err) => { setDeliveryError(err.message); toast.error(err.message); },
     onSettled: () => { deliveryLock.current = false; },
@@ -403,6 +423,8 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
       setDeliverAllConfirm(null);
       setDeliverPaymentMethod("cash");
       setDeliveryError("");
+      setDeliveryBank(undefined); deliveryIntent.current={fingerprint:"",requestId:""};
+      if(bankEnabled) void utils.v2bank.invalidate();
     },
     onError: (err) => { setDeliveryError(err.message); toast.error(err.message); },
     onSettled: () => { deliveryLock.current = false; },
@@ -412,6 +434,7 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
     onSuccess: () => {
       toast.success(uiCopy("تم إلغاء طلب الصيانة مع حفظ السجل واستعادة القطع"));
       refetch();
+      cancellationKey.current = { fingerprint: "", requestId: "" };
       setDeleteId(null);
       setCancellationReason("");
     },
@@ -869,7 +892,7 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
           </div>
         </div>
         {Number(profitStats?.missingCostCount || 0) > 0 && <p role="status" className="mt-3 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">{uiCopy("يوجد ")}{profitStats?.missingCostCount}{uiCopy(" طلب بكلفة قطعة غير مسجلة. مبلغ الزبون محفوظ، لكن الربح المعروض ليس نهائياً حتى توثيق الكلفة الفعلية.")}</p>}
-        {profitStatsError ? <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{uiCopy("تعذر تحميل الملخص المالي. ")}<button className="font-bold underline" onClick={() => void refetchProfitStats()}>{uiCopy("إعادة المحاولة")}</button></div> : <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4"><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("جاهز للتسليم")}</p><p className="mt-1 font-black tabular-nums">{profitStatsLoading ? "—" : uiCopy`${Number(profitStats?.completed?.revenue || 0).toLocaleString("en-US")} د.ع`}</p></div><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("مُحصّل بالتسليم")}</p><p className="mt-1 font-black tabular-nums">{profitStatsLoading ? "—" : uiCopy`${Number(profitStats?.delivered?.revenue || 0).toLocaleString("en-US")} د.ع`}</p></div><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("إجمالي الربح")}</p><p className="mt-1 font-black tabular-nums text-emerald-700 dark:text-emerald-300">{profitStatsLoading ? "—" : profitStats?.totalProfit === null ? uiCopy("غير مكتمل") : uiCopy`${Number(profitStats?.totalProfit || 0).toLocaleString("en-US")} د.ع`}</p></div><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("طلبات مكتملة")}</p><p className="mt-1 font-black tabular-nums">{profitStatsLoading ? "—" : Number(profitStats?.completedCount || 0).toLocaleString("en-US")}</p></div></div>}
+        {profitStatsError ? <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{uiCopy("تعذر تحميل الملخص المالي. ")}<button className="font-bold underline" onClick={() => void refetchProfitStats()}>{uiCopy("إعادة المحاولة")}</button></div> : <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4"><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("جاهز للتسليم")}</p><p className="mt-1 font-black tabular-nums">{profitStatsLoading ? "—" : uiCopy`${Number(profitStats?.completed?.revenue || 0).toLocaleString("en-US")} د.ع`}</p></div><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("إيراد خدمات مسلّمة (يشمل الآجل)")}</p><p className="mt-1 font-black tabular-nums">{profitStatsLoading ? "—" : uiCopy`${Number(profitStats?.delivered?.revenue || 0).toLocaleString("en-US")} د.ع`}</p></div><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("إجمالي الربح")}</p><p className="mt-1 font-black tabular-nums text-emerald-700 dark:text-emerald-300">{profitStatsLoading ? "—" : profitStats?.totalProfit === null ? uiCopy("غير مكتمل") : uiCopy`${Number(profitStats?.totalProfit || 0).toLocaleString("en-US")} د.ع`}</p></div><div className="rounded-xl bg-muted/40 p-3"><p className="text-xs text-muted-foreground">{uiCopy("طلبات مكتملة")}</p><p className="mt-1 font-black tabular-nums">{profitStatsLoading ? "—" : Number(profitStats?.completedCount || 0).toLocaleString("en-US")}</p></div></div>}
       </section>
       </details>
 
@@ -1781,6 +1804,7 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
               </div>
               <div className="rounded-xl border p-3 text-sm"><span className="font-medium">{uiCopy("الملحقات:")}</span> {accessories.length ? accessories.join("، ") : uiCopy("لا توجد ملحقات مسجلة")}</div>
               {inspected.intakeNotes && <div className="rounded-xl border p-3 text-sm"><span className="font-medium">{uiCopy("ملاحظات الحالة:")}</span> {inspected.intakeNotes}</div>}
+              <MaintenanceFinancialPanel id={inspected.id} status={inspected.status} record={inspected} onChanged={() => { void refetch(); }} />
               <div>
                 <h4 className="mb-2 flex items-center gap-2 font-medium"><Camera className="h-4 w-4" />{uiCopy(" صور الاستلام")}</h4>
                 {inspectionPhotosLoading ? <TableSkeleton rows={2} columns={2} /> : inspectionPhotos.length ? <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{inspectionPhotos.map((photo: any) => <Button key={photo.id} type="button" variant="outline" className="h-auto min-h-16 flex-col text-xs" onClick={() => setPreviewPhotoId(photo.id)}><Camera className="mb-1 h-5 w-5" />{Math.max(1, Math.round(photo.sizeBytes / 1024))} KB</Button>)}</div> : <p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{uiCopy("لا توجد صور استلام لهذا الجهاز.")}</p>}
@@ -1877,7 +1901,7 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-600">
               <Trash2 className="w-5 h-5" />{uiCopy("إلغاء طلب الصيانة")}</AlertDialogTitle>
-            <AlertDialogDescription className="text-right">{uiCopy("سيبقى الطلب محفوظاً في سجل التدقيق، وتُعاد قطع الغيار المصروفة إلى المخزون تلقائياً. اكتب سبباً واضحاً للإلغاء.")}</AlertDialogDescription>
+            <AlertDialogDescription className="text-right">{text("سيبقى الطلب محفوظاً. لا تعاد قطعة للمخزون إلا بإثبات استرجاع فعلي. رد عهدة الجهاز إجراء مستقل، ولا تضاف رسوم تشخيص تلقائياً.", "The request remains archived. Parts return to stock only with physical return evidence. Custody release is separate and adds no automatic diagnosis fee.")}</AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-2">
             <Label htmlFor="maintenance-cancellation-reason">{uiCopy("سبب الإلغاء")}</Label>
@@ -1891,14 +1915,21 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
               maxLength={500}
             />
             <p className="text-xs text-muted-foreground">{uiCopy("خمسة أحرف على الأقل — لا يمكن إلغاء طلب مسلّم.")}</p>
+            <MaintenanceCancellationParts review={cancellationParts} />
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel className="rounded-xl">{uiCopy("إلغاء")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deleteId && deleteMutation.mutate({ id: deleteId, reason: cancellationReason.trim() })}
-              disabled={cancellationReason.trim().length < 5 || deleteMutation.isPending}
+            <Button
+              onClick={() => {
+                if (!deleteId || !cancellationParts.ready || deleteMutation.isPending) return;
+                const payload = { id: deleteId, reason: cancellationReason.trim(), returnedParts: cancellationParts.returnedParts };
+                const fingerprint = JSON.stringify(payload);
+                if (cancellationKey.current.fingerprint !== fingerprint) cancellationKey.current = { fingerprint, requestId: crypto.randomUUID() };
+                deleteMutation.mutate({ ...payload, requestId: cancellationKey.current.requestId });
+              }}
+              disabled={cancellationReason.trim().length < 5 || deleteMutation.isPending || !cancellationParts.ready}
               className="bg-red-600 hover:bg-red-700 text-white rounded-xl"
-            >{uiCopy("تأكيد إلغاء الطلب")}</AlertDialogAction>
+            >{uiCopy("تأكيد إلغاء الطلب")}</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1963,6 +1994,7 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {bankEnabled && deliverPaymentMethod === "card" && <BankDocumentControl enabled={permissions.accountingManage} disabled={deliverMutation.isPending} currency="IQD" paymentMethod="card" value={deliveryBank} onChange={setDeliveryBank} required />}
           {deliveryError && <p role="alert" className="milon-v8-state milon-v8-status--danger break-words">{deliveryError}</p>}
           <AlertDialogFooter className="milon-v8-dialog-footer flex gap-2 sm:gap-2">
             <AlertDialogCancel disabled={deliverMutation.isPending} className="rounded-xl">{text("إلغاء", "Cancel")}</AlertDialogCancel>
@@ -1971,9 +2003,10 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
               onClick={(event) => {
                 event.preventDefault();
                 if (deliverSingleConfirm && !deliveryLock.current && !deliverMutation.isPending) {
+                  const selection=deliverySelection([deliverSingleConfirm.id]); if(!selection) return;
                   deliveryLock.current = true;
                   setDeliveryError("");
-                  deliverMutation.mutate({ id: deliverSingleConfirm.id, paymentMethod: deliverPaymentMethod });
+                  deliverMutation.mutate({ id: deliverSingleConfirm.id, paymentMethod: deliverPaymentMethod, ...selection });
                 }
               }}
               className="bg-primary hover:bg-primary/90 text-white rounded-xl"
@@ -2049,6 +2082,7 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {bankEnabled && deliverPaymentMethod === "card" && <BankDocumentControl enabled={permissions.accountingManage} disabled={deliverAllMutation.isPending} currency="IQD" paymentMethod="card" value={deliveryBank} onChange={setDeliveryBank} required />}
           {deliveryError && <p role="alert" className="milon-v8-state milon-v8-status--danger break-words">{deliveryError}</p>}
           <AlertDialogFooter className="milon-v8-dialog-footer flex gap-2 sm:gap-2">
             <AlertDialogCancel disabled={deliverAllMutation.isPending} className="rounded-xl">{text("إلغاء", "Cancel")}</AlertDialogCancel>
@@ -2057,9 +2091,10 @@ export default function LegacyExternalMaintenanceTab({ initialSearch = "", initi
               onClick={(event) => {
                 event.preventDefault();
                 if (deliverAllConfirm && !deliveryLock.current && !deliverAllMutation.isPending) {
+                  const selection=deliverySelection(deliverAllConfirm.ids); if(!selection) return;
                   deliveryLock.current = true;
                   setDeliveryError("");
-                  deliverAllMutation.mutate({ ids: deliverAllConfirm.ids, paymentMethod: deliverPaymentMethod });
+                  deliverAllMutation.mutate({ ids: deliverAllConfirm.ids, paymentMethod: deliverPaymentMethod, ...selection });
                 }
               }}
               className="bg-primary hover:bg-primary/90 text-white rounded-xl"

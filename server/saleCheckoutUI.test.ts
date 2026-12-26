@@ -10,12 +10,15 @@ const state = vi.hoisted(() => ({
   gate: "open", canViewDebts: true,
   accountLoading: false, accountError: false,
   accounts: [] as unknown[], queryInputs: [] as unknown[],
+  receiptStatus: vi.fn(),
 }));
 vi.mock("@/hooks/usePermissions", () => ({
   usePermissions: () => ({ isAdmin: true, isLoading: false, permissions: { salesAdd: true }, canView: (page: string) => page !== "debts" || state.canViewDebts }),
 }));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({ client: { sales: { receiptStatus: { query: state.receiptStatus } } } }),
+    unified: { capabilities: { useQuery: () => ({data: { enabled:false }}) }, search: { useQuery: (_: unknown, options:{enabled:boolean}) => { if(options.enabled) throw Error('unified search must stay off'); return {}; } } },
     customerDirectory: { availability: { useQuery: () => ({ data: { enabled: true, workflow: true }, isLoading: false, isError: false, refetch: vi.fn() }) } },
     customerView: { balance: { useQuery: () => ({ data: { remaining: 250000, version: "v1" }, refetch: async () => ({ data: { remaining: 250000, version: "v1" } }) }) } },
     inventory: { listAvailable: { useQuery: () => ({ data: [{ id: "stock-1", name: "Test charger", productType: "accessory", barcode: "6900001", quantity: 5, reservedQuantity: 1, salePriceDinar: 25000, purchasePriceDinar: 15000 }], isLoading: false, isError: false, refetch: () => Promise.resolve() }) } },
@@ -44,7 +47,7 @@ vi.mock("@/components/sales/pos/PosCustomerPicker", () => ({
 }));
 import { WorkspaceLocaleProvider, WORKSPACE_LOCALE_KEY } from "@/contexts/WorkspaceLocale";
 import { SalesForm, type SaleSubmitResult } from "@/components/SalesForm";
-import { buildSalesCreatePayload } from "@/hooks/useSalesStore";
+import { buildSalesCreatePayload, saleCustomerDisplayName } from "@/hooks/useSalesStore";
 import { saleNeedsPaymentReference } from "../shared/saleRules";
 import type { SalesFormData } from "@/types/sales";
 
@@ -82,6 +85,7 @@ beforeEach(() => {
   Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
   state.language = "en"; state.gate = "open"; state.canViewDebts = true;
   state.accountLoading = false; state.accountError = false; state.accounts = []; state.queryInputs = [];
+  state.receiptStatus.mockReset().mockResolvedValue({ state: "missing" });
   submit = vi.fn(() => false);
   sessionStorage.setItem("authDisplayName", "Synthetic cashier");
 });
@@ -94,7 +98,12 @@ describe("Workflow POS UI with synthetic transport", () => {
   async function basket() { await render(); await input("#pos-q", "6900001"); await press("Enter", q("#pos-q")); }
   it("defaults fully paid sale to guest without name entry and forwards explicit guest state", async () => {
     await basket(); expect(document.querySelector("#pos-cust")).toBeNull(); await review(); await confirm();
-    expect(submit.mock.calls[0][0]).toMatchObject({ guest: true, customerName: "Walk-in guest", customerProfileId: undefined });
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0][0]).toMatchObject({ guest: true, customerName: "", customerProfileId: undefined });
+    expect(saleCustomerDisplayName(submit.mock.calls[0][0], "en")).toBe("Walk-in guest");
+    expect(saleCustomerDisplayName(submit.mock.calls[0][0], "ar")).toBe("زبون نقدي بدون اسم");
+    expect(saleCustomerDisplayName({ guest: false, customerName: "Walk-in guest" }, "ar")).toBe("Walk-in guest");
+    expect(saleCustomerDisplayName({ guest: true, customerName: "Named recipient" }, "ar")).toBe("Named recipient");
     expect(submit.mock.calls[0][0].requestId).toMatch(/^[a-f0-9-]{36}$/);
   });
   it("does not silently convert unselected typed search into a guest, but allows deliberate guest choice", async () => {
@@ -111,9 +120,34 @@ describe("Workflow POS UI with synthetic transport", () => {
     await basket(); await click(button("Select saved customer")); await input("#pos-stype", "partial"); await input("#pos-paid-now", "10000");
     expect(document.querySelector("[data-testid=customer-picker]")).toBeNull(); expect(q("[data-testid=customer-card]")).toBeTruthy();
     await review(); expect(q("[data-testid=pos-customer-balance-preview]").textContent).toContain("265,000 IQD");
-    await confirm(); await confirm(); expect(submit).toHaveBeenCalledTimes(2);
+    await confirm();
+    expect(document.querySelector("[data-testid=pos-review-dialog]")).toBeNull();
+    expect(q("[data-testid=pos-pending-recovery]")).toBeTruthy();
+    await review(); expect(submit).toHaveBeenCalledTimes(1);
+    await click(button("Retry the saved attempt", q("[data-testid=pos-pending-recovery]")));
+    expect(state.receiptStatus).toHaveBeenCalledTimes(1);
+    expect(state.receiptStatus).toHaveBeenCalledWith(buildSalesCreatePayload(submit.mock.calls[0][0]));
+    expect(submit).toHaveBeenCalledTimes(2);
     expect(submit.mock.calls[0][0]).toMatchObject({ guest: false, customerProfileId: "profile-a", customerBalanceVersion: "v1" });
     expect(submit.mock.calls[0][0].requestId).toBe(submit.mock.calls[1][0].requestId);
+    expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+  });
+  it("acknowledges a committed pending receipt without submitting the sale a second time", async () => {
+    await basket(); await review(); await confirm();
+    state.receiptStatus.mockResolvedValueOnce({ state: "committed", result: { id: "sale-1", invoiceNumber: "SN-1" } });
+    await click(button("Retry the saved attempt", q("[data-testid=pos-pending-recovery]")));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(state.receiptStatus).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-testid=pos-pending-recovery]")).toBeNull();
+    expect(q("[data-testid=pos-recovery-result]").textContent).toContain("SN-1");
+  });
+  it("retains a pending receipt and never resends when its status lookup fails", async () => {
+    await basket(); await review(); await confirm();
+    state.receiptStatus.mockRejectedValueOnce(new Error("offline"));
+    await click(button("Retry the saved attempt", q("[data-testid=pos-pending-recovery]")));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(q("[data-testid=pos-pending-recovery]")).toBeTruthy();
+    expect(q("[data-testid=pos-recovery-result]").textContent).toContain("Reconciliation failed");
   });
   it("keeps header-only customer drafts behind the new-invoice confirmation", async () => {
     await render(); await click(button("Select saved customer")); await press("F2");

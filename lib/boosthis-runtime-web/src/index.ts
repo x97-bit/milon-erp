@@ -1,9 +1,9 @@
 /** Public barrel for @workspace/boosthis-runtime-web. */
+export { startWebVitals } from "./runtime";
 
 // Web Vitals meters (browser-side): first paint, LCP, CLS, INP-ish input
 // delay, per-page samples. Call startWebVitals() once at page load.
 export {
-  startWebVitals,
   getVitals,
   flushPageSample,
   normalizeRouteLabel,

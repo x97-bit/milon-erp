@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   inventory: [] as any[],
   rawRows: [] as any[],
   queries: [] as any[],
+  summary: { phones: 1, accessories: 0, spareParts: 0, totalItems: 1, totalCostDinar: 270000, purchaseValueDinar: 200000, totalSaleValueDinar: 320000 },
   getData: vi.fn(),
   send: vi.fn(),
   updateItem: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock("@/hooks/useInventoryStore", () => ({
       inventory: state.inventory, pagination: null,
       isLoading: false, isSummaryLoading: false, isRefreshing: false, hasQueryError: false,
       isCreating: false, isUpdating: false, retryQueries: vi.fn(),
-      summary: { phones: 1, accessories: 0, spareParts: 0, totalItems: 1, totalCostDinar: 0, totalSaleValueDinar: 0 },
+      summary: state.summary,
       addItem: state.addItem, addItems: state.addItems, updateItem: state.updateItem,
       updateItemWithSync: state.updateItemWithSync, deleteItem: state.deleteItem,
     };
@@ -135,6 +136,17 @@ afterEach(async () => {
 });
 
 describe("inventory native maintenance send", () => {
+  it("shows capitalized server valuation separately from original purchase and sale values", async () => {
+    await render();
+    const values = container!.querySelector(".inventory-focus-values")!;
+    expect(values.textContent).toContain("قيمة المخزون الدفترية (تشمل الصيانة)");
+    expect(values.textContent).toContain("270,000");
+    expect(values.textContent).toContain("قيمة الشراء الأصلية بالدينار:");
+    expect(values.textContent).toContain("200,000");
+    expect(values.textContent).toContain("320,000");
+    expect(state.send).not.toHaveBeenCalled();
+  });
+
   it("uses the real cached row purchaseId, canonical Baghdad date, and trimmed safe notes; refreshes only after confirmed native success", async () => {
     const pending = deferred<{ maintenanceId: string }>();
     state.send.mockReturnValue(pending.promise);

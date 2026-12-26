@@ -17,7 +17,7 @@ vi.mock("./db", async () => ({
 }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: mocks.lock }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.period }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
 const { debtRouter } = await import("./debtRouter");
 const { debtPaymentReversalId, debtPaymentCorrectionRequestId, isStandaloneDebtPaymentCorrectionCandidate } = await import("./debtPaymentCorrection");
 const { clearPermissionsCache } = await import("./permissionMiddleware");
@@ -328,5 +328,48 @@ describe("debts.correctPayment append-only backend", () => {
     await caller().correctPayment(input());
     const statement = await caller().statement({ id: "debt-a" });
     expect(JSON.stringify(statement)).toContain("عكس دفعة دين موثق");
+  });
+});
+
+// Match against the real transaction, not another copy of the UI calculation.
+import { debtPaymentPreview } from "../shared/debtPaymentPreview";
+describe("23 Dec: payment projection vs posted evidence", () => {
+  for (const currency of ["IQD", "USD"] as const) {
+    for (const direction of ["receivable", "payable"] as const) {
+      for (const method of ["cash", "transfer", "card"] as const) {
+        it(`${currency} ${direction} ${method}: one receipt, its own journal and only actual cash`, async () => {
+          Object.assign(debt(), { direction, currency });
+          const amount = currency === "IQD" ? 20 : 20.15;
+          const preview = debtPaymentPreview(debt(), String(amount), method);
+          expect(preview).not.toBeNull(); noWrites();
+          const receipt = await caller().recordPayment({ debtId: base.debtId, paymentDate: businessDate(), paymentMethod: method, amount });
+          expect(Number(debt().remainingAmount)).toBe(preview!.after);
+          const match = (row: { referenceId: string }) => row.referenceId === receipt.id;
+          expect(mocks.rows.debt_payments.filter(p => p.id === receipt.id)).toMatchObject([{ debtId: base.debtId, paymentMethod: method, amount: amount.toFixed(2) }]);
+          const journal = mocks.rows.journal_entries.filter(match);
+          expect(journal).toHaveLength(1);
+          expect(Number(journal[0][(direction === "payable" ? "creditAmount" : "debitAmount") + currency])).toBe(amount);
+          const cash = mocks.rows.cash_register_transactions.filter(match);
+          expect(cash).toHaveLength(method === "cash" ? 1 : 0);
+          expect(cash.length ? (cash[0].direction === "out" ? -1 : 1) * Number(cash[0]["amount" + currency]) : 0).toBe(preview!.cashChange);
+        });
+      }
+    }
+  }
+  it("preserves independent equal payments on the same date and does not count a journal as a second receipt", async () => {
+    const args = { debtId: base.debtId, paymentDate: businessDate(), paymentMethod: "cash", amount: 10 };
+    const one = await caller().recordPayment(args), two = await caller().recordPayment(args);
+    expect(one.id).not.toBe(two.id);
+    expect(Number(debt().remainingAmount)).toBe(60);
+    for (const id of [one.id, two.id]) {
+      expect(mocks.rows.debt_payments.filter(p => p.id === id)).toHaveLength(1);
+      for (const table of ["cash_register_transactions", "journal_entries"]) expect(mocks.rows[table].filter(p => p.referenceId === id)).toHaveLength(1);
+    }
+  });
+  it("never projects zero for missing or mismatched evidence, malformed IQD, or overpayment", () => {
+    for (const amount of ["", "0", "-5", "1.05", "1e1", "81", "10x"]) expect(debtPaymentPreview(debt(), amount, "cash")).toBeNull();
+    for (const v of [null, "90.00", undefined, ""]) expect(debtPaymentPreview({ ...debt(), remainingAmount: v }, "20", "cash")).toBeNull();
+    expect(debtPaymentPreview(debt(), "80", "cash")).toMatchObject({ after: 0, cashChange: 80 });
+    noWrites();
   });
 });

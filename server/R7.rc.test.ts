@@ -8,25 +8,34 @@ const state = vi.hoisted(() => ({
   conflict: false, cashClosed: false, journalFails: false,
   balancePredicates: [] as Condition[],
   writes: 0,
+  schema: {} as Record<string, any>,
+  locks: [] as string[],
 }));
-const tables = vi.hoisted(() => Object.fromEntries([
-  ["deliveryCompanies", ["id", "storeId", "isActive", "createdAt", "pendingBalanceDinar", "pendingBalanceUSD", "updatedAt"]],
-  ["deliveryTransactions", ["id", "storeId", "deliveryCompanyId", "transactionType", "createdAt"]],
-  ["financialReversals", ["id", "storeId", "sourceType", "sourceId"]],
-  ["userPermissions", ["userId"]],
-].map(([name, fields]) => [name, { table: name, ...Object.fromEntries((fields as string[]).map(field => [field, field])) }])));
+
+function tableKey(table: any): string {
+  const key = Object.entries(state.schema).find(([, candidate]) => candidate === table)?.[0];
+  if (!key) throw new Error("Unknown Drizzle table in delivery fixture");
+  return key;
+}
+function columnKey(column: any): string {
+  const key = Object.entries(column.table).find(([, candidate]) => candidate === column)?.[0];
+  if (!key) throw new Error("Predicate requires real Drizzle column metadata");
+  return key;
+}
 
 function matches(row: Row, condition?: Condition): boolean {
   if (!condition) return true;
   if (condition.op === "and") return condition.args.every(child => matches(row, child));
-  const [key, value] = condition.args;
+  const [column, value] = condition.args;
+  const key = columnKey(column);
   if (condition.op === "eq") return row[key] === value;
   if (condition.op === "gte") return row[key] >= value;
   throw new Error(`Unexpected predicate ${condition.op}`);
 }
 function calculated(row: Row, value: any) {
   if (!value?.expression) return value;
-  const [field, amount] = value.values;
+  const [column, amount] = value.values;
+  const field = columnKey(column);
   if (value.expression.includes(" - ")) return row[field] - amount;
   if (value.expression.includes(" + ")) return row[field] + amount;
   throw new Error(`Unexpected SQL ${value.expression}`);
@@ -39,23 +48,27 @@ function database() {
       let count = Infinity;
       const result = () => (state.rows[table] ?? []).filter(row => matches(row, condition)).slice(0, count).map(row => ({ ...row }));
       const chain: any = {
-        from: (source: any) => { table = source.table; return chain; },
+        from: (source: any) => { table = tableKey(source); return chain; },
         where: (next: Condition) => { condition = next; return chain; },
         orderBy: () => chain,
         limit: (limit: number) => { count = limit; return chain; },
+        for: (mode: string) => {
+          if (mode !== "update") throw new Error(`Unsupported row lock ${mode}`);
+          state.locks.push(table); return chain;
+        },
         then: (resolve: any, reject: any) => Promise.resolve(result()).then(resolve, reject),
       };
       return chain;
     },
     insert: (table: any) => ({ values: async (value: Row) => {
       state.writes++;
-      (state.rows[table.table] ??= []).push({ ...value });
+      (state.rows[tableKey(table)] ??= []).push({ ...value });
     } }),
     update: (table: any) => ({ set: (data: Row) => ({ where: async (condition: Condition) => {
       state.writes++;
-      if (table.table === "deliveryCompanies" && data.pendingBalanceDinar) state.balancePredicates.push(condition);
+      if (tableKey(table) === "deliveryCompanies" && data.pendingBalanceDinar) state.balancePredicates.push(condition);
       if (state.conflict) return [{ affectedRows: 0 }];
-      const found = (state.rows[table.table] ?? []).filter(row => matches(row, condition));
+      const found = (state.rows[tableKey(table)] ?? []).filter(row => matches(row, condition));
       for (const row of found) {
         const resolved = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, calculated(row, value)]));
         Object.assign(row, resolved);
@@ -72,8 +85,12 @@ function database() {
   return db;
 }
 
-vi.mock("./db", () => ({ db: database(), schema: tables }));
-vi.mock("drizzle-orm", () => ({
+vi.mock("./db", async () => {
+  state.schema = { ...await import("../drizzle/schema"), ...await import("../drizzle/rem24delivery") };
+  return { db: database(), schema: state.schema };
+});
+vi.mock("drizzle-orm", async importOriginal => ({
+  ...await importOriginal<typeof import("drizzle-orm")>(),
   eq: (...args: any[]) => ({ op: "eq", args }),
   gte: (...args: any[]) => ({ op: "gte", args }),
   and: (...args: any[]) => ({ op: "and", args }),
@@ -92,7 +109,7 @@ vi.mock("./accountingPeriodGuard", () => ({
   assertAccountingPeriodOpen: vi.fn(async () => undefined),
   parseCanonicalBusinessDate: (date: string) => date,
 }));
-vi.mock("./cashRegisterRouter", async () => {
+vi.mock("./financePostingService", async () => {
   const { TRPCError } = await import("@trpc/server");
   const cash = async (params: Row) => {
     if (!params.executor) throw new Error("Cash write must use transaction executor");
@@ -134,6 +151,7 @@ beforeEach(() => {
   };
   state.cash = []; state.journal = []; state.writes = 0;
   state.balancePredicates = [];
+  state.locks = [];
   state.conflict = false; state.cashClosed = false; state.journalFails = false;
 });
 
@@ -222,6 +240,7 @@ describe("R7 inactive delivery company financial continuity", () => {
     const before = company(id).pendingBalanceDinar;
     const settlement = await settle(id, 2000, direction);
     await caller().voidSettlement({ id: settlement.id, reason: "Synthetic correction", reversalDate: "2026-12-18" });
+    expect(state.locks).toContain("deliveryTransactions");
     expect(company(id).pendingBalanceDinar).toBe(before);
     expect(state.cash[1]).toMatchObject({ direction: direction === "in" ? "out" : "in", amountIQD: 2000 });
     expect(state.journal[1][direction === "in" ? "creditAmountIQD" : "debitAmountIQD"]).toBe(2000);

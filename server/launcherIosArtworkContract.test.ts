@@ -1,3 +1,4 @@
+import { rc2Input } from "./fixtures/rc2/crossviewProof";
 import { historicBytes, releaseBytes } from "./fixtures/rc2/releaseProof";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -91,7 +92,7 @@ describe("approved 21 launcher icons only", () => {
       "client/src/App.tsx", "client/src/components/AppLayout.tsx", "client/src/components/ProtectedRoute.tsx",
       "client/src/pages/NewSale.tsx"]);
     for (const [path, digest] of Object.entries(protectedFiles)) {
-      const live = read(path);
+      const live = rc2Input(path, read(path));
       if (evolved.has(path)) expect(releaseBytes(path, live).equals(live), path).toBe(true);
       const approvedBytes = evolved.has(path) ? historicBytes(path, live) : live;
       expect.soft(hash(approvedBytes), path).toBe(digest);

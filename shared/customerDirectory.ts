@@ -39,7 +39,7 @@ export function normalizeNewCustomerPhone(value: string): string | null {
 
 export function customerCreatePrefill(value: string): { name: string; phone: string } {
   const query = value.trim();
-  if (/^C(?:UST)?-/i.test(query)) return { name: "", phone: "" };
+  if (/^(?:C(?:UST)?|A)-/i.test(query)) return { name: "", phone: "" };
   if (customerPhoneKey(query)) return { name: "", phone: query };
   return { name: query, phone: "" };
 }
@@ -52,6 +52,7 @@ export function escapeCustomerLike(value: string): string {
 export const customerDirectorySearchSchema = z.object({
   query: z.string().max(255),
   offset: z.number().int().min(0).max(100_000).optional(),
+  unlinkedOffset: z.number().int().min(0).max(100_000).optional(),
   scope: customerDirectoryScopeSchema.optional(),
 }).strict();
 
@@ -93,6 +94,8 @@ export type CustomerDirectoryDetail = CustomerDirectoryItem & { canEdit: boolean
 export type CustomerDirectorySearchInput = z.input<typeof customerDirectorySearchSchema>;
 export type CustomerDirectoryCreateInput = z.input<typeof customerDirectoryCreateSchema>;
 export type CustomerDirectorySearchResult = {
+  unlinkedHasMore?: boolean;
+  unlinked?: { id:string; name:string; code:string; phone:string|null; version:number }[];
   items: CustomerDirectoryItem[];
   exactNameCount: number;
   hasMore: boolean;

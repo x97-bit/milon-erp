@@ -1,0 +1,14 @@
+-- XM-07-02: dated purchase corrections (version 2).
+-- No new table, column, DDL, backfill or historical row rewrite is required.
+-- Existing audit_log rows store a dated immutable payable adjustment under
+-- action = supplier_purchase_financial_correction, resource = supplier_purchases.
+-- Version 1 evidence remains untouched and is NOT inferred as another posting.
+-- Original supplier_purchases and purchase_payment_terms money stays immutable.
+-- New correction commands require requestId and the existing xm_operation_receipts
+-- compatibility migration. Legacy metadata-only update requests remain supported.
+-- Currency conversion of a posted purchase is deliberately rejected; settle it
+-- independently. Price reductions may not create an unapproved negative payable.
+-- The correction dates affect supplier statements and report correction totals;
+-- only remaining, unreserved stock is revalued. sale_items snapshots stay unchanged.
+-- No cash/journal entry is synthesized for a price correction: supplier liability
+-- is adjusted exactly once in the same transaction as the dated audit document.

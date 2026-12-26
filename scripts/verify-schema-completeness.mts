@@ -10,8 +10,10 @@
  * production needs owner approval first. Output never includes the URL.
  */
 import mysql from "mysql2/promise";
-import { compareSchema, expectedSchema, isComplete, readPhysicalSchema, requiredSchema } from "../server/schemaCompleteness";
+import { compareSchema, compareSchemaCompatibility, expectedSchema, isComplete, readPhysicalSchema, requiredSchema } from "../server/schemaCompleteness";
+import { readSchemaMetadataEngine } from "../server/schemaMetadata";
 import { assertSchemaFeatureConfiguration } from "./schema-features.mjs";
+import { COMPATIBILITY_MANIFEST } from "./v4schema-manifest.mjs";
 
 const raw = process.env.SCHEMA_VERIFY_DATABASE_URL || "";
 let url: URL;
@@ -32,14 +34,18 @@ const conn = await mysql.createConnection({ uri: raw, connectTimeout: 10_000 });
 try {
   // Belt and braces: this session cannot write even by mistake.
   await conn.query("SET SESSION TRANSACTION READ ONLY");
-  const physical = await readPhysicalSchema(conn);
-  const all = expectedSchema();
-  const expected = process.env.SCHEMA_VERIFY_ALL === "1" ? all : requiredSchema(physical);
+  const metadataEngine = await readSchemaMetadataEngine(conn);
+  const physical = await readPhysicalSchema(conn, metadataEngine);
+  const options = { includeExtensions: true };
+  const all = expectedSchema(options);
+  const expected = process.env.SCHEMA_VERIFY_ALL === "1" ? all : requiredSchema(physical, process.env, options);
   const required = new Set(expected.map((table) => table.name));
   const optionalTables = all.filter((table) => !required.has(table.name)).map((table) => table.name);
   const gap = compareSchema(expected, physical);
-  console.log(JSON.stringify({ database: name, mode: process.env.SCHEMA_VERIFY_ALL === "1" ? "all" : "enabled-or-retained", expectedTables: expected.length, optionalTables, complete: isComplete(gap), ...gap }, null, 2));
-  process.exitCode = isComplete(gap) ? 0 : 1;
+  const compatibility = compareSchemaCompatibility(expected, physical);
+  const manualReviewFiles = COMPATIBILITY_MANIFEST.filter(entry => entry.application === "manual-review" && entry.tables.some(table => required.has(table))).map(entry => entry.file);
+  console.log(JSON.stringify({ database: name, metadataEngine, mode: process.env.SCHEMA_VERIFY_ALL === "1" ? "all" : "enabled-or-retained", expectedTables: expected.length, optionalTables, manualReviewFiles, complete: compatibility.compatible, coverageComplete: isComplete(gap), compatibility, ...gap }, null, 2));
+  process.exitCode = compatibility.compatible ? 0 : 1;
 } finally {
   await conn.end();
 }

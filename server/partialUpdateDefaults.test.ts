@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { inventoryItemSchema, saleItemUpdateSchema, supplierUpdateSchema, updateShape } from "./schemas";
 import { z } from "zod";
+import { accountingPeriods, stores } from "../drizzle/schema";
 
 // Zod 4 keeps `.default()` values inside `.partial()`. Before this fix every
 // inventory edit carried `quantity: 1` and was refused as a direct stock change,
@@ -11,17 +12,19 @@ import { z } from "zod";
 
 const mocks = vi.hoisted(() => ({ queue: [] as unknown[][], select: vi.fn(), update: vi.fn(), set: vi.fn(), where: vi.fn(), insert: vi.fn(), values: vi.fn() }));
 function chain(): any {
+  let table: any;
   const result: any = {};
-  result.from = vi.fn(() => result); result.where = vi.fn(() => result); result.limit = vi.fn(() => Promise.resolve(mocks.queue.shift() || []));
-  result.then = (resolveFn: any, reject: any) => Promise.resolve(mocks.queue.shift() || []).then(resolveFn, reject);
+  result.from = vi.fn(target => { table = target; return result; });
+  result.where = vi.fn(() => result); result.limit = vi.fn(() => result); result.for = vi.fn(() => result);
+  result.then = (resolveFn: any, reject: any) => Promise.resolve(table === stores ? [{ id: "store-a" }] : table === accountingPeriods ? [] : mocks.queue.shift() || []).then(resolveFn, reject);
   return result;
 }
 vi.mock("./db", () => ({
   db: { select: mocks.select, update: mocks.update, insert: mocks.insert, transaction: vi.fn(async (callback: any) => callback({ select: mocks.select, update: mocks.update, insert: mocks.insert })) },
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) }, CACHE_TTL: { SUBSCRIPTION: 60_000 },
-  schema: { inventory: { id: "id", storeId: "storeId", status: "status" }, inventoryMovements: { id: "id" }, subscriptions: { storeId: "storeId" } },
+  schema: { stores, accountingPeriods, inventory: { id: "id", storeId: "storeId", status: "status" }, inventoryMovements: { id: "id" }, subscriptions: { storeId: "storeId" } },
 }));
-vi.mock("drizzle-orm", () => ({ eq: vi.fn(), and: vi.fn(), desc: vi.fn(), sql: vi.fn(), like: vi.fn(), or: vi.fn(), inArray: vi.fn() }));
+vi.mock("drizzle-orm", async importOriginal => ({ ...await importOriginal<typeof import("drizzle-orm")>(), eq: vi.fn(), and: vi.fn(), desc: vi.fn(), sql: Object.assign(vi.fn(), { raw: (await importOriginal<typeof import("drizzle-orm")>()).sql.raw }), like: vi.fn(), or: vi.fn(), inArray: vi.fn() }));
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
 vi.mock("./middleware/auditTrail", () => ({ auditInventoryCreate: async ({ next }: any) => next(), auditInventoryUpdate: async ({ next }: any) => next(), auditInventoryDelete: async ({ next }: any) => next() }));
 const { inventoryRouter } = await import("./inventoryRouter");
@@ -62,12 +65,16 @@ describe("inventory.update through the router", () => {
   });
 
   it("saves a photo on an existing product without touching stock", async () => {
+    mocks.queue.push([{ id: "item-a", storeId: "store-a", productType: "accessory", quantity: 5, status: "in_stock", imei: null }]);
     const caller = inventoryRouter.createCaller(context);
     await expect(caller.update({ id: "item-a", data: { imageUrl: "/manus-storage/product-images/s/1-case.jpg" } })).resolves.toEqual({ success: true });
     expect(mocks.set).toHaveBeenCalledWith({ imageUrl: "/manus-storage/product-images/s/1-case.jpg" });
+    expect(mocks.update).toHaveBeenCalledTimes(1); expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.queue).toEqual([]);
   });
 
   it("saves descriptive edits without resetting prices or the product type", async () => {
+    mocks.queue.push([{ id: "item-a", storeId: "store-a", productType: "accessory", quantity: 5, status: "in_stock", imei: null }]);
     const caller = inventoryRouter.createCaller(context);
     await caller.update({ id: "item-a", data: { name: "كفر سيليكون", color: "أزرق", minQuantity: 2 } });
     const sent = mocks.set.mock.calls[0][0];
@@ -75,6 +82,14 @@ describe("inventory.update through the router", () => {
     expect(sent).not.toHaveProperty("quantity");
     expect(sent).not.toHaveProperty("salePriceDinar");
     expect(sent).not.toHaveProperty("productType");
+    expect(mocks.update).toHaveBeenCalledTimes(1); expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.queue).toEqual([]);
+  });
+
+  it("refuses a missing product instead of accepting an incomplete edit fixture", async () => {
+    mocks.queue.push([]);
+    await expect(inventoryRouter.createCaller(context).update({ id: "missing", data: { imageUrl: "/photo.jpg" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.insert).not.toHaveBeenCalled();
   });
 
   it("still refuses a direct quantity change", async () => {
@@ -92,7 +107,7 @@ describe("edit forms wait for the server and never send fixed fields", () => {
     expect(updateBlock).toContain("updateMutation.mutateAsync(");
     expect(updateBlock).toContain("updateWithSyncMutation.mutateAsync(");
     expect(updateBlock).not.toMatch(/quantity: data\.quantity/);
-    const page = read("client/src/pages/Inventory.tsx");
+    const page = read("client/src/pages/Inventory.tsx") + read("client/src/hooks/v4containerInventorySubmission.ts");
     expect(page).toContain("await updateItem(editingItem.id");
     expect(page).toContain("await updateItemWithSync(editingItem.id");
     expect(page).toContain("readOnly={!!editingItem}");

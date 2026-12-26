@@ -1,7 +1,8 @@
+import { discountFactorSqlText } from "./discountFactor";
 import { and, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
-import { exchanges, hrPayroll, returns, saleItems, sales, warrantyClaims } from "../drizzle/schema";
+import { exchanges, returns, saleItems, sales, warrantyClaims } from "../drizzle/schema";
 import { db } from "./db";
-import { businessDayEndUtcExclusive, businessDayStartUtc } from "../shared/businessDate";
+import { payrollCostSource } from "./hrPayrollCosts";
 
 /**
  * Shared SQL building blocks for profit and cost-of-goods reports.
@@ -47,15 +48,14 @@ export function rawSaleItemNotExchangedOut() {
  * total + discount.
  */
 export function saleDiscountFactor() {
-  const discountBase = sql`COALESCE(NULLIF(${sales.subtotalDinar}, 0), COALESCE(${sales.totalPriceDinar}, 0) + COALESCE(${sales.discountAmount}, 0))`;
-  return sql`(CASE WHEN COALESCE(${sales.discountAmount}, 0) > 0 AND ${discountBase} > 0 THEN 1 - (COALESCE(${sales.discountAmount}, 0) / ${discountBase}) ELSE 1 END)`;
+  return sql.raw(discountFactorSqlText("sales"));
 }
 /** Pure JS twin lives in ./discountFactor (DB-free); re-exported for existing callers. */
 export { discountFactorFor } from "./discountFactor";
 export type OperatingCostsOutsideExpenses = {
-  /** Net salaries paid in IQD during the period (hr_payroll status = paid). */
+  /** Dated compensation costs in IQD, before advance setoff, including reversals. */
   payrollIQD: number;
-  /** Net salaries paid in USD; never added to IQD totals. */
+  /** Dated compensation costs in USD; never added to IQD totals. */
   payrollUSD: number;
   payrollCount: number;
   /** Cash/electronic refunds on resolved warranty claims. */
@@ -71,21 +71,17 @@ export type OperatingCostsOutsideExpenses = {
  * Operating costs recorded outside the expenses table. Payroll is paid from
  * HR and warranty refunds/replacements from warranty claims; both leave cash
  * or inventory, so net profit must include them. Manual expenses filed under
- * the "salaries" category stay in expenses and are not double counted,
- * because only HR payroll rows are read here.
+ * the "salaries" category remain a separate source. Do not enter an HR payment
+ * as a second manual expense: no link exists to safely deduplicate old entries.
+ * New dated events supersede mutable payroll rows; legacy fallback is read-only.
  */
 export async function operatingCostsOutsideExpenses(storeId: string, from: string, to: string, executor: Pick<typeof db, "select"> = db): Promise<OperatingCostsOutsideExpenses> {
   const [payrollRows, warrantyRows] = await Promise.all([
     executor.select({
-      currency: hrPayroll.currency,
-      total: sql<number>`COALESCE(SUM(${hrPayroll.netSalary}), 0)`,
-      count: sql<number>`COUNT(*)`,
-    }).from(hrPayroll).where(and(
-      eq(hrPayroll.storeId, storeId),
-      eq(hrPayroll.status, "paid"),
-      gte(hrPayroll.paidAt, businessDayStartUtc(from)),
-      lt(hrPayroll.paidAt, businessDayEndUtcExclusive(to)),
-    )).groupBy(hrPayroll.currency),
+      currency: sql<string>`payroll_costs.currency`,
+      total: sql<number>`COALESCE(SUM(payroll_costs.amount), 0)`,
+      count: sql<number>`COALESCE(SUM(payroll_costs.event_count), 0)`,
+    }).from(payrollCostSource(storeId, from, to)).groupBy(sql`payroll_costs.currency`),
     executor.select({
       resolution: warrantyClaims.resolution,
       refunds: sql<number>`COALESCE(SUM(${warrantyClaims.refundAmount}), 0)`,

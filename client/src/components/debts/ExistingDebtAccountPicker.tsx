@@ -69,7 +69,10 @@ export function ExistingDebtAccountPicker({
   onValidityChange,
 }: ExistingDebtAccountPickerProps) {
   const { canView, canManage } = usePermissions();
-  const { text, isRtl } = useWorkspaceLanguage();
+  const { text, isRtl, locale } = useWorkspaceLanguage();
+  // New copy stays local to this picker; the shared legacy dictionary is untouched.
+  const manualText = (arabic: string, english: string, sorani: string) =>
+    locale === "ckb" ? sorani : text(arabic, english);
   const directionLabel = direction === "receivable" ? text("دين لنا", "Owed to us") : text("دين علينا", "Owed by us");
   const optionLabel = emptyOptionLabel ?? text("تحديد الحساب حسب هاتف الزبون", "Determine account by customer phone");
   const optionHint = emptyOptionHint ?? text("من دون اختيار صريح: إذا كان للهاتف حساب واحد متوافق يُضاف إليه الدين؛ وإلا يُفتح حساب جديد. لا يدمج الاسم وحده أي حساب.", "Without explicit selection: if the phone has one compatible account, the debt is added to it; otherwise a new account is opened. A name alone never merges accounts.");
@@ -83,6 +86,10 @@ export function ExistingDebtAccountPicker({
   const scope = `${pickerScope || "legacy"}:${direction}:${currency}`;
   const previousScope = useRef(scope);
   const hasSearch = Boolean(debouncedSearch.trim());
+  const searchPending = manualAdjustment && search.trim() !== debouncedSearch;
+  const pageKey = `${scope}:${debouncedSearch}`;
+  const [page, setPage] = useState({ key: pageKey, offset: 0 });
+  const offset = page.key === pageKey ? page.offset : 0;
 
   useEffect(() => {
     const timer = window.setTimeout(
@@ -98,8 +105,9 @@ export function ExistingDebtAccountPicker({
       direction,
       currency,
       ...(manualAdjustment ? { scope: pickerScope } : {}),
+      ...(manualAdjustment && hasSearch && offset > 0 ? { offset } : {}),
     },
-    { enabled: canViewDebts && hasSearch }
+    { enabled: canViewDebts && hasSearch && !searchPending }
   );
 
   useEffect(() => {
@@ -107,9 +115,10 @@ export function ExistingDebtAccountPicker({
     previousScope.current = scope;
     setSelectedAccount(null);
     setSelectionError("");
+    if (manualAdjustment) setPage({ key: pageKey, offset: 0 });
     // Never retain an ID or a balance from the previous direction/currency.
     if (value) onChange("");
-  }, [onChange, scope, value]);
+  }, [manualAdjustment, onChange, pageKey, scope, value]);
 
   useEffect(() => {
     if (!value) {
@@ -126,9 +135,10 @@ export function ExistingDebtAccountPicker({
   // guard establish the narrower UI contract before an account is selectable.
   const responseAccounts = query.data as unknown as
     ExistingDebtAccount[] | undefined;
+  const manualResultsBlocked = manualAdjustment && (!hasSearch || searchPending);
   const accounts = useMemo(
     () =>
-      (responseAccounts || []).filter(
+      (manualResultsBlocked ? [] : responseAccounts || []).filter(
         account =>
           account.direction === direction &&
           account.currency === currency &&
@@ -147,6 +157,7 @@ export function ExistingDebtAccountPicker({
       direction,
       identityWasProvided,
       manualAdjustment,
+      manualResultsBlocked,
       responseAccounts,
     ]
   );
@@ -166,7 +177,7 @@ export function ExistingDebtAccountPicker({
       : accounts.find(account => account.id === value) || null;
   const existingSelectionBlocked =
     Boolean(value) &&
-    (query.isLoading || query.isFetching || query.isError || !resolvedSelected);
+    (manualResultsBlocked || !canViewDebts || query.isLoading || query.isFetching || query.isError || !resolvedSelected);
   const valid = !selectionError && !existingSelectionBlocked;
 
   useEffect(() => {
@@ -183,6 +194,15 @@ export function ExistingDebtAccountPicker({
       ? [resolvedSelected, ...accounts]
       : accounts;
 
+  const clearManualSelection = () => {
+    setSelectedAccount(null);
+    setSelectionError("");
+    if (value) onChange("");
+  };
+  const changePage = (nextOffset: number) => {
+    clearManualSelection();
+    setPage({ key: pageKey, offset: nextOffset });
+  };
   const choose = (id: string) => {
     if (!id) {
       setSelectedAccount(null);
@@ -190,7 +210,7 @@ export function ExistingDebtAccountPicker({
       onChange("");
       return;
     }
-    if (query.isLoading || query.isFetching || query.isError) {
+    if (disabled || manualResultsBlocked || query.isLoading || query.isFetching || query.isError) {
       setSelectionError(
         text("تعذر التحقق من الحساب القديم الآن؛ اختر إنشاء حساب جديد أو أعد المحاولة.", "The existing account cannot be verified now; choose a new account or retry.")
       );
@@ -232,11 +252,17 @@ export function ExistingDebtAccountPicker({
         id="existing-debt-account-search"
         value={search}
         disabled={disabled}
-        onChange={event => setSearch(event.target.value)}
+        onChange={event => {
+          if (manualAdjustment) {
+            clearManualSelection();
+            setPage({ key: pageKey, offset: 0 });
+          }
+          setSearch(event.target.value);
+        }}
         autoComplete="off"
         maxLength={100}
         placeholder={manualAdjustment
-          ? text("ابحث باسم الزبون أو هاتفه أو رمز ملفه", "Search by customer name, phone or profile code")
+          ? manualText("ابحث بالاسم أو الهاتف أو رمز C- أو الطرف A- أو معرّف الدين", "Search by name, phone, C- profile, A- party or debt ID", "بە ناو، تەلەفۆن، کۆدی C-، لایەنی A- یان ناسنامەی قەرز بگەڕێ")
           : text("ابحث باسم الزبون أو هاتفه", "Search by customer name or phone")}
         aria-describedby="existing-debt-account-help"
         className="h-11"
@@ -247,7 +273,7 @@ export function ExistingDebtAccountPicker({
       <select
         id="existing-debt-account-select"
         value={value}
-        disabled={disabled}
+        disabled={disabled || (manualAdjustment && (manualResultsBlocked || query.isLoading || query.isFetching || query.isError))}
         onChange={event => choose(event.target.value)}
         aria-invalid={!valid || undefined}
         aria-describedby="existing-debt-account-help existing-debt-account-error"
@@ -267,18 +293,37 @@ export function ExistingDebtAccountPicker({
           </option>
         ))}
       </select>
+      {manualAdjustment && hasSearch && !searchPending ? (
+        <nav aria-label={manualText("صفحات حسابات الدين", "Debt account pages", "پەڕەکانی هەژماری قەرز")} className="flex items-center justify-between gap-2" data-testid="existing-debt-account-pagination">
+          <button type="button" className="rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+            disabled={disabled || query.isLoading || query.isFetching || offset === 0}
+            onClick={() => changePage(Math.max(0, offset - 50))}>
+            {text("السابق", "Previous")}
+          </button>
+          <span className="text-xs tabular-nums" aria-live="polite">
+            {text("الصفحة", "Page")} {offset / 50 + 1}
+          </span>
+          <button type="button" className="rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+            disabled={disabled || query.isLoading || query.isFetching || query.isError || responseAccounts?.length !== 50 || offset >= 100_000}
+            onClick={() => changePage(offset + 50)}>
+            {text("التالي", "Next")}
+          </button>
+        </nav>
+      ) : null}
       <p
         id="existing-debt-account-help"
         className="text-xs leading-5 text-muted-foreground"
       >
         {!hasSearch
           ? optionHint
-          : query.isLoading || query.isFetching
+          : searchPending || query.isLoading || query.isFetching
             ? text("جارٍ البحث عن الحسابات المطابقة… لا يمكن اختيار حساب قديم قبل اكتمال التحقق.", "Searching for matching accounts… An existing account cannot be selected until verification completes.")
             : query.isError
               ? text("تعذر تحميل الحسابات القديمة. أعد البحث قبل اختيار حساب سابق.", "Existing accounts could not load. Search again before choosing one.")
               : accounts.length === 0
-                ? text("لا يوجد حساب قديم مطابق للبحث والاتجاه والعملة المحددة.", "No existing account matches the search, direction and currency.")
+                ? manualAdjustment
+                  ? manualText("لا يوجد حساب مطابق في هذه الصفحة. لتسجيل أول دين، افتح نافذة تسجيل الدين واختر ملف الزبون؛ هذه النافذة تضيف إلى حساب سابق فقط. يبقى الحساب القديم بلا ملف متاحاً عند مطابقته للبحث.", "No account matches on this page. To record the first debt, open the Record debt dialog and choose the customer profile; this dialog only adds to an existing account. Matching legacy accounts without a profile remain available.", "لە ئەم پەڕەیە هەژماری گونجاو نییە. بۆ تۆمارکردنی یەکەم قەرز، پەنجەرەی تۆمارکردنی قەرز بکەرەوە و پرۆفایلی کڕیار هەڵبژێرە؛ ئەم پەنجەرەیە تەنها زیاد دەکات بۆ هەژمارێکی پێشوو. هەژمارە کۆنەکانی بێ پرۆفایل لە گەڕاندا بەردەستن.")
+                  : text("لا يوجد حساب قديم مطابق للبحث والاتجاه والعملة المحددة.", "No existing account matches the search, direction and currency.")
                 : text("الاختيار صريح فقط؛ لا يُربط الحساب تلقائياً من الاسم.", "Selection must be explicit; a name never automatically links an account.")}
       </p>
       {resolvedSelected && !existingSelectionBlocked ? (

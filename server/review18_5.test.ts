@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Condition = { kind: string; column?: string; value?: any; clauses?: Condition[] };
 const state = vi.hoisted(() => ({
   rows: {} as Record<string, any[]>, calls: [] as Array<{ table: string; condition: Condition }>,
-  select: vi.fn(), write: vi.fn(), cash: vi.fn(), journal: vi.fn(),
+  select: vi.fn(), execute: vi.fn(), transaction: vi.fn(), sqlQueries: [] as Array<{ sql: string; params: any[] }>, write: vi.fn(), cash: vi.fn(), journal: vi.fn(),
   data: null as any, language: "en", loading: false, error: false,
 }));
 function table(name: string, columns: string[]) {
@@ -20,6 +20,7 @@ function matches(row: any, condition: Condition): boolean {
   if (condition.kind === "eq") return own[column] === condition.value;
   if (condition.kind === "gte") return own[column] >= condition.value;
   if (condition.kind === "lte") return own[column] <= condition.value;
+  if (condition.kind === "inArray") return condition.value.includes(own[column]);
   return true;
 }
 function selectChain(): any {
@@ -31,16 +32,18 @@ function selectChain(): any {
   chain.innerJoin = () => chain;
   chain.orderBy = () => chain;
   chain.limit = () => chain;
-  chain.then = (resolve: any, reject: any) => Promise.resolve((state.rows[name] || []).filter(row => matches(row, condition))).then(resolve, reject);
+  chain.then = (resolve: any, reject: any) => Promise.resolve((state.rows[name] || []).filter(row => matches(row, condition)).map(row => name === "financialReversals" ? { ...row.reversal, sourceId: row.reversal.sourceId ?? row.payment.id } : row)).then(resolve, reject);
   return chain;
 }
+vi.mock("../drizzle/rem24opening", () => ({supplierOpeningProofs: table("openingProofs", ["storeId","supplierId"])}));
 vi.mock("./db", () => ({
-  db: { select: state.select, insert: state.write, update: state.write, delete: state.write, execute: state.write, transaction: state.write },
+  db: { select: state.select, insert: state.write, update: state.write, delete: state.write, execute: state.execute, transaction: state.transaction },
   schema: {
     suppliers: table("suppliers", ["id", "storeId", "balanceUSD", "balanceIQD"]),
     supplierPurchases: table("supplierPurchases", ["id", "storeId", "supplierId", "purchaseDate"]),
     supplierPayments: table("supplierPayments", ["id", "storeId", "supplierId", "paymentDate"]),
     financialReversals: table("financialReversals", ["id", "storeId", "sourceType", "sourceId", "reversalDate"]),
+    auditLog: table("auditLog", ["id", "storeId", "resource", "action", "resourceId"]),
     userPermissions: table("userPermissions", ["userId"]),
   },
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn() }, CACHE_TTL: { SUBSCRIPTION: 60000 },
@@ -50,21 +53,24 @@ vi.mock("drizzle-orm", () => ({
   and: (...clauses: Condition[]) => ({ kind: "and", clauses }),
   gte: (column: string, value: any) => ({ kind: "gte", column, value }),
   lte: (column: string, value: any) => ({ kind: "lte", column, value }),
-  ne: vi.fn(), desc: vi.fn(), sql: Object.assign(vi.fn(), { join: vi.fn() }), like: vi.fn(), or: vi.fn(), inArray: vi.fn(),
+  ne: vi.fn(), desc: vi.fn(), sql: Object.assign((strings: TemplateStringsArray, ...values: any[]) => ({ strings: Array.from(strings), values }), { join: (values: any[]) => values, raw: (text: string) => ({ strings: [text], values: [] }) }), like: vi.fn(), or: vi.fn(), inArray: (column: string, value: any) => ({ kind: "inArray", column, value }),
 }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: state.cash, requireCashTransaction: state.cash, addJournalEntry: state.journal }));
+vi.mock("./statementEngine", () => ({ statementUsesTiDB: async () => false }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: state.cash, requireCashTransaction: state.cash, addJournalEntry: state.journal }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 vi.mock("./middleware/auditTrail", () => ({ auditPurchaseCreate: ({ next }: any) => next() }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
   suppliers: { list: { useQuery: () => ({ data: state.rows.suppliers, isLoading: false, isFetching: false, isError: false }) } },
-  supplierPayments: { accountStatement: { useQuery: () => ({ data: state.data, isLoading: state.loading, isFetching: false, isError: state.error }) } },
+  supplierPayments: { accountStatement: { useQuery: () => ({ data: state.data, isLoading: state.loading, isFetching: false, isError: state.error }) }, void: { useMutation: () => ({ mutateAsync: state.write, isPending: false }) } },
 } }));
 vi.mock("@/contexts/WorkspaceLocale", () => ({ useWorkspaceLanguage: () => ({ text: (ar: string, en: string) => state.language === "ar" ? ar : en, isRtl: state.language === "ar" }) }));
 vi.mock("@/lib/displayCopy", () => ({ useDisplayCopy: () => (copy: string) => copy }));
 vi.mock("@/components/SupplierCombobox", () => ({ SupplierCombobox: ({ onValueChange }: any) => createElement("button", { onClick: () => onValueChange("supplier-a") }, "Select synthetic supplier") }));
-vi.mock("wouter", () => ({ Link: ({ href, children }: any) => createElement("a", { href }, children) }));
+vi.mock("wouter", () => ({ useSearch: () => "", Link: ({ href, children }: any) => createElement("a", { href }, children) }));
+vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ isAdmin: true, isLoading: false, permissions: { purchasesView: true, purchasesEdit: false }, canView: () => true }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
 
+const { statementQuery, supplierStatementSqlResult } = await import("./statementSqlTransport.mock");
 const { supplierPaymentsRouter } = await import("./supplierRouter");
 const { default: SupplierAccountStatement } = await import("@/pages/SupplierAccountStatement");
 const context = { req: {} as any, res: {} as any, user: { userId: "owner-a", storeId: "store-a", role: "store_admin" as const, name: "مالك" } };
@@ -87,6 +93,7 @@ function fixture() {
   const usdPeriod = payment("usd-period", "2026-12-11", "USD", "10.10");
   const iqdPeriod = payment("iqd-period", "2026-12-11", "IQD", "500");
   state.rows = {
+    openingProofs: [{ id:"approved-carry", storeId:"store-a", supplierId:"supplier-a", reference:"document-prehistory", approvedBy:"owner-a", approvedAt:new Date("2026-01-01"), amountUSD:"50.00", amountIQD:1000 }],
     suppliers: [{ id: "supplier-a", storeId: "store-a", name: "Supplier", balanceUSD: "216.00", balanceIQD: 17500 }],
     supplierPurchases: [
       purchase("usd-opening", "2026-12-01", "USD", "100"), purchase("iqd-opening", "2026-12-01", "IQD", "10000"),
@@ -110,7 +117,14 @@ function fixture() {
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 beforeEach(() => {
-  vi.clearAllMocks(); state.calls.length = 0; state.select.mockImplementation(selectChain);
+  vi.clearAllMocks(); state.calls.length = 0; state.sqlQueries.length = 0; state.select.mockImplementation(selectChain);
+  state.transaction.mockImplementation((callback: any) => callback({ select: state.select, execute: state.execute }));
+  state.execute.mockImplementation(async (value: any) => {
+    const query = statementQuery(value); state.sqlQueries.push(query);
+    const own = (row: any) => row.storeId === context.user.storeId && row.supplierId === period.supplierId;
+    return [supplierStatementSqlResult(value, { purchases: state.rows.supplierPurchases.filter(own), payments: state.rows.supplierPayments.filter(own),
+      reversals: state.rows.financialReversals.filter(row => row.reversal.storeId === context.user.storeId && row.reversal.sourceType === "supplier_payment" && own(row.payment)) }), []];
+  });
   state.data = null; state.language = "en"; state.loading = false; state.error = false; fixture();
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
@@ -136,7 +150,16 @@ describe("review18 #5 supplier period statement", () => {
     expect(result.timeline.filter(row => row.type === "purchase" && row.currency === "USD")[0]).toMatchObject({ amountUSD: 60.5, amountIQD: 0, valuationIQD: 180000 });
     expect(state.rows).toEqual(before);
     expect(state.write).not.toHaveBeenCalled(); expect(state.cash).not.toHaveBeenCalled(); expect(state.journal).not.toHaveBeenCalled();
-    expect(state.calls.map(call => call.table)).toEqual(["suppliers", "supplierPurchases", "supplierPayments", "financialReversals"]);
+    expect(state.calls.map(call => call.table)).toEqual(["suppliers", "openingProofs", "supplierPayments", "financialReversals"]);
+    expect(state.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "repeatable read", accessMode: "read only" });
+    expect(state.sqlQueries).toHaveLength(2);
+    for (const query of state.sqlQueries) {
+      expect(query.sql).toContain("a.store_id = ?");
+      expect(query.sql).toContain("a.resource = 'supplier_purchases'");
+      expect(query.sql).toContain("a.action = 'supplier_purchase_financial_correction'");
+      expect(query.params).toContain("store-a");
+      expect(query.params).toContain("supplier-a");
+    }
   });
   it("retains an empty period opening/closing, supports one-sided dates and preserves the full-history opening without inventing entries", async () => {
     const empty = await caller().accountStatement({ ...period, dateFrom: "2026-12-06", dateTo: "2026-12-09" });
@@ -151,9 +174,29 @@ describe("review18 #5 supplier period statement", () => {
     expect(all.timeline.every(row => ["purchase", "payment", "payment_reversal"].includes(row.type))).toBe(true);
     state.rows.supplierPurchases = []; state.rows.supplierPayments = []; state.rows.financialReversals = [];
     state.rows.suppliers[0].balanceUSD = "-12.30"; state.rows.suppliers[0].balanceIQD = -500;
+    Object.assign(state.rows.openingProofs[0], { amountIQD:-500, amountUSD:"-12.30", reference:"credit-note-approved" });
     const balanceOnly = await caller().accountStatement(period);
     expect(balanceOnly.timeline).toEqual([]);
     expect(balanceOnly.summary).toMatchObject({ openingBalanceUSD: -12.3, closingBalanceUSD: -12.3, openingBalanceIQD: -500, closingBalanceIQD: -500 });
+  });
+  it("keeps an unapproved stored-balance discrepancy separate from real events without writing a fictitious opening", async () => {
+    state.rows.supplierPurchases = []; state.rows.supplierPayments = []; state.rows.financialReversals = [];
+    state.rows.openingProofs[0].storeId = "store-b";
+    state.rows.suppliers[0].balanceUSD = "50.00"; state.rows.suppliers[0].balanceIQD = 1000;
+    const before = structuredClone(state.rows);
+    const result = await caller().accountStatement(period);
+    expect(result.timeline).toEqual([]); expect(result.entries).toEqual([]);
+    expect(result.summary).toMatchObject({
+      openingBalanceUSD: 0, closingBalanceUSD: 0, currentBalanceUSD: 0,
+      openingBalanceIQD: 0, closingBalanceIQD: 0, currentBalanceIQD: 0,
+      storedBalanceUSD: 50, storedBalanceIQD: 1000,
+      reconciliationDifferenceUSD: 50, reconciliationDifferenceIQD: 1000,
+      totalPurchasesUSD: 0, totalPurchasesIQD: 0, totalPaidUSD: 0, totalPaidIQD: 0,
+      totalReversedUSD: 0, totalReversedIQD: 0, purchaseCount: 0, paymentCount: 0,
+    });
+    expect(result.reconciliation).toEqual({ USD: { stored: 50, rebuilt: 0, difference: 50 }, IQD: { stored: 1000, rebuilt: 0, difference: 1000 } });
+    expect(state.rows).toEqual(before); expect(state.write).not.toHaveBeenCalled();
+    expect(state.cash).not.toHaveBeenCalled(); expect(state.journal).not.toHaveBeenCalled();
   });
   it("rejects invalid/inverted dates, missing cross-store supplier and users without purchasesView", async () => {
     for (const input of [{ ...period, dateFrom: "2026-02-30" }, { ...period, dateFrom: "2026-12-13" }, { ...period, dateTo: "12/12/2026" }]) {

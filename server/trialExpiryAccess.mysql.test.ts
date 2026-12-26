@@ -1,3 +1,4 @@
+import "./v4sessionTestAdapter";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { localTestDatabase } from "./testSupport/localTestDatabase";
 

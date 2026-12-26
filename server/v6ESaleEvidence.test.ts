@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getTableName } from 'drizzle-orm';
+vi.mock('./db',async()=>({db:{},schema:await import('../drizzle/schema')}));
+import { saleBasisDocument, projectSaleBasis, captureSaleBasis, captureSaleVoid, loadSaleEvidence, assertExactSaleCancellation, SALE_BASIS_ACTION, SALE_VOID_ACTION } from './v6ESaleEvidence';
+import { financialSource, mappedLines, sourceList } from './v2ledgerService';
+import { v5FinancialSource, v5SourceList } from './v5ledgerSources';
+import { operationFingerprint } from './operationReceipt';
+import { reconcileSavedSource } from './v6EReconcile';
+import { compareShadowReversal } from './v5ledgerReconciliation';
+const storeId='v6E-test',user={storeId,userId:'owner'},date='2026-12-31',next='2027-01-01';
+const sale={id:'sale',storeId,saleDate:date,saleType:'cash',paymentMethod:'cash',status:'posted',subtotalDinar:110,discountAmount:10,totalPriceDinar:100};
+const items=[{id:'item',storeId,saleId:sale.id,inventoryId:'inventory',quantity:2,priceDinar:55,purchaseCostDinar:35,returnedQuantity:0}];
+const journals=[{id:'sale-journal',storeId,referenceType:'sale',referenceId:sale.id,entryType:'sale',entryDate:date,debitAmountIQD:100,creditAmountIQD:0}];
+function fake(batches:any[][],options:{failWrite?:boolean}={}){
+ const writes:any[]=[];const reads:string[]=[];
+ const tx={select:()=>{const rows=batches.shift()??[],q:any={from:(table:any)=>{reads.push(getTableName(table));return q;},where:()=>q,orderBy:()=>q,innerJoin:()=>q,limit:()=>q,then:(a:any,b:any)=>Promise.resolve(rows).then(a,b)};return q;},insert:(table:any)=>({values:async(value:any)=>{if(options.failWrite)throw Error('injected evidence failure');writes.push({table:getTableName(table),value});}}),update:()=>{throw Error('unexpected operational update');},delete:()=>{throw Error('unexpected deletion');}};
+ return {tx,writes,reads};
+}
+function audit(payload:any,action=SALE_BASIS_ACTION){return {id:'audit',storeId,resourceId:sale.id,action,details:JSON.stringify({version:1,storeId,saleId:sale.id,payload,fingerprint:operationFingerprint(payload)})};}
+function fixture(overrides:any={}){
+ const originalSale={...sale,...overrides},basis=saleBasisDocument(originalSale,items,journals),source={type:'sale',id:sale.id,...projectSaleBasis(basis)},original={id:'original',storeId,sourceType:'sale',sourceId:sale.id,effectiveDate:date,kind:'recognition',sourceSnapshot:JSON.stringify(source),sourceFingerprint:operationFingerprint(source)};
+ const ls=source.legs.flatMap((leg:any,index:number)=>{
+  const debit=leg.eventKey==='sale.cogs'?'cogs':leg.eventKey.includes('upfront')?'cash':leg.eventKey==='sale.receivable'?'receivable':leg.eventKey==='sale.delivery'?'delivery':'cash';
+  const credit=leg.eventKey==='sale.cogs'?'inventory':leg.eventKey.includes('upfront')?'receivable':'sales';
+  const mappingSnapshot=JSON.stringify({eventKey:leg.eventKey,currency:'IQD',approvalRef:'approved',debitAccountId:debit,creditAccountId:credit,debitCode:debit,creditCode:credit});
+  return [{id:'debit-'+index,storeId,entryId:original.id,accountId:debit,currency:'IQD',debitMinor:leg.amountMinor,creditMinor:'0',sourceRowRef:leg.sourceRowRef,mappingSnapshot},{id:'credit-'+index,storeId,entryId:original.id,accountId:credit,currency:'IQD',debitMinor:'0',creditMinor:leg.amountMinor,sourceRowRef:leg.sourceRowRef,mappingSnapshot}];
+ });
+ const event={version:1,storeId,saleId:sale.id,voidId:'void-id',date:next,reason:'approved actual cancellation',basisFingerprint:operationFingerprint(basis),remainingCostMinor:'70',reversedDinar:100,cashRefund:100,noncashRefund:0,returnIds:[],exchangeIds:[],collections:[],cashTransactionId:'void-cash',journalEntryId:'void-journal'};
+ return {basis,source,original,ls,event,voided:{...originalSale,status:'voided'}};
+}
+beforeEach(()=>{vi.stubEnv('XM_V2_DEVELOPMENT_GRANTS',JSON.stringify({[storeId]:['ledger']}));});
+afterEach(()=>vi.unstubAllEnvs());
+describe('V6 E immutable sale basis in actual source adapter',()=>{
+ it('preserves historical cost, full revenue, explicit invoice discount and original journal identity',()=>{const before=structuredClone([sale,items,journals]),b=saleBasisDocument(sale,items,journals);expect(b).toMatchObject({totalMinor:'100',subtotalMinor:'110',discountMinor:'10',costMinor:'70',journalId:'sale-journal'});expect(b.items[0]).toMatchObject({quantity:2,purchaseCostDinar:'35'});expect([sale,items,journals]).toEqual(before);});
+ it('partial sale preserves original upfront independently of total and cost',()=>{const b=saleBasisDocument({...sale,saleType:'partial'},items,[...journals,{...journals[0],id:'upfront',entryType:'sale_down_payment',debitAmountIQD:30}]);expect(projectSaleBasis(b).legs.map(l=>[l.eventKey,l.amountMinor,l.sourceRowRef])).toEqual([['sale.receivable','100','sale'],['sale.upfront.cash','30','upfront'],['sale.cogs','70','sale']]);});
+ it.each([{discountAmount:11},{subtotalDinar:111},{saleDate:'2026-02-30'},{saleType:'unknown'}])('rejects inconsistent original sale %j',change=>expect(()=>saleBasisDocument({...sale,...change},items,journals)).toThrow());
+ it.each([{quantity:0},{quantity:1.5},{purchaseCostDinar:null},{purchaseCostDinar:-1},{storeId:'foreign'}])('rejects invalid historical item %j',change=>expect(()=>saleBasisDocument(sale,[{...items[0],...change}],journals)).toThrow());
+ it('does not manufacture missing original cost from current inventory',()=>expect(()=>saleBasisDocument(sale,[{...items[0],purchaseCostDinar:undefined}],journals)).toThrow());
+ it('appends evidence using only the supplied transaction and propagates rollback failures',async()=>{const f=fake([[sale],items,journals]);await captureSaleBasis(f.tx,user,sale.id);expect(f.writes.map(w=>w.table)).toEqual(['audit_log']);expect(f.writes[0].value.action).toBe(SALE_BASIS_ACTION);expect(f.writes[0].value.id.length).toBeLessThanOrEqual(64);expect(await loadSaleEvidence(fake([[f.writes[0].value]]).tx,storeId,sale.id)).toEqual(fixture().basis);await expect(captureSaleBasis(fake([[sale],items,journals],{failWrite:true}).tx,user,sale.id)).rejects.toThrow('injected');});
+ it('OFF and production never query or append source evidence',async()=>{for(const mode of ['off','production']){vi.stubEnv(mode==='off'?'XM_V2_DEVELOPMENT_GRANTS':'NODE_ENV',mode==='off'?'{}':'production');const f=fake([]);await captureSaleBasis(f.tx,user,sale.id);await captureSaleVoid(f.tx,user,sale,{});expect(f.reads).toEqual([]);expect(f.writes).toEqual([]);}});
+ it('duplicate or corrupted source evidence is not silently selected',async()=>{const b=fixture().basis;await expect(loadSaleEvidence(fake([[audit(b),audit(b)]]).tx,storeId,sale.id)).rejects.toThrow('مكرر');const bad=audit(b);bad.details=bad.details.replace('"totalMinor":"100"','"totalMinor":"101"');await expect(loadSaleEvidence(fake([[bad]]).tx,storeId,sale.id)).rejects.toThrow('بصمة');});
+ it('historical cancellation with no original basis is never backfilled',async()=>{const f=fake([[]]);await captureSaleVoid(f.tx,user,sale,fixture().event);expect(f.writes).toEqual([]);});
+ it('later allocations/collections remain explicit immutable references, never folded into original cash',async()=>{const x=fixture(),f=fake([[audit(x.basis)],[{id:'allocation',amount:'5.00',paymentMethod:'party_allocation'},{id:'negative',amount:'-2',paymentMethod:'cash'}]]);await captureSaleVoid(f.tx,user,{...sale,linkedDebtId:'shared-debt'},x.event);const payload=JSON.parse(f.writes[0].value.details).payload;expect(payload.collections).toEqual([{id:'allocation',method:'party_allocation',amount:'5.00'}]);});
+ it('active sale source remains byte-identical after mutable sale/item changes or cancellation',async()=>{const x=fixture();const first=await financialSource(fake([[sale],[audit(x.basis)]]).tx,storeId,'sale',sale.id),last=await financialSource(fake([[{...sale,status:'voided',totalPriceDinar:999}],[audit(x.basis)]]).tx,storeId,'sale',sale.id);expect(operationFingerprint(first)).toBe(operationFingerprint(last));expect(last.legs).toEqual(x.source.legs);});
+ it('source list retains voided original sales for original-period reconstruction',async()=>{const f=fake([[{...sale,status:'voided'}]]);expect(await sourceList(f.tx,storeId,date,date,'sale')).toEqual([{id:'sale',date}]);});
+});
+describe('V6 E proof-gated dated cancellation adapter',()=>{
+ it('cash cancellation reverses all saved accounts/costs once at the later date without mutation',async()=>{const x=fixture(),before=structuredClone(x),journal={id:'void-journal',storeId,entryType:'sale_void',referenceType:'sale_void',referenceId:'void-id',entryDate:next,creditAmountIQD:100,debitAmountIQD:0,debitAmountUSD:0,creditAmountUSD:0},receipt={id:'void-cash',storeId,referenceType:'sale_void',referenceId:'void-id',direction:'out',amountIQD:100,amountUSD:0};
+  const f=fake([[x.voided],[audit(x.basis)],[audit(x.event,SALE_VOID_ACTION)],[x.original],x.ls,[journal],[receipt]]),source=await financialSource(f.tx,storeId,'sale_cancellation',sale.id),ls=await mappedLines(fake([]).tx,storeId,source,'new');
+  expect(source.date).toBe(next);expect(source.reversal?.entryId).toBe('original');expect(compareShadowReversal({id:'new',storeId,reversalOf:'original',effectiveDate:next},x.original,x.ls,ls)).toBe('MATCH');expect(ls[0].mappingSnapshot).toBe(x.ls[0].mappingSnapshot);expect(x).toEqual(before);expect(f.writes).toEqual([]);
+ });
+ it('partial sale cash upfront cancellation uses saved collection leg and full receivable/cost reversal',()=>{const p={...sale,saleType:'partial'},b=saleBasisDocument(p,items,[...journals,{...journals[0],id:'upfront',entryType:'sale_down_payment',debitAmountIQD:30}]),x=fixture(),original={...x.original,sourceSnapshot:JSON.stringify({evidence:{immutableSaleBasis:b}})};expect(assertExactSaleCancellation({...p,status:'voided'},b,{...x.event,basisFingerprint:operationFingerprint(b),cashRefund:30},original)).toMatchObject({effectiveDate:next});});
+ it.each([{returnIds:['earlier-return']},{exchangeIds:['exchange']},{remainingCostMinor:'69'},{reversedDinar:99},{cashRefund:90},{collections:[{id:'allocation',method:'party_allocation'}]}])('holds partial/refunded/allocated cancellation %j',change=>{const x=fixture();expect(()=>assertExactSaleCancellation(x.voided,x.basis,{...x.event,...change},x.original)).toThrow('POLICY_HOLD:');});
+ it('never mistakes a noncash refund journal for a real bank/wallet reversal',()=>{const x=fixture({paymentMethod:'electronic'});expect(()=>assertExactSaleCancellation(x.voided,x.basis,{...x.event,cashRefund:0,noncashRefund:100},x.original)).toThrow('POLICY_HOLD:sale_cancellation_account_refund');});
+ it.each([{date:'2026-12-30'},{date:'2026-02-30'},{storeId:'foreign'},{basisFingerprint:'changed'},{reason:''}])('rejects cancellation identity/date %j',change=>{const x=fixture();expect(()=>assertExactSaleCancellation(x.voided,x.basis,{...x.event,...change},x.original)).toThrow();});
+ it('historical cancellation without proof remains typed hold',async()=>{await expect(v5FinancialSource(fake([[{...sale,status:'voided'}],[],[]]).tx,storeId,'sale_cancellation',sale.id)).rejects.toMatchObject({code:'PRECONDITION_FAILED'});});
+ it('cannot reverse a balanced but source-tampered original',()=>{const x=fixture(),ls=x.ls.map(l=>({...l,debitMinor:l.debitMinor==='100'?'101':l.debitMinor,creditMinor:l.creditMinor==='100'?'101':l.creditMinor}));expect(reconcileSavedSource(x.source,x.original,ls).status).toBe('SOURCE_GROSS_LINE_DIFFERENCE');});
+ it('cancellation source period is immutable reversal date, not original sale date or void timestamp',async()=>{const x=fixture(),f=fake([[{...x.voided,voidedAt:new Date('2027-02-01T00:00:00Z')}],[audit(x.event,SALE_VOID_ACTION)]]);expect(await v5SourceList(f.tx,storeId,next,next,'sale_cancellation')).toEqual([{id:'sale',date:next}]);});
+ it('legacy void date remains review candidate rather than silently disappearing under cancelled status',async()=>{expect(await v5SourceList(fake([[{...sale,status:'voided',voidedAt:new Date('2027-01-01T12:00:00Z')}],[]]).tx,storeId,next,next,'sale_cancellation')).toEqual([{id:'sale',date:next}]);});
+});

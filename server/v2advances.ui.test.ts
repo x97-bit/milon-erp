@@ -1,0 +1,25 @@
+// @vitest-environment jsdom
+import React,{act} from 'react';
+import {createRoot,type Root} from 'react-dom/client';
+import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
+const h=vi.hoisted(()=>({write:true,queries:[] as any[],create:vi.fn(),allocate:vi.fn(),refund:vi.fn(),reverse:vi.fn(),invalidate:vi.fn(async()=>{}),refetch:vi.fn(async()=>({}))}));
+vi.mock('@/hooks/usePermissions',()=>({usePermissions:()=>({permissions:{accountingManage:h.write,suppliersManage:h.write,purchasesManage:h.write}})}));
+vi.mock('@/lib/trpc',()=>({trpc:{useUtils:()=>Object.fromEntries(['v2advances','supplierPayments','supplierPurchases','suppliers','accounting','cashRegister'].map(k=>[k,{invalidate:h.invalidate}])),suppliers:{list:{useQuery:(_:any,o:any)=>{h.queries.push(['suppliers',o]);return {data:[{id:'supplier-a',name:'مورد'}]};}}},v2advances:{statement:{useQuery:(i:any,o:any)=>{h.queries.push(['statement',o]);return {refetch:h.refetch,data:undefined};}},create:{useMutation:()=>({mutateAsync:h.create})},allocate:{useMutation:()=>({mutateAsync:h.allocate})},refund:{useMutation:()=>({mutateAsync:h.refund})},reverseAllocation:{useMutation:()=>({mutateAsync:h.reverse})},reverseRefund:{useMutation:()=>({mutateAsync:h.reverse})},reverseFund:{useMutation:()=>({mutateAsync:h.reverse})},adoptPartyAdvance:{useMutation:()=>({mutateAsync:h.create})}}}}));
+import Panel from '../client/src/components/v2/advances';
+let root:Root,node:HTMLDivElement;
+const key='xm-v2-advances:["store-a","user-a"]';
+const pending={kind:'create',input:{supplierId:'supplier-a',requestId:'request-00000001',effectiveDate:'2026-12-24',reason:'وثيقة معتمدة',approved:true,kind:'credit',amount:'100',currency:'IQD',sourceReference:'credit-001'}};
+async function render(){await act(async()=>root.render(React.createElement(Panel)));}
+async function enable(){await act(async()=>node.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());}
+async function retry(){await act(async()=>[...node.querySelectorAll('button')].find(b=>b.textContent==='إعادة الطلب الأصلي بنفس المفتاح')!.click());}
+beforeEach(()=>{vi.stubGlobal('React',React);(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;vi.clearAllMocks();h.write=true;h.queries.length=0;localStorage.clear();sessionStorage.clear();sessionStorage.setItem('currentStoreId','store-a');sessionStorage.setItem('authOpenId','user-a');node=document.createElement('div');document.body.append(node);root=createRoot(node);});
+afterEach(async()=>{await act(async()=>root.unmount());node.remove();vi.unstubAllGlobals();});
+describe('advance UI explicit opt-in and exact requests',()=>{
+  it('starts OFF without querying financial data or posting',async()=>{await render();expect(h.queries.every(([,o])=>o.enabled===false)).toBe(true);expect(node.querySelector('form')).toBeNull();expect(h.create).not.toHaveBeenCalled();expect(node.querySelector('section')?.dir).toBe('rtl');});
+  it('preserves pending identity and never auto-posts on mount or opt-in',async()=>{localStorage.setItem(key,JSON.stringify(pending));await render();await enable();expect(h.create).not.toHaveBeenCalled();expect(node.querySelector('fieldset')?.disabled).toBe(true);expect(node.textContent).toContain('طلب محفوظ');});
+  it('replays only the stored exact payload after explicit opt-in',async()=>{localStorage.setItem(key,JSON.stringify(pending));h.create.mockResolvedValue({id:'committed'});await render();await enable();await retry();expect(h.create).toHaveBeenCalledTimes(1);expect(h.create).toHaveBeenCalledWith(pending.input);expect(localStorage.getItem(key)).toBeNull();expect(node.textContent).toContain('تم اعتماد العملية committed');});
+  it('retains transport uncertainty and prevents a new command',async()=>{localStorage.setItem(key,JSON.stringify(pending));h.create.mockRejectedValue(Error('lost response'));await render();await enable();await retry();expect(JSON.parse(localStorage.getItem(key)!)).toEqual(pending);expect(node.querySelector('fieldset')?.disabled).toBe(true);expect(node.textContent).toContain('نتيجة الطلب غير مؤكدة');});
+  it('does not turn a post-commit refresh error into financial failure',async()=>{localStorage.setItem(key,JSON.stringify(pending));h.create.mockResolvedValue({id:'saved'});h.invalidate.mockRejectedValueOnce(Error('refresh'));await render();await enable();await retry();expect(node.textContent).toContain('تم اعتماد العملية saved؛ تعذر تحديث العرض');expect(node.textContent).not.toContain('نتيجة الطلب غير مؤكدة');expect(localStorage.getItem(key)).toBeNull();});
+  it('hides write controls and disables replay when permission is removed',async()=>{h.write=false;localStorage.setItem(key,JSON.stringify(pending));await render();await enable();expect(node.querySelector('form')).toBeNull();await retry();expect(h.create).not.toHaveBeenCalled();});
+  it('will not post if the store/user scope changes after mount',async()=>{localStorage.setItem(key,JSON.stringify(pending));await render();await enable();sessionStorage.setItem('currentStoreId','store-b');await render();await retry();expect(h.create).not.toHaveBeenCalled();});
+});

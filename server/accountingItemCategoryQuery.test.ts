@@ -42,10 +42,37 @@ describe("accounting category query", () => {
     const join = render(state.reads[0].joins[0]);
     expect(join.sql).toContain("`sale_items`.`sale_id` = `sales`.`id`");
     expect(join.sql).toContain("`sale_items`.`store_id` = `sales`.`store_id`");
-    expect(join.sql).toContain("NOT EXISTS");
-    expect(join.sql).toContain("`exchanges`.`status` = 'completed'");
-    expect(join.sql).not.toContain("returned_quantity");
-    expect(join.sql).not.toContain("'returned'");
+    // TiDB 8.5 rejects subqueries in ON, even when the store has no sales.
+    expect(join.sql).not.toMatch(/\b(?:select|exists)\b/i);
+    expect(render(state.reads[0].condition).sql).not.toContain("exchanges");
+    const fields = state.reads[0].fields as { itemId: unknown };
+    const itemId = render(fields.itemId).sql.replace(/\s+/g, " ");
+    expect(itemId).toMatch(/^CASE WHEN NOT EXISTS \( SELECT 1 FROM `exchanges` WHERE /);
+    expect(itemId).toContain("`exchanges`.`originalItemId` = `sale_items`.`id`");
+    expect(itemId).toContain("AND `exchanges`.`store_id` = `sale_items`.`store_id`");
+    expect(itemId).toContain("AND `exchanges`.`status` = 'completed'");
+    expect(itemId).toMatch(/\) THEN `sale_items`.`id` ELSE NULL END$/);
+    for (const sql of [join.sql, itemId]) {
+      expect(sql).not.toContain("returned_quantity");
+      expect(sql).not.toContain("'returned'");
+    }
+  });
+
+  it("keeps fully exchanged invoice totals once and ignores all fields of masked lines", async () => {
+    const masked = { itemId: null, productType: "phone", priceDinar: 500, quantity: 2, purchaseCostDinar: 400 };
+    state.queue.push([
+      { ...masked, invoiceId: "all", invoiceRevenue: 40, invoiceRevenueUSD: 3 },
+      { ...masked, invoiceId: "all", invoiceRevenue: 40, invoiceRevenueUSD: 3 },
+      { ...masked, invoiceId: "partial", invoiceRevenue: 90 },
+      { invoiceId: "partial", invoiceRevenue: 90, itemId: "new", productType: "accessory", priceDinar: 100, quantity: 1, purchaseCostDinar: 60 },
+      { invoiceId: "bare", invoiceRevenue: 25, itemId: null },
+    ], [], []);
+    const result = await loadAccountingItemBreakdown(filters());
+    expect(result.totals).toMatchObject({ invoiceRevenue: 155, invoiceRevenueUSD: 3, invoiceCount: 3, netRevenue: 155, netCost: 60 });
+    expect(result.categories.invoiceAdjustments).toMatchObject({ revenue: 65, invoiceCount: 2 });
+    expect(result.categories.phones).toMatchObject({ revenue: 0, cost: 0, lineCount: 0, quantity: 0 });
+    expect(result.categories.accessories).toMatchObject({ revenue: 90, cost: 60, quantity: 1 });
+    expect(result.diagnostics.invoicesWithoutItems).toBe(2);
   });
 
   it("matches returned lines on item, invoice and tenant and preserves missing-line refunds", async () => {

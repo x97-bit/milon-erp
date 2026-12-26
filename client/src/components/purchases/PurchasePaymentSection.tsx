@@ -10,6 +10,8 @@ import { AlertTriangle, Banknote, CalendarClock, Landmark, Scale, Wallet } from 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
 import {
   PAYMENT_SPLIT_ERRORS_AR,
   PAYMENT_SPLIT_ERRORS_EN,
@@ -31,6 +33,7 @@ export interface PurchasePaymentValue {
   dueDate: string;
   channel: PurchasePaymentChannel;
   reference: string;
+  bank?: BankDocumentSelection;
 }
 
 export const emptyPurchasePayment = (): PurchasePaymentValue => ({
@@ -54,6 +57,7 @@ export function validatePurchasePayment(args: {
   purchaseDate: string;
   allowBankTransfer: boolean;
   lang: "ar" | "en";
+  bankSelectionEnabled?: boolean;
 }): string | null {
   const { value, total, currency, purchaseDate, allowBankTransfer, lang } = args;
   const split = computePaymentSplit({ total, currency, method: value.method, paidAmount: value.paidAmount === "" ? undefined : Number(value.paidAmount) });
@@ -64,17 +68,22 @@ export function validatePurchasePayment(args: {
     if (!allowBankTransfer) return lang === "ar" ? "التحويل البنكي غير متاح لهذا الشراء" : "Bank transfer is not available for this purchase";
     if (value.reference.trim().length < 3) return lang === "ar" ? "اكتب مرجع التحويل (3 أحرف على الأقل)" : "Enter the transfer reference (3+ characters)";
   }
+  if (args.bankSelectionEnabled) {
+    const problem = bankSelectionProblem(split.paid > 0 ? value.channel : "credit", currency, value.bank, split.paid > 0 && value.channel === "bank_transfer");
+    if (problem) return lang === "ar" ? problem : "Select and confirm an account in the document currency";
+  }
   return null;
 }
 
 /** Payload for `payment` (supplier) — customer purchases map the same fields onto settlement/paidAmount/dueDate. */
-export function buildPaymentPayload(value: PurchasePaymentValue, split: Extract<PaymentSplit, { ok: true }>, allowBankTransfer: boolean) {
+export function buildPaymentPayload(value: PurchasePaymentValue, split: Extract<PaymentSplit, { ok: true }>, allowBankTransfer: boolean, bankSelectionEnabled = false) {
   return {
     method: value.method,
     paidAmount: value.method === "partial" ? split.paid : undefined,
     channel: allowBankTransfer && split.paid > 0 ? value.channel : undefined,
     reference: allowBankTransfer && split.paid > 0 && value.channel === "bank_transfer" ? value.reference.trim() : undefined,
     dueDate: split.remaining > 0 && value.dueDate ? value.dueDate : undefined,
+    ...(bankSelectionEnabled && allowBankTransfer && split.paid > 0 && value.channel === "bank_transfer" && value.bank ? { bank: value.bank } : {}),
   };
 }
 
@@ -94,6 +103,7 @@ export function PurchasePaymentSection({
   supplierBalance,
   partyLabel,
   disabled,
+  bankSelectionEnabled = false,
 }: {
   value: PurchasePaymentValue;
   onChange: (next: PurchasePaymentValue) => void;
@@ -112,6 +122,8 @@ export function PurchasePaymentSection({
   /** Who is owed the remainder, for the summary (supplier or seller name). */
   partyLabel?: string;
   disabled?: boolean;
+  /** Set only after the parent mounts atomic bank posting in the original purchase transaction. */
+  bankSelectionEnabled?: boolean;
 }) {
   const uiCopy = useDisplayCopy();
   const { text, language } = useWorkspaceLanguage();
@@ -156,7 +168,7 @@ export function PurchasePaymentSection({
                   value={method}
                   checked={active}
                   disabled={blocked}
-                  onChange={() => set({ method, paidAmount: method === "partial" ? value.paidAmount : "", dueDate: method === "cash" ? "" : value.dueDate })}
+                  onChange={() => set({ method, paidAmount: method === "partial" ? value.paidAmount : "", dueDate: method === "cash" ? "" : value.dueDate, bank: undefined })}
                   className="sr-only"
                 />
                 <Icon className="h-4 w-4 shrink-0" />
@@ -207,7 +219,7 @@ export function PurchasePaymentSection({
                       active ? "border-[var(--milon-focus)] bg-[var(--milon-selected)] text-[var(--counter-navy)]" : "border-[var(--counter-line)] text-muted-foreground hover:border-[var(--milon-focus)] hover:bg-[var(--milon-hover)]"
                     }`}
                   >
-                    <input type="radio" name={`${idPrefix}-channel`} value={channel} checked={active} onChange={() => set({ channel })} className="sr-only" />
+                    <input type="radio" name={`${idPrefix}-channel`} value={channel} checked={active} disabled={disabled} onChange={() => set({ channel, bank: undefined })} className="sr-only" />
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className="min-w-0 break-words">{PURCHASE_PAYMENT_CHANNEL_LABELS[channel][lang]}</span>
                   </label>
@@ -223,6 +235,8 @@ export function PurchasePaymentSection({
           )}
         </div>
       )}
+
+      {showChannel && value.channel === "bank_transfer" && bankSelectionEnabled && <BankDocumentControl enabled currency={currency} paymentMethod={value.channel} value={value.bank} onChange={bank => set({ bank })} disabled={disabled} required />}
 
       {value.method !== "cash" && (
         <div>

@@ -3,6 +3,21 @@ import { TRPCError } from "@trpc/server";
 export type WarrantyClaimStatus = "open" | "in_progress" | "resolved" | "closed";
 export type WarrantyClaimDecision = "pending" | "approved" | "rejected" | "partial";
 
+export function assertWarrantyClaimClosure(input: { currentStatus: string; decision: string; decisionReason?: string | null; resolution?: string | null }) {
+  if (input.decision === "rejected") {
+    if (!input.decisionReason || input.decisionReason.trim().length < 3) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "سبب رفض موثق من ثلاثة أحرف على الأقل مطلوب" });
+    }
+    if (!["open", "in_progress", "closed"].includes(input.currentStatus) || (input.resolution && input.resolution !== "pending_repair")) {
+      throw new TRPCError({ code: "CONFLICT", message: "لا يمكن تحويل مطالبة ذات حل موثق إلى رفض" });
+    }
+    return;
+  }
+  if (input.currentStatus !== "resolved" || !input.resolution || input.resolution === "pending_repair") {
+    throw new TRPCError({ code: "CONFLICT", message: "لا يمكن إغلاق مطالبة الضمان قبل توثيق حلها" });
+  }
+}
+
 const CLAIM_STATUS_TRANSITIONS: Record<WarrantyClaimStatus, readonly WarrantyClaimStatus[]> = {
   open: ["in_progress", "closed"],
   in_progress: ["resolved", "closed"],

@@ -1,3 +1,4 @@
+import { postStockWriterMovement } from "./v4stockWriter";
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -277,12 +278,17 @@ export async function restoreInventoryTrash(tx: any, params: { actor: InventoryT
     const stock = lockedStock.get(stockId)!;
     await tx.update(schema.inventory).set({ quantity: (stock.quantity as number) - need })
       .where(and(eq(schema.inventory.id, stockId), eq(schema.inventory.storeId, storeId)));
-    await tx.insert(schema.inventoryMovements).values({
+    await postStockWriterMovement(tx, { actor: {storeId,userId:requireStockActorId(actor),name:actor.performedBy}, item: stock, quantityBefore: stock.quantity as number, quantityAfter: (stock.quantity as number) - need, movement: {
       id: nanoid(), storeId, inventoryItemId: stockId, movementType: "out", quantity: need,
       productName: (stock.name as string) || "", productType: stock.productType as string, imei: (stock.imei as string) || null,
       source: "inventory", destination: "maintenance", referenceType: "inventory_restore", referenceId: deviceId,
       performedBy: actor.performedBy, performedByUserId: actor.userId, performedByEmployeeId: actor.employeeId,
       notes: "إعادة استهلاك قطعة بعد استعادة الجهاز وصيانته من سلة المحذوفات", movementDate: businessDate(),
-    });
+    } });
   }
+}
+
+function requireStockActorId(actor: InventoryTrashActor): string {
+  if (!actor.userId) throw new TRPCError({code:"PRECONDITION_FAILED",message:"منفذ حركة الاستعادة غير مثبت؛ لا تستنتج الهوية من الاسم"});
+  return actor.userId;
 }

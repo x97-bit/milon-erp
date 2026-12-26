@@ -13,7 +13,10 @@ vi.mock("@/contexts/WorkspaceLocale", () => ({ useWorkspaceLanguage: () => ({
   text: (ar: string, en: string) => state.locale === "en" ? en : ar,
   language: state.locale, locale: state.locale, isRtl: state.locale !== "en",
 }) }));
-vi.mock("@/lib/displayCopy", () => ({ useDisplayCopy: () => (parts: TemplateStringsArray, ...values: unknown[]) => String.raw({ raw: parts }, ...values) }));
+vi.mock("@/lib/displayCopy", () => ({
+  useDisplayLocale: () => state.locale,
+  useDisplayCopy: () => (parts: TemplateStringsArray, ...values: unknown[]) => String.raw({ raw: parts }, ...values),
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/Invoice", () => ({ Invoice: React.forwardRef((_props: any, ref: any) => React.createElement("div", { ref })) }));
 vi.mock("@/components/ui/dialog", () => {

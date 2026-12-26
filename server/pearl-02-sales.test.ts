@@ -115,16 +115,31 @@ afterEach(async () => {
 });
 
 const source = (f: string) => readFileSync(resolve(process.cwd(), f), "utf8");
-const hashRange = (file: string, start: string, end: string) => {
+const protectedRange = (file: string, start: string, end: string) => {
   const s = source(file);
   const from = s.indexOf(start);
   const to = s.indexOf(end, from);
   expect(from, `${file}: start of protected range`).toBeGreaterThanOrEqual(0);
   expect(to, `${file}: end of protected range`).toBeGreaterThan(from);
-  return createHash("sha256")
-    .update(s.slice(from, to))
-    .digest("hex");
+  return s.slice(from, to);
 };
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+function exactDisplayDelta(value: string, current: string, historical: string, count: number) {
+  expect(value.split(current).length - 1, `reviewed display-only delta: ${current}`).toBe(count);
+  return value.split(current).join(historical);
+}
+// The active helper only labels explicitly unnamed guests; entered/historical names
+// are never translated. Reverse these exact, counted display changes, then compare
+// against the ORIGINAL reviewed hashes. Money, HTML escaping, frame isolation, image
+// conversion, timing and print/share handlers outside this allowlist remain pinned.
+function historicalGenerator(value: string) {
+  value = exactDisplayDelta(value, ', displayLocale: "ar" | "en" | "ckb" = "ar"', "", 1);
+  return exactDisplayDelta(value, "saleCustomerDisplayName(entry, displayLocale)", "entry.customerName", 1);
+}
+function historicalActions(value: string) {
+  value = exactDisplayDelta(value, ", false, locale ?? language", "", 3);
+  return exactDisplayDelta(value, "${customerDisplayName}", "${entry.customerName}", 2);
+}
 const settings: BusinessSettings = {
   storeNameArabic: "متجر تجريبي", storeNameEnglish: "Synthetic owner", businessName: "Synthetic owner",
   tagline: "", address: "", phone: "", email: "", website: "", logoUrl: "", storeNumber: "",
@@ -138,42 +153,36 @@ function summaryValue(document: Document, label: string) {
 }
 
 describe("Pearl sales presentation and protected contracts", () => {
-  // Phase E Batch 4 (UIX-06): generatePDFHTML hash re-pinned after the approved currency-aware
-  // price columns/totals (IQD and USD shown separately, never converted). Handlers are unchanged.
-  // Partial-sale update (2026-11-25): the only approved deltas are generatePDFHTML partial rows,
-  // Home sale-type filter/review option and invoice snapshot fields; print/share handlers are unchanged.
-  // Phase E Batch 8 (UIX-01): both hashes re-pinned after the approved escaping change. The generator
-  // now escapes every dynamic value, validates logo/QR/font inputs and adds a script-free CSP; the three
-  // export frames are created through hardenExportFrame (sandbox without scripts). No layout, money
-  // figure or handler flow changed; invoiceHtmlSafetyBatch8.test.ts asserts the safe invariant.
-  // X-Milon 3.2: only merchant identity defaults/resolution and platform-default preparation
-  // were changed; amount calculations, native print/share flows and owner-image conversion remain.
-  // merchantIdentityBoundary + invoiceHtmlSafetyBatch8 provide executable identity/safety coverage.
-  // Financial contract refresh: the generator now marks exchanged originals as history and
-  // excludes them from positive row amounts and fallback totals/quantity. The behavior tests
-  // below passed BEFORE repinning: mixed currencies, stored totals/discount/partial balances,
-  // ordinary returns, chained exchanges, identity escaping and isolated print/share flows.
-  // Action delta is exclusively useDisplayCopy wrappers: reversing those wrappers reproduces
-  // the previous action hash byte-for-byte (asserted below), not merely a similar implementation.
+  // Existing currency, exchange, identity, safety and payment contracts stay intact.
+  // V4 keeps all three historical hash values unchanged, allowing only the counted
+  // guest-label/locale deltas above. Behavioral tests below exercise those deltas
+  // through document generation and the actual modal print/share actions.
+  it("prints no receipt for a credit sale even when the stored method is cash", () => {
+    const doc = invoiceDocument({ ...entry, saleType: "credit", paymentMethod: "cash", paidNowDinar: 0 });
+    const summary = doc.querySelector("[data-sale-payment-summary]")!;
+    expect(summary.textContent).toContain("لا دفعة عند البيع");
+    expect(summary.textContent).not.toContain("دفع نقدي كامل");
+    expect(doc.body.textContent).toContain("0 IQD");
+  });
   it("pins reviewed merchant-identity generator/actions and unchanged page calculations and exports", () => {
     expect(
-      hashRange(
+      digest(historicalGenerator(protectedRange(
         "client/src/components/InvoiceModal.tsx",
         "function generatePDFHTML",
         "export function InvoiceModal"
-      )
-    ).toBe("94ddf51dc7ba7b8bb9f02e7977aeaa6ad02a39d559e8a81415eab8e02a7ecc87");
+      )))
+    ).toBe("f7024045ccca5ed37f64c1dc1388d4e414c12a1e216fb7fafa831a2e452a2649");
     expect(
-      hashRange(
+      digest(historicalActions(protectedRange(
         "client/src/components/InvoiceModal.tsx",
         "  const handlePrint = async () => {",
         "  return ("
-      )
+      )))
     ).toBe("63a3863cacc4d799bdc9e62955a4b857b34ae97445fa0ebbd85bd369e65809f0");
     const modal = source("client/src/components/InvoiceModal.tsx");
     const actionStart = modal.indexOf("  const handlePrint = async () => {");
     const actionEnd = modal.indexOf("  return (", actionStart);
-    const untranslatedActions = modal.slice(actionStart, actionEnd)
+    const untranslatedActions = historicalActions(modal.slice(actionStart, actionEnd))
       .replace(/uiCopy\(("(?:[^"\\]|\\.)*")\)/g, "$1")
       .replace(/uiCopy`/g, "`");
     expect(createHash("sha256").update(untranslatedActions).digest("hex"))
@@ -193,6 +202,49 @@ describe("Pearl sales presentation and protected contracts", () => {
     expect(home).not.toMatch(/exportToCSV|exportToPDF|jspdf/);
     expect(home).toContain('href="/reports?tab=sales"');
     expect(home).toContain("permissions.reportsView === true && permissions.salesView === true");
+  });
+  it("rejects unrelated financial and print changes instead of normalizing them away", () => {
+    const generator = protectedRange("client/src/components/InvoiceModal.tsx", "function generatePDFHTML", "export function InvoiceModal");
+    const actions = protectedRange("client/src/components/InvoiceModal.tsx", "  const handlePrint = async () => {", "  return (");
+    expect(generator).toContain("const finalTotal = entry.priceDinar;");
+    expect(digest(historicalGenerator(generator.replace("const finalTotal = entry.priceDinar;", "const finalTotal = 0;"))))
+      .not.toBe("f7024045ccca5ed37f64c1dc1388d4e414c12a1e216fb7fafa831a2e452a2649");
+    expect(actions).toContain("iframe.contentWindow?.print();");
+    expect(digest(historicalActions(actions.replace("iframe.contentWindow?.print();", "/* print removed */"))))
+      .not.toBe("63a3863cacc4d799bdc9e62955a4b857b34ae97445fa0ebbd85bd369e65809f0");
+    expect(() => historicalActions(actions.replace(", false, locale ?? language", ", true, locale ?? language"))).toThrow();
+  });
+  it.each([
+    ["ar", "زبون نقدي بدون اسم"], ["en", "Walk-in guest"], ["ckb", "کڕیاری میوان"],
+  ] as const)("labels only an explicitly unnamed guest in %s while preserving the original financial document", (locale, label) => {
+    const sale: SalesEntry = { ...entry, guest: true, customerName: "", customerProfileId: undefined };
+    const before = JSON.stringify(sale);
+    const html = generatePDFHTML(sale, settings, "", undefined, false, locale);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    expect(doc.body.textContent).toContain(label);
+    expect(doc.body.textContent).toContain(entry.invoiceNumber);
+    expect(doc.body.textContent).toContain(entry.sellerName);
+    expect(doc.body.textContent).toContain(entry.customerPhone);
+    expect(doc.body.textContent).toContain(entry.items![0].imei);
+    expect(summaryValue(doc, "الإجمالي النهائي")).toBe("1,234,567,890.25 IQD");
+    expect(doc.querySelectorAll("table:has(thead) tbody tr")).toHaveLength(2);
+    expect(doc.documentElement.getAttribute("dir")).toBe("rtl");
+    expect(doc.querySelector("script")).toBeNull();
+    expect(JSON.stringify(sale)).toBe(before);
+  });
+  it.each([
+    { customerName: "زبون نقدي بدون اسم", guest: false },
+    { customerName: "Walk-in guest", guest: true },
+    { customerName: "عميل <b>تاريخي</b> & Name", guest: true },
+    { customerName: "", guest: true, customerProfileId: "existing-profile" },
+  ])("does not reinterpret entered, historical or registered customer identity: $customerName", identity => {
+    const sale = { ...entry, ...identity };
+    const html = generatePDFHTML(sale, settings, "", undefined, false, "en");
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const label = Array.from(doc.querySelectorAll("td")).find(cell => cell.textContent === "اسم العميل")!;
+    expect(label.nextElementSibling!.textContent).toBe(identity.customerName);
+    expect(doc.querySelector("b")).toBeNull();
+    expect(summaryValue(doc, "الإجمالي النهائي")).toBe("1,234,567,890.25 IQD");
   });
   it("keeps exchanged identity as history without positive money, preserves ordinary returns and stored mixed-currency totals", () => {
     const sale: SalesEntry = {
@@ -323,6 +375,43 @@ describe("Pearl sales presentation and protected contracts", () => {
     expect(JSON.stringify(entry)).toBe(before);
     delete (navigator as any).share;
     delete (navigator as any).canShare;
+  });
+  it("passes the active guest display locale through native print without creating a customer or changing invoice funds", async () => {
+    vi.useFakeTimers();
+    const sale: SalesEntry = { ...entry, customerName: "", guest: true, customerProfileId: undefined };
+    const before = JSON.stringify(sale), updatePhone = vi.fn();
+    await render(createElement(InvoiceModal, { entry: sale, isOpen: true, onClose: vi.fn(), onUpdatePhone: updatePhone }), true);
+    expect(document.querySelector(".pearl-sales-invoice-context h3")!.textContent).toBe("Walk-in guest");
+    await act(async () => { button("Print / PDF", document)!.click(); await vi.advanceTimersByTimeAsync(0); });
+    const frame = document.querySelector("iframe")!;
+    expect(frame.contentDocument!.body.textContent).toContain("Walk-in guest");
+    expect(frame.contentDocument!.body.textContent).toContain("1,234,567,890.25 IQD");
+    expect(frame.contentDocument!.body.textContent).toContain(entry.items![0].imei);
+    expect(frame.getAttribute("sandbox")!.split(" ")).not.toContain("allow-scripts");
+    const print = vi.spyOn(frame.contentWindow!, "print").mockImplementation(() => undefined);
+    await act(async () => { frame.onload!(new Event("load")); await vi.advanceTimersByTimeAsync(1500); });
+    expect(print).toHaveBeenCalledTimes(1); expect(document.querySelector("iframe")).toBeNull();
+    expect(exportMocks.qr).toHaveBeenCalledWith(sale, "");
+    expect(updatePhone).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled(); expect(JSON.stringify(sale)).toBe(before);
+  });
+  it("shares the same explicit guest label in document and native metadata, and treats cancellation as no financial or download action", async () => {
+    vi.useFakeTimers();
+    const sale: SalesEntry = { ...entry, customerName: "", guest: true, customerProfileId: undefined };
+    const before = JSON.stringify(sale);
+    const share = vi.fn().mockRejectedValue(Object.assign(new Error("Synthetic cancellation"), { name: "AbortError" }));
+    Object.defineProperty(navigator, "share", { configurable: true, value: share });
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: vi.fn(() => true) });
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    await render(createElement(InvoiceModal, { entry: sale, isOpen: true, onClose: vi.fn() }), true);
+    await act(async () => { button("Share", document)!.click(); await vi.advanceTimersByTimeAsync(5000); });
+    expect(exportMocks.capturedBody).toContain("Walk-in guest");
+    expect(exportMocks.capturedBody).toContain("1,234,567,890.25 IQD");
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(share.mock.calls[0][0]).toMatchObject({ text: "فاتورة رقم SN0104 - Walk-in guest" });
+    expect(share.mock.calls[0][0].title).toContain("Walk-in guest");
+    expect(share.mock.calls[0][0].files[0]).toMatchObject({ name: "invoice-SN0104.png", type: "image/png" });
+    expect(download).not.toHaveBeenCalled(); expect(document.querySelector("iframe")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled(); expect(JSON.stringify(sale)).toBe(before);
   });
   it("blocks exhausted, returned, exchanged and voided returns while preserving the partial item's original callback index", async () => {
     const items = [

@@ -1,14 +1,21 @@
-import { drizzle } from "drizzle-orm/mysql2";
+import { drizzle, MySql2Session, MySql2Transaction } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../drizzle/schema";
 import { getRedis } from "./infrastructure/redis";
 import { applyCustomerFinancialLegacyProjection } from "./customerFinancialSchema";
 import { assertCustomerDirectoryConfiguration } from "./customerProfileGate";
+import { configureUtcConnectionCheckout, lazyInfrastructure } from "./dbInitialization";
+import type { DatabaseExecutor, TransactionExecutor } from "./financePostingExecutor";
+import { createDatabaseOwner } from "./v6GDatabaseOwner";
+import { createTransactionOwner } from "./v6GTransactionOwner";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { createTableRelationsHelpers, extractTablesRelationalConfig, type ExtractTablesWithRelations } from "drizzle-orm";
 
 // OFF must not emit undeployed columns in legacy default SELECT/INSERT queries.
 assertCustomerDirectoryConfiguration();
 applyCustomerFinancialLegacyProjection(schema);
 
+function createPoolResource(): ReturnType<typeof mysql.createPool> {
 // Create optimized connection pool for high concurrency (1000+ stores)
 const pool = mysql.createPool({
   uri: process.env.DATABASE_URL,
@@ -32,26 +39,43 @@ const pool = mysql.createPool({
 // does not await event listeners, and queued/reused/reset connections need the
 // same guarantee as new connections after reconnect. Both pool.query/execute
 // and Drizzle transactions acquire through this core method.
-const corePool = pool.pool;
-const acquireConnection = corePool.getConnection.bind(corePool);
-corePool.getConnection = (callback) => {
-  acquireConnection((error, connection) => {
-    if (error) return callback(error, connection);
-    connection.query("SET SESSION time_zone = '+00:00'", (setupError) => {
-      if (setupError) {
-        connection.destroy();
-        return callback(setupError, connection);
-      }
-      callback(null, connection);
-    });
-  });
-};
+configureUtcConnectionCheckout(pool.pool);
 
-// Create drizzle instance
-export const db = drizzle(pool, { schema, mode: "default" });
+  return pool;
+}
+
+function createDatabaseResource(resource: ReturnType<typeof mysql.createPool>): DatabaseExecutor {
+  const database = drizzle(resource, { schema, mode: "default" });
+  const tables = extractTablesRelationalConfig<ExtractTablesWithRelations<typeof schema>>(schema, createTableRelationsHelpers);
+  const relationalSchema = { fullSchema: schema, schema: tables.tables, tableNamesMap: tables.tableNamesMap };
+  const dialect = new MySqlDialect();
+  database.transaction = createTransactionOwner({
+    getConnection: () => resource.getConnection(),
+    createTransaction: connection => new MySql2Transaction<typeof schema, typeof tables.tables>(
+      dialect,
+      // Drizzle's base constructor erases its session schema to Record<string, never>.
+      // The concrete driver and transaction both retain the exact same schema above.
+      new MySql2Session<typeof schema, typeof tables.tables>(connection, dialect, relationalSchema, { mode: "default" }) as unknown as ConstructorParameters<typeof MySql2Transaction>[1],
+      relationalSchema, 0, "default",
+    ) as TransactionExecutor,
+  });
+  // Preserve the public db.$client === pool identity. The session uses the real pool.
+  database.$client = pool;
+  return database;
+}
+
+const databaseOwner = createDatabaseOwner({
+  createPool: createPoolResource,
+  createDatabase: createDatabaseResource,
+  closePool: resource => resource.end(),
+});
+
+// Stable facades preserve existing consumers without creating a pool on import.
+export const pool = lazyInfrastructure(databaseOwner.getPool, { end: databaseOwner.end });
+export const db: DatabaseExecutor = lazyInfrastructure(databaseOwner.getDatabase);
 
 // Export pool for monitoring
-export { schema, pool };
+export { schema };
 
 // ============ HYBRID CACHE LAYER (Redis + In-Memory Fallback) ============
 // Uses Redis as primary cache (distributed across cluster nodes)
@@ -76,7 +100,8 @@ interface CacheMetrics {
 class HybridCache {
   private localCache = new Map<string, CacheEntry<any>>();
   private maxLocalSize = 5000; // Reduced local cache since Redis is primary
-  private cleanupInterval: ReturnType<typeof setInterval>;
+  private cleanupInterval?: ReturnType<typeof setInterval>;
+  private initialization?: Promise<void>;
   private metrics: CacheMetrics = {
     hits: 0,
     misses: 0,
@@ -94,13 +119,17 @@ class HybridCache {
   private durable = new Map<string, CacheEntry<any>>();
   private pendingDurable = new Map<string, { data: any; ttlMs: number; expiresAt: number }>();
   private lastDurableFailureAt = 0;
-  private redisAvailable = true;
+  private redisAvailable = false;
 
-  constructor() {
-    // Cleanup expired local entries every 30 seconds
-    this.cleanupInterval = setInterval(() => this.cleanup(), 30000);
-    // Test Redis connection
-    this.testRedisConnection();
+  private initialize(): Promise<void> {
+    if (!this.initialization) {
+      // Start only on the first cache operation, never on import or stats reads.
+      this.cleanupInterval = setInterval(() => this.cleanup(), 30000);
+      this.cleanupInterval.unref();
+      // Share readiness: revocation reads must not race the initial Redis ping.
+      this.initialization = this.testRedisConnection();
+    }
+    return this.initialization;
   }
 
   private async testRedisConnection(): Promise<void> {
@@ -116,6 +145,7 @@ class HybridCache {
   }
 
   async get<T>(key: string): Promise<T | null> {
+    await this.initialize();
     // Try Redis first
     if (this.redisAvailable) {
       try {
@@ -152,6 +182,7 @@ class HybridCache {
   }
 
   async set<T>(key: string, data: T, ttlMs: number): Promise<void> {
+    await this.initialize();
     // Store in Redis (primary)
     if (this.redisAvailable) {
       try {
@@ -190,6 +221,7 @@ class HybridCache {
 
   /** Store a record that must survive cache eviction and be visible to every worker. */
   async setDurable<T>(key: string, data: T, ttlMs: number): Promise<void> {
+    await this.initialize();
     const expiresAt = Date.now() + ttlMs;
     this.durable.set(key, { data, expiresAt });
     if (!this.expectsRedis()) return;
@@ -210,6 +242,7 @@ class HybridCache {
    * can fail closed.
    */
   async getDurable<T>(key: string): Promise<T | null> {
+    await this.initialize();
     const local = this.durable.get(key);
     if (local) {
       if (Date.now() <= local.expiresAt) return local.data as T;
@@ -248,6 +281,7 @@ class HybridCache {
   }
 
   async invalidate(pattern: string): Promise<void> {
+    await this.initialize();
     // Invalidate in Redis
     if (this.redisAvailable) {
       try {
@@ -273,6 +307,7 @@ class HybridCache {
   }
 
   async invalidateAll(): Promise<void> {
+    await this.initialize();
     // Flush Redis cache namespace
     if (this.redisAvailable) {
       try {
@@ -345,8 +380,9 @@ class HybridCache {
   }
 }
 
-// Singleton cache instance
-export const queryCache = new HybridCache();
+// Cache-only consumers never construct the database/pool; monitoring starts no IO.
+let initializedCache: HybridCache | undefined;
+export const queryCache = lazyInfrastructure(() => initializedCache ??= new HybridCache());
 
 // Cache TTL constants
 export const CACHE_TTL = {

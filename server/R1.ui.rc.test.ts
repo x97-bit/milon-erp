@@ -8,6 +8,7 @@ vi.mock("@/contexts/WorkspaceLocale", () => ({ useWorkspaceLanguage: () => ({ te
 vi.mock("@/lib/trpc", () => {
   const utils: any = new Proxy(() => {}, { get: () => utils });
   return { trpc: {
+    permissions: { get: { useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }) } },
     useUtils: () => utils,
     returns: { refundQuote: { useQuery: (input: any) => { state.query(input); return state.quote; } }, create: { useMutation: () => ({ mutate: state.returned, isPending: false }) } },
     exchanges: { create: { useMutation: () => ({ mutate: state.exchanged, isPending: false }) } },

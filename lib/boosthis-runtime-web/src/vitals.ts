@@ -20,7 +20,7 @@
  * transmit time like every other runtime.
  */
 
-import { mountBubbleIfEnabled, resolveBubbleVisibility } from "./bubble";
+import { resolveBubbleVisibility } from "./bubbleVisibility";
 import { isBoosthisDisabled } from "./runtimeFlags";
 import {
   announceKitStart,
@@ -2516,13 +2516,7 @@ export function startWebVitals(options: StartWebVitalsOptions = {}): void {
       /* nothing more can be said */
     }
   }
-  // The bubble only needs a DOM, not PerformanceObserver — mount it first so
-  // it still appears in environments without the observer APIs.
-  try {
-    mountBubbleIfEnabled(options.bubble);
-  } catch {
-    // the bubble must never block measurement
-  }
+  // Optional UI is composed by runtime.ts, never by the collection engine.
   // Say the one thing the badge cannot say for itself: on a first-ever visit
   // this install is not confirmed yet, so the corner is legitimately empty.
   // Beside the mount for the same reason the startup line is — whatever stops

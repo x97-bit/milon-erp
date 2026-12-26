@@ -127,9 +127,22 @@ describe("SALE-01,03,04: cashier target and draft navigation", () => {
     expect(rows()).toHaveLength(1);
   });
   it("double click before a React render submits only once and rejection preserves the cart", async () => {
-    let reject: (value: boolean) => void = () => {}; const submit = vi.fn(() => new Promise<boolean>(resolve => { reject = resolve; }));
+    let reject: (reason: unknown) => void = () => {}; const submit = vi.fn(() => new Promise<boolean>((_resolve, fail) => { reject = fail; }));
     await render(submit); await add("11111"); await type("#pos-cust", "Synthetic customer"); await type("#pos-seller", "Synthetic seller"); await key(q("#pos-q"), "F9");
     const save = button("Confirm and save sale"); await act(async () => { save.click(); save.click(); }); expect(submit).toHaveBeenCalledTimes(1);
-    await act(async () => reject(false)); expect(rows()).toHaveLength(1); expect(q("[data-testid='pos-review-dialog']")).toBeTruthy();
+    await act(async () => reject(Object.assign(new Error("Synthetic refusal"), { data: { code: "CONFLICT" } }))); expect(rows()).toHaveLength(1); expect(q("[data-testid='pos-review-dialog']")).toBeTruthy();
+    expect(q("[data-testid='pos-review-dialog'] [role='alert']").textContent).toContain("your cart is preserved");
+    expect(q("[data-testid='pos-pending-recovery']")).toBeNull();
+  });
+  it("an unconfirmed response preserves the cart but prevents a fresh checkout or clearing", async () => {
+    const submit = vi.fn(async () => false);
+    await render(submit); await add("11111"); await type("#pos-cust", "Synthetic customer"); await type("#pos-seller", "Synthetic seller");
+    await key(q("#pos-q"), "F9"); await click(button("Confirm and save sale"));
+    expect(rows()).toHaveLength(1); expect(q("[data-testid='pos-success-dialog']")).toBeNull();
+    expect(q("[data-testid='pos-pending-recovery']").textContent).toContain("pending sale attempt is saved");
+    expect(q("[data-testid='pos-screen']").parentElement?.hasAttribute("inert")).toBe(true);
+    await key(q("#pos-q"), "F9"); await key(q("#pos-q"), "F2"); await key(q("#pos-q"), "Escape");
+    expect(submit).toHaveBeenCalledTimes(1); expect(rows()).toHaveLength(1);
+    expect(q("[data-testid='pos-confirm-dialog']")).toBeNull();
   });
 });

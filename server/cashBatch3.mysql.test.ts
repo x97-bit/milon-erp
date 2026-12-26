@@ -130,9 +130,9 @@ describe.skipIf(!enabled)("Batch 3 till and period integrity on allowlisted loca
 
   describe("CSH-03: reversals cannot post inside a closed accounting period", () => {
     const OPEN_DATE = "2020-01-02";
-    async function deliverySettlement() {
+    async function deliverySettlement(transactionDate = day) {
       await holder.base.insert(S.deliveryCompanies).values({ id: "b3-company", storeId: A, name: "Synthetic company" });
-      await holder.base.insert(S.deliveryTransactions).values({ id: "b3-settlement", storeId: A, deliveryCompanyId: "b3-company", transactionType: "settlement", amountDinar: 20000, transactionDate: day, cashTransactionId: "original-cash" });
+      await holder.base.insert(S.deliveryTransactions).values({ id: "b3-settlement", storeId: A, deliveryCompanyId: "b3-company", transactionType: "settlement", amountDinar: 20000, transactionDate, cashTransactionId: "original-cash" });
     }
     async function paidPayroll() {
       await holder.base.insert(S.hrEmployees).values({ id: "b3-employee", storeId: A, name: "Synthetic employee", hireDate: day });
@@ -167,8 +167,21 @@ describe.skipIf(!enabled)("Batch 3 till and period integrity on allowlisted loca
       await expect(hr.payroll.voidPayment({ id: "b3-payroll", reason: "Synthetic reversal", reversalDate: "01/02/2026" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect((await written()).journal).toBe(1); // only the till-open entry
     });
+    it("an otherwise open date before the settlement is not a valid reversal date", async () => {
+      await open(); await deliverySettlement("2020-01-03"); await closePeriod();
+      const before = await written();
+      await expect(delivery.voidSettlement({ id: "b3-settlement", reason: "Synthetic reversal", reversalDate: OPEN_DATE })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await written()).toEqual(before);
+      expect((await q("SELECT pending_balance_dinar AS n FROM delivery_companies WHERE id='b3-company'"))[0].n).toBe(0);
+    });
+    it("an open reversal date cannot bypass the current closed cash posting day", async () => {
+      await open(); await deliverySettlement("2020-01-01"); await closePeriod();
+      const before = await written();
+      await expect(delivery.voidSettlement({ id: "b3-settlement", reason: "Synthetic reversal", reversalDate: OPEN_DATE })).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await written()).toEqual(before);
+    });
     it("a closed period elsewhere does not block a reversal dated in an open period (journal carries that date)", async () => {
-      await open(); await deliverySettlement(); await closePeriod();
+      await open(); await deliverySettlement("2020-01-01"); await closePeriod("2019-12-31");
       await q("DELETE FROM cash_register_transactions WHERE store_id=?", [A]);
       await delivery.voidSettlement({ id: "b3-settlement", reason: "Synthetic reversal", reversalDate: OPEN_DATE });
       const [entry] = await q("SELECT entry_date FROM journal_entries WHERE store_id=? AND entry_type='delivery_settlement_reversal'", [A]);
@@ -221,7 +234,7 @@ describe.skipIf(!enabled)("Batch 3 till and period integrity on allowlisted loca
 
   describe("CSH-02: a cash posting can never land in a till that closes at the same moment", () => {
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const post = (executor: any, amountIQD = 25000) => import("./cashRegisterRouter").then(async ({ requireCashTransaction, addJournalEntry }) => {
+    const post = (executor: any, amountIQD = 25000) => import("./financePostingService").then(async ({ requireCashTransaction, addJournalEntry }) => {
       const row = await requireCashTransaction({ storeId: A, userId: ctx().user.userId, transactionType: "expense", direction: "out", amountIQD, referenceType: "expense", referenceId: "b3-race", description: "Synthetic expense", executor });
       await addJournalEntry({ storeId: A, userId: ctx().user.userId, entryType: "expense", description: "Synthetic expense", creditAmountIQD: amountIQD, referenceType: "expense", referenceId: "b3-race", executor });
       return row;
@@ -284,7 +297,7 @@ describe.skipIf(!enabled)("Batch 3 till and period integrity on allowlisted loca
     });
     it("a posting without a caller transaction still lands atomically in the open till", async () => {
       await open();
-      const { addCashTransaction } = await import("./cashRegisterRouter");
+      const { addCashTransaction } = await import("./financePostingService");
       const row = await addCashTransaction({ storeId: A, userId: ctx().user.userId, transactionType: "deposit", direction: "in", amountIQD: 1000 });
       expect(row).not.toBeNull();
       expect((await cash.activeSession()).expectedIQD).toBe(101000);

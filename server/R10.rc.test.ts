@@ -19,8 +19,8 @@ vi.mock("./permissionMiddleware", () => ({
   userHasPermission: vi.fn(async () => true),
 }));
 vi.mock("./db", async () => ({ db: effects, schema: await import("../drizzle/schema") }));
-vi.mock("./cashRegisterRouter", async importOriginal => ({
-  ...await importOriginal<typeof import("./cashRegisterRouter")>(),
+vi.mock("./financePostingService", async importOriginal => ({
+  ...await importOriginal<typeof import("./financePostingService")>(),
   addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), getLiveTillBalance: vi.fn(),
   describeSalesTill: vi.fn(), requireCashTransaction: vi.fn(),
 }));

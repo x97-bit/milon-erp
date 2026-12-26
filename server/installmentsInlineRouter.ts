@@ -1,3 +1,6 @@
+import { bankDocumentSelection } from "../shared/v4bankSelection";
+import { v2Enabled } from "./v2Gate";
+import { prepareV5BankDocument, postV5BankDocument, withV5BankOperation } from "./v5bankDocument";
 import { z } from "zod";
 import { db, schema } from "./db";
 import { decimalStringToMinor, minorToDecimal } from "./debtAccountLedger";
@@ -8,7 +11,7 @@ import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
 import { type TokenPayload } from "./auth";
-import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry } from "./financePostingService";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { calculateFinancialStatement, isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
@@ -140,7 +143,7 @@ export async function postInstallmentReceipt(params: {
     }
   }
 
-  await addJournalEntry({
+  return addJournalEntry({
     storeId: params.storeId,
     userId: params.userId,
     entryType: "installment_collection",
@@ -183,6 +186,7 @@ const createInstallmentInput = z
   });
 
 const addPaymentInput = z.object({
+  bank: bankDocumentSelection.optional(),
   installmentId: z.string().min(1),
   // Optional for older clients; current payment forms retain this ID on retry.
   requestId: z.string().uuid().optional(),
@@ -344,7 +348,7 @@ export const installmentsInlineRouter = router({
         .select()
         .from(schema.installments)
         .where(and(...conditions))
-        .orderBy(desc(schema.installments.createdAt))
+        .orderBy(desc(schema.installments.createdAt), desc(schema.installments.id))
         .limit(input.limit)
         .offset(input.offset);
 
@@ -487,6 +491,7 @@ export const installmentsInlineRouter = router({
       const storeId = user.storeId || "default";
 
       return db.transaction(async tx => {
+        const execute = async () => {
         // Keep the finance lock ahead of business rows and period checks. A
         // receipt replay is a read-only acknowledgement, even after closure.
         await lockStoreFinance(storeId, tx);
@@ -514,6 +519,7 @@ export const installmentsInlineRouter = router({
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ربط عقود العملاء غير مفعّل" });
         }
         const currency = installment.currency === "USD" ? "USD" : "IQD";
+        await prepareV5BankDocument(tx,user,{...input,currency});
         assertCurrencyPrecision(currency, input.amount);
         const paymentMinor = toMinorUnits(currency, input.amount);
         // Reuse the existing payment primary key: no schema or financial
@@ -640,7 +646,7 @@ export const installmentsInlineRouter = router({
             )
           );
 
-        await postInstallmentReceipt({
+        const receiptJournal = await postInstallmentReceipt({
           tx,
           storeId,
           userId: user.userId,
@@ -654,7 +660,10 @@ export const installmentsInlineRouter = router({
           descriptionPrefix: "تحصيل قسط",
         });
 
+        await postV5BankDocument(tx,user,{...input,currency,journalEntryId:receiptJournal?.id,reason:"تحصيل قسط: "+installment.customerName});
         return { success: true, newStatus };
+        };
+        return v2Enabled(storeId,"bank") ? withV5BankOperation(tx,user,"installments.addPayment",input,execute) : execute();
       });
     }),
 

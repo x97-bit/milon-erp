@@ -1,4 +1,4 @@
-import { useDisplayCopy } from "@/lib/displayCopy";
+import { useDisplayCopy, useDisplayLocale } from "@/lib/displayCopy";
 /**
  * Milon ERP: Reusable Pagination Component
  * 
@@ -41,6 +41,9 @@ export function DataPagination({
   limitOptions = [25, 50, 100],
 }: DataPaginationProps) {
   const uiCopy = useDisplayCopy();
+  const locale = useDisplayLocale();
+  const previousLabel = locale === "en" ? "Previous page" : uiCopy("الصفحة السابقة");
+  const nextLabel = locale === "en" ? "Next page" : uiCopy("الصفحة التالية");
   const { page, limit, total, totalPages, hasNext, hasPrev } = pagination;
 
   if (total === 0) return null;
@@ -57,25 +60,32 @@ export function DataPagination({
       {/* Center: Page controls */}
       <div className="flex items-center gap-2">
         <Button
+          type="button"
+          aria-label={previousLabel}
+          title={previousLabel}
           variant="outline"
           size="sm"
           disabled={!hasPrev}
           onClick={() => onPageChange(page - 1)}
           className="rounded-lg border-border/50 h-8 w-8 p-0"
         >
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight aria-hidden="true" className="w-4 h-4" />
         </Button>
-        <span className="text-sm text-foreground font-medium px-2 min-w-[60px] text-center">
+        <span role="status" aria-live="polite" aria-atomic="true" className="text-sm text-foreground font-medium px-2 min-w-[60px] text-center">
+          <span className="sr-only">{locale === "en" ? "Page " : `${uiCopy("الصفحة")} `}</span>
           {page} / {totalPages}
         </span>
         <Button
+          type="button"
+          aria-label={nextLabel}
+          title={nextLabel}
           variant="outline"
           size="sm"
           disabled={!hasNext}
           onClick={() => onPageChange(page + 1)}
           className="rounded-lg border-border/50 h-8 w-8 p-0"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft aria-hidden="true" className="w-4 h-4" />
         </Button>
       </div>
 
@@ -90,7 +100,7 @@ export function DataPagination({
               onPageChange(1); // Reset to page 1 when limit changes
             }}
           >
-            <SelectTrigger className="h-8 w-[70px] text-xs">
+            <SelectTrigger aria-label={locale === "en" ? "Items per page" : uiCopy("لكل صفحة:")} className="h-8 w-[70px] text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

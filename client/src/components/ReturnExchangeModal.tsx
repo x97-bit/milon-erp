@@ -1,3 +1,4 @@
+import { RefundDistribution, allocationPayload, allocationInvalid, type RefundDraft } from "@/components/v2/RefundDistribution";
 import { useState, useEffect, useRef } from "react";
 import {
   RotateCcw,
@@ -37,6 +38,10 @@ import { businessDate } from "@shared/businessDate";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { FinancialFormLayout } from "@/components/financial-forms/FinancialFormLayout";
 import { availableReturnQuantity, clampReturnQuantity } from "@/lib/saleReturnQuantity";
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import type { BankDocumentSelection } from "@shared/v4bankSelection";
+import { usePermissions } from "@/hooks/usePermissions";
 
 interface ReturnExchangeModalProps {
   isOpen: boolean;
@@ -59,6 +64,9 @@ export function ReturnExchangeModal({
 }: ReturnExchangeModalProps) {
   const { text, isRtl } = useWorkspaceLanguage();
   const submittingRef = useRef(false);
+  // The shared operationLink durably reserves this key before sending and
+  // blocks a new intent until an uncertain result has been reconciled.
+  const operationRef = useRef<{ intent: string; requestId: string } | null>(null);
   const [mode, setMode] = useState<"return" | "exchange">("return");
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
@@ -71,6 +79,10 @@ export function ReturnExchangeModal({
   const [priceDiffDinar, setPriceDiffDinar] = useState(0);
   const [priceDiffUSD, setPriceDiffUSD] = useState(0);
   const [returnQuantity, setReturnQuantity] = useState(1);
+  const bankEnabled = useV5BankEnabled();
+  const {permissions}=usePermissions();
+  const [parts,setParts]=useState<RefundDraft>([]);
+  const [refundBank,setRefundBank] = useState<BankDocumentSelection>();
   const maxQuantity = availableReturnQuantity(item);
   const isEligible = sale?.status !== "voided" && maxQuantity > 0;
   const isReturnQuantityValid = Number.isSafeInteger(returnQuantity) && returnQuantity >= 1 && returnQuantity <= maxQuantity;
@@ -95,6 +107,7 @@ export function ReturnExchangeModal({
       setPriceDiffDinar(0);
       setPriceDiffUSD(0);
       setMode("return");
+      setRefundBank(undefined); setParts([]);
     }
   }, [item]);
 
@@ -105,7 +118,12 @@ export function ReturnExchangeModal({
     { enabled: isOpen && !!sale?.id && !!item?.id && isEligible && (mode !== "return" || isReturnQuantityValid), staleTime: 0, retry: false }
   );
   const refundMaximum = refundQuote.data?.maximumRefund;
-  const refundInvalid = refundMaximum === undefined || refundQuote.isError || refundQuote.isFetching ||
+  const quote=refundQuote.data;
+  const splitEnabled=bankEnabled && mode==='return' && permissions.accountingManage && quote?.bankRefundEligible && quote.canSplitReceipts;
+  const released=splitEnabled && quote.debtLimit!==undefined && quote.uncollected!==undefined
+    ? Math.max(0,Math.min(refundDinar || quote.maximumRefund,quote.debtLimit)-quote.uncollected) : undefined;
+  useEffect(()=>{setParts([]);setRefundBank(undefined);},[returnQuantity,refundDinar,mode,isOpen,bankEnabled,quote?.bankRefundEligible,quote?.debtLimit,quote?.uncollected]);
+  const refundInvalid = (mode==='return' && parts.length>0 && (!splitEnabled || allocationInvalid(parts,released))) || refundMaximum === undefined || refundQuote.isError || refundQuote.isFetching ||
     (mode === "return" ? !Number.isSafeInteger(refundDinar) || refundDinar < 0 || refundDinar > refundMaximum : !Number.isSafeInteger(priceDiffDinar) || priceDiffDinar < -refundMaximum);
 
   const replacementQuery = trpc.inventory.listReplacements.useQuery(
@@ -118,6 +136,7 @@ export function ReturnExchangeModal({
   const createReturn = trpc.returns.create.useMutation({
     onSuccess: () => {
       submittingRef.current = false;
+      operationRef.current = null;
       toast.success(
         text("تم تسجيل المرتجع بنجاح", "Return recorded successfully")
       );
@@ -128,6 +147,7 @@ export function ReturnExchangeModal({
       void utils.installments?.invalidate?.();
       void utils.warranties?.invalidate?.();
       utils.returns.list.invalidate();
+      void utils.v2bank?.invalidate?.();
       utils.inventory.list.invalidate();
       void utils.inventory.listReplacements.invalidate();
       onSuccess?.();
@@ -145,6 +165,7 @@ export function ReturnExchangeModal({
   const createExchange = trpc.exchanges.create.useMutation({
     onSuccess: () => {
       submittingRef.current = false;
+      operationRef.current = null;
       toast.success(
         text("تم تسجيل التبديل بنجاح", "Exchange recorded successfully")
       );
@@ -175,6 +196,8 @@ export function ReturnExchangeModal({
     if (refundInvalid) return;
     if (mode === "return" && !isReturnQuantityValid) return;
 
+    const intent = JSON.stringify({ mode, saleId: sale.id, itemId: item.id, date, reason, notes, refundDinar, refundUSD, returnQuantity, selectedInventoryId, priceDiffDinar, priceDiffUSD, refundBank, refundAllocations:allocationPayload(parts) });
+
     // CRITICAL: Use the actual database ID from the item
     const saleItemId = item.id;
 
@@ -195,7 +218,9 @@ export function ReturnExchangeModal({
       }
 
       submittingRef.current = true;
+      if (!operationRef.current || operationRef.current.intent !== intent) operationRef.current = { intent, requestId: crypto.randomUUID() };
       createReturn.mutate({
+        requestId: operationRef.current.requestId,
         saleId: sale.id,
         saleItemId: saleItemId,
         returnDate: date,
@@ -205,6 +230,8 @@ export function ReturnExchangeModal({
         quantity: returnQuantity,
         notes,
         status: "completed",
+        ...(splitEnabled && parts.length ? {refundAllocations:allocationPayload(parts)} : {}),
+        ...(bankEnabled && refundBank ? {bank:refundBank} : {}),
       });
     } else {
       if (!reason.trim()) {
@@ -222,7 +249,9 @@ export function ReturnExchangeModal({
       }
 
       submittingRef.current = true;
+      if (!operationRef.current || operationRef.current.intent !== intent) operationRef.current = { intent, requestId: crypto.randomUUID() };
       createExchange.mutate({
+        requestId: operationRef.current.requestId,
         saleId: sale.id,
         originalItemId: saleItemId,
         newInventoryId: selectedInventoryId,
@@ -354,6 +383,8 @@ export function ReturnExchangeModal({
             </Button>
           </div>
 
+          {bankEnabled && mode === "return" && refundQuote.data?.bankRefundEligible && <div><p className="text-sm">لردّ من حساب واحد اختر حساب القبض الأصلي. عند التوزيع اترك هذا الحقل فارغاً إلا إذا وجب ردّ دفعة البيع الأولى إلكترونياً؛ الرد النقدي لا يحتاج حساباً. الأصول التاريخية بلا ربط موثق تبقى للمراجعة.</p><BankDocumentControl enabled={permissions.accountingManage} currency="IQD" paymentMethod="electronic" value={refundBank} onChange={setRefundBank} disabled={isLoading} required /><Button type="button" variant="ghost" disabled={isLoading} onClick={()=>setRefundBank(undefined)}>مسح الحساب المنفرد</Button></div>}
+          {splitEnabled && <RefundDistribution value={parts} onChange={setParts} disabled={isLoading} expected={released}/>}
           {/* Selected Item Info Card */}
           <div className="p-4 bg-muted/50 border border-border rounded-xl">
             <div className="flex items-start justify-between">

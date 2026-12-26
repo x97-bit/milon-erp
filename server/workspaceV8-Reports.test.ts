@@ -82,8 +82,8 @@ describe("Workspace v8 Reports export presentation (successor of the retired /st
     expect(source).toContain('role="group" aria-label={text("الفترة", "Period")}');
     expect(source).toContain("aria-pressed={period === value}");
     // Each export button is busy only for its own format; both lock while any export runs.
-    expect(source).toContain('disabled={!document || exporting !== null} aria-busy={exporting === "pdf"}');
-    expect(source).toContain('disabled={!document || exporting !== null} aria-busy={exporting === "xlsx"}');
+    expect(source).toContain('disabled={!document || !canQuery || permissionsError || activeQuery?.isError || exporting !== null} aria-busy={exporting === "pdf"}');
+    expect(source).toContain('disabled={!document || !canQuery || permissionsError || activeQuery?.isError || exporting !== null} aria-busy={exporting === "xlsx"}');
     expect(source).toContain('<TableHead key={index} scope="col"');
     expect(source).not.toMatch(/<table[^>]*className="counter-num/);
     // The financial analyses moved to Accounting keep their labelled month control and scrollable region.

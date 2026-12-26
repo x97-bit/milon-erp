@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { schema } from "./db";
 import { DEBT_AMOUNT_MAX_MINOR, decimalStringToMinor, minorToDecimal, minorToNumber } from "./debtAccountLedger";
 import { assertSaleDebtProfileLink, assertCustomerProfileWritable } from "./customerSaleIdentity";
+import type { DatabaseExecutor, ReadExecutor, TransactionExecutor } from "./financePostingExecutor";
 
 /**
  * The sale-linked ledger is the NET FINANCED CHARGE, not an allocation of
@@ -13,12 +14,12 @@ import { assertSaleDebtProfileLink, assertCustomerProfileWritable } from "./cust
  * A decrease cuts D first, then refunds that upfront part. Reducing the account
  * total may independently release excess account payments (paid > new total).
  */
-type Executor = any;
+type Executor = TransactionExecutor;
 type EventInfo = { eventId: string; eventDate: string; description: string; notes: string };
 
 /** MySQL aborts a deadlock victim's ENTIRE transaction. Retry only that unit,
  * never an individual posting or already committed/non-critical side effect. */
-export async function runPartialSaleTransaction<T>(dbLike: Executor, callback: (tx: any) => Promise<T>): Promise<T> {
+export async function runPartialSaleTransaction<T>(dbLike: Pick<DatabaseExecutor, "transaction">, callback: (tx: TransactionExecutor) => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try { return await dbLike.transaction(callback); }
     catch (error) {
@@ -154,7 +155,7 @@ export async function increasePartialSaleCharge(executor: Executor, params: { sa
 }
 
 /** Two batch queries, partial ids only. Original upfront + net financed charge. */
-export async function loadPartialSaleSummaries(dbLike: Executor, params: { storeId: string; saleIds: string[] }) {
+export async function loadPartialSaleSummaries(dbLike: ReadExecutor, params: { storeId: string; saleIds: string[] }) {
   const out = new Map<string, { paidNowDinar: number; remainingDinar: number; remainingBalanceBasis: "financed_charge" }>();
   const ids = [...new Set(params.saleIds)];
   if (ids.length === 0) return out;

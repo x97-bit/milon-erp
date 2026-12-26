@@ -16,6 +16,8 @@ import { useState } from "react";
 import { SaleVoidDialog } from "@/components/SaleVoidDialog";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
+import { SalePaymentTags1221, SalePaymentTotals1221 } from "@/components/sales/SalePaymentDisplay1221";
+import { saleCustomerDisplayName } from "@/hooks/useSalesStore";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -106,6 +108,8 @@ export function MobileSaleCard({
           </bdi>
         </div>
       </header>
+      <SalePaymentTags1221 entry={entry} locale={dateLanguage ?? language} />
+      <SalePaymentTotals1221 entry={entry} locale={dateLanguage ?? language} />
       {entry.status === "voided" && (
         <span className="pearl-sales-tag is-danger">
           {text("فاتورة ملغاة", "Voided invoice")}
@@ -114,7 +118,7 @@ export function MobileSaleCard({
       <dl className="pearl-sales-mobile-parties">
         <div>
           <dt>{text("الزبون", "Customer")}</dt>
-          <dd>{entry.customerName || "—"}</dd>
+          <dd>{saleCustomerDisplayName(entry, dateLanguage ?? language) || "—"}</dd>
         </div>
         <div>
           <dt>{text("البائع", "Seller")}</dt>
@@ -160,12 +164,12 @@ export function MobileSaleCard({
             </dd>
           </div>
         ) : null}
-        {entry.profit != null && entry.profit !== 0 && (
+        {entry.profit != null && (
           <div>
             <dt>{text("الربح", "Profit")}</dt>
             <dd
               className={
-                entry.profit > 0 ? "pearl-sales-profit" : "pearl-sales-loss"
+                entry.profit > 0 ? "pearl-sales-profit" : entry.profit < 0 ? "pearl-sales-loss" : undefined
               }
             >
               <bdi dir="ltr">

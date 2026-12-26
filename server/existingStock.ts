@@ -1,3 +1,5 @@
+import { postStockWriterMovement } from "./v4stockWriter";
+import { assertStockRowChanged } from "./rem24inventorySafety";
 /**
  * «إضافة مخزون موجود» core. Everything that writes runs inside ONE transaction:
  * batch row (idempotency), per-IMEI mutex rows, duplicate check, purchase-shaped
@@ -12,7 +14,7 @@ import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { db, schema } from "./db";
-import { addJournalEntry } from "./cashRegisterRouter";
+import { addJournalEntry } from "./financePostingService";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { calculatePurchaseUnitCostIQD } from "./maintenanceCost";
@@ -299,7 +301,10 @@ async function runBatch(tx: Executor, options: CreateBatchOptions, items: Existi
   }
   await tx.insert(schema.supplierPurchases).values(purchases);
   if (inventoryRows.length) await tx.insert(schema.inventory).values(inventoryRows);
-  if (movements.length) await tx.insert(schema.inventoryMovements).values(movements);
+  for (const movement of movements) {
+    const item = inventoryRows.find(row => row.id === movement.inventoryItemId);
+    await postStockWriterMovement(tx,{actor:{...actor,storeId},item,movement,quantityBefore:0,quantityAfter:movement.quantity});
+  }
   for (const job of maintenanceJobs) {
     await tx.insert(schema.maintenance).values({
       id: job.maintenanceId, storeId, purchaseId: job.purchaseId, activePurchaseId: job.purchaseId, status: "pending",
@@ -345,7 +350,7 @@ export async function voidExistingStockEntry(options: { storeId: string; actor: 
       eq(schema.supplierPurchases.id, entry.purchaseId), eq(schema.supplierPurchases.storeId, storeId),
     )).for("update").limit(1);
     if (!purchase) throw new TRPCError({ code: "NOT_FOUND", message: "سجل المخزون المرتبط غير موجود" });
-    const refuse = (message: string) => { throw new TRPCError({ code: "BAD_REQUEST", message }); };
+    const refuse: (message:string)=>never = (message: string) => { throw new TRPCError({ code: "BAD_REQUEST", message }); };
     const attribution = await resolveOperationalAttribution({ storeId, userId: actor.userId, executor: tx });
     const items = await tx.select().from(schema.inventory).where(and(
       eq(schema.inventory.storeId, storeId), eq(schema.inventory.purchaseId, entry.purchaseId),
@@ -380,16 +385,17 @@ export async function voidExistingStockEntry(options: { storeId: string; actor: 
         eq(schema.inventoryMovements.storeId, storeId), eq(schema.inventoryMovements.inventoryItemId, item.id),
       ));
       if (others.some((row: { referenceId: string | null }) => row.referenceId !== entry.purchaseId)) refuse("للقطعة حركات مخزون لاحقة؛ راجعها قبل الإلغاء");
-      await tx.insert(schema.inventoryMovements).values({
+      if (purchase.priceIQD===null || !Number.isSafeInteger(purchase.priceIQD) || purchase.priceIQD < 0 || item.totalCostDinar !== purchase.priceIQD || Number(item.maintenanceCostDinar ?? 0) !== 0) refuse("تغيرت كلفة الافتتاح أو رسملته؛ راجع المصدر قبل الإلغاء ولا تستخدم كلفة اليوم");
+      await postStockWriterMovement(tx, { actor:{...actor,storeId},item,after:{...item,status:"voided"},unitCostDinar:purchase.priceIQD,quantityBefore:entry.quantity,quantityAfter:0, movement: {
         id: nanoid(), storeId, inventoryItemId: item.id, movementType: "out", quantity: entry.quantity,
         productName: item.name || item.model || "", productType: item.productType, imei: item.imei || null,
         source: "inventory", destination: "existing_stock_void", referenceType: "purchase", referenceId: purchase.id,
         performedBy: actor.name || actor.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId,
         notes: `إلغاء إضافة مخزون موجود: ${reason}`, movementDate: today,
-      });
-      await tx.delete(schema.inventory).where(and(eq(schema.inventory.id, item.id), eq(schema.inventory.storeId, storeId)));
+      } });
+      assertStockRowChanged(await tx.delete(schema.inventory).where(and(eq(schema.inventory.id, item.id), eq(schema.inventory.storeId, storeId),eq(schema.inventory.quantity,entry.quantity))));
     }
-    await tx.update(schema.supplierPurchases).set({ status: "voided" }).where(and(eq(schema.supplierPurchases.id, purchase.id), eq(schema.supplierPurchases.storeId, storeId)));
+    assertStockRowChanged(await tx.update(schema.supplierPurchases).set({ status: "voided" }).where(and(eq(schema.supplierPurchases.id, purchase.id), eq(schema.supplierPurchases.storeId, storeId),eq(schema.supplierPurchases.status,purchase.status))));
     const costIqd = Number(entry.totalCostIqd);
     const costUsd = Number(entry.totalCostUsd);
     const journal = await addJournalEntry({
@@ -399,9 +405,9 @@ export async function voidExistingStockEntry(options: { storeId: string; actor: 
       referenceType: "inventory_manual_entry", referenceId: entry.id, relatedParty: EXISTING_STOCK_JOURNAL_PARTY,
       entryDate: today, executor: tx,
     });
-    await tx.update(schema.inventoryManualEntries).set({
+    assertStockRowChanged(await tx.update(schema.inventoryManualEntries).set({
       status: "voided", voidReason: reason, voidedAt: new Date(), voidedByUserId: actor.userId, voidJournalEntryId: journal.id,
-    }).where(eq(schema.inventoryManualEntries.id, entry.id));
+    }).where(and(eq(schema.inventoryManualEntries.id, entry.id),eq(schema.inventoryManualEntries.storeId,storeId),eq(schema.inventoryManualEntries.status,"active"))));
     await tx.insert(schema.inventoryManualAudit).values({
       id: nanoid(), storeId, batchId: entry.batchId, entryId: entry.id, action: "void", actorUserId: actor.userId,
       actorName: actor.name || null, reason, quantity: entry.quantity, costIqd, costUsd: costUsd.toFixed(2),

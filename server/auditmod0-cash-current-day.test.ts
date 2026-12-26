@@ -25,8 +25,17 @@ const h = vi.hoisted(() => {
     transactions: 0,
     attribution: vi.fn(async ({ userId }: any) => ({ userId, employeeId: "employee-a" })),
     period: vi.fn(async () => undefined),
+    beforeInsert: vi.fn(async (_table: string, _row: any) => undefined),
+    beforeRead: vi.fn((_table: string) => undefined),
   };
 });
+
+// operationSettlementDates imports this table directly; the posting service
+// obtains the same table through db.schema. Both must share one identity.
+vi.mock("../drizzle/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../drizzle/schema")>()),
+  cashRegisterSessions: h.schema.cashRegisterSessions,
+}));
 
 type Predicate = { op: string; column?: string; value?: any; items?: Predicate[] };
 function matches(row: any, predicate?: Predicate): boolean {
@@ -66,6 +75,7 @@ function select(fields?: any): any {
   query.then = (resolve: any, reject: any) => Promise.resolve().then(() => {
     const tableName = nameOf(table);
     h.events.push({ kind: "select", table: tableName, predicate, locked, executor });
+    h.beforeRead(tableName);
     let rows = rowsFor(table).filter(row => matches(row, predicate));
     for (const order of ordering.slice().reverse()) {
       if (!order?.column) continue;
@@ -85,9 +95,11 @@ function select(fields?: any): any {
   return query;
 }
 const executor: any = {
+  rollback: (): never => { throw new Error("synthetic transaction rollback"); },
   select,
   insert: (table: unknown) => ({ values: async (row: any) => {
     h.events.push({ kind: "insert", table: nameOf(table), row, executor });
+    await h.beforeInsert(nameOf(table), row);
     rowsFor(table).push({ ...row });
     return [{ affectedRows: 1 }];
   } }),
@@ -101,6 +113,7 @@ const executor: any = {
 };
 const database: any = {
   ...executor,
+  rollback: undefined, // Only the scoped executor can roll back the transaction.
   transaction: async (callback: any) => {
     h.transactions++;
     const snapshot = structuredClone({ sessions: h.sessions, cash: h.cash, journal: h.journal, reversals: h.reversals });
@@ -155,6 +168,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
   h.sessions = []; h.cash = []; h.journal = []; h.reversals = []; h.permissions = []; h.events = []; h.transactions = 0;
+  h.beforeInsert.mockReset().mockImplementation(async () => undefined);
+  h.beforeRead.mockReset().mockImplementation(() => undefined);
   h.attribution.mockClear(); h.period.mockClear(); clearPermissionsCache();
 });
 afterEach(() => vi.useRealTimers());
@@ -202,6 +217,21 @@ describe("central Baghdad cash posting contract", () => {
     expect(businessDate()).toBe("2026-12-18");
     await expect(addCashTransaction(movement())).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(h.cash).toHaveLength(1);
+  });
+
+  it.each([
+    ["2026-10-31", "2026-11-01"],
+    ["2026-12-31", "2027-01-01"],
+    ["2028-02-29", "2028-03-01"],
+  ])("keeps month/year/leap transition %s -> %s strict at Baghdad midnight", async (day, next) => {
+    h.sessions.push(session(day));
+    vi.setSystemTime(new Date(`${day}T20:59:59.999Z`));
+    await expect(addCashTransaction(movement())).resolves.toHaveProperty("sessionId", "till-store-a");
+    vi.setSystemTime(new Date(`${day}T21:00:00.000Z`));
+    expect(businessDate()).toBe(next);
+    await expect(addCashTransaction(movement())).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.cash).toHaveLength(1);
+    expect(h.sessions[0]).toMatchObject({ status: "open", sessionDate: day });
   });
 
   it("does not reuse a previous successful check after Baghdad midnight", async () => {
@@ -284,7 +314,61 @@ describe("cash router operations remain usable without allowing stale postings",
     expect(h.transactions).toBe(1);
     expect(h.cash[0].direction).toBe(operation === "deposit" ? "in" : "out");
     expect(h.journal[0]).toMatchObject({ referenceType: "cash_transaction", referenceId: h.cash[0].id, entryDate: "2026-12-18" });
-    expect(h.events.filter(event => event.table === "cashRegisterSessions")).toHaveLength(1);
+    expect(result).toMatchObject({ effectiveDate: "2026-12-18", settlementDate: "2026-12-18", sessionId: "till-store-a" });
+    const sessionReads = h.events.filter(event => event.table === "cashRegisterSessions");
+    // The second read proves the persisted settlement date on the SAME locked
+    // transaction; it must not be removed to satisfy the historical read count.
+    expect(sessionReads).toHaveLength(2);
+    expect(sessionReads.every(event => event.locked && event.executor === executor)).toBe(true);
+    expect(sessionReads[1].predicate).toEqual({ op: "and", items: [
+      { op: "eq", column: "sessions.id", value: "till-store-a" },
+      { op: "eq", column: "sessions.storeId", value: "store-a" },
+    ] });
+  });
+
+  it.each(["deposit", "withdraw"] as const)("%s rolls cash back when its linked journal insert fails", async operation => {
+    const original = session();
+    h.sessions.push(original);
+    const failure = new Error("synthetic linked journal failure");
+    h.beforeInsert.mockImplementation(async table => {
+      if (table === "journalEntries") throw failure;
+    });
+    await expect(cashRegisterRouter.createCaller(context())[operation]({ amountIQD: 500, amountUSD: 2, description: "Synthetic rollback" })).rejects.toThrow(failure.message);
+    expect(h.transactions).toBe(1);
+    expect(h.events.filter(event => event.kind === "insert").map(event => event.table)).toEqual(["cashRegisterTransactions", "journalEntries"]);
+    expect(h.cash).toEqual([]);
+    expect(h.journal).toEqual([]);
+    expect(h.sessions).toEqual([original]);
+  });
+
+  it.each(["deposit", "withdraw"] as const)("%s rejects an unprovable settlement session and rolls back cash before journal", async operation => {
+    h.sessions.push(session());
+    let reads = 0;
+    h.beforeRead.mockImplementation(table => {
+      if (table === "cashRegisterSessions" && ++reads === 2) h.sessions[0].storeId = "store-b";
+    });
+    await expect(cashRegisterRouter.createCaller(context())[operation]({ amountIQD: 500, description: "Synthetic bad settlement" })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.transactions).toBe(1);
+    expect(h.cash).toEqual([]);
+    expect(h.journal).toEqual([]);
+    expect(h.sessions[0]).toMatchObject({ storeId: "store-a", sessionDate: "2026-12-18", status: "open" });
+  });
+
+  it.each(["deposit", "withdraw"] as const)("%s retains the persisted settlement day when journal creation crosses year-end midnight", async operation => {
+    h.sessions.push(session("2026-12-31"));
+    vi.setSystemTime(new Date("2026-12-31T20:59:59.999Z"));
+    let reads = 0;
+    h.beforeRead.mockImplementation(table => {
+      if (table === "cashRegisterSessions" && ++reads === 2) vi.setSystemTime(new Date("2026-12-31T21:00:00.000Z"));
+    });
+    const result = await cashRegisterRouter.createCaller(context())[operation]({ amountIQD: 500, description: "Synthetic year-end settlement" });
+    expect(businessDate()).toBe("2027-01-01");
+    expect(result).toMatchObject({ effectiveDate: "2026-12-31", settlementDate: "2026-12-31", sessionId: "till-store-a" });
+    expect(h.journal[0]).toMatchObject({ entryDate: "2026-12-31", referenceId: h.cash[0].id });
+    expect(h.cash).toHaveLength(1);
+    expect(h.journal).toHaveLength(1);
+    expect(h.transactions).toBe(1);
+    expect(h.sessions[0].sessionDate).toBe("2026-12-31");
   });
 
   it("allows viewing stale session/balances and movements without changing or reopening it", async () => {

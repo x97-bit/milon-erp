@@ -15,7 +15,7 @@ vi.mock("./db", async () => {
       if ("invoiceId" in fields) return fixture.invoices;
       if ("returnId" in fields) return fixture.refunds;
       if ("overlapsInvoice" in fields) return fixture.legacy;
-      if (table === schema.externalMaintenance) return ["totalRevenue" in fields ? { totalRevenue: 50, totalCost: 20, count: 1 } : { total: "count" in fields ? 50 : 20, count: 1 }];
+      if (table === schema.externalMaintenance) return ["totalRevenue" in fields ? { totalRevenue: 50, totalCost: 20, count: 1 } : { total: "count" in fields ? 50 : 20, totalCost: 20, count: 1 }];
       if (table === schema.expenses) return [{ category: "rent", totalDinar: 7, total: 7, count: 1 }];
       if ("date" in fields) return [{ date: "2026-12-18", totalDinar: 144, count: 1 }];
       return [];
@@ -27,7 +27,7 @@ vi.mock("./db", async () => {
     return chain;
   } } };
 });
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), getLiveTillBalance: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), getLiveTillBalance: vi.fn(), requireCashTransaction: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(), parseCanonicalBusinessDate: (value: string) => value }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: vi.fn() }));
 vi.mock("./customerStatement", () => ({ buildCustomerStatement: vi.fn() }));

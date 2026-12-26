@@ -14,7 +14,7 @@ vi.mock("./db", async () => {
 });
 vi.mock("./auth", () => ({ logAuditEvent: fixture.audit }));
 vi.mock("./accountingPeriodGuard", async (original) => ({ ...await original<typeof import("./accountingPeriodGuard")>(), assertAccountingPeriodOpen: fixture.period }));
-vi.mock("./cashRegisterRouter", () => ({ assertSalesTillOpen: fixture.till, addCashTransaction: vi.fn(), requireCashTransaction: vi.fn(async () => ({ id: "cash" })), addJournalEntry: fixture.journal }));
+vi.mock("./financePostingService", () => ({ assertSalesTillOpen: fixture.till, addCashTransaction: vi.fn(), requireCashTransaction: vi.fn(async () => ({ id: "cash" })), addJournalEntry: fixture.journal }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: vi.fn(async ({ userId }: any) => ({ userId, employeeId: null })) }));
 vi.mock("./notificationRouter", () => ({ createStoreNotification: vi.fn() }));
 
@@ -79,8 +79,13 @@ function adapter(releases: (() => void)[] = []) {
       function read() { return (fixture.rows.get(table) || []).filter(row => predicate(table, where, row)).map(row => ({ ...row })); }
       return query;
     },
-    insert(table: any) { return { async values(values: any) { fixture.writes.push({ table, values }); const rows = fixture.rows.get(table) || []; rows.push({ ...values }); fixture.rows.set(table, rows); } }; },
-    update(table: any) { return { set(values: any) { return { async where(where: any) { fixture.writes.push({ table, values }); for (const row of fixture.rows.get(table) || []) if (predicate(table, where, row)) Object.assign(row, values); } }; } }; },
+    insert(table: any) { return { async values(values: any) { fixture.writes.push({ table, values }); const rows = fixture.rows.get(table) || []; rows.push({ ...values }); fixture.rows.set(table, rows); return [{ affectedRows: 1 }]; } }; },
+    update(table: any) { return { set(values: any) { return { async where(where: any) {
+      fixture.writes.push({ table, values });
+      let affectedRows = 0;
+      for (const row of fixture.rows.get(table) || []) if (predicate(table, where, row)) { Object.assign(row, values); affectedRows++; }
+      return [{ affectedRows }];
+    } }; } }; },
   };
 }
 const owner = (storeId = "store-a") => ({ req: {} as any, res: {} as any, user: { userId: "owner", storeId, role: "store_admin" as const, name: "Owner" } });

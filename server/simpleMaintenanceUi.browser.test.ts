@@ -137,6 +137,7 @@ vi.mock("@/lib/trpc", () => ({
           };
         },
       },
+      cancellationParts: { useQuery: () => ({ data: [], isSuccess: true, isFetching: false }) },
       simpleReceive: {
         useMutation: () => ({ mutateAsync: state.receive, isPending: false }),
       },

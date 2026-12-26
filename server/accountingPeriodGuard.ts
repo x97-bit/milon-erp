@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, gte, lte } from "drizzle-orm";
-import { db, schema } from "./db";
 import { lockStoreFinance } from "./storeFinanceLock";
+import type { TransactionExecutor } from "./financePostingExecutor";
 
 const CANONICAL_BUSINESS_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -47,10 +47,12 @@ export function parseCanonicalBusinessDate(value: string): string {
 export async function assertAccountingPeriodOpen(params: {
   storeId: string;
   effectiveDate: string;
-  executor?: any;
+  executor?: TransactionExecutor;
 }) {
-  const executor = params.executor || db;
   const effectiveDate = parseCanonicalBusinessDate(params.effectiveDate);
+  // Date validation and importing this adapter must not initialize pool/cache.
+  const { db, schema } = await import("./db");
+  const executor = params.executor || db;
   if (params.executor) await lockStoreFinance(params.storeId, params.executor);
   const [closedPeriod] = await executor.select({
     id: schema.accountingPeriods.id,

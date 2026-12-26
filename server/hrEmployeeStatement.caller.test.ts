@@ -78,7 +78,7 @@ vi.mock("./permissionMiddleware", async () => {
 vi.mock("./attendance/service", () => ({ syncPayrollAttendance: vi.fn(), syncStoreAttendance: vi.fn(), getAttendanceSettings: vi.fn(async () => ({ trackingStartDate: null })), computeEmployeeRange: vi.fn(), isValidAttendanceDate: () => true }));
 vi.mock("./attendance/storePayrollPolicy", () => ({ getStoreAttendancePayrollPolicy: vi.fn(async () => null) }));
 vi.mock("./hrPayrollAttendanceReport", () => ({ buildHrPayrollAttendanceReport: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: state.cash, addJournalEntry: state.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: state.cash, addJournalEntry: state.journal }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: state.period }));
 const { hrRouter } = await import("./hrRouter");
 const caller = () => hrRouter.createCaller({ req: {} as any, res: {} as any, user: { role: "store_admin", storeId: "synthetic-store", userId: "synthetic-manager", name: "Synthetic" } } as any);

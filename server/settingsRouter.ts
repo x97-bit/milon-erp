@@ -1,3 +1,9 @@
+import { getNotificationPreferences } from "./notificationRouter";
+import { lowStockThresholdExpression } from "./notificationPolicy";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { assertAccountingPeriodOpen, isCanonicalBusinessDate } from "./accountingPeriodGuard";
+import { postInventoryMovement } from "./rem24inventoryPosting";
+import { rem24InventoryLedger } from "../drizzle/rem24inventory";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { z } from "zod";
 import { db, schema } from "./db";
@@ -188,9 +194,33 @@ export const settingsListRouter = router({
 
 
 export const inventoryMovementsRouter = router({
+  ledger: protectedProcedure.use(requirePermission("inventoryView")).input(z.object({
+    inventoryIdentity: z.string().trim().min(1).max(128),
+    limit: z.number().int().min(1).max(200).default(100),
+  })).query(async ({input, ctx}) => {
+    const entries = await db.select().from(rem24InventoryLedger).where(and(
+      eq(rem24InventoryLedger.storeId, ctx.user.storeId),
+      eq(rem24InventoryLedger.inventoryIdentity, input.inventoryIdentity),
+    )).orderBy(desc(rem24InventoryLedger.createdAt), desc(rem24InventoryLedger.id)).limit(input.limit);
+    return {
+      coverage: "documented_postings_only" as const,
+      historicalOpeningApproved: false as const,
+      currency: "IQD" as const,
+      entries: entries.map(entry => ({
+        id:entry.id, inventoryIdentity:entry.inventoryIdentity, postingId:entry.postingId,
+        eventType:entry.eventType, signedDelta:entry.signedDelta, ownershipDelta:entry.ownershipDelta,
+        physicalDelta:entry.physicalDelta, reservationDelta:entry.reservationDelta,
+        quantityBefore:entry.quantityBefore, quantityAfter:entry.quantityAfter,
+        unitCostDinar:entry.unitCostDinar, valuationDeltaDinar:entry.valuationDeltaDinar,
+        currency:entry.currency, businessDate:entry.businessDate, reversalOf:entry.reversalOf,
+        sourceType:entry.sourceType, sourceDocument:entry.sourceDocument, actorId:entry.actorId,
+      })),
+    };
+  }),
+
   list: protectedProcedure.use(requirePermission("inventoryView")).input(z.object({
-    limit: z.number().default(50),
-    offset: z.number().default(0),
+    limit: z.number().int().min(1).max(200).default(50),
+    offset: z.number().int().min(0).default(0),
     movementType: z.string().optional(),
     inventoryItemId: z.string().optional(),
     dateFrom: z.string().optional(),
@@ -211,9 +241,10 @@ export const inventoryMovementsRouter = router({
   }),
 
   create: protectedProcedure.use(requirePermission("inventoryManage")).input(z.object({
-    inventoryItemId: z.string().optional(),
-    movementType: z.string(),
-    quantity: z.number().default(1),
+    inventoryItemId: z.string().min(1),
+    requestId: operationRequestId.optional(),
+    movementType: z.enum(["in", "out"]),
+    quantity: z.number().int().min(1).max(100_000).default(1),
     productName: z.string(),
     productType: z.string().optional(),
     imei: z.string().optional(),
@@ -222,27 +253,25 @@ export const inventoryMovementsRouter = router({
     referenceType: z.string().optional(),
     referenceId: z.string().optional(),
     notes: z.string().optional(),
-    movementDate: z.string(),
+    movementDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
   })).mutation(async ({ input, ctx }) => {
-    const id = nanoid();
-    const storeId = ctx.user.storeId;
-    return db.transaction(async tx => {
-      // Serialize manual movements with cancellation. Only purchase creation can post a receipt.
-      if (input.inventoryItemId || input.referenceId) await lockStoreFinance(storeId, tx);
-      if (input.referenceType === "purchase" || input.source === "purchase") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "سجّل إيصال المورد من المشتريات فقط" });
-      }
-      if (input.inventoryItemId != null) {
-        const [item] = await tx.select({ id: schema.inventory.id }).from(schema.inventory).where(and(
-          eq(schema.inventory.storeId, storeId), eq(schema.inventory.id, input.inventoryItemId),
-        )).limit(1).for("update");
-        if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "الصنف غير موجود في متجرك؛ حدّث المخزون" });
-      }
-      await tx.insert(schema.inventoryMovements).values({
-        ...input, id, storeId, performedBy: ctx.user.name || ctx.user.userId,
-      });
-      return { id, success: true };
-    });
+    return db.transaction(async tx => withOperation(tx, ctx.user, "inventoryMovements.create", input, async () => {
+      await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: input.movementDate, executor: tx});
+      if (input.referenceType === "purchase" || input.source === "purchase") throw new TRPCError({code:"BAD_REQUEST", message:"سجّل إيصال المورد من المشتريات فقط"});
+      const [item] = await tx.select().from(schema.inventory).where(and(
+        eq(schema.inventory.storeId, ctx.user.storeId), eq(schema.inventory.id, input.inventoryItemId),
+        sql`NOT EXISTS (SELECT 1 FROM maintenance AS manual_maintenance WHERE manual_maintenance.store_id = ${ctx.user.storeId} AND manual_maintenance.status != 'completed' AND (manual_maintenance.inventory_id = ${schema.inventory.id} OR manual_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
+      )).limit(1).for("update");
+      if (!item) throw new TRPCError({code:"NOT_FOUND", message:"الصنف غير موجود أو تحت الصيانة"});
+      if (item.productType === "phone" || item.imei) throw new TRPCError({code:"BAD_REQUEST", message:"استخدم دورة الأجهزة أو الشطب المعتمد للأجهزة المسلسلة"});
+      if (item.status !== "in_stock" || item.itemStatus === "in_maintenance" || item.itemStatus === "needs_maintenance") throw new TRPCError({code:"PRECONDITION_FAILED", message:"الصنف غير متاح للتسوية اليدوية"});
+      const before = Number(item.quantity), reserved = Number(item.reservedQuantity ?? 0);
+      const after = before + (input.movementType === "out" ? -input.quantity : input.quantity);
+      if (!Number.isSafeInteger(before) || before < 0 || !Number.isSafeInteger(reserved) || reserved < 0 || reserved > before || after < reserved || after > 100_000) throw new TRPCError({code:"BAD_REQUEST", message:"الكمية غير كافية أو تتجاوز الرصيد غير المحجوز"});
+      await tx.update(schema.inventory).set({quantity:after}).where(and(eq(schema.inventory.id,item.id),eq(schema.inventory.storeId,ctx.user.storeId)));
+      const id = await postInventoryMovement(tx, {actor:ctx.user,item,movementType:input.movementType,quantityBefore:before,quantityAfter:after,sourceType:"manual_adjustment",sourceDocument:item.id,source:input.source || "manual_adjustment",destination:input.destination || "inventory",date:input.movementDate,notes:input.notes});
+      return {id, success:true, newQuantity:after};
+    }));
   }),
 
   stats: protectedProcedure.use(requirePermission("inventoryView")).query(async ({ ctx }) => {
@@ -272,25 +301,25 @@ export const inventoryMovementsRouter = router({
 
 export const lowStockAlertsRouter = router({
   list: protectedProcedure.use(requirePermission("inventoryView")).query(async ({ ctx }) => {
-    // Get all in-stock items where quantity <= minQuantity and minQuantity > 0
+    // Use the same per-product override and store fallback as scheduled notifications.
+    const prefs = await getNotificationPreferences(ctx.user.storeId);
     const items = await db.select().from(schema.inventory)
       .where(and(
         eq(schema.inventory.storeId, ctx.user.storeId),
         eq(schema.inventory.status, "in_stock"),
-        sql`${schema.inventory.minQuantity} > 0`,
-        sql`${schema.inventory.quantity} <= ${schema.inventory.minQuantity}`
+        lte(schema.inventory.quantity, lowStockThresholdExpression(schema.inventory.minQuantity, prefs.lowStockThreshold))
       ))
       .orderBy(schema.inventory.quantity);
     return items;
   }),
 
   count: protectedProcedure.use(requirePermission("inventoryView")).query(async ({ ctx }) => {
+    const prefs = await getNotificationPreferences(ctx.user.storeId);
     const [result] = await db.select({ count: count() }).from(schema.inventory)
       .where(and(
         eq(schema.inventory.storeId, ctx.user.storeId),
         eq(schema.inventory.status, "in_stock"),
-        sql`${schema.inventory.minQuantity} > 0`,
-        sql`${schema.inventory.quantity} <= ${schema.inventory.minQuantity}`
+        lte(schema.inventory.quantity, lowStockThresholdExpression(schema.inventory.minQuantity, prefs.lowStockThreshold))
       ));
     return result?.count || 0;
   }),

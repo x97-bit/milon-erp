@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { db, schema } from "./db";
-import { addJournalEntry, requireCashTransaction } from "./cashRegisterRouter";
+import { addJournalEntry, requireCashTransaction } from "./financePostingService";
 import {
   computePaymentSplit,
   dueDateProblem,

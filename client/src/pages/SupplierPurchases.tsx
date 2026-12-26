@@ -1,3 +1,17 @@
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
+import { useV5containerPurchaseSubmission } from "@/hooks/v5containerPurchaseSubmission";
+import { filterPurchases, purchaseStats, getPriceDisplay, isStockRoutingPurchase, getInventoryAvailability, type InventoryAvailabilityState } from "@/hooks/v5containerPurchaseModel";
+import { useFrontSubmissionLock } from "@/hooks/useFrontSubmissionLock";
+import { useFrontPurchaseReceipt } from "@/hooks/useFrontPurchaseReceipt";
+import { subscribeToSessionChanges } from "@/lib/sessionEvents";
+import { usePurchaseDocumentOperations } from "@/components/purchases/PurchaseDocumentOperations";
+import DevelopmentPanels from "@/components/v2/DevelopmentPanels";
+import { SupplierPaymentReversal } from "@/components/purchases/SupplierPaymentReversal";
+import { CombinedPurchaseInvoice } from "@/components/purchases/CombinedPurchaseInvoice";
+import { SupplierAdvanceSummary, SupplierAdvanceSummaryProvider } from "@/components/purchases/SupplierAdvanceSummary";
+import { supplierPaymentTotals } from "@/lib/supplierPaymentHistory";
 import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
@@ -10,7 +24,6 @@ import { formatDate } from "@/lib/formatDate";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import "@/styles/workspace-v7.css";
-import { savePurchasesInOrder } from "@/lib/orderedPurchaseSave";
 import { StockDialog } from "@/components/inventory/StockDialog";
 import { useWorkspaceLeaveGuard } from "@/lib/navigationLeaveGuard";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
@@ -22,12 +35,12 @@ import {
 import { ModalPortal } from "@/components/ModalPortal";
 import { PurchasePagination } from "@/components/purchases/PurchasePagination";
 import { SortableHeader, useTableSort } from "@/components/UX14SortableHeader";
+import { selectSupplierForPurchase } from "@/lib/supplierPurchaseSelection";
 import { PageSkeleton } from "@/components/TableSkeleton";
 import { OperationalQueryState } from "@/components/OperationalQueryState";
 import { PurchaseRowActions } from "@/components/purchases/PurchaseRowActions";
 import {
   CustomerPurchaseDialog,
-  CustomerPurchaseReceiptPrinter,
   CustomerPurchaseVoidDialog,
   PurchaseSourceToggle,
 } from "@/components/purchases/CustomerPurchaseDialog";
@@ -57,6 +70,8 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { SupplierCombobox } from "@/components/SupplierCombobox";
+import { SupplierStatementReview } from "@/components/purchases/SupplierStatementReview";
+import { GlobalPartySelector } from '@/components/statements/GlobalPartySelector';
 import { ModelCombobox } from "@/components/ModelCombobox";
 import { ColorCombobox } from "@/components/ColorCombobox";
 import { Link, useSearch } from "wouter";
@@ -92,8 +107,8 @@ import {
 } from "@/components/counter/CounterPage";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import "@/styles/pearl-05-purchases.css";
-import { computePaymentSplit, derivePaymentStatus, PURCHASE_PAYMENT_STATUS_LABELS } from "@shared/purchasePayment";
-import { PurchasePaymentSection, buildPaymentPayload, emptyPurchasePayment, validatePurchasePayment, type PurchasePaymentValue } from "@/components/purchases/PurchasePaymentSection";
+import { PURCHASE_PAYMENT_STATUS_LABELS } from "@shared/purchasePayment";
+import { PurchasePaymentSection, buildPaymentPayload, validatePurchasePayment, emptyPurchasePayment, type PurchasePaymentValue } from "@/components/purchases/PurchasePaymentSection";
 import { FinancialFormLayout } from "@/components/financial-forms/FinancialFormLayout";
 
 type ProductType = "phone" | "accessory" | "spare_part" | "other";
@@ -105,96 +120,10 @@ const PRODUCT_TYPE_ICONS: Record<ProductType, any> = {
   other: Box,
 };
 
-type InventoryAvailabilityState =
-  "available" | "depleted" | "unavailable" | "unlinked" | "review";
-
-const STOCK_ROUTING_STATUSES = new Set(["in_inventory", "in_stock"]);
-const INVENTORY_AVAILABILITY_STATES = new Set<InventoryAvailabilityState>([
-  "available",
-  "depleted",
-  "unavailable",
-  "unlinked",
-  "review",
-]);
-
-const isNonNegativeFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
-const isNullableNonNegativeFiniteNumber = (
-  value: unknown
-): value is number | null => value === null || isNonNegativeFiniteNumber(value);
-
-const isStockRoutingPurchase = (purchase: any) =>
-  STOCK_ROUTING_STATUSES.has(purchase?.status);
-
-const getInventoryAvailability = (
-  purchase: any
-): { state: InventoryAvailabilityState; availableQuantity: number | null } => {
-  const rawAvailability = purchase?.inventoryAvailability;
-  if (
-    !rawAvailability ||
-    typeof rawAvailability !== "object" ||
-    Array.isArray(rawAvailability)
-  ) {
-    return { state: "review", availableQuantity: null };
-  }
-
-  const availability = rawAvailability as Record<string, unknown>;
-  if (
-    !INVENTORY_AVAILABILITY_STATES.has(
-      availability.state as InventoryAvailabilityState
-    ) ||
-    !isNullableNonNegativeFiniteNumber(availability.recordedQuantity) ||
-    !isNullableNonNegativeFiniteNumber(availability.availableQuantity) ||
-    !Number.isInteger(availability.linkedInventoryCount) ||
-    (availability.linkedInventoryCount as number) < 0
-  ) {
-    return { state: "review", availableQuantity: null };
-  }
-
-  const state = availability.state as InventoryAvailabilityState;
-  const availableQuantity = availability.availableQuantity as number | null;
-  const linkedInventoryCount = availability.linkedInventoryCount as number;
-  const recordedQuantity = availability.recordedQuantity as number | null;
-
-  if (state === "available") {
-    return availableQuantity !== null &&
-      availableQuantity > 0 &&
-      recordedQuantity !== null &&
-      recordedQuantity >= availableQuantity &&
-      linkedInventoryCount > 0
-      ? { state, availableQuantity }
-      : { state: "review", availableQuantity: null };
-  }
-
-  if (
-    state === "unlinked" &&
-    (linkedInventoryCount !== 0 ||
-      availability.recordedQuantity !== null ||
-      availableQuantity !== null)
-  ) {
-    return { state: "review", availableQuantity: null };
-  }
-  if (
-    state === "depleted" &&
-    (linkedInventoryCount < 1 ||
-      recordedQuantity !== 0 ||
-      availableQuantity !== 0)
-  ) {
-    return { state: "review", availableQuantity: null };
-  }
-  if (
-    state === "unavailable" &&
-    (linkedInventoryCount < 1 ||
-      recordedQuantity === null ||
-      recordedQuantity <= 0 ||
-      availableQuantity !== 0)
-  ) {
-    return { state: "review", availableQuantity: null };
-  }
-
-  return { state, availableQuantity };
-};
+function CurrentPurchaseReceiptPrinter(props: { purchaseId: string; onDone: () => void }) {
+  useFrontPurchaseReceipt(props);
+  return null;
+}
 
 export default function SupplierPurchases() {
   const uiCopy = useDisplayCopy();
@@ -202,9 +131,12 @@ export default function SupplierPurchases() {
   const utils = trpc.useUtils();
   const routeSearch = useSearch();
   const linkedPurchaseId = new URLSearchParams(routeSearch).get("purchaseId")?.trim() || "";
+  const linkedSupplierId = new URLSearchParams(routeSearch).get("supplierId")?.trim() || "";
+  const returnSearch = new URLSearchParams(routeSearch).get("returnSearch") || "";
   const previousLinkedPurchaseId = useRef(linkedPurchaseId);
   // Purchase reports and exports live in «التقارير»; this page only links there.
   const { permissions: reportPermissions } = usePermissions();
+  const documents = usePurchaseDocumentOperations();
   const canManagePurchases = reportPermissions.purchasesManage === true;
   const canManageSuppliers = reportPermissions.suppliersManage === true;
   const stockGrantRef = useRef({ purchases: canManagePurchases, suppliers: canManageSuppliers });
@@ -218,6 +150,10 @@ export default function SupplierPurchases() {
   const [showCustomerForm, setShowCustomerForm] = useState(false);
   const [customerVoidTarget, setCustomerVoidTarget] = useState<{ id: string; name: string } | null>(null);
   const [customerReceiptId, setCustomerReceiptId] = useState<string | null>(null);
+  const receiptInFlight = useRef(false);
+  const finishCustomerReceipt = () => { receiptInFlight.current = false; setCustomerReceiptId(null); };
+  useEffect(() => subscribeToSessionChanges(finishCustomerReceipt), []);
+  useEffect(() => { if (!canReadPayments) finishCustomerReceipt(); }, [canReadPayments]);
   const PRODUCT_TYPE_LABELS: Record<ProductType, string> = {
     phone: text("هاتف", "Phone"),
     accessory: text("إكسسوار", "Accessory"),
@@ -226,8 +162,13 @@ export default function SupplierPurchases() {
   };
   const [supplierDirectorySearch, setSupplierDirectorySearch] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [statementReviewId, setStatementReviewId] = useState<string | null>(null);
+  useEffect(() => { if (!canReadPayments) setStatementReviewId(null); }, [canReadPayments]);
   const [searchQuery, setSearchQuery] = useState(() => linkedPurchaseId);
   const [statusFilter, setStatusFilter] = useState("all");
+  const supplierSelectionVersion = useRef(0);
+  const supplierCreationSelection = useRef<{ selectionVersion: number; selectForPurchase: boolean } | null>(null);
+  const purchaseCurrencyExplicitlyChosen = useRef(false);
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [purchasePage, setPurchasePage] = useState(1);
   const [purchasePageLimit] = useState(50);
@@ -263,6 +204,9 @@ export default function SupplierPurchases() {
   const [showSupplierForm, setShowSupplierForm] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<any>(null);
 
+  const supplierSave = useFrontSubmissionLock();
+  const maintenanceSave = useFrontSubmissionLock();
+
   // Payment management
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [paymentSupplierId, setPaymentSupplierId] = useState<string | null>(
@@ -271,6 +215,8 @@ export default function SupplierPurchases() {
   const [showPaymentHistory, setShowPaymentHistory] = useState<string | null>(
     null
   );
+  const bankEnabled = useV5BankEnabled();
+  const [supplierPaymentBank,setSupplierPaymentBank] = useState<BankDocumentSelection>();
   const [paymentFormData, setPaymentFormData] = useState({
     amountOriginal: 0,
     paymentCurrency: "USD" as "USD" | "IQD",
@@ -358,6 +304,7 @@ export default function SupplierPurchases() {
     page: purchasePage,
     limit: purchasePageLimit,
     search: searchQuery || undefined,
+    ...(linkedSupplierId ? { supplierId: linkedSupplierId } : {}),
     ...(linkedPurchaseId && searchQuery === linkedPurchaseId && linkedPurchaseId.length <= 64 ? { purchaseId: linkedPurchaseId } : {}),
   });
   const purchases = purchasesData?.items || [];
@@ -369,6 +316,14 @@ export default function SupplierPurchases() {
     isError: suppliersError,
     refetch: refetchSuppliers,
   } = trpc.suppliers.list.useQuery();
+  const advanceSupplierIds = useMemo(() => [...new Set([
+    formData.supplierId,
+    paymentSupplierId || '',
+    showPaymentHistory || '',
+    ...suppliers.map((supplier: any) => supplier.id),
+  ].filter((id: string) => !!id && !id.startsWith('__')))].slice(0, 200), [suppliers, formData.supplierId, paymentSupplierId, showPaymentHistory]);
+  const advanceSummary = (supplierId: string) => documents.advancesEnabled
+    ? <SupplierAdvanceSummary supplierId={supplierId} /> : null;
   const {
     data: payments = [],
     isLoading: loadingPayments,
@@ -404,18 +359,28 @@ export default function SupplierPurchases() {
 
   // Supplier mutations
   const createSupplier = trpc.suppliers.create.useMutation({
-    onSuccess: newSupplier => {
+    onMutate: () => {
+      const selection = {
+        selectionVersion: ++supplierSelectionVersion.current,
+        selectForPurchase: supplierSelectionState.current.inlineAllowed,
+      };
+      supplierCreationSelection.current = selection;
+      return selection;
+    },
+    onSuccess: (newSupplier, submittedSupplier, context) => {
       toast.success(
         text("تم إضافة المورد بنجاح", "Supplier added successfully")
       );
       refetchSuppliers();
-      resetSupplierForm();
-      if (newSupplier?.id) {
-        setFormData(current => ({ ...current, supplierId: newSupplier.id }));
-        addFormUnsaved.markDirty();
+      // Use the submitted preference, not a reset form or a stale directory row.
+      if (context?.selectionVersion !== supplierSelectionVersion.current) return;
+      if (context.selectForPurchase && supplierSelectionState.current.inlineAllowed && !bulkInFlight.current && newSupplier?.id) {
+        applySupplierSelection({ id: newSupplier.id, preferredCurrency: submittedSupplier.preferredCurrency }, context.selectionVersion);
       }
+      resetSupplierForm();
     },
     onError: err => toast.error(err.message),
+    onSettled: () => { supplierCreationSelection.current = null; supplierSave.finish(); },
   });
 
   const updateSupplier = trpc.suppliers.update.useMutation({
@@ -425,8 +390,10 @@ export default function SupplierPurchases() {
       resetSupplierForm();
     },
     onError: err => toast.error(err.message),
+    onSettled: () => supplierSave.finish(),
   });
 
+  const supplierBusy = supplierSave.busy || createSupplier.isPending || updateSupplier.isPending;
   const deleteSupplier = trpc.suppliers.delete.useMutation({
     onSuccess: () => {
       toast.success(text("تم حذف المورد", "Supplier deleted"));
@@ -464,7 +431,7 @@ export default function SupplierPurchases() {
     },
     onError: err => {
       paymentInFlight.current = false;
-      // The current API has no idempotency/status endpoint: never blindly resend an unknown write.
+      // Keyed server receipts are atomic; durable cross-session recovery is owned by the shared client link.
       const rejected = ["BAD_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "PRECONDITION_FAILED"].includes(err.data?.code || "");
       if (rejected) paymentOperationKey.current = null;
       setPaymentUnresolved(!rejected);
@@ -536,9 +503,12 @@ export default function SupplierPurchases() {
       return;
     }
 
+    if(bankEnabled) { const problem=bankSelectionProblem(paymentFormData.paymentMethod,currency as "IQD"|"USD",supplierPaymentBank,paymentFormData.paymentMethod==="bank_transfer"); if(problem) { toast.error(problem); return; } }
     paymentOperationKey.current ??= crypto.randomUUID();
     paymentInFlight.current = true;
     createPayment.mutate({
+      requestId: paymentOperationKey.current,
+      ...(bankEnabled && paymentFormData.paymentMethod === "bank_transfer" && supplierPaymentBank ? {bank:supplierPaymentBank} : {}),
       supplierId: paymentSupplierId,
       amountOriginal: paymentFormData.amountOriginal,
       paymentCurrency: currency as "USD" | "IQD",
@@ -561,7 +531,7 @@ export default function SupplierPurchases() {
     const currency = supplier?.preferredCurrency || "USD";
     return getSupplierPayments(supplierId).reduce((sum: number, p: any) => {
       if ((p.paymentCurrency || "USD") === currency) {
-        return sum + Number(p.amountOriginal || p.amountUsd || 0);
+        return sum + (p.reversal ? 0 : Number(p.amountOriginal || p.amountUsd || 0));
       }
       return sum;
     }, 0);
@@ -569,6 +539,12 @@ export default function SupplierPurchases() {
 
   // Edit purchase state
   const [editingPurchase, setEditingPurchase] = useState<any>(null);
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [correctionDate, setCorrectionDate] = useState(businessDate);
+  const correctionOperationKey = useRef<string | null>(null);
+  const correctionPayload = useRef<any>(null);
+  const correctionInFlight = useRef(false);
+  const [correctionUnconfirmed, setCorrectionUnconfirmed] = useState(false);
   const [editPriceForm, setEditPriceForm] = useState({
     priceOriginal: 0,
     purchaseCurrency: "USD" as "USD" | "IQD",
@@ -576,6 +552,7 @@ export default function SupplierPurchases() {
   });
 
   const manualDraftDirty = Boolean(
+    correctionUnconfirmed || correctionReason.trim() ||
     (editingPurchase && (editPriceForm.priceOriginal !== Number(editingPurchase.priceOriginal || editingPurchase.priceUSD || 0) ||
       editPriceForm.purchaseCurrency !== (editingPurchase.purchaseCurrency || "USD") ||
       editPriceForm.salePriceDinar !== Number(editingPurchase.salePriceDinar || 0))) ||
@@ -587,38 +564,78 @@ export default function SupplierPurchases() {
 
   // Mutations
   const updatePurchase = trpc.supplierPurchases.update.useMutation({
+    retry: false,
     onSuccess: () => {
       toast.success(text("تم تحديث السعر بنجاح", "Price updated successfully"));
-      refetchPurchases();
+      void refetchPurchases(); void refetchSuppliers();
+      correctionOperationKey.current = null; correctionPayload.current = null;
+      correctionInFlight.current = false; setCorrectionUnconfirmed(false); setCorrectionReason("");
       setEditingPurchase(null);
     },
-    onError: err => toast.error(err.message),
+    onError: err => {
+      correctionInFlight.current = false;
+      if (["BAD_REQUEST", "NOT_FOUND", "FORBIDDEN", "UNAUTHORIZED", "CONFLICT", "PRECONDITION_FAILED"].includes(err.data?.code || "")) {
+        correctionOperationKey.current = null; correctionPayload.current = null;
+        setCorrectionUnconfirmed(false);
+      } else setCorrectionUnconfirmed(true);
+      toast.error(err.message);
+    },
   });
 
+  const purchaseInFlight = useRef(false);
+  const purchaseOperationKey = useRef<string | null>(null);
   const createPurchase = trpc.supplierPurchases.create.useMutation({
+    retry: false,
     onSuccess: () => {
       if (bulkInFlight.current) return;
+      purchaseInFlight.current = false; purchaseOperationKey.current = null;
       toast.success(text("تم إضافة المنتج بنجاح", "Product added successfully"));
       refetchPurchases();
       refetchSuppliers();
       resetForm();
     },
     onError: err => {
+      purchaseInFlight.current = false;
+      const rejected = ["BAD_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PRECONDITION_FAILED"].includes(err.data?.code || "");
+      if (!rejected) setBulkReviewRequired(true);
+      else purchaseOperationKey.current = null;
       setPurchaseSaveError(err.message);
       toast.error(err.message);
     },
   });
   const purchaseBusy = createPurchase.isPending || bulkPending;
+  const supplierSelectionState = useRef({ allowed: false, commitAllowed: false, inlineAllowed: false });
+  const purchaseSelectionAllowed = showForm && canManagePurchases &&
+    !purchaseBusy && !bulkReviewRequired && !isLoading && !hasPrimaryError;
+  supplierSelectionState.current.allowed = purchaseSelectionAllowed && !showSupplierForm;
+  // A verified lookup may finish before React Query publishes its idle state.
+  // Keep session/grant/save and purchase-read guards, but trust the lookup result
+  // rather than the supplier-fetch flags for this commit only.
+  supplierSelectionState.current.commitAllowed = showForm && canManagePurchases &&
+    !showSupplierForm && !purchaseBusy && !bulkReviewRequired &&
+    !loadingPurchases && !refreshingPurchases && !purchasesError;
+  supplierSelectionState.current.inlineAllowed = purchaseSelectionAllowed && showSupplierForm && canManageSuppliers;
+  useEffect(() => {
+    // Invalidate lookups across dialog sessions, permission changes and saves.
+    supplierSelectionVersion.current += 1;
+    return () => { supplierSelectionVersion.current += 1; };
+  }, [showForm, showSupplierForm, canManagePurchases, canManageSuppliers, purchaseBusy, bulkReviewRequired]);
   const requestPurchaseClose = () => {
-    if (purchaseBusy || bulkInFlight.current) return;
+    if (purchaseBusy || bulkInFlight.current || purchaseInFlight.current) return;
     addFormUnsaved.confirmClose(() => {
+      supplierSelectionVersion.current += 1;
       setShowForm(false);
       addFormUnsaved.resetDirty();
       playPageFlipCloseSound();
     });
   };
+  // An inline save from an invalidated purchase selection must not trap a
+  // reopened draft behind its supplier dialog. Keep the save lock until settled.
+  const supplierCloseBlocked = (supplierBusy || supplierSave.inFlight.current) &&
+    !(supplierCreationSelection.current?.selectForPurchase &&
+      supplierCreationSelection.current.selectionVersion !== supplierSelectionVersion.current);
   const requestSupplierClose = () => {
-    if (createSupplier.isPending || updateSupplier.isPending) return;
+    if (supplierCloseBlocked) return;
     if (supplierDirty && !window.confirm(supplierLeaveMessage)) return;
     resetSupplierForm();
   };
@@ -676,9 +693,16 @@ export default function SupplierPurchases() {
         setSendToMaintenanceId(null);
       },
       onError: err => toast.error(err.message),
+      onSettled: () => maintenanceSave.finish(),
     });
+  const maintenanceBusy = sendToMaintenance.isPending || maintenanceSave.busy;
+  const requestMaintenanceClose = () => {
+    if (!maintenanceBusy && !maintenanceSave.inFlight.current) setSendToMaintenanceId(null);
+  };
 
   const resetForm = () => {
+    supplierSelectionVersion.current += 1;
+    purchaseCurrencyExplicitlyChosen.current = false;
     setFormData({
       supplierId: "",
       purchaseDate: businessDate(),
@@ -709,6 +733,7 @@ export default function SupplierPurchases() {
   const reviewUnconfirmedPurchases = () => {
     if (purchaseBusy || bulkInFlight.current) return;
     // Review the register without discarding or resending the uncertain draft.
+    supplierSelectionVersion.current += 1;
     setShowForm(false);
     void refetchPurchases();
     void refetchSuppliers();
@@ -716,6 +741,7 @@ export default function SupplierPurchases() {
   };
 
   const resetSupplierForm = () => {
+    supplierSelectionVersion.current += 1;
     setSupplierFormData({
       name: "",
       phone: "",
@@ -730,13 +756,14 @@ export default function SupplierPurchases() {
 
   const handleSupplierSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stockGrantRef.current.suppliers || isLoading || hasPrimaryError || createSupplier.isPending || updateSupplier.isPending) return;
+    if (!stockGrantRef.current.suppliers || isLoading || hasPrimaryError || supplierBusy || supplierSave.inFlight.current) return;
     if (!supplierFormData.name.trim()) {
       toast.error(
         text("يرجى إدخال اسم المورد", "Please enter the supplier name")
       );
       return;
     }
+    if (!supplierSave.begin()) return;
     if (editingSupplier) {
       updateSupplier.mutate({ id: editingSupplier.id, data: supplierFormData });
     } else {
@@ -759,160 +786,14 @@ export default function SupplierPurchases() {
     playPageFlipOpenSound();
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stockGrantRef.current.purchases || purchaseBusy || bulkInFlight.current || bulkReviewRequired || isLoading || hasPrimaryError) return;
-    setPurchaseSaveError("");
-    if (!formData.supplierId) {
-      toast.error(text("يرجى اختيار المورد", "Please select a supplier"));
-      return;
-    }
-    if (formData.priceOriginal <= 0) {
-      toast.error(text("يرجى إدخال السعر", "Please enter the price"));
-      return;
-    }
-
-    // Payment terms (shared rules with the server). Bulk phones are saved one unit at a time.
-    const isBulkSave = formData.productType === "phone" && enhancedBulkMode && bulkItems.length > 0;
-    const unitCount = formData.productType === "phone" ? 1 : formData.quantity;
-    const paymentProblem = validatePurchasePayment({
-      value: paymentTerms,
-      total: formData.priceOriginal * unitCount,
-      currency: formData.purchaseCurrency,
-      purchaseDate: formData.purchaseDate,
-      allowBankTransfer: true,
-      lang: language === "en" ? "en" : "ar",
-    });
-    if (paymentProblem || (isBulkSave && paymentTerms.method === "partial")) {
-      const message = paymentProblem || text("الدفع الجزئي غير متاح مع الإضافة المتعددة؛ اختر نقد أو آجل", "Partial payment is not available for multi-unit entry; choose cash or credit");
-      setPurchaseSaveError(message);
-      toast.error(message);
-      return;
-    }
-    const paymentSplit = computePaymentSplit({
-      total: formData.priceOriginal * unitCount,
-      currency: formData.purchaseCurrency,
-      method: paymentTerms.method,
-      paidAmount: paymentTerms.paidAmount === "" ? undefined : Number(paymentTerms.paidAmount),
-    });
-    const paymentPayload = paymentSplit.ok ? buildPaymentPayload(paymentTerms, paymentSplit, true) : undefined;
-    // Determine the product name
-    const productName =
-      formData.productType === "phone"
-        ? formData.model || formData.name || "Phone"
-        : formData.name;
-
-    if (!productName) {
-      toast.error(
-        text("يرجى إدخال اسم المنتج", "Please enter the product name")
-      );
-      return;
-    }
-
-    if (formData.productType === "phone") {
-      // Phone mode - supports bulk IMEI/color entries
-      if (enhancedBulkMode && bulkItems.length > 0) {
-        const validItems = bulkItems.filter(i => i.color && i.imei);
-        if (validItems.length === 0) {
-          toast.error(
-            text("يرجى إدخال بيانات القطع", "Please enter the item details")
-          );
-          return;
-        }
-        bulkInFlight.current = true;
-        setBulkPending(true);
-        const confirmedIds = new Set<string>();
-        try {
-          // Ordered requests; stop at the first unconfirmed result. No blind retry.
-          await savePurchasesInOrder(validItems, async item => {
-            return createPurchase.mutateAsync({
-            supplierId: formData.supplierId,
-            purchaseDate: formData.purchaseDate,
-            name: productName,
-            productType: "phone",
-            model: formData.model,
-            color: item.color,
-            imei: item.imei,
-            storage: formData.storage,
-            quantity: 1,
-            purchaseCurrency: formData.purchaseCurrency,
-            priceOriginal: formData.priceOriginal,
-            salePriceDinar: formData.salePriceDinar || undefined,
-            imageUrl: formData.imageUrl || undefined,
-            notes: formData.notes,
-            destination: formData.destination,
-            payment: paymentPayload,
-          });
-          }, id => { confirmedIds.add(id); });
-          toast.success(text(uiCopy`تم تأكيد إضافة ${confirmedIds.size} قطعة`, `Confirmed ${confirmedIds.size} items`));
-          resetForm();
-        } catch (error) {
-          setBulkItems(current => current.filter(item => !confirmedIds.has(item.id)));
-          setBulkReviewRequired(true);
-          setPurchaseSaveError(text(
-            uiCopy`تأكد حفظ ${confirmedIds.size} قطعة. توقفت الإضافة عند بند لم تتأكد نتيجته؛ راجع سجل المشتريات قبل إعادة إدخاله. بقيت البنود غير المؤكدة في المسودة.`,
-            `${confirmedIds.size} items were confirmed. Adding stopped at an unconfirmed result; review the purchase register before entering it again. Unconfirmed rows remain in the draft.`
-          ));
-        } finally {
-          bulkInFlight.current = false;
-          setBulkPending(false);
-          void refetchPurchases();
-          void refetchSuppliers();
-        }
-      } else {
-        // Single phone
-        if (!formData.imei) {
-          toast.error(text("يرجى إدخال IMEI", "Please enter the IMEI"));
-          return;
-        }
-        createPurchase.mutate({
-          supplierId: formData.supplierId,
-          purchaseDate: formData.purchaseDate,
-          name: productName,
-          productType: "phone",
-          model: formData.model,
-          color: formData.color,
-          imei: formData.imei,
-          storage: formData.storage,
-          quantity: 1,
-          purchaseCurrency: formData.purchaseCurrency,
-          priceOriginal: formData.priceOriginal,
-          salePriceDinar: formData.salePriceDinar || undefined,
-          imageUrl: formData.imageUrl || undefined,
-          notes: formData.notes,
-          destination: formData.destination,
-          payment: paymentPayload,
-        });
-      }
-    } else {
-      // Non-phone: accessory, spare_part, other - quantity based
-      if (formData.quantity <= 0) {
-        toast.error(text("يرجى إدخال الكمية", "Please enter the quantity"));
-        return;
-      }
-      createPurchase.mutate({
-        supplierId: formData.supplierId,
-        purchaseDate: formData.purchaseDate,
-        name: productName,
-        productType: formData.productType,
-        model: "",
-        color: formData.color || "",
-        imei: "",
-        storage: "",
-        quantity: formData.quantity,
-        purchaseCurrency: formData.purchaseCurrency,
-        priceOriginal: formData.priceOriginal,
-        salePriceDinar: formData.salePriceDinar || undefined,
-        imageUrl: formData.imageUrl || undefined,
-        notes: formData.notes,
-        destination: formData.destination,
-        payment: paymentPayload,
-      });
-    }
-  };
+  const { handleSubmit } = useV5containerPurchaseSubmission({ bankEnabled, stockGrantRef, purchaseBusy, purchaseInFlight, bulkInFlight, bulkReviewRequired, isLoading, hasPrimaryError, purchaseOperationKey, formData, paymentTerms, enhancedBulkMode, bulkItems, language, text, createPurchase, setPurchaseSaveError, setBulkPending, setBulkReviewRequired, setBulkItems, resetForm, refetchPurchases, refetchSuppliers, buildPaymentPayload, validatePurchasePayment });
 
   const handleSendToMaintenance = () => {
-    if (!stockGrantRef.current.purchases || isLoading || hasPrimaryError || sendToMaintenance.isPending || !sendToMaintenanceId) return;
+    if (!stockGrantRef.current.purchases || isLoading || hasPrimaryError || maintenanceBusy || maintenanceSave.inFlight.current || !sendToMaintenanceId) return;
+    if (!purchases.some((purchase: any) => purchase.id === sendToMaintenanceId && purchase.status === "pending_maintenance")) {
+      toast.error(text("تغير الشراء؛ أعد فتحه من النتائج الحالية قبل إرساله للصيانة", "Purchase changed; reopen it from current results before sending to maintenance"));
+      return;
+    }
     if (techniciansError || loadingTechnicians || refreshingTechnicians) {
       toast.error(
         text(
@@ -922,6 +803,7 @@ export default function SupplierPurchases() {
       );
       return;
     }
+    if (!maintenanceSave.begin()) return;
     sendToMaintenance.mutate({
       purchaseId: sendToMaintenanceId,
       maintenanceDate: maintenanceForm.maintenanceDate,
@@ -931,49 +813,43 @@ export default function SupplierPurchases() {
     });
   };
 
-  // When supplier is selected, auto-set currency
-  const handleSupplierChange = (supplierId: string) => {
-    const supplier = suppliers.find((s: any) => s.id === supplierId);
+  // All selection paths initialize the same draft, without reinterpreting a price.
+  const applySupplierSelection = (supplier: { id: string; preferredCurrency?: string | null }, version: number) => {
+    if (version !== supplierSelectionVersion.current) return;
     addFormUnsaved.markDirty();
-    setFormData({
-      ...formData,
-      supplierId,
-      purchaseCurrency: (supplier?.preferredCurrency || "USD") as "USD" | "IQD",
-    });
+    setFormData(current => selectSupplierForPurchase(current, supplier, purchaseCurrencyExplicitlyChosen.current));
   };
 
-  // Filter purchases
-  const filteredPurchases = useMemo(() => {
-    return purchases.filter((p: any) => {
-      if (linkedPurchaseId && searchQuery === linkedPurchaseId && p.id !== linkedPurchaseId) return false;
-      const searchLower = searchQuery.toLowerCase();
-      const matchesSearch =
-        !searchQuery ||
-        p.id === searchQuery.trim() ||
-        (p.name || "").toLowerCase().includes(searchLower) ||
-        (p.model || "").toLowerCase().includes(searchLower) ||
-        (p.imei || "").toLowerCase().includes(searchLower) ||
-        (p.color || "").toLowerCase().includes(searchLower);
-      const stockAvailability = isStockRoutingPurchase(p)
-        ? getInventoryAvailability(p).state
-        : null;
-      const matchesStatus =
-        statusFilter === "all" ||
-        (statusFilter === "in_inventory" &&
-          stockAvailability === "available") ||
-        (["depleted", "unavailable", "unlinked", "review"].includes(
-          statusFilter
-        ) &&
-          stockAvailability === statusFilter) ||
-        (statusFilter !== "in_inventory" &&
-          !["depleted", "unavailable", "unlinked", "review"].includes(
-            statusFilter
-          ) &&
-          p.status === statusFilter);
-      const matchesType = typeFilter === "all" || p.productType === typeFilter;
-      return matchesSearch && matchesStatus && matchesType;
-    });
-  }, [purchases, searchQuery, statusFilter, typeFilter, linkedPurchaseId]);
+  const handleSupplierChange = (supplierId: string) => {
+    if (!supplierSelectionState.current.allowed || bulkInFlight.current) return;
+    const version = ++supplierSelectionVersion.current;
+    const supplier = suppliers.find((s: any) => s.id === supplierId);
+    if (supplier) applySupplierSelection(supplier, version);
+  };
+
+  const handleUnifiedSupplierSelect = async (profileId: string) => {
+    if (!supplierSelectionState.current.allowed || isLoading || hasPrimaryError) return;
+    const version = ++supplierSelectionVersion.current;
+    const isCurrent = () => version === supplierSelectionVersion.current &&
+      supplierSelectionState.current.commitAllowed && !bulkInFlight.current;
+    try {
+      // The selector supplies the operational supplier ID, never the party ID.
+      // Refresh the existing typed API so newly linked supplier profiles resolve too.
+      const result = await refetchSuppliers();
+      if (!isCurrent()) return;
+      const supplier = result.isSuccess ? result.data?.find(item => item.id === profileId) : undefined;
+      if (!supplier) {
+        toast.error(text("تعذر التحقق من المورد؛ حدّث القائمة وأعد الاختيار", "Unable to verify the supplier; refresh and select again"));
+        return;
+      }
+      applySupplierSelection(supplier, version);
+    } catch {
+      if (isCurrent()) toast.error(text("تعذر التحقق من المورد؛ حدّث القائمة وأعد الاختيار", "Unable to verify the supplier; refresh and select again"));
+    }
+  };
+
+  // Pure projections retain the same page-scoped filtering policy.
+  const filteredPurchases = useMemo(() => filterPurchases(purchases, { searchQuery, statusFilter, typeFilter, linkedPurchaseId, linkedSupplierId }), [purchases, searchQuery, statusFilter, typeFilter, linkedPurchaseId, linkedSupplierId]);
 
   const {
     sortField,
@@ -991,37 +867,7 @@ export default function SupplierPurchases() {
     setPurchasePage(1);
   };
 
-  // Stats
-  const stats = useMemo(() => {
-    const pending = purchases.filter(
-      (p: any) => p.status === "pending_maintenance"
-    ).length;
-    const inMaintenance = purchases.filter(
-      (p: any) => p.status === "in_maintenance"
-    ).length;
-    const inStock = purchases.filter(
-      (p: any) =>
-        isStockRoutingPurchase(p) &&
-        getInventoryAvailability(p).state === "available"
-    ).length;
-
-    let totalUSD = 0;
-    let totalIQD = 0;
-
-    purchases.forEach((p: any) => {
-      const currency = p.purchaseCurrency || "USD";
-      const priceOriginal = Number(p.priceOriginal || p.priceUSD || 0);
-      const qty = Number(p.quantity || 1);
-
-      if (currency === "USD") {
-        totalUSD += priceOriginal * qty;
-      } else {
-        totalIQD += priceOriginal * qty;
-      }
-    });
-
-    return { pending, inMaintenance, inStock, totalUSD, totalIQD };
-  }, [purchases]);
+  const stats = useMemo(() => purchaseStats(purchases), [purchases]);
 
   // Supplier debt helpers
   const getSupplierDebt = (supplier: any) => {
@@ -1143,52 +989,37 @@ export default function SupplierPurchases() {
     );
   };
 
-  const getPriceDisplay = (purchase: any) => {
-    const currency = purchase.purchaseCurrency || "USD";
-    const priceOriginal = Number(
-      purchase.priceOriginal || purchase.priceUSD || 0
-    );
-    const qty = Number(purchase.quantity || 1);
-    const total = priceOriginal * qty;
-
-    if (currency === "USD") {
-      return {
-        primary:
-          qty > 1
-            ? `$${total.toLocaleString("en-US")} (${qty}×$${priceOriginal})`
-            : `$${priceOriginal.toLocaleString("en-US")}`,
-        primaryColor: "text-foreground",
-      };
-    } else {
-      return {
-        primary:
-          qty > 1
-            ? `${total.toLocaleString("en-US")} IQD (${qty}×${priceOriginal.toLocaleString("en-US")})`
-            : `${priceOriginal.toLocaleString("en-US")} IQD`,
-        primaryColor: "text-foreground",
-      };
-    }
-  };
-
   const purchaseActions = (purchase: any) => {
     const customer = purchase.customerPurchase;
     const rowName = purchase.name || purchase.model || text("منتج", "Product");
     return (
     <PurchaseRowActions
+      documentActions={documents.actions(purchase, purchases)}
       name={rowName}
       onActionOpen={opener => { stockPopupOpenerRef.current = opener; deleteOpenerRef.current = opener; }}
       canManage={canManagePurchases}
       canSendToMaintenance={canManagePurchases && purchase.status === "pending_maintenance"}
       canDelete={canManagePurchases && purchase.status !== "sold"}
       isCustomerPurchase={Boolean(customer)}
-      onPrintReceipt={customer ? () => setCustomerReceiptId(purchase.id) : undefined}
+      onPrintReceipt={customer ? () => {
+        if (!canReadPayments || isLoading || hasPrimaryError || receiptInFlight.current) return;
+        receiptInFlight.current = true;
+        setCustomerReceiptId(purchase.id);
+      } : undefined}
       onVoid={canManagePurchases && customer && customer.status === "active" && purchase.status !== "sold" && purchase.status !== "voided"
         ? () => { if (!stockGrantRef.current.purchases) return; playPageFlipOpenSound(); setCustomerVoidTarget({ id: purchase.id, name: rowName }); }
         : undefined}
-      onMaintenance={() => { if (stockGrantRef.current.purchases) setSendToMaintenanceId(purchase.id); }}
+      onMaintenance={() => {
+        if (!stockGrantRef.current.purchases || isLoading || hasPrimaryError || maintenanceSave.inFlight.current || purchase.status !== "pending_maintenance") return;
+        setMaintenanceForm({ maintenanceDate: businessDate(), description: "", technicianEmployeeId: "", priority: "normal" });
+        setSendToMaintenanceId(purchase.id);
+      }}
       onEdit={() => {
         if (!stockGrantRef.current.purchases) return;
         playPageFlipOpenSound();
+        setCorrectionReason(""); setCorrectionDate(businessDate());
+        correctionOperationKey.current = null; correctionPayload.current = null;
+        correctionInFlight.current = false; setCorrectionUnconfirmed(false);
         setEditingPurchase(purchase);
         setEditPriceForm({
           priceOriginal: Number(
@@ -1240,6 +1071,7 @@ export default function SupplierPurchases() {
   }
 
   return (
+    <SupplierAdvanceSummaryProvider enabled={documents.advancesEnabled} supplierIds={advanceSupplierIds}>
     <div data-milon-page="SupplierPurchases" className="min-w-0" dir={isRtl ? "rtl" : "ltr"}>
       <CounterPage page="supplier-purchases" className="pearl05 workspace-v7 milon-v8-page">
         <CounterPageHeader
@@ -1257,7 +1089,7 @@ export default function SupplierPurchases() {
                 asChild
                 className="counter-action-secondary min-h-11 flex-shrink-0 gap-1.5"
               >
-                <Link href="/purchases/account-statement">
+                <Link href={`/purchases/account-statement?returnTo=purchases${linkedSupplierId ? `&supplierId=${encodeURIComponent(linkedSupplierId)}&returnSearch=${encodeURIComponent(returnSearch)}` : ""}`}>
                   <FileText className="w-4 h-4" aria-hidden="true" />
                   {text("كشف حساب", "Account statement")}
                 </Link>
@@ -1274,6 +1106,7 @@ export default function SupplierPurchases() {
                   </Link>
                 </Button>
               )}
+              <CombinedPurchaseInvoice blocked={isLoading || hasPrimaryError || purchaseBusy || bulkReviewRequired} />
               {canManagePurchases && (<>
               <Button
                 variant="outline"
@@ -1321,6 +1154,8 @@ export default function SupplierPurchases() {
             </>
           }
         />
+        {documents.panel}
+        {import.meta.env.MODE === 'development' && <DevelopmentPanels section="purchases" />}
 
         {paymentsError && (
           <div>
@@ -1925,6 +1760,11 @@ export default function SupplierPurchases() {
                             {supplier.preferredCurrency || "USD"}
                           </bdi>
                         </p>
+                        {advanceSummary(supplier.id)}
+                        {documents.supplierAction(supplier) && <Button type="button" variant="ghost"
+                          onClick={() => documents.supplierAction(supplier)?.onSelect()}>
+                          {text("سلفة المورد وكشفها", "Supplier advance and statement")}
+                        </Button>}
                       </div>
                       {canReadPayments && <Button type="button" variant="ghost" size="icon"
                         className="counter-action-secondary size-11"
@@ -2030,8 +1870,8 @@ export default function SupplierPurchases() {
       </CounterPage>
       <ModalPortal>
         {/* Edit Price Modal */}
-        <StockDialog open={canManagePurchases && Boolean(editingPurchase)} onClose={() => setEditingPurchase(null)}
-          restoreFocusTo={() => stockPopupOpenerRef.current} busy={updatePurchase.isPending} titleId="pearl05-edit-price-title" dir={isRtl ? "rtl" : "ltr"}
+        <StockDialog open={canManagePurchases && Boolean(editingPurchase)} onClose={() => { if (!correctionUnconfirmed) { setEditingPurchase(null); setCorrectionReason(""); } }}
+          restoreFocusTo={() => stockPopupOpenerRef.current} busy={updatePurchase.isPending || correctionUnconfirmed} titleId="pearl05-edit-price-title" dir={isRtl ? "rtl" : "ltr"}
           className="pearl05 pearl05-modal workspace-v7 counter-system bg-[var(--counter-panel)] rounded-xl shadow-none w-full max-w-xl max-h-[85vh] overflow-y-auto border border-[var(--counter-line)]">
           {editingPurchase && (<>
                 <div className="p-5 border-b border-border">
@@ -2063,7 +1903,7 @@ export default function SupplierPurchases() {
                         "Close price editor"
                       )}
                       onClick={() => {
-                        if (!updatePurchase.isPending) setEditingPurchase(null);
+                        if (!updatePurchase.isPending && !correctionUnconfirmed) { setEditingPurchase(null); setCorrectionReason(""); }
                         playPageFlipCloseSound();
                       }}
                     >
@@ -2075,23 +1915,38 @@ export default function SupplierPurchases() {
                   className="p-6 space-y-5"
                   onSubmit={e => {
                     e.preventDefault();
-                    if (!stockGrantRef.current.purchases || isLoading || hasPrimaryError || updatePurchase.isPending) return;
-                    updatePurchase.mutate({
+                    if (!stockGrantRef.current.purchases || isLoading || hasPrimaryError || updatePurchase.isPending || correctionInFlight.current) return;
+                    correctionInFlight.current = true;
+                    correctionOperationKey.current ??= crypto.randomUUID();
+                    correctionPayload.current ??= {
                       id: editingPurchase.id,
+                      requestId: correctionOperationKey.current,
+                      expectedCorrectionCount: editingPurchase.correctionCount || 0,
+                      correctionReason: correctionReason.trim() || undefined,
+                      correctionDate,
                       data: {
                         priceOriginal: editPriceForm.priceOriginal,
                         purchaseCurrency: editPriceForm.purchaseCurrency,
                         salePriceDinar: editPriceForm.salePriceDinar,
                       },
-                    });
+                    };
+                    updatePurchase.mutate(correctionPayload.current);
                   }}
                 >
+                  <div>
+                    {correctionUnconfirmed && <p role="alert">{text("نتيجة التصحيح غير مؤكدة. أكّد نفس الطلب فقط؛ لا تغيّر قيمه ولا تسجّل تصحيحاً جديداً.", "Correction outcome is unconfirmed. Confirm the same request only; do not change its values or create another correction.")}</p>}
+                    <p className="text-sm text-muted-foreground">{text("يحفظ أصل الشراء. فرق السعر يظهر بتاريخ التصحيح ولا يعيد حساب ربح المبيعات السابقة. تحويل العملة غير مدعوم هنا.", "The original purchase is preserved. The dated price difference does not recalculate historical sales profit. Currency conversion is not supported here.")}</p>
+                    <Label htmlFor="supplier-correction-reason">{text("سبب تصحيح السعر أو العملة", "Price or currency correction reason")}</Label>
+                    <Input id="supplier-correction-reason" disabled={correctionUnconfirmed || updatePurchase.isPending} value={correctionReason} maxLength={500} onChange={event => setCorrectionReason(event.target.value)} />
+                    <Label htmlFor="supplier-correction-date">{text("تاريخ التصحيح", "Correction date")}</Label>
+                    <Input id="supplier-correction-date" disabled={correctionUnconfirmed || updatePurchase.isPending} type="date" value={correctionDate} onChange={event => setCorrectionDate(event.target.value)} />
+                  </div>
                   <div>
                     <Label htmlFor="milon-v8-edit-purchase-currency" className="text-[0.8125rem] font-medium text-muted-foreground mb-2 block">
                       {text("عملة الشراء", "Purchase currency")}
                     </Label>
                     <Select
-                      disabled={Boolean(editingPurchase.customerPurchase)}
+                      disabled
                       value={editPriceForm.purchaseCurrency}
                       onValueChange={v =>
                         setEditPriceForm({
@@ -2120,7 +1975,7 @@ export default function SupplierPurchases() {
                     </Label>
                     <Input
                       id="milon-v8-edit-purchase-price"
-                      disabled={Boolean(editingPurchase.customerPurchase)}
+                      disabled={Boolean(editingPurchase.customerPurchase) || correctionUnconfirmed || updatePurchase.isPending}
                       type="number"
                       min="0"
                       step="any"
@@ -2146,6 +2001,7 @@ export default function SupplierPurchases() {
                     </Label>
                     <Input
                       id="milon-v8-edit-sale-price"
+                      disabled={correctionUnconfirmed || updatePurchase.isPending}
                       type="number"
                       min="0"
                       step="any"
@@ -2164,8 +2020,9 @@ export default function SupplierPurchases() {
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={correctionUnconfirmed || updatePurchase.isPending}
                       onClick={() => {
-                        if (!updatePurchase.isPending) setEditingPurchase(null);
+                        if (!updatePurchase.isPending && !correctionUnconfirmed) { setEditingPurchase(null); setCorrectionReason(""); }
                         playPageFlipCloseSound();
                       }}
                       className="counter-action-secondary flex-1 h-12"
@@ -2179,7 +2036,7 @@ export default function SupplierPurchases() {
                     >
                       {updatePurchase.isPending
                         ? text("جاري التحديث...", "Updating…")
-                        : text("حفظ التعديل", "Save changes")}
+                        : correctionUnconfirmed ? text("تأكيد نتيجة نفس التصحيح", "Confirm same correction result") : text("حفظ التعديل", "Save changes")}
                     </Button>
                   </div>
                 </form>
@@ -2187,8 +2044,8 @@ export default function SupplierPurchases() {
         </StockDialog>
 
         {/* Send to Maintenance Modal */}
-        <StockDialog open={canManagePurchases && Boolean(sendToMaintenanceId)} onClose={() => setSendToMaintenanceId(null)}
-          restoreFocusTo={() => stockPopupOpenerRef.current} busy={sendToMaintenance.isPending} titleId="pearl05-maintenance-title" dir={isRtl ? "rtl" : "ltr"}
+        <StockDialog open={canManagePurchases && Boolean(sendToMaintenanceId)} onClose={requestMaintenanceClose}
+          restoreFocusTo={() => stockPopupOpenerRef.current} busy={maintenanceBusy} titleId="pearl05-maintenance-title" dir={isRtl ? "rtl" : "ltr"}
           className="pearl05 pearl05-modal workspace-v7 counter-system bg-[var(--counter-panel)] rounded-xl shadow-none w-full max-w-xl max-h-[85vh] overflow-y-auto border border-[var(--counter-line)]">
           {sendToMaintenanceId && (<>
                 <div className="p-6 border-b border-border">
@@ -2211,7 +2068,7 @@ export default function SupplierPurchases() {
                         "إغلاق نافذة الإرسال للصيانة",
                         "Close maintenance dialog"
                       )}
-                      onClick={() => { if (!sendToMaintenance.isPending) setSendToMaintenanceId(null); }}
+                      onClick={requestMaintenanceClose}
                     >
                       <X className="w-5 h-5" />
                     </Button>
@@ -2351,7 +2208,7 @@ export default function SupplierPurchases() {
                   <div className="flex gap-3 pt-4">
                     <Button
                       variant="outline"
-                      onClick={() => { if (!sendToMaintenance.isPending) setSendToMaintenanceId(null); }}
+                      onClick={requestMaintenanceClose}
                       className="counter-action-secondary flex-1 h-12"
                     >
                       {text("إلغاء", "Cancel")}
@@ -2360,7 +2217,7 @@ export default function SupplierPurchases() {
                       onClick={handleSendToMaintenance}
                       className="flex-1 h-12 counter-action-primary rounded-xl"
                       disabled={
-                        sendToMaintenance.isPending ||
+                        maintenanceBusy || isLoading || hasPrimaryError ||
                         techniciansError ||
                         loadingTechnicians ||
                         refreshingTechnicians
@@ -2379,7 +2236,7 @@ export default function SupplierPurchases() {
             aria-labelledby="pearl05-inline-supplier-title" aria-describedby="v7-supplier-description" dir={isRtl ? "rtl" : "ltr"}
             onOpenAutoFocus={() => { supplierReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}
             onCloseAutoFocus={event => { if (supplierReturnFocus.current?.isConnected) { event.preventDefault(); supplierReturnFocus.current.focus({ preventScroll: true }); } }}
-            onEscapeKeyDown={event => { if (createSupplier.isPending || updateSupplier.isPending) event.preventDefault(); }}
+            onEscapeKeyDown={event => { if (supplierCloseBlocked) event.preventDefault(); }}
             onPointerDownOutside={event => event.preventDefault()}>
                 <div className="p-5 border-b border-border">
                   <div className="flex items-center justify-between">
@@ -2405,7 +2262,7 @@ export default function SupplierPurchases() {
                       variant="ghost"
                       size="icon"
                       className="rounded-xl"
-                      disabled={createSupplier.isPending || updateSupplier.isPending}
+                      disabled={supplierCloseBlocked}
                       aria-label={text(
                         "إغلاق نموذج المورد",
                         "Close supplier form"
@@ -2418,7 +2275,7 @@ export default function SupplierPurchases() {
                 </div>
 
                 <form onSubmit={handleSupplierSubmit} className="workspace-v7-dialog-form">
-                  <fieldset disabled={createSupplier.isPending || updateSupplier.isPending} className="workspace-v7-dialog-body milon-v8-dialog-body space-y-4">
+                  <fieldset disabled={supplierBusy} className="workspace-v7-dialog-body milon-v8-dialog-body space-y-4">
                   <div>
                     <Label htmlFor="v7-supplier-1">{text("اسم المورد *", "Supplier name *")}</Label>
                     <Input id="v7-supplier-1"
@@ -2517,6 +2374,10 @@ export default function SupplierPurchases() {
                     />
                   </div>
                   <div>
+                    <Label htmlFor="v7-supplier-email">{text("البريد الإلكتروني", "Email")}</Label>
+                    <Input id="v7-supplier-email" type="email" value={supplierFormData.email} onChange={event => setSupplierFormData({ ...supplierFormData, email: event.target.value })} dir="ltr" />
+                  </div>
+                  <div>
                     <Label htmlFor="v7-supplier-3">{text("العنوان", "Address")}</Label>
                     <Input id="v7-supplier-3"
                       value={supplierFormData.address}
@@ -2562,7 +2423,7 @@ export default function SupplierPurchases() {
                       type="submit"
                       className="flex-1 h-12 counter-action-primary rounded-xl"
                       disabled={
-                        createSupplier.isPending || updateSupplier.isPending
+                        supplierBusy
                       }
                     >
                       {editingSupplier
@@ -2688,6 +2549,7 @@ export default function SupplierPurchases() {
                             <bdi dir="ltr" className="font-bold text-[#9C3542]">{Number((currency === "IQD" ? supplier.balanceIQD : supplier.balanceUSD) ?? 0).toLocaleString("en-US", { maximumFractionDigits: currency === "IQD" ? 0 : 2 })} {currency}</bdi>
                           </div>
                         ))}
+                        {advanceSummary(supplier.id)}
                         <p className="text-xs text-muted-foreground">{text("كل عملة تُسدد من رصيدها فقط، دون تحويل أو تغيير تفضيل المورد.", "Each currency settles only its own balance, without conversion or changing the supplier preference.")}</p>
                       </div>
                     ) : (
@@ -2813,6 +2675,7 @@ export default function SupplierPurchases() {
                     </Select>
                   </div>
 
+                  {paymentFormData.paymentMethod === "bank_transfer" && <p role="note">{text("يوثق هذا المسار مرجع التحويل وذمة المورد فقط، ولا يدير رصيد حساب بنكي محدد. القاصة النقدية لا تتأثر.", "This workflow records the transfer reference and supplier payable only, not a specific bank account balance. Physical till cash is unaffected.")}</p>}
                   {paymentFormData.paymentMethod === "bank_transfer" && (
                     <div>
                       <Label htmlFor="supplier-payment-reference">
@@ -2841,6 +2704,7 @@ export default function SupplierPurchases() {
                   )}
 
                   <div>
+                  {bankEnabled && <BankDocumentControl enabled disabled={createPayment.isPending} currency={paymentFormData.paymentCurrency} paymentMethod={paymentFormData.paymentMethod} value={supplierPaymentBank} onChange={setSupplierPaymentBank} required />}
                     <Label htmlFor="supplier-payment-notes">
                       {text("ملاحظات", "Notes")}
                     </Label>
@@ -2910,6 +2774,8 @@ export default function SupplierPurchases() {
                 </div>
 
                 <div className="p-6 overflow-y-auto max-h-[60vh]">
+                  {advanceSummary(showPaymentHistory)}
+                  {documents.advancesEnabled && <p className="text-sm text-muted-foreground">{text("هذه قائمة دفعات الشراء؛ أصول السلف وردودها مستقلة في إجراء سلفة المورد، ولا تُحسب صرفاً جديداً عند التخصيص.", "This list contains purchase payments. Advance sources and refunds have a separate supplier-advance history; allocation is not new cash.")}</p>}
                   {paymentsError ? (
                     <OperationalQueryState
                       kind="error"
@@ -2965,6 +2831,12 @@ export default function SupplierPurchases() {
                                   {formatDate(payment.paymentDate)}
                                 </p>
                               </div>
+                              <p className="text-sm">{payment.reversal ? text("معكوسة", "Reversed") : text("فعّالة", "Active")}</p>
+                              {payment.reversal && <p><bdi dir="ltr">{payment.reversal.id} — {formatDate(payment.reversal.reversalDate)}</bdi> — {payment.reversal.reason}</p>}
+                              <SupplierPaymentReversal payment={payment} onCommitted={() => {
+                                void refetchPayments(); void refetchSuppliers(); void refetchPurchases();
+                                void utils.supplierPayments.accountStatement.invalidate();
+                              }} />
                               {payment.notes && (
                                 <p className="text-sm text-muted-foreground mt-2 border-t pt-2">
                                   {payment.notes}
@@ -2975,29 +2847,11 @@ export default function SupplierPurchases() {
                         }
                       )}
                       <div className="bg-[#F5F6F8] p-4 rounded-xl border border-[#DCE1E7]">
-                        <div className="flex justify-between">
-                          <span className="font-medium text-[var(--counter-navy)]">
-                            {text(
-                              "إجمالي المدفوع بعملة المورد:",
-                              "Total paid in supplier currency:"
-                            )}
-                          </span>
-                          <span className="font-bold text-[var(--counter-navy)]">
-                            {getSupplierTotalPaid(
-                              showPaymentHistory
-                            ).toLocaleString("en-US")}{" "}
-                            {suppliers.find(
-                              (supplier: any) =>
-                                supplier.id === showPaymentHistory
-                            )?.preferredCurrency || "USD"}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs text-[var(--counter-navy)]">
-                          {text(
-                            "الدفعات بعملة مختلفة تظهر أعلاه منفصلة ولا تدخل في هذا الإجمالي.",
-                            "Payments in other currencies appear separately above and are excluded from this total."
-                          )}
-                        </p>
+                        {(["USD", "IQD"] as const).map(currency => {
+                          const total = supplierPaymentTotals(getSupplierPayments(showPaymentHistory))[currency];
+                          return <p key={currency}><bdi dir="ltr">{currency}</bdi> — {text("أصل الدفعات", "Original payments")}: {total.original.toLocaleString("en-US")} — {text("المعكوس", "Reversed")}: {total.reversed.toLocaleString("en-US")} — {text("الصافي", "Net")}: {total.net.toLocaleString("en-US")}</p>;
+                        })}
+                        <Link href={`/purchases/account-statement?supplierId=${encodeURIComponent(showPaymentHistory)}`}>{text("كشف المورد", "Supplier statement")}</Link>
                       </div>
                     </div>
                   )}
@@ -3006,7 +2860,7 @@ export default function SupplierPurchases() {
         </StockDialog>
 
         {/* Add Purchase Form Modal - Professional Full-Width Layout */}
-        <Dialog open={canManagePurchases && showForm} onOpenChange={open => { if (!open) requestPurchaseClose(); }}>
+        <Dialog open={canManagePurchases && showForm && !statementReviewId} onOpenChange={open => { if (!open) requestPurchaseClose(); }}>
           <DialogContent data-milon-page="SupplierPurchases" className="pearl05 pearl05-modal milon-v8-panel workspace-v7 workspace-v7-dialog workspace-v7-purchase-dialog counter-system" showCloseButton={false}
             aria-labelledby="pearl05-add-purchase-title" aria-describedby="v7-purchase-description" dir={isRtl ? "rtl" : "ltr"}
             onOpenAutoFocus={() => { purchaseReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}
@@ -3063,6 +2917,7 @@ export default function SupplierPurchases() {
                     onChange={() => {
                       if (!stockGrantRef.current.purchases || purchaseBusy || bulkInFlight.current) return;
                       addFormUnsaved.confirmClose(() => {
+                        supplierSelectionVersion.current += 1;
                         setShowForm(false);
                         addFormUnsaved.resetDirty();
                         if (!stockGrantRef.current.purchases) return;
@@ -3152,6 +3007,11 @@ export default function SupplierPurchases() {
                                 "Search and select supplier…"
                               )}
                             />
+                            <GlobalPartySelector
+                              role="supplier"
+                              disabled={purchaseBusy || bulkReviewRequired || isLoading || hasPrimaryError}
+                              onSelect={handleUnifiedSupplierSelect}
+                            />
                           </div>
                           {canManageSuppliers && formData.supplierId && (
                             <Button
@@ -3172,6 +3032,12 @@ export default function SupplierPurchases() {
                             </Button>
                           )}
                         </div>
+                        {canReadPayments && formData.supplierId && <Button
+                          id="purchase-review-statement" type="button" variant="outline" className="min-h-11 mt-2"
+                          disabled={purchaseBusy || bulkReviewRequired || isLoading || hasPrimaryError}
+                          onClick={() => { if (canReadPayments && !purchaseBusy && !bulkReviewRequired && suppliers.some(s => s.id === formData.supplierId)) setStatementReviewId(formData.supplierId); }}>
+                          {text("مراجعة الكشف مع إبقاء المسودة", "Review statement and keep draft")}
+                        </Button>}
                       </div>
 
                       {/* Date */}
@@ -3209,8 +3075,9 @@ export default function SupplierPurchases() {
                         <Select
                           value={formData.purchaseCurrency}
                           onValueChange={(v: "USD" | "IQD") => {
+                            purchaseCurrencyExplicitlyChosen.current = true;
                             addFormUnsaved.markDirty();
-                            setFormData({ ...formData, purchaseCurrency: v });
+                            setFormData(current => ({ ...current, purchaseCurrency: v }));
                           }}
                         >
                           <SelectTrigger id="milon-v8-purchase-currency" className="h-11 mt-1.5 bg-background border-border/60 rounded-xl">
@@ -3307,6 +3174,7 @@ export default function SupplierPurchases() {
                     </h3>
                     <PurchasePaymentSection
                       idPrefix="sp-pay"
+                      bankSelectionEnabled={bankEnabled}
                       value={paymentTerms}
                       onChange={next => { addFormUnsaved.markDirty(); setPaymentTerms(next); }}
                       total={(() => {
@@ -3327,6 +3195,11 @@ export default function SupplierPurchases() {
                       })()}
                       partyLabel={(suppliers.find((sup: any) => sup.id === formData.supplierId) as any)?.name}
                     />
+                    {formData.supplierId && advanceSummary(formData.supplierId)}
+                    {documents.advancesEnabled && <p className="text-sm text-muted-foreground">{text(
+                      "المدفوع عند الشراء نقد جديد فقط. خصّص السلفة صراحة بعد حفظ فاتورة الشراء من إجراء سلفة المورد؛ لا يُعاد صرفها ولا تُخصم تلقائياً.",
+                      "Paid at purchase is new money only. After saving, explicitly allocate an existing advance from the supplier advance action; it is never paid twice or automatically deducted."
+                    )}</p>}
                   </div>
                   {/* Section 4: Product Details */}
                   <div className="pearl05-form-section">
@@ -3766,8 +3639,8 @@ export default function SupplierPurchases() {
           onVoided={() => { refetchPurchases(); }}
         />
       )}
-      {customerReceiptId && (
-        <CustomerPurchaseReceiptPrinter purchaseId={customerReceiptId} onDone={() => setCustomerReceiptId(null)} />
+      {canReadPayments && customerReceiptId && (
+        <CurrentPurchaseReceiptPrinter key={customerReceiptId} purchaseId={customerReceiptId} onDone={finishCustomerReceipt} />
       )}
       {/* Unsaved Changes Confirmation Dialog */}
       <UnsavedChangesDialog
@@ -3796,6 +3669,11 @@ export default function SupplierPurchases() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <SupplierStatementReview supplierId={statementReviewId} onClose={() => {
+        setStatementReviewId(null);
+        setTimeout(() => document.getElementById("purchase-review-statement")?.focus({ preventScroll: true }), 0);
+      }} />
     </div>
+    </SupplierAdvanceSummaryProvider>
   );
 }

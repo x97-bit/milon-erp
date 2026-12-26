@@ -26,6 +26,10 @@ vi.mock("./permissionMiddleware", () => ({
 vi.mock("./customerProfileGate", () => ({ customerDirectoryEnabled: () => state.profile }));
 vi.mock("./customerWorkflow", () => ({ customerWorkflowEnabled: () => true }));
 vi.mock("./db", async () => ({ schema: await import("../drizzle/schema"), db: {
+  transaction(run: (tx: unknown) => Promise<unknown>, options: unknown) {
+    expect(options).toEqual({ isolationLevel: "repeatable read" });
+    return run(this);
+  },
   execute: async (query: any) => {
     const { MySqlDialect } = await import("drizzle-orm/mysql-core");
     const rendered = new MySqlDialect().sqlToQuery(query);
@@ -67,7 +71,16 @@ describe("auditmod3 independent review counts", () => {
     expect(total.sql.match(/b\.archived=0 AND b\.review=1 AND b\.kind=\?/g)).toHaveLength(2);
     expect(total.params.filter(p => p === reviewKind)).toHaveLength(2);
     expect(page.params).toContain("%احمد 1!_!%%");
-    expect(total.params.filter(p => p === "%احمد 1!_!%%").length).toBe(2 * page.params.filter(p => p === "%احمد 1!_!%%").length);
+    // The four debt evidence predicates are now shared in one CTE. Both
+    // consumers must reference that exact set, not duplicate the ledger scan.
+    const pattern = "%احمد 1!_!%%";
+    const hits = (s: string) => s.match(/IN \(SELECT owner_key FROM debt_hits\)/g);
+    expect(hits(page.sql)).toHaveLength(1);
+    expect(hits(total.sql)).toHaveLength(2);
+    const prefix = (s: string) => s.split(") SELECT ").at(0);
+    expect(prefix(total.sql)).toEqual(prefix(page.sql));
+    expect(total.sql.match(/debt_hits AS \(/g)).toHaveLength(1);
+    expect(total.params.filter(p => p === pattern)).toHaveLength(2 * page.params.filter(p => p === pattern).length - 4);
     expect(page.params.slice(-2)).toEqual([48, 96]);
   });
 

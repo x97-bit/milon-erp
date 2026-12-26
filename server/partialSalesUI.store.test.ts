@@ -48,6 +48,13 @@ describe("Partial sale store adapter", () => {
     expect(value.entries[0].remainingDinar).toBe(0);
     expect(value.entries[1].paidNowDinar).toBeUndefined(); expect(value.entries[1].remainingDinar).toBeUndefined();
   });
+  it("never supplies checkout defaults to historical rows without payment evidence", async () => {
+    state.sales = [sale({ saleType: null, paymentMethod: null, paidNowDinar: null, remainingDinar: null, status: "voided" })];
+    await render();
+    expect(value.entries[0].saleType).toBeUndefined();
+    expect(value.entries[0].paymentMethod).toBeUndefined();
+    expect(value.entries[0].status).toBe("voided");
+  });
   it("returns canonical create fields and uses the exact shared partial-only input adapter", async () => {
     state.result = { id: "created-1", invoiceNumber: "SNNEW", spinEligible: false, loyaltyPointsEarned: 0, totalPriceDinar: 25000, paidNowDinar: 10000, remainingDinar: 15000, linkedDebtId: "shared-account" };
     await render();

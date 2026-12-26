@@ -96,7 +96,21 @@ describe("Pearl HR source presentation contracts", () => {
   });
 
   it.each(Object.entries(baseServerCalls))("does not change original server queries, mutation payloads or invalidations in %s", (path, historicalHash) => {
-    expect(digest(serverCalls(path, source)), path).toBe(historicalHash);
+    const all = serverCalls(path, source);
+    if (path === `${workspace}/HRPayrollWorkspace.tsx`) {
+      // Pin both new fields exactly, then verify the complete historical payload and callbacks.
+      const extension = '    requestId: paymentRequest.current,\n    ...(bankEnabled && paymentMethod === "bank_transfer" && paymentBank ? { bank: paymentBank } : {}),\n';
+      const pay = all.filter(call => call.startsWith('markPaidMutation.mutate('));
+      expect(pay).toHaveLength(1);
+      expect(pay[0].startsWith('markPaidMutation.mutate({\n' + extension)).toBe(true);
+      all[all.indexOf(pay[0])] = pay[0].replace(extension, '');
+    }
+    const incremental = all.filter(call => call.startsWith("trpc.hr.payroll.update?.useMutation?.(") || call.startsWith("updateSalaryMutation.mutate("));
+    if (path === `${workspace}/HRPayrollWorkspace.tsx`) {
+      expect(incremental).toHaveLength(2);
+      expect(digest(incremental)).toBe("de62be5b6eb47ce06020628f9668e58689af0c9289503c7391b570b21ac2f41d");
+    } else expect(incremental).toEqual([]);
+    expect(digest(all.filter(call => !incremental.includes(call))), path).toBe(historicalHash);
   });
 
   it("rejects endpoint, payload, callback and picker-grant counterexamples after reviewed normalization", () => {

@@ -21,7 +21,7 @@ vi.mock("./permissionMiddleware", () => ({
   requirePermission: (...permissions: string[]) => ({ next }: { next: () => unknown }) => { state.checks.push(permissions); return next(); },
 }));
 vi.mock("./auth", () => ({ credentialVersion: vi.fn(), credentialsMatch: vi.fn(), isSessionActive: vi.fn(), logAuditEvent: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), assertSalesTillOpen: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), assertSalesTillOpen: vi.fn(), requireCashTransaction: vi.fn() }));
 vi.mock("./partialSaleSettlement", () => ({ decreasePartialSaleCharge: vi.fn(), loadPartialSaleSummaries: vi.fn(async () => new Map()), runPartialSaleTransaction: vi.fn() }));
 
 const { salesRouter } = await import("./salesRouter");

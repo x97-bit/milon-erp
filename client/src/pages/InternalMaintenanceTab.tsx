@@ -263,6 +263,8 @@ export default function InternalMaintenanceTab() {
         return <span className="milon-v8-status--warning px-3 py-1.5 text-sm font-medium rounded-full flex items-center gap-1"><Wrench className="w-3 h-3" aria-hidden="true" /> {text("في الصيانة", "In maintenance")}</span>;
       case "completed":
         return <span className="milon-v8-status--success px-3 py-1.5 text-sm font-medium rounded-full flex items-center gap-1"><CheckCircle className="w-3 h-3" aria-hidden="true" /> {text("مكتمل", "Completed")}</span>;
+      case "cancelled":
+        return <span className="milon-v8-status--neutral px-3 py-1.5 text-sm font-medium rounded-full flex items-center gap-1"><X className="w-3 h-3" aria-hidden="true" /> {text("ملغى", "Cancelled")}</span>;
       default:
         return <span className="milon-v8-status--neutral px-3 py-1.5 text-sm font-medium rounded-full flex items-center gap-1"><Clock className="w-3 h-3" aria-hidden="true" /> {text("قيد الانتظار", "Pending")}</span>;
     }
@@ -693,7 +695,7 @@ export default function InternalMaintenanceTab() {
                                     </div>
                                     <div className="pt-2 mt-2 border-t border-[var(--milon-line)]">
                                       <div className="flex justify-between">
-                                        <span className="text-foreground font-medium">{text("الإجمالي:", "Total:")}</span>
+                                        <span className="text-foreground font-medium">{text("تكلفة الجهاز المتراكمة:", "Accumulated device cost:")}</span>
                                         <span className="font-bold milon-v8-number text-[var(--milon-ink)]">
                                           {Number(item.totalDeviceCostDinar || 0).toLocaleString("en-US")} IQD
                                         </span>

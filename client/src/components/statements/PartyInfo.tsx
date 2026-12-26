@@ -3,6 +3,8 @@ import { trpc } from "@/lib/trpc";
 import { usePermissions } from "@/hooks/usePermissions";
 import { words, type Lang } from "./words";
 import { PartyEditor } from "./PartyEditor";
+import { PartyRemoval } from "./PartyRemoval";
+import PartyFinancePanel from "@/components/v2/party";
 import type { PartyCard } from "../../../../server/partyBrowse";
 import type { Card } from "../../../../server/statementDirectory";
 export function PartyInfo({
@@ -10,23 +12,29 @@ export function PartyInfo({
   lang,
   related,
   close,
+  initialManage = false,
+  linksReady = true,
 }: {
   item: PartyCard;
   lang: Lang;
   related: Card[];
   close: () => void;
+  initialManage?: boolean;
+  linksReady?: boolean;
 }) {
   const t = words(lang);
   const { permissions: a } = usePermissions();
   const utils = trpc.useUtils();
+  const [cleared, clearDetail] = useState(false);
   const [offset, page] = useState(0);
+  const [financePending,setFinancePending] = useState(false);
   const detail = trpc.partyDirectory.detail.useQuery(
     { key: item.key, offset },
-    { retry: false, refetchOnMount: "always" },
+    { retry: false, refetchOnMount: "always", enabled: !cleared },
   );
   const [mode, select] = useState<
-    "note" | "reference" | "expense" | "edit" | "customer" | "supplier" | "none"
-  >("none");
+    "note" | "reference" | "expense" | "edit" | "customer" | "supplier" | "employee" | "delivery" | "manage" | "none"
+  >(initialManage && a.accountingManage && item.kind === "party" ? "manage" : "none");
   const [q, query] = useState(""),
     [search, setSearch] = useState(""),
     [note, setNote] = useState(""),
@@ -43,24 +51,24 @@ export function PartyInfo({
   );
   const sources = trpc.partyBrowse.list.useQuery(
     {
-      filter: mode === "supplier" ? "supplier" : "customer",
+      filter: mode === "supplier" || mode === "employee" || mode === "delivery" ? mode : "customer",
       q: search,
       offset: pos,
     },
     {
-      enabled: (mode === "customer" || mode === "supplier") && !!search.trim(),
+      enabled: ["customer", "supplier", "employee", "delivery"].includes(mode) && !!search.trim(),
       retry: false,
     },
   );
-  const archive = trpc.partyDirectory.archive.useMutation({ retry: false }),
-    link = trpc.partyDirectory.link.useMutation({ retry: false }),
+  const link = trpc.partyDirectory.link.useMutation({ retry: false }),
     unlink = trpc.partyDirectory.unlink.useMutation({ retry: false }),
     attach = trpc.partyDirectory.attach.useMutation({ retry: false }),
     detach = trpc.partyDirectory.detachExpense.useMutation({ retry: false });
-  const busy = [archive, link, unlink, attach, detach].some((x) => x.isPending);
+  const busy = [link, unlink, attach, detach].some((x) => x.isPending);
   const d = detail.data;
   const p = d?.profile;
   function switchMode(v: typeof mode) {
+    if(financePending)return;
     select(v);
     report("");
     choose(null);
@@ -78,6 +86,26 @@ export function PartyInfo({
       page(0);
       switchMode("none");
     }
+  }
+  function accountChanged() {
+    // Hide locally before invalidation, even if an embedding host does not
+    // unmount immediately. Existing PartyPanel.close clears Hub selection.
+    clearDetail(true);
+    switchMode("none");
+    close();
+    void utils.partyDirectory.invalidate();
+    void utils.partyBrowse.invalidate();
+    void utils.statementDirectory.invalidate();
+    void utils.partyVouchers.invalidate();
+    void utils.unified.invalidate();
+  }
+  function financeCommitted() {
+    // Keep this panel mounted while its receipt is resolved. Refresh other
+    // readers, not detail (whose fetching branch would discard the draft).
+    void utils.statementDirectory.invalidate();
+    void utils.partyBrowse.invalidate();
+    void utils.unified.invalidate();
+    void utils.customerView.invalidate();
   }
   async function act(fn: () => Promise<unknown>, exit = false) {
     if (busy) return;
@@ -108,6 +136,7 @@ export function PartyInfo({
       );
     }
   }
+  if (cleared) return <p role="status">{t("تم تحديث حالة الحساب. أعد فتحه لعرض بياناته الحالية.", "Account state updated. Reopen it for current details.", "دۆخی هەژمار نوێ کرایەوە؛ بۆ وردەکاری ئێستا دووبارە بیکەرەوە.")}</p>;
   if (detail.isError || (d && d.key !== item.key))
     return (
       <p role="alert">
@@ -127,6 +156,9 @@ export function PartyInfo({
     edit: t("تعديل", "Edit", "دەستکاری"),
     customer: t("ربط زبون", "Link customer", "بەستنی کڕیار"),
     supplier: t("ربط مورد", "Link supplier", "بەستنی دابینکەر"),
+    employee: t("ربط موظف / فني داخلي", "Link employee / internal technician", "بەستنی فەرمانبەر"),
+    delivery: t("ربط شركة توصيل", "Link delivery company", "بەستنی کۆمپانیای گەیاندن"),
+    manage: t("إدارة الحساب", "Manage account", "بەڕێوەبردنی هەژمار"),
     none: t("رجوع", "Back", "گەڕانەوە"),
   };
   const ops = {
@@ -140,8 +172,11 @@ export function PartyInfo({
     reference: labels.reference,
     expense: labels.expense,
     detach: t("فصل مصروف", "Expense unlinked", "جیاکردنەوەی خەرجی"),
+    remove_empty: t("إزالة قابلة للاسترجاع", "Reversible removal", "لابردنی گەڕاندنەوەپذیر"),
+    removal_receipt: t("حفظ منع إعادة طلب الإنشاء", "Creation replay fence retained", "پاراستنی ڕێگری لە دووبارە دروستکردن"),
   };
-  const linking = mode === "customer" || mode === "supplier";
+  const linking = ["customer", "supplier", "employee", "delivery"].includes(mode);
+  const rolePermission = (kind: string) => kind === "customer" ? a.salesAdd : kind === "supplier" ? a.suppliersManage && a.suppliersView && a.purchasesView : kind === "delivery" ? p?.kind === "company" && a.salesView && a.salesAdd : a.hrEmployeesManage && a.hrEmployeesView && a.hrPayrollView && a.hrAdvancesView && a.hrRewardsView;
   const more =
     mode === "expense" ? (options.data?.length ?? 0) > 20 : sources.data?.more;
   const step = mode === "expense" ? 20 : 48;
@@ -153,7 +188,23 @@ export function PartyInfo({
           .filter(Boolean)
           .join(" · ")}
       </small>
-      <fieldset disabled={busy}>
+      {item.kind === "party" && p && !p.archived && mode === "none" && a.accountingView && (
+        <><a href={`/account-statements?partyStatement=${encodeURIComponent(p.id)}`}>فتح كشف الطرف الموحد</a><PartyFinancePanel normal key={p.id} partyId={p.id} partyName={d.name} onCommitted={financeCommitted} onUnresolved={setFinancePending} /></>
+      )}
+      {p && linksReady && !p.archived && mode === "none" && !related.some(x => x.kind === "customer") && (
+        <p className="pc-link-help">
+          {can && a.salesAdd ? t(
+            "لربط ملف زبون موجود، اختر «ربط زبون»، ابحث عن الملف باسمه أو هاتفه أو رمزه، ثم تحقق من الهوية وأكد الربط. لا تنشئ ملفًا آخر لنفس الشخص. الربط يجمع العرض فقط ولا ينقل الحركات أو الأرصدة.",
+            "To use an existing customer profile, choose ‘Link customer’, search by name, phone or code, verify the identity and confirm. Do not create another profile for the same person. Linking combines the display only; transactions and balances stay unchanged.",
+            "بۆ بەستنی پڕۆفایلی کڕیارێکی هەبوو، «بەستنی کڕیار» هەڵبژێرە، بە ناو یان مۆبایل یان کۆد بگەڕێ، ناسنامە بپشکنە و بەستن پشتڕاست بکەرەوە. پڕۆفایلی تر بۆ هەمان کەس دروست مەکە. بەستن تەنیا پیشاندان کۆدەکاتەوە؛ مامەڵە و باڵانس ناگوازرێنەوە.",
+          ) : t(
+            "لربط ملف زبون موجود بهذا الشخص، اطلب من المسؤول المخوّل استخدام «ربط زبون» بعد التحقق من الهوية. لا حاجة لإنشاء ملف آخر.",
+            "Ask an authorized manager to use ‘Link customer’ for this person’s existing customer profile after verifying the identity. No duplicate profile is needed.",
+            "داوا لە بەڕێوەبەری ڕێپێدراو بکە دوای پشکنینی ناسنامە «بەستنی کڕیار» بۆ پڕۆفایلی هەبووی ئەم کەسە بەکاربهێنێت. پڕۆفایلی دووبارە پێویست نییە.",
+          )}
+        </p>
+      )}
+      <fieldset disabled={busy || financePending}>
         {error && (
           <div role="alert" className="pc-warn">
             {error}
@@ -170,18 +221,16 @@ export function PartyInfo({
                   "edit",
                   "customer",
                   "supplier",
+                  "employee",
+                  "delivery",
                 ] as const
               )
                 .filter(
                   (k) =>
-                    !["edit", "customer", "supplier"].includes(k) ||
+                    !["edit", "customer", "supplier", "employee", "delivery"].includes(k) ||
                     (!!p &&
                       (k === "edit" ||
-                        ((k === "customer"
-                          ? a.salesAdd
-                          : a.suppliersManage &&
-                            a.suppliersView &&
-                            a.purchasesView) &&
+                        (linksReady && rolePermission(k) &&
                           !related.some((x) => x.kind === k)))),
                 )
                 .map((k) => (
@@ -189,31 +238,12 @@ export function PartyInfo({
                     {labels[k]}
                   </button>
                 ))}
-            {p && (
+            {p && a.accountingManage && (
               <button
                 type="button"
-                onClick={() => {
-                  if (
-                    confirm(
-                      t(
-                        "تغيير الأرشفة فقط بدون حذف الحركات؟",
-                        "Change archive state without deleting history?",
-                        "دۆخی ئەرشیف بگۆڕدرێت؟",
-                      ),
-                    )
-                  )
-                    void act(
-                      () =>
-                        archive.mutateAsync({
-                          id: p.id,
-                          version: p.version,
-                          archived: !p.archived,
-                        }),
-                      true,
-                    );
-                }}
+                onClick={() => switchMode("manage")}
               >
-                {p.archived ? ops.restore : ops.archive}
+                {labels.manage}
               </button>
             )}
           </div>
@@ -221,14 +251,14 @@ export function PartyInfo({
         {p &&
           mode === "none" &&
           related
-            .filter((x) => x.kind === "customer" || x.kind === "supplier")
+            .filter((x) => ["customer", "supplier", "employee", "delivery"].includes(x.kind))
             .map((x) => (
-              <div className="pc-row" key={x.kind}>
+              <div className="pc-row" key={`${x.kind}:${x.id}`}>
                 <b>
                   {x.name} · {x.code}
                 </b>
                 {can &&
-                  (x.kind === "supplier" ? a.suppliersManage : a.salesAdd) && (
+                  rolePermission(x.kind) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -256,16 +286,25 @@ export function PartyInfo({
                   )}
               </div>
             ))}
-        {mode !== "none" && (
+        {mode !== "none" && mode !== "manage" && (
           <button type="button" onClick={() => switchMode("none")}>
             {labels.none}
           </button>
+        )}
+        {mode === "manage" && p && d.admin && a.accountingManage && (
+          <PartyRemoval key={`${p.id}:${p.version}`} profile={p} lang={lang}
+            done={accountChanged} cancel={() => switchMode("none")} />
         )}
         {mode === "edit" && p && (
           <PartyEditor lang={lang} profile={p} done={() => refresh(true)} />
         )}
         {(linking || mode === "expense") && (
           <>
+            {linking && <p className="pc-link-help">{t(
+              "ابحث عن ملف موجود واختره، ثم راجع الاسم والرمز قبل تأكيد الربط. تشابه الاسم أو الهاتف وحده لا يثبت أنهما لنفس الشخص.",
+              "Search for and select an existing profile, then check its name and code before confirming the link. A matching name or phone alone does not prove identity.",
+              "بۆ پڕۆفایلێکی هەبوو بگەڕێ و هەڵیبژێرە، پاشان ناو و کۆد پێش پشتڕاستکردنەوە بپشکنە. ناو یان مۆبایلی هاوشێوە بە تەنیا ناسنامە پشتڕاست ناکاتەوە.",
+            )}</p>}
             <label>
               {labels[mode]}
               <input
@@ -356,7 +395,7 @@ export function PartyInfo({
         {linking && target && p && (
           <div className="pc-warn">
             <b>
-              {d.name} · {target.name}
+              {d.name} · <bdi>{p.code}</bdi> ↔ {target.name} · <bdi>{target.key}</bdi>
             </b>
             <p>
               {t(
@@ -492,6 +531,7 @@ export function PartyInfo({
                   <b>
                     {ops[x.action as keyof typeof ops]} {x.changed.join(" · ")}
                   </b>
+                  {x.reason && <span dir="auto">{x.reason}</span>}
                   <small>
                     <bdi>{x.actor}</bdi> •{" "}
                     {new Date(x.at).toLocaleString("en-GB", {

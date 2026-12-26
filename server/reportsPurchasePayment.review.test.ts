@@ -70,8 +70,17 @@ describe("purchase report payment facts are initial snapshots, not allocated cur
     const report = await reportsRouter.createCaller(ctx).purchases({ startDate: "2026-11-01", endDate: "2026-11-30" });
     expect(report.rows[0]).toMatchObject({ paymentStatus: "partial", paidNow: 40.05, remaining: 60.05, dueDate: "2026-12-01", paymentBasis: "initial" });
     const queries = state.queries.map((q) => new MySqlDialect().sqlToQuery(q as any));
-    expect(queries).toHaveLength(5);
+    expect(queries).toHaveLength(7);
     for (const q of queries) expect(q.params).toContain(ctx.user.storeId);
+    for (const i of [5, 6]) {
+      expect(queries[i].sql).toContain("a.resource_id AND p.store_id = a.store_id");
+      expect(queries[i].sql).toContain("JSON_EXTRACT(a.details, '$.version') = 2");
+      expect(queries[i].sql).toContain("ce.effectiveDate >=");
+      expect(queries[i].sql).toContain("ce.effectiveDate <=");
+      expect(queries[i].params).toContain("2026-11-01");
+      expect(queries[i].params).toContain("2026-11-30");
+    }
+    expect(report.summary).toMatchObject({ correctionCount: 0, correctionIQD: 0, correctionUSD: 0 });
     for (const i of [2, 3]) {
       // R2: erasing reversed source payments rewrote their original (possibly
       // closed) month. Preserve them and subtract only on fr.reversal_date.
@@ -96,6 +105,19 @@ describe("purchase report payment facts are initial snapshots, not allocated cur
 });
 
 describe("payment document is shared, readable, truthful and cent-safe", () => {
+  it("renders dated corrections independently from original purchase totals in the shared PDF and spreadsheet", async () => {
+    state.results.push([], [], [], [], [], [{ currency: "USD", total: "-0.03", count: 1 }],
+      [{ id: "correction-a", purchaseId: "original-a", supplierId: "supplier-a", supplierName: "Synthetic", effectiveDate: "2026-11-20", currency: "USD", delta: "-0.03", reason: "supplier correction" }]);
+    const report = await reportsRouter.createCaller(ctx).purchases({ startDate: "2026-11-01", endDate: "2026-11-30" });
+    expect(report.summary).toMatchObject({ totalUSD: 0, correctionUSD: -0.03, correctionCount: 1, netPurchasesUSD: -0.03 });
+    const doc = buildPurchasesDocument(report, english);
+    const correction = doc.tables.find(table => table.title === "Dated purchase corrections")!;
+    expect(correction.rows[0]).toEqual(["20/11/2026", "original-a", "Synthetic", "USD", "$-0.03", "supplier correction"]);
+    expect(correction.note).toContain("not a new cash payment");
+    const html = buildReportPdfHtml(doc); expect(html).toContain("supplier correction"); expect(html).toContain("original-a"); expect(html).toContain("$-0.03");
+    const sheets = buildReportSheets(doc); expect(sheets.find(sheet => sheet.name === "Dated purchase corrections")!.rows[1]).toContain("$-0.03");
+  });
+
   async function document() {
     state.results.push([], [], [], [], [
       { ...initial, id: "snapshot-a", purchaseDate: "2026-11-10", name: "Synthetic item", quantity: 1, unitPrice: "100.10", status: "in_stock", paymentReversed: 1 },

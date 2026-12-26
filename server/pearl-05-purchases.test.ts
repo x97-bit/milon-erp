@@ -69,6 +69,13 @@ vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ permissions:
 vi.mock("@/lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ inventory: { invalidate: vi.fn() }, trash: { invalidate: vi.fn() } }),
+    unified: {
+      capabilities: { useQuery: () => ({ data: { enabled: false, roles: [], visible: [] }, isError: false }) },
+      search: { useQuery: (_input: unknown, options: any) => {
+        expect(options.enabled).toBe(false);
+        return { data: { items: [], more: false }, isError: false, isFetching: false };
+      } },
+    },
   // SupplierPurchases now reads grants for its «عرض التقرير» link (no grants by default).
   permissions: { get: { useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: () => undefined }) } },
     supplierPurchases: new Proxy(
@@ -248,6 +255,11 @@ const fixturePurchase = {
   },
 };
 const fixtureStatement = {
+  supplier: fixtureSupplier,
+  paging: {page:0,nextPage:null,incomplete:false},
+  entries:[{id:"test-entry"}],
+  totalsByCurrency:{IQD:{opening:0},USD:{opening:25}},
+  periodTotalsByCurrency:{IQD:{entryCount:1},USD:{entryCount:0}},
   summary: {
     purchaseCount: 1,
     totalPurchasesUSD: 25,
@@ -509,7 +521,10 @@ describe("Pearl supplier and purchase presentation", () => {
       dialog?.querySelector('label[for="pearl05-supplier-phone"]')?.textContent
     ).toContain("Phone number");
     expect(dialog?.querySelectorAll("input")).toHaveLength(5);
-    expect(dialog?.querySelectorAll("input[required]")).toHaveLength(2);
+    expect(dialog?.querySelectorAll("input[required]")).toHaveLength(1);
+    expect(dialog?.querySelector<HTMLInputElement>("#pearl05-supplier-name")?.required).toBe(true);
+    expect(dialog?.querySelector<HTMLInputElement>("#pearl05-supplier-phone")?.required).toBe(false);
+    expect(dialog?.querySelector('label[for="pearl05-supplier-phone"]')?.textContent).toContain("optional");
     const form = dialog?.querySelector("form");
     await act(async () =>
       form?.dispatchEvent(
@@ -517,6 +532,14 @@ describe("Pearl supplier and purchase presentation", () => {
       )
     );
     expect(mock.addSupplier).not.toHaveBeenCalled();
+    const name = dialog!.querySelector<HTMLInputElement>("#pearl05-supplier-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Synthetic optional-phone supplier");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(mock.addSupplier).toHaveBeenCalledTimes(1);
+    expect(mock.addSupplier).toHaveBeenCalledWith(expect.objectContaining({ name: "Synthetic optional-phone supplier", phone: "", preferredCurrency: "USD" }));
   });
 
   it("shows separate statement balances and wraps transaction descriptions in English", async () => {
@@ -582,8 +605,11 @@ describe("Pearl supplier and purchase presentation", () => {
     expect(source).toContain('canDelete={canManagePurchases && purchase.status !== "sold"}');
     expect(source).toContain("onChange={() => addFormUnsaved.markDirty()}");
     expect(source).toContain("addFormUnsaved.confirmClose");
-    expect(source).toContain("totalUSD += priceOriginal * qty");
-    expect(source).toContain("totalIQD += priceOriginal * qty");
+    expect(source).toContain('from "@/hooks/v5containerPurchaseModel"');
+    expect(source).toContain('purchaseStats(purchases)');
+    const model = readFileSync(resolve(process.cwd(), "client/src/hooks/v5containerPurchaseModel.ts"), "utf8");
+    expect(model).toContain("totalUSD += priceOriginal * qty");
+    expect(model).toContain("totalIQD += priceOriginal * qty");
     const css = readFileSync(
       resolve(process.cwd(), "client/src/styles/pearl-05-purchases.css"),
       "utf8"

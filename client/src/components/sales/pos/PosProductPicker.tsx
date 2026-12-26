@@ -14,11 +14,19 @@ import { PosThumb } from "./PosThumb";
 import { displayName, formatIQD, maxSellable, type PosStockRow } from "./posLogic";
 
 const TYPE_ORDER = ["all", "phone", "accessory", "spare_part", "other"] as const;
+export const POS_PICKER_VISIBLE_ROWS = 50;
 
 type PosProductPickerProps<T extends PosStockRow> = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rows: readonly T[];
+  /** Parent owns RPC/cursor history and cart row retention, never merge all pages. */
+  serverSearch?: {
+    query: string; productType: string; page: number;
+    onChange: (query: string, productType: string) => void;
+    onNext: () => void; onPrevious: () => void;
+    hasNext: boolean; hasPrevious: boolean;
+  };
   /** Units of each inventory row already in the invoice. */
   selectedQuantities: ReadonlyMap<string, number>;
   /** Presentation state of the same available-stock query; never a new query. */
@@ -38,6 +46,7 @@ export function PosProductPicker<T extends PosStockRow>({
   open,
   onOpenChange,
   rows,
+  serverSearch,
   selectedQuantities,
   isLoading = false,
   isRefreshing = false,
@@ -49,15 +58,19 @@ export function PosProductPicker<T extends PosStockRow>({
   returnFocusRef,
 }: PosProductPickerProps<T>) {
   const uiCopy = useDisplayCopy();
-  const { text, language } = useWorkspaceLanguage();
-  const { productTypeLabel, searchRows } = usePosPresentation();
+  const { text, locale } = useWorkspaceLanguage();
+  const { productTypeLabel, searchWindow } = usePosPresentation();
   const [query, setQuery] = useState("");
   const [type, setType] = useState<(typeof TYPE_ORDER)[number]>("all");
-  const [active, setActive] = useState(0);
+  const [page, setPage] = useState(0);
+  // Preserve the product identity on refresh, not an index that may now name
+  // another product. A different search/type/page starts at its first result.
+  const [selection, setSelection] = useState<{ window: string; id: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const resultsId = useId();
-  const stockBlocked = isLoading || isRefreshing || isError;
+  const staleSearch = !!serverSearch && (serverSearch.query !== query || serverSearch.productType !== type);
+  const stockBlocked = isLoading || isRefreshing || isError || staleSearch;
 
   const counts = useMemo(() => {
     const result: Record<string, number> = { all: rows.length };
@@ -68,35 +81,70 @@ export function PosProductPicker<T extends PosStockRow>({
     return result;
   }, [rows]);
 
-  const list = useMemo(() => searchRows(rows, query, rows.length, type), [rows, query, type, language]);
-  const safeActive = Math.min(active, Math.max(0, list.length - 1));
+  const window = useMemo(() => serverSearch
+    ? { rows: rows.slice(0, POS_PICKER_VISIBLE_ROWS), total: rows.length }
+    : searchWindow(rows, query, page * POS_PICKER_VISIBLE_ROWS, POS_PICKER_VISIBLE_ROWS, type),
+  [rows, query, type, page, locale, serverSearch]);
+  const list = window.rows;
+  const selectionWindow = JSON.stringify([query, type, serverSearch?.page ?? page]);
+  const safeActive = selection?.window === selectionWindow
+    ? Math.max(0, list.findIndex(row => row.id === selection.id)) : 0;
+  const setActive = (index: number) => setSelection(list[index] ? { window: selectionWindow, id: list[index].id } : null);
   const current = list[safeActive];
+  const hasPrevious = serverSearch ? serverSearch.hasPrevious : page > 0;
+  const hasNext = serverSearch ? serverSearch.hasNext : (page + 1) * POS_PICKER_VISIBLE_ROWS < window.total;
 
-  useEffect(() => { setActive(0); }, [query, type]);
+  useEffect(() => { setSelection(null); setPage(0); }, [query, type]);
+  useEffect(() => {
+    if (!open || !serverSearch || !staleSearch) return;
+    const timer = setTimeout(() => serverSearch.onChange(query, type), 180);
+    return () => clearTimeout(timer);
+  }, [open, query, type, serverSearch, staleSearch]);
+  useEffect(() => { if (!serverSearch && page > 0 && !list.length) setPage(0); }, [serverSearch, page, list.length]);
   useEffect(() => {
     const row = open ? rowRefs.current[safeActive] : null;
-    if (row && typeof row.scrollIntoView === "function") row.parentElement?.parentElement?.parentElement?.scrollTo?.({ top: Math.max(0, row.offsetTop - row.clientHeight) });
-  }, [open, safeActive]);
+    const scroller = row?.closest<HTMLElement>(".pick-scroll");
+    if (row && scroller) {
+      const top = Math.max(0, row.offsetTop - row.clientHeight);
+      if (top < scroller.scrollTop || row.offsetTop + row.clientHeight > scroller.scrollTop + scroller.clientHeight) scroller.scrollTo?.({ top });
+    }
+  }, [open, safeActive, current?.id]);
 
-  const left = (row: T) => maxSellable(row) - (selectedQuantities.get(row.id) || 0);
+  const left = (row: T) => Math.max(0, maxSellable(row) - (selectedQuantities.get(row.id) || 0));
 
   const add = (row: T | undefined, keepOpen: boolean) => {
-    if (stockBlocked || !row || left(row) <= 0) return;
+    if (!open || stockBlocked || !row || left(row) <= 0) return;
     const added = onAdd(row);
     if (added && !keepOpen) onOpenChange(false);
   };
 
+  const changePage = (direction: -1 | 1) => {
+    if (stockBlocked || (direction === 1 ? !hasNext : !hasPrevious)) return;
+    setSelection(null);
+    if (serverSearch) direction === 1 ? serverSearch.onNext() : serverSearch.onPrevious();
+    else setPage(value => Math.max(0, value + direction));
+  };
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!open || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey) return;
     // Native radio arrows must stay native. Only search/results own row navigation.
     const target = event.target as HTMLElement;
     if (target !== searchRef.current && !target.closest(".pick-scroll")) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (!list.length) return;
+      if (!list.length || stockBlocked) return;
       event.preventDefault();
-      setActive((value) => Math.max(0, Math.min(list.length - 1, value + (event.key === "ArrowDown" ? 1 : -1))));
+      setActive(Math.max(0, Math.min(list.length - 1, safeActive + (event.key === "ArrowDown" ? 1 : -1))));
+    } else if (event.key === "Home" || event.key === "End") {
+      // Home/End in the input continue to move its caret; result focus owns them.
+      if (target === searchRef.current || !list.length || stockBlocked) return;
+      event.preventDefault();
+      setActive(event.key === "Home" ? 0 : list.length - 1);
+    } else if (event.key === "PageDown" || event.key === "PageUp") {
+      event.preventDefault();
+      if (!event.repeat) changePage(event.key === "PageDown" ? 1 : -1);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      add(current, false);
+      if (!event.repeat) add(current, event.shiftKey);
     }
   };
 
@@ -127,13 +175,15 @@ export function PosProductPicker<T extends PosStockRow>({
             ref={searchRef}
             type="search"
             autoComplete="off"
+            maxLength={255}
             role="combobox"
             aria-expanded={open}
             aria-haspopup="grid"
             aria-controls={resultsId}
             aria-autocomplete="list"
             aria-describedby="pos-pick-state"
-            aria-activedescendant={!isLoading && !isError && current ? `${resultsId}-row-${safeActive}` : undefined}
+            aria-keyshortcuts="ArrowDown ArrowUp PageDown PageUp Enter Shift+Enter"
+            aria-activedescendant={!stockBlocked && current ? `${resultsId}-row-${safeActive}` : undefined}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={text("الاسم أو الموديل أو IMEI أو الباركود", "Name, model, IMEI or barcode")}
@@ -142,7 +192,7 @@ export function PosProductPicker<T extends PosStockRow>({
             {TYPE_ORDER.map((key) => (
               <label key={key}>
                 <input type="radio" name="pos-pick-type" value={key} checked={type === key} onChange={() => setType(key)} />
-                {key === "all" ? text("الكل", "All") : productTypeLabel(key)} <span className="c">({counts[key] || 0})</span>
+                {key === "all" ? text("الكل", "All") : productTypeLabel(key)} {!serverSearch ? <span className="c">({counts[key] || 0})</span> : null}
               </label>
             ))}
           </div>
@@ -153,13 +203,13 @@ export function PosProductPicker<T extends PosStockRow>({
               <p className="t-red">{errorMessage || text("تعذر تحميل المخزون؛ أعد المحاولة قبل الإضافة.", "Could not load stock; retry before adding an item.")}</p>
               {onRetry ? <button type="button" className="btn" onClick={onRetry}>{text("إعادة المحاولة", "Retry")}</button> : null}
             </>
-              : isRefreshing ? text("جارٍ تحديث المخزون؛ انتظر التحقق قبل الإضافة. القيم المعروضة آخر قراءة معروفة.", "Refreshing stock; wait for verification before adding. Displayed values are the last known reading.")
+              : isRefreshing || staleSearch ? text("جارٍ تحديث المخزون؛ انتظر التحقق قبل الإضافة. القيم المعروضة آخر قراءة معروفة.", "Refreshing stock; wait for verification before adding. Displayed values are the last known reading.")
                 : rows.length === 0 ? text("لا توجد أصناف متاحة للبيع في المخزون.", "No stock is currently available for sale.")
                   : list.length === 0 ? text("لا توجد أصناف مطابقة للبحث أو النوع المحدد.", "No items match the search or selected type.")
                     : current ? <>{text("الصنف المحدد:", "Selected item:")} <bdi dir="auto">{displayName(current)}</bdi> · {left(current) > 0 ? text(uiCopy`المتاح للإضافة ${left(current)}`, `${left(current)} available to add`) : text("لا توجد كمية متاحة للإضافة من هذا الصنف.", "No additional units of this item are available.")}</> : null}
         </div>
         <div className="pick-scroll milon-v8-scroll" role="region" tabIndex={0} aria-label={text("نتائج المخزون؛ مرّر لعرض الأعمدة واستخدم الأسهم للاختيار", "Stock results; scroll to view columns and use arrow keys to select")}>
-          <table id={resultsId} className="pick" role="grid" aria-label={text("أصناف المخزون المتاحة", "Available stock items")} aria-busy={isLoading || isRefreshing}>
+          <table id={resultsId} className="pick" role="grid" aria-label={text("أصناف المخزون المتاحة", "Available stock items")} aria-busy={isLoading || isRefreshing || staleSearch}>
             <thead>
               <tr>
                 <th scope="col" style={{ textAlign: "start" }}>{text("الصنف", "Item")}</th>
@@ -198,12 +248,17 @@ export function PosProductPicker<T extends PosStockRow>({
             </tbody>
           </table>
         </div>
+        <nav className="pick-tools" aria-label={text("صفحات الأصناف", "Item pages")}>
+          <button type="button" className="btn" disabled={!hasPrevious || stockBlocked} onClick={() => changePage(-1)}>{text("السابق", "Previous")}</button>
+          <span role="status">{text("الصفحة", "Page")} {(serverSearch?.page ?? page) + 1} · {list.length} {text("صنف معروض", "items shown")}</span>
+          <button type="button" className="btn" disabled={!hasNext || stockBlocked} onClick={() => changePage(1)}>{text("التالي", "Next")}</button>
+        </nav>
         {current && !isLoading && !isError ? (
           <div className="pick-preview" aria-label={text("رصيد الصنف المحدد", "Selected item stock balance")}>
             <PosThumb imageUrl={current.imageUrl} productType={current.productType} name={displayName(current)} size="lg" eager />
             <div className="pv-txt">
               <div className="nm" dir="auto">{displayName(current)}</div>
-              <div className="hint">{text("انقر مرتين لإضافة قطعة والبقاء في النافذة", "Double-click to add one unit and keep this dialog open")}</div>
+              <div className="hint">{text("انقر مرتين أو اضغط Shift+Enter للإضافة والبقاء؛ PageUp/PageDown لتغيير الصفحة", "Double-click or Shift+Enter to add and stay; PageUp/PageDown to change page")}</div>
             </div>
             {renderStock(current, selectedQuantities.get(current.id) || 0)}
           </div>

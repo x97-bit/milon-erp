@@ -39,7 +39,7 @@ vi.mock("./maintenanceProfile", () => ({
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: h.finance }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: h.period }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: h.attribution }));
-vi.mock("./cashRegisterRouter", () => ({ requireCashTransaction: h.cash, addJournalEntry: h.journal }));
+vi.mock("./financePostingService", () => ({ requireCashTransaction: h.cash, addJournalEntry: h.journal }));
 vi.mock("./maintenanceWorkflow", () => ({ appendMaintenanceEvent: h.event, assertMaintenanceTransition: h.transition }));
 vi.mock("./debtAccountLedger", () => ({
   createReceivableDebtAccountWithIncrease: h.create, appendDebtIncrease: h.increase,

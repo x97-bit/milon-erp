@@ -1,3 +1,4 @@
+import { RefundDistribution, allocationPayload, allocationInvalid, type RefundDraft } from "@/components/v2/RefundDistribution";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useState, useMemo } from "react";
 import { TableSkeleton } from "@/components/TableSkeleton";
@@ -44,13 +45,21 @@ import { trpc } from "@/lib/trpc";
 import { usePermissions } from "@/hooks/usePermissions";
 import { usePermissionLanguage } from "@/hooks/usePermissionLanguage";
 import { toast } from "sonner";
+import { businessDate } from "@shared/businessDate";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import type { BankDocumentSelection } from "@shared/v4bankSelection";
 
-type ReturnStatus = "pending" | "completed" | "cancelled";
+type ReturnStatus = "pending" | "completed" | "cancelled" | "reversed";
 
 const statusConfig: Record<ReturnStatus, { label: string; color: string; icon: React.ReactNode }> = {
   pending: { label: "قيد المعالجة", color: "bg-yellow-100 text-yellow-800 border-yellow-300 dark:bg-yellow-900/30 dark:text-yellow-300 dark:border-yellow-700", icon: <Clock className="h-3 w-3" /> },
   completed: { label: "مكتمل", color: "bg-green-100 text-green-800 border-green-300 dark:bg-green-900/30 dark:text-green-300 dark:border-green-700", icon: <CheckCircle className="h-3 w-3" /> },
   cancelled: { label: "ملغي", color: "bg-red-100 text-red-800 border-red-300 dark:bg-red-900/30 dark:text-red-300 dark:border-red-700", icon: <XCircle className="h-3 w-3" /> },
+  reversed: { label: "معكوس", color: "bg-slate-100 text-slate-800 border-slate-300", icon: <RotateCcw className="h-3 w-3" /> },
 };
 
 export default function Returns() {
@@ -58,13 +67,23 @@ export default function Returns() {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [activeTab, setActiveTab] = useState("returns");
+  const [reversal, setReversal] = useState<{ id: string; requestId: string } | null>(null);
+  const [reversalReason, setReversalReason] = useState("");
+  const [reversalDate, setReversalDate] = useState(businessDate());
+  const [refundRecovered, setRefundRecovered] = useState(false);
+  const bankEnabled=useV5BankEnabled();
+  const [approval,setApproval]=useState<{id:string;requestId:string}|null>(null);
+  const [parts,setParts]=useState<RefundDraft>([]);
+  const [approvalBank,setApprovalBank]=useState<BankDocumentSelection>();
   
   const utils = trpc.useUtils();
-  const { canManage } = usePermissions();
+  const { canManage, permissions } = usePermissions();
   const { text, isRtl } = usePermissionLanguage();
   const canManageReturns = canManage("returns");
+  const canReverseReturns = canManageReturns && permissions.accountingManage;
   const { data: returns = [], isLoading: returnsLoading } = trpc.returns.list.useQuery();
   const { data: exchanges = [], isLoading: exchangesLoading } = trpc.exchanges.list.useQuery();
+  const { data: reversals = [] } = trpc.returns.reversalHistory.useQuery();
   const saleIds = useMemo(
     () => Array.from(new Set([...returns, ...exchanges].map((record) => record.saleId))),
     [returns, exchanges],
@@ -88,6 +107,8 @@ export default function Returns() {
       void utils.installments?.invalidate?.();
       void utils.warranties?.invalidate?.();
       utils.inventory.list.invalidate();
+      if(bankEnabled) void utils.v2bank.invalidate();
+      setApproval(null); setApprovalBank(undefined); setParts([]);
     },
     onError: (error) => {
       toast.error("فشل في تحديث الحالة: " + error.message);
@@ -150,8 +171,9 @@ export default function Returns() {
   const pendingCount = returns.filter(r => r.status === "pending").length + exchanges.filter(e => e.status === "pending").length;
 
   const handleStatusChange = (returnId: string, newStatus: ReturnStatus) => {
-    if (!canManageReturns) return;
-    updateReturnStatus.mutate({ id: returnId, status: newStatus });
+    if (!canManageReturns || newStatus === "reversed") return;
+    if(bankEnabled && newStatus === "completed") { setApproval({id:returnId,requestId:crypto.randomUUID()}); setApprovalBank(undefined); setParts([]); return; }
+    updateReturnStatus.mutate({ id: returnId, status: newStatus, requestId: crypto.randomUUID() });
   };
 
   const handleDeleteReturn = (returnId: string) => {
@@ -159,8 +181,44 @@ export default function Returns() {
     deleteReturn.mutate(returnId);
   };
 
+  const reverseReturn = trpc.returns.reverse.useMutation({
+    onSuccess: () => {
+      toast.success(text("تم عكس المرتجع مع حفظ الأصل", "Return reversed; original history retained"));
+      setReversal(null);
+      void utils.returns.invalidate();
+      void utils.sales.invalidate();
+      void utils.inventory.invalidate();
+      void utils.customerView?.invalidate?.();
+      void utils.accounting?.invalidate?.();
+      void utils.installments?.invalidate?.();
+      void utils.warranties?.invalidate?.();
+      if(bankEnabled) void utils.v2bank.invalidate();
+    },
+    onError: error => toast.error(error.message),
+  });
+
   return (
     <>
+      <Dialog open={!!approval} onOpenChange={open=>{if(!open && !updateReturnStatus.isPending) setApproval(null);}}><DialogContent className="max-h-[85vh] overflow-y-auto" dir={isRtl?"rtl":"ltr"}><DialogHeader><DialogTitle>اعتماد المرتجع</DialogTitle><DialogDescription>للرد الإلكتروني اختر حساب القبض الأصلي فقط. الرد النقدي أو تخفيض الذمة لا يحتاج حساباً. الأصول التاريخية غير الموثقة تبقى للمراجعة.</DialogDescription></DialogHeader><BankDocumentControl enabled={permissions.accountingManage} disabled={updateReturnStatus.isPending} currency="IQD" paymentMethod="electronic" value={approvalBank} onChange={setApprovalBank} /><Button variant="ghost" disabled={updateReturnStatus.isPending} onClick={()=>setApprovalBank(undefined)}>مسح الحساب المنفرد</Button>
+        {permissions.accountingManage && <RefundDistribution value={parts} onChange={setParts} disabled={updateReturnStatus.isPending}/>}
+        <Button disabled={!approval || !canManageReturns || updateReturnStatus.isPending || allocationInvalid(parts) || (!!parts.length && !permissions.accountingManage)} onClick={()=>{if(approval) updateReturnStatus.mutate({...approval,status:"completed",...(parts.length?{refundAllocations:allocationPayload(parts)}:{}),...(approvalBank?{bank:approvalBank}:{})});}}>تأكيد الاعتماد</Button></DialogContent></Dialog>
+      <Dialog open={!!reversal} onOpenChange={open => { if (!open && !reverseReturn.isPending) setReversal(null); }}>
+        <DialogContent dir={isRtl ? "rtl" : "ltr"} showCloseButton={!reverseReturn.isPending} onEscapeKeyDown={event => { if (reverseReturn.isPending) event.preventDefault(); }} onPointerDownOutside={event => { if (reverseReturn.isPending) event.preventDefault(); }}>
+          <DialogHeader>
+            <DialogTitle>{text("عكس مرتجع معتمد", "Reverse posted return")}</DialogTitle>
+            <DialogDescription>{text("سيبقى الأصل محفوظاً. يلزم استرجاع المبلغ من العميل بالقنوات الأصلية وتوفر المخزون والفترة المفتوحة. لا ينشئ هذا الإجراء بيعاً جديداً.", "The original is retained. Recover the refund through its original channels first; stock and an open period are required. This does not create a new sale.")}</DialogDescription>
+          </DialogHeader>
+          <p><bdi dir="ltr">{reversal?.id}</bdi></p>
+          <Label htmlFor="return-reversal-date">{text("تاريخ العكس", "Reversal date")}</Label>
+          <Input id="return-reversal-date" type="date" value={reversalDate} disabled={reverseReturn.isPending} onChange={event => setReversalDate(event.target.value)} />
+          <Label htmlFor="return-reversal-reason">{text("سبب العكس", "Reversal reason")}</Label>
+          <Textarea id="return-reversal-reason" value={reversalReason} maxLength={1000} disabled={reverseReturn.isPending} onChange={event => setReversalReason(event.target.value)} />
+          <label className="flex gap-2 items-start"><input type="checkbox" checked={refundRecovered} disabled={reverseReturn.isPending} onChange={event => setRefundRecovered(event.target.checked)} />{text("أؤكد استرجاع الرد المالي بالقنوات الأصلية وأعتمد العكس", "I confirm recovery through the original payment channels and approve reversal")}</label>
+          <Button variant="destructive" disabled={!canReverseReturns || !reversal || reverseReturn.isPending || reversalReason.trim().length < 3 || !refundRecovered || !reversalDate} onClick={() => {
+            if (reversal && refundRecovered) reverseReturn.mutate({ ...reversal, reason: reversalReason, reversalDate, confirmRefundRecovered: true });
+          }}>{reverseReturn.isPending ? text("جارٍ العكس…", "Reversing…") : text("اعتماد العكس", "Approve reversal")}</Button>
+        </DialogContent>
+      </Dialog>
       {/* Page Header */}
       <div className="page-header">
         <h1 className="page-title">{uiCopy("المرتجعات والتبديل")}</h1>
@@ -257,6 +315,7 @@ export default function Returns() {
               <SelectItem value="pending">{uiCopy("قيد المعالجة")}</SelectItem>
               <SelectItem value="completed">{uiCopy("مكتمل")}</SelectItem>
               <SelectItem value="cancelled">{uiCopy("ملغي")}</SelectItem>
+              <SelectItem value="reversed">{text("معكوس", "Reversed")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -318,6 +377,7 @@ export default function Returns() {
                                 <p className="text-xs text-muted-foreground mt-0.5 truncate">{uiCopy("ملاحظات: ")}{ret.notes}
                                 </p>
                               )}
+                              {reversals.filter(row => row.returnId === ret.id).map(row => <p key={row.id} className="text-xs text-muted-foreground">{text("مرجع العكس", "Reversal reference")}: <bdi dir="ltr">{row.id}</bdi> · {row.reversalDate} · {row.reason}</p>)}
                             </div>
                           </div>
                           
@@ -328,7 +388,7 @@ export default function Returns() {
                               {config.label}
                             </Badge>
                             
-                            {canManageReturns && status !== "completed" && (
+                            {canManageReturns && status !== "completed" && status !== "reversed" && (
                               <Select
                                 value={status}
                                 onValueChange={(value) => handleStatusChange(ret.id, value as ReturnStatus)}
@@ -362,7 +422,8 @@ export default function Returns() {
                               </p>
                             </div>
 
-                            {canManageReturns && status !== "completed" ? <AlertDialog>
+                            {canReverseReturns && status === "completed" && <Button variant="outline" size="sm" onClick={() => { setReversal({ id: ret.id, requestId: crypto.randomUUID() }); setReversalReason(""); setReversalDate(businessDate()); setRefundRecovered(false); }}>{text("عكس", "Reverse")}</Button>}
+                            {canManageReturns && status !== "completed" && status !== "reversed" ? <AlertDialog>
                               <AlertDialogTrigger asChild>
                                 <Button aria-label={uiCopy("حذف المرتجع")} variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-red-500">
                                   <Trash2 className="h-3.5 w-3.5" />

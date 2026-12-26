@@ -161,7 +161,7 @@ vi.mock("drizzle-orm", () => ({
   count: vi.fn(),
 }));
 
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: vi.fn(),
   addJournalEntry: vi.fn(),
 }));

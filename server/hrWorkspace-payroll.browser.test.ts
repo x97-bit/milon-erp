@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   confirm: { isPending: false, mutateAsync: vi.fn() },
   markPaid: { isPending: false, mutate: vi.fn() },
   voidPayment: { isPending: false, mutate: vi.fn() },
+  update: { isPending: false, mutate: vi.fn() },
   statement: { data: null as any, isLoading: false, isFetching: false, isError: false, refetch: vi.fn(async () => undefined) },
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
   pdf: vi.fn(async () => undefined),
@@ -31,6 +32,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
       confirm: { useMutation: () => mocks.confirm },
       markPaid: { useMutation: () => mocks.markPaid },
       voidPayment: { useMutation: () => mocks.voidPayment },
+      update: { useMutation: () => mocks.update },
     },
   },
 } }));
@@ -63,6 +65,7 @@ beforeEach(() => {
   mocks.listRefetch.mockClear(); mocks.invalidate.mockClear(); mocks.fetchReport.mockReset();
   mocks.generate.mutate.mockReset(); mocks.generate.mutateAsync.mockReset(); mocks.confirm.mutateAsync.mockReset();
   mocks.markPaid.mutate.mockReset(); mocks.voidPayment.mutate.mockReset();
+  mocks.update.mutate.mockReset();
   mocks.statement = { data: null, isLoading: false, isFetching: false, isError: false, refetch: vi.fn(async () => undefined) };
   for (const method of Object.values(mocks.toast)) method.mockClear();
 });
@@ -138,5 +141,38 @@ describe("HRPayrollWorkspace", () => {
     });
     await act(async () => portalButton("[data-payroll-confirm-reversal]")?.click());
     expect(mocks.voidPayment.mutate).toHaveBeenCalledWith(expect.objectContaining({ id: "payroll-confirmed", reason: "حوالة مكررة", reversalDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }));
+  });
+  it("distinguishes compensation before recovery from net payable and describes dated reversals", async () => {
+    Object.assign(mocks.payrolls[0], { baseSalary: 300000, advancesDeducted: 100000, netSalary: 200000 });
+    await render();
+    await act(async () => byText("التفاصيل")?.click());
+    const components = host.querySelector('[aria-label="مكونات كشف الراتب"]');
+    const item = [...(components?.children || [])].find(child => child.textContent?.includes("الاستحقاق قبل السلف"));
+    expect(item?.textContent).toContain("300,000");
+    expect(components?.textContent).toContain("200,000");
+    expect(host.querySelector("[data-payroll-compensation-policy]")?.textContent).toContain("ليس تخفيضاً لتكلفة الراتب");
+    expect(host.querySelector("[data-payroll-compensation-policy]")?.textContent).toContain("دون محو الفترة الأصلية");
+  });
+  it("edits the selected draft with a documented reason and rejects decimal amounts", async () => {
+    mocks.payrolls[0].status = "draft";
+    await render();
+    await act(async () => byText("التفاصيل")?.click());
+    await act(async () => button("[data-payroll-edit]")?.click());
+    const change = async (selector: string, value: string) => act(async () => {
+      const input = document.body.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      Object.getOwnPropertyDescriptor(input.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await change("#payroll-edit-bonuses", "20000");
+    await change("#payroll-edit-deductions", "10000.5");
+    await change("#payroll-edit-notes", "تعديل راتب يدوي موثق");
+    expect(portalButton("[data-payroll-save-edit]")?.disabled).toBe(true);
+    await change("#payroll-edit-deductions", "10000");
+    await act(async () => portalButton("[data-payroll-save-edit]")?.click());
+    expect(mocks.update.mutate).toHaveBeenCalledWith({ id: "payroll-confirmed", bonuses: 20000, deductions: 10000, notes: "تعديل راتب يدوي موثق" });
+  });
+  it("never offers manual edits on a confirmed payroll", async () => {
+    await render(); await act(async () => byText("التفاصيل")?.click());
+    expect(button("[data-payroll-edit]")).toBeNull();
   });
 });

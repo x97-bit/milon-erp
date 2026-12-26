@@ -126,7 +126,7 @@ beforeEach(() => {
     { id: "j2", sequenceNumber: 2, entryType: "expense", description: "مصروف", creditAmountIQD: 50_000 },
     { id: "j1", sequenceNumber: 1, entryType: "sale", description: "بيع", debitAmountIQD: 200_000 },
   ];
-  mocks.totalsRow = { count: 2, debitIQD: "200000", creditIQD: "50000", debitUSD: "12.345", creditUSD: "0" };
+  mocks.totalsRow = { count: 2, debitIQD: "200000", creditIQD: "50000", debitUSD: "12.35", creditUSD: "0" };
   mocks.typeRows = [{ entryType: "sale" }, { entryType: "expense" }, { entryType: null }];
   const catalog = Object.keys(RESTRICTED_EMPLOYEE_PERMISSIONS).map((id) => ({ id, enabled: false }));
   const branchManager = buildEmployeePermissionsPayload(applyEmployeePermissionPreset(catalog, employeePermissionPresets.branchManager));
@@ -159,6 +159,16 @@ describe("general journal permission and ledger contract", () => {
     expect(result.hasMore).toBe(true);
     expect(result.totals).toEqual({ count: 2, debitIQD: 200_000, creditIQD: 50_000, debitUSD: 12.35, creditUSD: 0 });
     expect(result.entryTypes).toEqual(["expense", "sale"]);
+  });
+
+  it("refuses non-canonical USD totals rather than silently rounding financial evidence", async () => {
+    mocks.totalsRow.debitUSD = "12.345";
+    await expect(caller("owner-a", "store_admin").journal({ limit: 1 })).rejects.toThrow("الدولار يقبل منزلتين عشريتين فقط");
+    mocks.totalsRow.debitUSD = "12.35";
+    const result = await caller("owner-a", "store_admin").journal({ limit: 1 });
+    expect(result.entries).toHaveLength(1);
+    expect(result.hasMore).toBe(true);
+    expect(result.totals).toEqual({ count: 2, debitIQD: 200_000, creditIQD: 50_000, debitUSD: 12.35, creditUSD: 0 });
   });
 
   it("searches in SQL with escaped wildcards and matches #sequence numbers", async () => {

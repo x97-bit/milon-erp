@@ -1,3 +1,4 @@
+import { CurrentSupplierAdvance, SupplierAdvanceScope } from "@/components/purchases/CurrentSupplierAdvance";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { formatDate } from "@/lib/formatDate";
 /**
@@ -5,7 +6,7 @@ import { formatDate } from "@/lib/formatDate";
  * Shows complete timeline of purchases and payments with running balance
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TableSkeleton } from "@/components/TableSkeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,20 +37,31 @@ import {
   Filter,
   Download,
 } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
+import { SupplierPaymentReversal } from "@/components/purchases/SupplierPaymentReversal";
 import { toast } from "sonner";
 import { SupplierCombobox } from "@/components/SupplierCombobox";
 import { businessDate } from "@shared/businessDate";
 import { OperationalQueryState } from "@/components/OperationalQueryState";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { useStatementPages } from "@/components/statements/v4statementPages";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../server/routers";
 import "@/styles/pearl-05-purchases.css";
 
-export default function SupplierAccountStatement() {
+export default function SupplierAccountStatement({ supplierId, onBack, readOnly = false }: { supplierId?: string; onBack?: () => void; readOnly?: boolean } = {}) {
   const uiCopy = useDisplayCopy();
   const { text, isRtl } = useWorkspaceLanguage();
-  const [selectedSupplierId, setSelectedSupplierId] = useState<string>("");
+  const routeSearch = useSearch();
+  const linkedSupplierId = supplierId ?? (new URLSearchParams(routeSearch).get("supplierId")?.trim() || "");
+  const returnSearch = new URLSearchParams(routeSearch).get("returnSearch") || "";
+  const returnToPurchases = new URLSearchParams(routeSearch).get("returnTo") === "purchases";
+  const backHref = returnToPurchases ? `/purchases?supplierId=${encodeURIComponent(linkedSupplierId)}&returnSearch=${encodeURIComponent(returnSearch)}` : linkedSupplierId ? `/suppliers?search=${encodeURIComponent(returnSearch)}` : "/purchases";
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>(() => linkedSupplierId);
+  useEffect(() => { setSelectedSupplierId(linkedSupplierId); }, [linkedSupplierId]);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const movementPages = useStatementPages<inferRouterOutputs<AppRouter>["supplierPayments"]["accountStatement"]>(JSON.stringify([selectedSupplierId, dateFrom, dateTo]));
 
   const {
     data: suppliers = [],
@@ -60,19 +72,23 @@ export default function SupplierAccountStatement() {
   } = trpc.suppliers.list.useQuery();
 
   const {
-    data: statementData,
+    data: statementPage,
     isLoading,
     isFetching,
-    isError: statementError,
+    isError: queryError,
     refetch: refetchStatement,
   } = trpc.supplierPayments.accountStatement.useQuery(
     {
       supplierId: selectedSupplierId,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
+      page: movementPages.page,
     },
     { enabled: !!selectedSupplierId }
   );
+  const movementResult = movementPages.result(statementPage, statementPage?.supplier?.id === selectedSupplierId);
+  const statementError = queryError || (!!statementPage && !isFetching && !movementResult.valid);
+  const statementData = movementResult.data;
 
   const selectedSupplier = suppliers.find(
     (s: any) => s.id === selectedSupplierId
@@ -84,7 +100,7 @@ export default function SupplierAccountStatement() {
   const statementLabel = `${text("كشف حساب المورد", "Supplier account statement")} — ${selectedSupplier?.name || text("المورد المحدد", "Selected supplier")} — ${periodLabel}`;
 
   const exportToCSV = () => {
-    if (!statementData?.timeline || statementError || suppliersError || isLoading || isFetching) return;
+    if (!statementData?.timeline || !movementResult.complete || statementError || suppliersError || isLoading || isFetching) return;
     const headers = [
       text("التاريخ", "Date"),
       text("النوع", "Type"),
@@ -98,6 +114,8 @@ export default function SupplierAccountStatement() {
       entry.date,
       entry.type === "purchase"
         ? text("شراء", "Purchase")
+        : entry.type === "purchase_correction"
+          ? text("تصحيح شراء", "Purchase correction")
         : entry.type === "payment_reversal"
           ? text("عكس دفعة", "Payment reversal")
           : text("دفعة", "Payment"),
@@ -123,6 +141,7 @@ export default function SupplierAccountStatement() {
       "\uFEFF" + [
         headers,
         balanceRow(dateFrom, text("الرصيد الافتتاحي للفترة", "Period opening balance"), summary.openingBalanceUSD, summary.openingBalanceIQD),
+        totalRow(text("فرق المطابقة (المحفوظ ناقص المعاد بناؤه)", "Reconciliation (stored minus rebuilt)"), summary.reconciliationDifferenceUSD, summary.reconciliationDifferenceIQD),
         ...rows,
         balanceRow(dateTo, text("الرصيد الختامي للفترة", "Period closing balance"), summary.closingBalanceUSD, summary.closingBalanceIQD),
         totalRow(text("مشتريات الفترة", "Period purchases"), summary.totalPurchasesUSD, summary.totalPurchasesIQD),
@@ -159,6 +178,7 @@ export default function SupplierAccountStatement() {
               {statementData &&
                 !statementError &&
                 !suppliersError &&
+                movementResult.complete &&
                 !isLoading &&
                 !isFetching && (
                   <Button
@@ -170,19 +190,20 @@ export default function SupplierAccountStatement() {
                     {text("تصدير CSV", "Export CSV")}
                   </Button>
                 )}
-              <Button asChild
-                  aria-label={text("العودة إلى المشتريات", "Back to purchases")}
+              <Button asChild={!onBack}
+                  onClick={onBack}
+                  aria-label={onBack ? text("العودة لمسودة الشراء", "Return to purchase draft") : returnToPurchases || !linkedSupplierId ? text("العودة إلى المشتريات", "Back to purchases") : text("العودة إلى دليل الموردين", "Back to supplier directory")}
                   variant="ghost"
                   size="icon"
                   className="counter-action-secondary h-11 w-11"
                 >
-                <Link href="/purchases">
+                {onBack ? <ArrowRight aria-hidden="true" className="w-5 h-5" /> : <Link href={backHref}>
                   <ArrowRight
                     aria-hidden="true"
                     className="w-5 h-5"
                     style={{ transform: isRtl ? undefined : "rotate(180deg)" }}
                   />
-                </Link>
+                </Link>}
               </Button>
             </div>
           }
@@ -332,7 +353,7 @@ export default function SupplierAccountStatement() {
               "Cached balances are not presented as current results."
             )}
             onRetry={() => {
-              void refetchStatement();
+              movementPages.restart(); void refetchStatement();
             }}
           />
         )}
@@ -365,6 +386,7 @@ export default function SupplierAccountStatement() {
                   </bdi>
                 </h2>
                 <p className="milon-v8-muted text-base">{periodLabel}</p>
+                <SupplierAdvanceScope><CurrentSupplierAdvance supplierId={selectedSupplierId} /></SupplierAdvanceScope>
                 <p className="milon-v8-muted text-base">
                   {text(
                     "تصدير CSV يشمل افتتاح وختام الفترة ومجاميعها ومعاملاتها فقط، مع أرصدة مستقلة لكل عملة.",
@@ -381,6 +403,11 @@ export default function SupplierAccountStatement() {
                   "Purchases and payments within this statement; USD and IQD balances remain independent and do not represent available stock."
                 )}
               </p>
+              <div role="status" className="milon-v8-panel">
+                <p>{text("الرصيد المخزن / المعاد بناؤه / فرق المطابقة — ليس رصيداً افتتاحياً معتمداً", "Stored / rebuilt / reconciliation difference — not an approved opening balance")}</p>
+                <p><bdi dir="ltr">USD: {statementData.summary.storedBalanceUSD} / {statementData.summary.currentBalanceUSD} / {statementData.summary.reconciliationDifferenceUSD}</bdi></p>
+                <p><bdi dir="ltr">IQD: {statementData.summary.storedBalanceIQD} / {statementData.summary.currentBalanceIQD} / {statementData.summary.reconciliationDifferenceIQD}</bdi></p>
+              </div>
               <div className="pearl05-statement-summary">
                 {statementData.summary.openingBalanceUSD != null && statementData.summary.openingBalanceIQD != null && (
                 <CounterPanel title={text("الرصيد الافتتاحي للفترة", "Period opening balance")}>
@@ -538,6 +565,10 @@ export default function SupplierAccountStatement() {
                 }
                 className="milon-v8-panel min-w-0"
               >
+                {!movementResult.complete && <div role="status" className="p-4">
+                  <p>{text("الكشف غير مكتمل؛ المجاميع لكل الفترة والتصدير متوقف. الصفحات قراءات مستقلة وليست لقطة ثابتة.", "Statement incomplete; totals cover the period and export is disabled. Pages are independent reads, not one snapshot.")}</p>
+                  {statementPage?.paging.nextPage != null && <Button onClick={() => movementPages.next(statementPage)}>{text("تحميل الصفحة التالية من الحركات", "Load next movement page")}</Button>}
+                </div>}
                 {statementData.timeline.length === 0 ? (
                   <div className="flex min-h-52 flex-col items-center justify-center text-center text-[var(--counter-muted)]">
                     <FileText
@@ -608,7 +639,9 @@ export default function SupplierAccountStatement() {
                                 {formatDate(entry.date)}
                               </TableCell>
                               <TableCell>
-                                {entry.type === "payment_reversal" ? (
+                                {entry.type === "purchase_correction" ? (
+                                  <span className="counter-status"><Package aria-hidden="true" className="h-3.5 w-3.5" />{text("تصحيح شراء", "Purchase correction")}</span>
+                                ) : entry.type === "payment_reversal" ? (
                                   <span className="counter-status milon-v8-status--danger bg-[var(--milon-header)] text-[var(--counter-danger)]">
                                     <CreditCard
                                       aria-hidden="true"
@@ -636,6 +669,7 @@ export default function SupplierAccountStatement() {
                               </TableCell>
                               <TableCell className="pearl05-statement-description text-sm font-medium">
                                 <bdi dir="auto">{entry.description}</bdi>
+                                {!readOnly && entry.type === "payment" && <SupplierPaymentReversal payment={{ id: entry.referenceId, paymentCurrency: entry.currency, amountOriginal: entry.credit, cashTransactionId: entry.cashTransactionId, reversal: entry.reversal }} onCommitted={() => { movementPages.restart(); void refetchStatement(); void refetchSuppliers(); }} />}
                                 {entry.valuationIQD ? (
                                   <span className="block text-xs text-[var(--counter-muted)]">
                                     {text(
@@ -652,10 +686,9 @@ export default function SupplierAccountStatement() {
                                 ) : null}
                               </TableCell>
                               <TableCell
-                                className={`counter-num text-start font-bold ${entry.type === "purchase" || entry.type === "payment_reversal" ? "text-[var(--counter-danger)]" : "text-[var(--counter-success)]"}`}
+                                className={`counter-num text-start font-bold ${entry.debit > 0 ? "text-[var(--counter-danger)]" : "text-[var(--counter-success)]"}`}
                               >
-                                {entry.type === "purchase" ||
-                                entry.type === "payment_reversal"
+                                {entry.debit > 0
                                   ? "+"
                                   : "-"}
                                 {entry.currency === "USD" ? "$" : ""}

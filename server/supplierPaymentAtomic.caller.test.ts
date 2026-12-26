@@ -1,27 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "../drizzle/schema";
 
-const mocks = vi.hoisted(() => ({ queue: [] as unknown[][], select: vi.fn(), insert: vi.fn(), update: vi.fn(), values: vi.fn(), set: vi.fn(), cash: vi.fn(), journal: vi.fn() }));
+const mocks = vi.hoisted(() => ({ queue: [] as unknown[][], select: vi.fn(), insert: vi.fn(), update: vi.fn(), values: vi.fn(), set: vi.fn(), cash: vi.fn(), journal: vi.fn(), lock: vi.fn() }));
 function chain(): any {
   const result: any = {};
-  result.from = vi.fn(() => result); result.where = vi.fn(() => result); result.orderBy = vi.fn(() => result);
-  result.limit = vi.fn(() => Promise.resolve(mocks.queue.shift() || []));
-  result.then = (resolve: any, reject: any) => Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+  let table: unknown;
+  result.from = vi.fn((value: unknown) => { table = value; return result; });
+  result.where = vi.fn(() => result); result.orderBy = vi.fn(() => result);
+  result.limit = vi.fn(() => result);
+  result.for = vi.fn((mode: string) => { mocks.lock(table, mode); return result; });
+  result.then = (resolve: any, reject: any) => Promise.resolve(table === schema.stores ? [{ id: "store-a" }] : mocks.queue.shift() || []).then(resolve, reject);
   return result;
 }
 
-vi.mock("./db", () => ({
+vi.mock("./db", async () => ({
   db: { select: mocks.select, insert: mocks.insert, update: mocks.update, transaction: vi.fn(async (callback: any) => callback({ select: mocks.select, insert: mocks.insert, update: mocks.update })) },
-  schema: {
-    suppliers: { id: "id", storeId: "storeId", name: "name", balanceUSD: "balanceUSD", balanceIQD: "balanceIQD", updatedAt: "updatedAt" },
-    supplierPayments: { id: "id", storeId: "storeId", supplierId: "supplierId", cashTransactionId: "cashTransactionId", journalEntryId: "journalEntryId" },
-    financialReversals: { id: "id", storeId: "storeId", sourceType: "sourceType", sourceId: "sourceId" },
-    subscriptions: { storeId: "storeId" },
-  },
+  schema: await import("../drizzle/schema"),
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) }, CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
-vi.mock("drizzle-orm", () => ({ eq: vi.fn(), and: vi.fn(), desc: vi.fn(), sql: Object.assign(vi.fn(), { join: vi.fn() }), gte: vi.fn(), lte: vi.fn(), like: vi.fn(), or: vi.fn(), inArray: vi.fn() }));
-vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(async () => undefined) }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./accountingPeriodGuard", async (importOriginal) => ({ ...await importOriginal<typeof import("./accountingPeriodGuard")>(), assertAccountingPeriodOpen: vi.fn(async () => undefined) }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 vi.mock("./middleware/auditTrail", () => ({ auditPurchaseCreate: (opts: any) => opts.next(), auditPurchaseDelete: (opts: any) => opts.next() }));
 
 const { supplierPaymentsRouter } = await import("./supplierRouter");
@@ -71,9 +69,37 @@ describe("supplier payment atomic workflow", () => {
       [{ id: "supplier-a", storeId: "store-a", name: "مورد", balanceIQD: 15_000 }],
     );
     await expect(supplierPaymentsRouter.createCaller(context).void({ id: "payment-a", reason: "تسجيل مكرر", reversalDate: "2026-09-05" })).resolves.toMatchObject({ success: true, reversalCashTransactionId: "cash-supplier", reversalJournalEntryId: "journal-supplier" });
+    expect(mocks.lock).toHaveBeenCalledWith(schema.stores, "update");
+    expect(mocks.lock.mock.invocationCallOrder[0]).toBeLessThan(mocks.cash.mock.invocationCallOrder[0]);
     expect(mocks.cash).toHaveBeenCalledWith(expect.objectContaining({ transactionType: "supplier_payment_reversal", direction: "in", referenceType: "financial_reversal", executor: expect.anything() }));
     expect(mocks.journal).toHaveBeenCalledWith(expect.objectContaining({ entryType: "supplier_payment_reversal", debitAmountIQD: 10_000, referenceType: "financial_reversal", executor: expect.anything() }));
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ storeId: "store-a", sourceType: "supplier_payment", sourceId: "payment-a", sourceCashTransactionId: "cash-original", sourceJournalEntryId: "journal-original" }));
+  });
+
+  it("rejects a duplicate reversal under the store lock before any new financial effect", async () => {
+    queue(
+      [{ id: "payment-a", storeId: "store-a", supplierId: "supplier-a", paymentCurrency: "IQD", amountOriginal: "10000", cashTransactionId: "cash-original", journalEntryId: "journal-original" }],
+      [{ id: "already-reversed" }],
+    );
+    await expect(supplierPaymentsRouter.createCaller(context).void({ id: "payment-a", reason: "تسجيل مكرر", reversalDate: "2026-09-05" })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.lock).toHaveBeenCalledWith(schema.stores, "update");
+    expect(mocks.values).not.toHaveBeenCalled();
+    expect(mocks.set).not.toHaveBeenCalled();
+    expect(mocks.cash).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
+  });
+
+  it("rejects a cash reversal when the till is closed without writing a reversal or changing supplier balance", async () => {
+    queue(
+      [{ id: "payment-a", storeId: "store-a", supplierId: "supplier-a", paymentCurrency: "IQD", amountOriginal: "10000", cashTransactionId: "cash-original", journalEntryId: "journal-original" }],
+      [],
+      [{ id: "supplier-a", storeId: "store-a", name: "مورد", balanceIQD: 15_000 }],
+    );
+    mocks.cash.mockResolvedValueOnce(null);
+    await expect(supplierPaymentsRouter.createCaller(context).void({ id: "payment-a", reason: "تسجيل مكرر", reversalDate: "2026-09-05" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.values).not.toHaveBeenCalled();
+    expect(mocks.set).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
   });
 
   it("rejects direct deletion so an approved payment keeps its audit trail", async () => {

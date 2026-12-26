@@ -1,3 +1,6 @@
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
 import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -335,10 +338,15 @@ export default function HRPayrollWorkspace({
   const [paymentTargetId, setPaymentTargetId] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "bank_transfer">("cash");
   const [paymentReference, setPaymentReference] = useState("");
+  const bankEnabled = useV5BankEnabled();
+  const [paymentBank, setPaymentBank] = useState<BankDocumentSelection>();
+  const paymentRequest = useRef<string | undefined>(undefined);
   const [reversalTargetId, setReversalTargetId] = useState<string | null>(null);
   const [reversalReason, setReversalReason] = useState("");
   const [reversalDate, setReversalDate] = useState(businessDate());
   const recalculating = useRef(false);
+  const [salaryEdit, setSalaryEdit] = useState<{ id: string; bonuses: string; deductions: string; notes: string } | null>(null);
+  const salaryEditing = useRef(false);
   const confirming = useRef(false);
   const paymentSubmitting = useRef(false);
   const reversalSubmitting = useRef(false);
@@ -357,7 +365,8 @@ export default function HRPayrollWorkspace({
   const hasUnconfirmedFinancialDialog = Boolean(
     paymentTargetId
     || reversalTargetId
-    || draftReviewPeriod,
+    || draftReviewPeriod
+    || salaryEdit,
   );
 
   const employeeStatement = trpc.hr.payroll.employeeStatement.useQuery(
@@ -382,6 +391,7 @@ export default function HRPayrollWorkspace({
     setReviewMetadata(null);
     setDraftReviewPeriod(null);
     setAcknowledgeDraftReset(false);
+    setSalaryEdit(null);
     closePayment();
     closeReversal();
   };
@@ -483,8 +493,23 @@ export default function HRPayrollWorkspace({
       toast.error(error.message);
     },
   });
+  const updateSalaryMutation = trpc.hr.payroll.update?.useMutation?.({
+    onSuccess: async () => {
+      salaryEditing.current = false;
+      setSalaryEdit(null);
+      await invalidateAndRefetch();
+      toast.success(uiCopy("تم حفظ تعديل المسودة وتسوية استرداد السلفة"));
+    },
+    onError: (error) => { salaryEditing.current = false; toast.error(error.message); },
+  });
+  const validSalaryEdit = Boolean(salaryEdit && [salaryEdit.bonuses, salaryEdit.deductions].every(value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) <= 2147483647) && salaryEdit.notes.trim().length >= 3 && salaryEdit.notes.length <= 500);
+  const submitSalaryEdit = () => {
+    if (!salaryEdit || !validSalaryEdit || selectedPayroll?.id !== salaryEdit.id || selectedPayroll.status !== "draft" || !payrollManager || !updateSalaryMutation || updateSalaryMutation.isPending || salaryEditing.current) return;
+    salaryEditing.current = true;
+    updateSalaryMutation.mutate({ id: salaryEdit.id, bonuses: Number(salaryEdit.bonuses), deductions: Number(salaryEdit.deductions), notes: salaryEdit.notes.trim() });
+  };
 
-  const financialPending = generateMutation.isPending || confirmMutation.isPending || markPaidMutation.isPending || Boolean(voidPaymentMutation?.isPending);
+  const financialPending = generateMutation.isPending || confirmMutation.isPending || markPaidMutation.isPending || Boolean(voidPaymentMutation?.isPending) || Boolean(updateSalaryMutation?.isPending);
   useWorkspaceLeaveGuard(hasUnconfirmedFinancialDialog || financialPending, text("توجد تعديلات مسير غير محفوظة. هل تريد تجاهلها والمغادرة؟", "You have unsaved payroll changes. Discard them and leave?"), financialPending);
   useEffect(() => {
     if (!hasUnconfirmedFinancialDialog && !financialPending) return;
@@ -549,6 +574,7 @@ export default function HRPayrollWorkspace({
     if (!selectedPayroll || selectedPayroll.status !== "confirmed" || !payrollManager) return;
     setPaymentMethod("cash");
     setPaymentReference("");
+    setPaymentBank(undefined); paymentRequest.current=undefined;
     setPaymentTargetId(selectedPayroll.id);
   };
   const openReversal = () => {
@@ -560,8 +586,12 @@ export default function HRPayrollWorkspace({
   const submitPayment = () => {
     if (!selectedPayroll || paymentSubmitting.current || markPaidMutation.isPending) return;
     if (paymentMethod === "bank_transfer" && paymentReference.trim().length < 3) return;
+    if(bankEnabled && bankSelectionProblem(paymentMethod,selectedPayroll.currency === "USD" ? "USD" : "IQD",paymentBank,paymentMethod==="bank_transfer")) return;
+    paymentRequest.current ??= crypto.randomUUID();
     paymentSubmitting.current = true;
     markPaidMutation.mutate({
+      requestId:paymentRequest.current,
+      ...(bankEnabled && paymentMethod === "bank_transfer" && paymentBank ? {bank:paymentBank} : {}),
       ids: [selectedPayroll.id],
       paymentMethod,
       paymentReference: paymentMethod === "bank_transfer" ? paymentReference.trim() : undefined,
@@ -717,6 +747,7 @@ export default function HRPayrollWorkspace({
                 [text("الإضافي", "Overtime pay"), selectedPayroll.overtimePay, "+"],
                 [text("المكافآت", "Bonuses"), selectedPayroll.bonuses, "+"],
                 [text("الخصومات", "Deductions"), selectedPayroll.deductions, "-"],
+                [text("الاستحقاق قبل السلف", "Compensation before advance recovery"), payrollCurrencyAmount(selectedPayroll.netSalary) + payrollCurrencyAmount(selectedPayroll.advancesDeducted), ""],
                 [text("السلف المخصومة", "Deducted advances"), selectedPayroll.advancesDeducted, "-"],
                 [text("صافي الاستحقاق", "Net entitlement"), selectedPayroll.netSalary, ""],
               ].map(([label, amount, sign]) => (
@@ -726,11 +757,13 @@ export default function HRPayrollWorkspace({
                 </div>
               ))}
             </section>
+            <p data-payroll-compensation-policy className="text-sm text-muted-foreground">{text("استرداد السلفة تسوية لدين الموظف وليس تخفيضاً لتكلفة الراتب. يسجل التقرير المالي الاستحقاق قبل السلف عند الصرف، والعكس في تاريخه دون محو الفترة الأصلية. هذا الكشف يعرض القيم الحالية وليس سجل أحداث التكلفة التاريخية.", "Advance recovery settles employee debt; it does not reduce payroll cost. Financial reports recognize compensation before recovery at payment and the reversal on its own date, preserving the original period. This payroll shows current values, not historical cost events.")}</p>
 
             <section className="hr-payroll-detail-actions rounded-[8px] border border-[var(--counter-grid)] bg-[var(--counter-bar)] p-4" aria-labelledby="hr-payroll-actions-title">
               <h3 id="hr-payroll-actions-title" className="font-semibold text-foreground">{text("إجراءات هذا المسير", "This payroll’s actions")}</h3>
               <p className="mt-1 text-sm leading-6 text-muted-foreground">{text("تظهر الأفعال المتاحة لحالة هذا الصف فقط، ولا يمكن صرف مسودة أو تجاوز قفل الدورة. لا تستنتج الواجهة أن مسيرًا جاهز؛ يتحقق الخادم عند الطلب من أي مراجعة حضور معلقة ثم يرفض الاعتماد أو الصرف برسالة دقيقة إن لم تُعالج.", "Only actions for this row’s status are shown. Drafts cannot be paid and locks cannot be bypassed. This view does not certify readiness: the server checks outstanding attendance reviews and rejects confirmation or payment if unresolved.")}</p>
               <div className="mt-3 flex flex-wrap gap-2">
+                {payrollManager && selectedPayroll.status === "draft" && updateSalaryMutation ? <Button data-payroll-edit type="button" variant="outline" onClick={() => setSalaryEdit({ id: selectedPayroll.id, bonuses: String(selectedPayroll.bonuses ?? ""), deductions: String(selectedPayroll.deductions ?? ""), notes: "" })}>{text("تعديل المسودة", "Edit draft")}</Button> : null}
                 {payrollManager && selectedPayroll.status === "confirmed" ? (
                   <Button data-payroll-pay type="button" className="counter-action-primary h-11 rounded-[8px]" onClick={openPayment}>
                     <Banknote className="ms-1.5 h-4 w-4" />{text("تسجيل الصرف", "Record payment")}
@@ -825,6 +858,18 @@ export default function HRPayrollWorkspace({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={Boolean(salaryEdit && salaryEdit.id === selectedPayroll?.id)} onOpenChange={(open) => { if (!open && !updateSalaryMutation?.isPending) setSalaryEdit(null); }}>
+        <DialogContent className="pearl-hr-dialog max-w-lg rounded-[8px]">
+          <DialogHeader><DialogTitle>{text("تعديل مسودة الراتب", "Edit payroll draft")}</DialogTitle><DialogDescription>{text("التعديل قبل الاعتماد فقط. إذا انخفض الاستحقاق يحرر الخادم الاسترداد الزائد إلى السلفة الأصلية. لا يغيّر راتباً مصروفاً أو تكلفة تاريخية.", "Drafts only. If compensation falls, the server releases excess recovery back to its source advance. Paid payrolls and historical cost are not changed.")}</DialogDescription></DialogHeader>
+          {salaryEdit ? <div className="space-y-3">
+            <Label htmlFor="payroll-edit-bonuses">{text("المكافآت", "Bonuses")}</Label><Input id="payroll-edit-bonuses" inputMode="numeric" value={salaryEdit.bonuses} disabled={updateSalaryMutation?.isPending} onChange={e => setSalaryEdit({ ...salaryEdit, bonuses: e.target.value })} />
+            <Label htmlFor="payroll-edit-deductions">{text("الخصومات", "Deductions")}</Label><Input id="payroll-edit-deductions" inputMode="numeric" value={salaryEdit.deductions} disabled={updateSalaryMutation?.isPending} onChange={e => setSalaryEdit({ ...salaryEdit, deductions: e.target.value })} />
+            <Label htmlFor="payroll-edit-notes">{text("سبب التعديل", "Adjustment reason")}</Label><Textarea id="payroll-edit-notes" maxLength={500} value={salaryEdit.notes} disabled={updateSalaryMutation?.isPending} onChange={e => setSalaryEdit({ ...salaryEdit, notes: e.target.value })} />
+          </div> : null}
+          <DialogFooter><Button variant="outline" disabled={updateSalaryMutation?.isPending} onClick={() => setSalaryEdit(null)}>{text("إلغاء", "Cancel")}</Button><Button data-payroll-save-edit disabled={!validSalaryEdit || updateSalaryMutation?.isPending} onClick={submitSalaryEdit}>{text("حفظ تعديل المسودة", "Save draft adjustment")}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={Boolean(selectedPayroll && paymentTargetId === selectedPayroll.id)} onOpenChange={(open) => { if (!open) closePayment(); }}>
         <DialogContent className="pearl-hr-dialog max-w-lg rounded-[8px]">
           <DialogHeader>
@@ -842,6 +887,7 @@ export default function HRPayrollWorkspace({
                 <SelectContent><SelectItem value="cash">{text("نقد من القاصة", "Cash from register")}</SelectItem><SelectItem value="bank_transfer">{text("تحويل بنكي", "Bank transfer")}</SelectItem></SelectContent>
               </Select>
             </div>
+            {bankEnabled && <BankDocumentControl enabled disabled={markPaidMutation.isPending} currency={selectedPayroll?.currency === "USD" ? "USD" : "IQD"} paymentMethod={paymentMethod} value={paymentBank} onChange={setPaymentBank} required />}
             {paymentMethod === "bank_transfer" ? (
               <div className="space-y-2">
                 <Label htmlFor="payroll-transfer-reference">{text("مرجع التحويل البنكي", "Bank transfer reference")}</Label>

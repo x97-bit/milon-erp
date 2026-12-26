@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -35,7 +35,16 @@ const todayBaghdad = () =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-export function DirectStatement({ lang }: { lang: Lang }) {
+export type DirectAudienceFilter = DirectRow["audience"] | "all";
+export function DirectStatement({
+  lang,
+  audienceFilter,
+  onAudienceChange,
+}: {
+  lang: Lang;
+  audienceFilter?: DirectAudienceFilter;
+  onAudienceChange?: (audience: DirectAudienceFilter) => void;
+}) {
   const t = words(lang),
     id = useId();
   const [dates, setDates] = useState(() => {
@@ -44,15 +53,18 @@ export function DirectStatement({ lang }: { lang: Lang }) {
   });
   const [draft, setDraft] = useState(dates);
   const [kind, setKind] = useState<DirectKind | "all">("all");
-  const [audience, setAudience] = useState<DirectRow["audience"] | "all">(
-    "all",
-  );
+  const [localAudience, setAudience] = useState<DirectAudienceFilter>("all");
+  const audience = audienceFilter ?? localAudience;
   const [payment, setPayment] = useState<DirectChannel | "all">("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1),
     [pageSize, setPageSize] = useState(25);
   const [busy, setBusy] = useState(false),
     [exportError, setExportError] = useState("");
+  useEffect(() => {
+    setPage(1);
+    setExportError("");
+  }, [audience]);
   const query = trpc.directStatements.report.useQuery(dates, {
     retry: false,
     refetchOnMount: "always",
@@ -233,7 +245,7 @@ export function DirectStatement({ lang }: { lang: Lang }) {
     status: data?.incomplete ? "incomplete" : "unchecked",
     warnings: (data?.warnings ?? []).map((w) => warnings[w]),
     summary: metricData.map((m, i) => ({
-      label: `${m.label} (${m.count})`,
+      label: `${m.label} (${metricAvailable(i) ? m.count : "—"})`,
       value: metricAvailable(i) ? money(m.amount) : "—",
     })),
     rows: filtered.map((row) => ({
@@ -479,7 +491,9 @@ export function DirectStatement({ lang }: { lang: Lang }) {
               <select
                 value={audience}
                 onChange={(e) => {
-                  setAudience(e.target.value as typeof audience);
+                  const next = e.target.value as DirectAudienceFilter;
+                  setAudience(next);
+                  onAudienceChange?.(next);
                   resetPage();
                 }}
               >
@@ -545,7 +559,7 @@ export function DirectStatement({ lang }: { lang: Lang }) {
                   <bdi>{metricAvailable(index) ? money(m.amount) : "—"}</bdi>
                 </strong>
                 <small>
-                  {m.count} {t("حركة", "events", "مامەڵە")}
+                  {metricAvailable(index) ? m.count : "—"} {t("حركة", "events", "مامەڵە")}
                 </small>
               </article>
             ))}

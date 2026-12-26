@@ -75,7 +75,7 @@ vi.mock("drizzle-orm", async (importOriginal) => ({
 }));
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
 const __cashMock = vi.hoisted(() => ({ cash: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: __cashMock.cash, addJournalEntry: vi.fn(), requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (__cashMock.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: __cashMock.cash, addJournalEntry: vi.fn(), requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (__cashMock.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 vi.mock("./accountingPeriodAuthorization", () => ({ assertAccountingPeriodOwner: vi.fn() }));
 vi.mock("./accountingExport", () => ({ assembleConsolidatedAccountingExport: vi.fn() }));
@@ -125,8 +125,9 @@ describe("accounting integrity caller contracts", () => {
     await caller.profitAndLoss({ dateFrom: "2026-09-01", dateTo: "2026-09-18" });
 
     const maintenanceCalls = mocks.whereCalls.filter((call) => call.from === "externalMaintenance");
-    // Daily, period, overview, plus both P&L revenue and cost aggregates.
-    expect(maintenanceCalls).toHaveLength(5);
+    // Daily, period, overview, plus the single P&L revenue/cost aggregate.
+    // Exactly one maintenance read per report; retain every status check.
+    expect(maintenanceCalls).toHaveLength(4);
     maintenanceCalls.forEach(expectRecognizedMaintenanceOnly);
   });
 
@@ -151,10 +152,15 @@ describe("accounting integrity caller contracts", () => {
     expect(mocks.execute).toHaveBeenCalledTimes(1);
     const query = new MySqlDialect().sqlToQuery(mocks.execute.mock.calls[0][0] as SQL);
     const statement = query.sql.replace(/\s+/g, " ");
-    const branches = statement.split(" UNION ALL ");
+    // The allocator also has an internal UNION for no-price invoice adjustments.
+    const eventUnion = statement.lastIndexOf(" UNION ALL SELECT COALESCE(NULLIF(TRIM(si.model)");
+    expect(eventUnion).toBeGreaterThan(0);
+    const branches = [statement.slice(0, eventUnion), statement.slice(eventUnion)];
     expect(branches).toHaveLength(2);
     expect(branches[0]).toContain("WHERE s.store_id = ? AND s.status = 'posted'");
-    expect(branches[0]).toContain("s.id = si.sale_id AND s.store_id = si.store_id");
+    expect(branches[0]).toContain("si.sale_id = s.id AND si.store_id = s.store_id");
+    expect(branches[0]).toContain("a.allocatedRevenueDinar AS revenueDinar");
+    expect(branches[0]).toContain("ORDER BY BINARY itemId");
     expect(branches[0]).toContain("s.saleDate >= ?");
     expect(branches[0]).toContain("s.saleDate <= ?");
     expect(branches[1]).toContain("WHERE r.store_id = ? AND r.status = 'completed' AND s.status = 'posted'");
@@ -164,7 +170,7 @@ describe("accounting integrity caller contracts", () => {
     expect(branches[1]).toContain("r.returnDate <= ?");
     expect(statement).not.toContain("voided");
     expect(query.params).toEqual([
-      "store-a", "2026-09-01", "2026-09-18",
+      "store-a", "store-a", "2026-09-01", "2026-09-18",
       "store-a", "2026-09-01", "2026-09-18", 10,
     ]);
     expect(result).toEqual({ phones: [{ model: "Phone A", count: 2, revenue: 180_000, profit: 40_000 }] });

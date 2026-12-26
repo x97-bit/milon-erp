@@ -1,3 +1,4 @@
+import { partyFinanceEnabled } from "./partyObligation";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -6,9 +7,11 @@ import { storeCustomers } from "../drizzle/customerDirectorySchema";
 import { customerGuestSales } from "../drizzle/customerGuests";
 import { customerContractLinks } from "../drizzle/customerContractLinks";
 import { customerNameKey, escapeCustomerLike } from "../shared/customerDirectory";
+import { debtPhoneExpression, normalizeDebtSearchPhone } from "./debtPagedSearch";
 import { db, schema } from "./db";
 import { customerDirectoryEnabled } from "./customerProfileGate";
 import { customerWorkflowEnabled } from "./customerWorkflow";
+import { isUnifiedOn } from "./unifiedGate";
 import { statementInstallmentLinks, loadIdentityStatementInstallments } from "./customerStatementDirectory";
 import { requirePermission, userHasPermission } from "./permissionMiddleware";
 import { protectedProcedure, router, type TRPCContext } from "./trpc";
@@ -31,8 +34,11 @@ export const partyBrowseInput = z.object({
   q: z.string().max(200), offset: z.number().int().min(0).max(1_000_000),
   keys: z.array(z.string().min(1).max(512)).max(500).optional(),
   reviewKind: z.enum(partyReviewKinds).optional(),
+  includeUnlinked: z.boolean().optional(),
 }).strict().refine(input => input.reviewKind === undefined || input.filter === "review", {
   message: "Review scope is only valid for review browsing", path: ["reviewKind"],
+}).refine(input => !input.includeUnlinked || ["all", "favorites", "recent"].includes(input.filter), {
+  message: "Combined results require a directory scope", path: ["includeUnlinked"],
 });
 type Input = z.infer<typeof partyBrowseInput>;
 type Access = { supplier: boolean; employee: boolean; delivery: boolean; debt: boolean; installment: boolean; maintenance: boolean; phone: boolean };
@@ -89,6 +95,26 @@ function normalized(column: SQL): SQL {
   return sql`REGEXP_REPLACE(${out}, '[[:space:]]+', ' ')`;
 }
 
+/** Physical sensitive links protect the identity even if their source is stale,
+ * archived or the unified feature is off. Never use visible_links for this fence. */
+function sensitivePartyScope(storeId: string, access: Access, partyId: SQL): SQL {
+  const hidden = (["employee", "delivery"] as const).filter(role => !access[role]);
+  return hidden.length ? sql`NOT EXISTS (SELECT 1 FROM ${xmPartyLinks} hidden_link
+    WHERE hidden_link.store_id=${storeId} AND hidden_link.party_id=${partyId}
+    AND hidden_link.role IN (${sql.join(hidden.map(role => sql`${role}`), sql`,`)}))` : sql`TRUE`;
+}
+
+// Match evidence, not money: callers keep every record for the selected owner.
+function debtMatch(q: string, access: Access, extra: SQL[] = []): SQL {
+  const d = schema.debts, digits = normalizeDebtSearchPhone(q);
+  const fields = [sql`${d.customerName}`, sql`${d.id}`, sql`${d.description}`, ...extra];
+  if (access.phone) fields.push(sql`${d.customerPhone}`);
+  const tests = fields.map(col => sql`${normalized(col)} LIKE ${`%${escapeCustomerLike(q)}%`} ESCAPE '!'`);
+  if (access.phone && /^[0-9]+$/.test(digits))
+    tests.push(sql`${debtPhoneExpression()} LIKE ${`%${digits}%`} ESCAPE '!'`);
+  return sql`(${sql.join(tests, sql` OR `)})`;
+}
+
 /** The debt tab is ledger-first. A missing profile changes presentation, not visibility.
  * The source-key constraint permits one party per profile. Group by stable ID only;
  * search selects whole cards, never a subset of the amounts on a linked profile. */
@@ -97,16 +123,12 @@ function debtDirectorySQL(storeId: string, access: Access, input: Input, count: 
   const d = schema.debts, profile = customerDirectoryEnabled();
   const joins = profile ? sql`LEFT JOIN ${storeCustomers} p ON p.store_id=${storeId} AND p.id=${d.customerProfileId}
     LEFT JOIN ${xmPartyLinks} l ON l.store_id=${storeId} AND l.role='customer' AND l.source_key=CONCAT('customer:',p.id)
-    LEFT JOIN ${xmParties} a ON a.store_id=${storeId} AND a.id=l.party_id AND a.archived=0` : sql``;
+    LEFT JOIN ${xmParties} a ON a.store_id=${storeId} AND a.id=l.party_id AND a.archived=0
+      AND ${sensitivePartyScope(storeId, access, sql`a.id`)}` : sql``;
   const q = customerNameKey(input.q);
-  const search = [sql`${d.customerName}`, sql`${d.id}`];
-  if (profile) search.push(sql`p.name`, sql`p.public_code`, sql`p.id`, sql`a.name`, sql`a.code`);
-  if (access.phone) {
-    search.push(sql`${d.customerPhone}`);
-    if (profile) search.push(sql`p.phone`, sql`a.phone`);
-  }
-  const match = q ? sql`CASE WHEN ${sql.join(search.map(col =>
-    sql`${normalized(col)} LIKE ${`%${escapeCustomerLike(q)}%`} ESCAPE '!'`), sql` OR `)} THEN 1 ELSE 0 END` : sql`1`;
+  const search = profile ? [sql`p.name`, sql`p.public_code`, sql`p.id`, sql`a.name`, sql`a.code`] : [];
+  if (profile && access.phone) search.push(sql`p.phone`, sql`a.phone`);
+  const match = q ? sql`CASE WHEN ${debtMatch(q, access, search)} THEN 1 ELSE 0 END` : sql`1`;
   const source = sql`SELECT ${profile ? sql`COALESCE(CONCAT('party:',a.id),CONCAT('customer:',p.id),CONCAT('debt:',${d.id}))` : sql`CONCAT('debt:',${d.id})`} AS owner_key,
     ${profile ? sql`COALESCE(a.name,p.name,${d.customerName})` : sql`${d.customerName}`} AS display_name,
     ${profile ? sql`COALESCE(a.code,p.public_code,${d.id})` : sql`${d.id}`} AS display_code,
@@ -139,7 +161,7 @@ function debtDirectorySQL(storeId: string, access: Access, input: Input, count: 
  * Unknown currency, missing source permission, or ambiguous claims => NULL headline.
  * The headline is indicative open receivable debt + open installments, not an audited ledger.
  * No raw monetary joins, fuzzy grouping, invoice costs, salary or opaque metadata. */
-export function partyBrowseSQL(storeId: string, access: Access, input: Input, count = false): SQL {
+export function partyBrowseSQL(storeId: string, access: Access, input: Input, count = false, readLinks = isUnifiedOn(storeId, "read")): SQL {
   if (input.filter === "debt") return debtDirectorySQL(storeId, access, input, count);
   const profile = customerDirectoryEnabled(), workflow = customerWorkflowEnabled();
   const { sales: s, debts: d, installments: i, externalMaintenance: m, suppliers: v, hrEmployees: e, deliveryCompanies: c } = schema;
@@ -148,18 +170,29 @@ export function partyBrowseSQL(storeId: string, access: Access, input: Input, co
   // Validated visible links only: unknown/foreign source pointers cannot suppress native cards.
   const linkBranches: SQL[] = [];
   if (profile) linkBranches.push(sql`SELECT l.party_id, l.source_key, 'customer' AS role, p.id AS customer_id
-    FROM ${xmPartyLinks} l INNER JOIN ${xmParties} a ON a.id=l.party_id AND a.store_id=${storeId}
+    FROM ${xmPartyLinks} l INNER JOIN ${xmParties} a ON a.id=l.party_id AND a.store_id=${storeId} AND a.archived=0 AND l.role='customer'
     INNER JOIN ${storeCustomers} p ON l.source_key=CONCAT('customer:',p.id) AND p.store_id=${storeId}
-    WHERE l.store_id=${storeId}`);
+    WHERE l.store_id=${storeId} AND ${sensitivePartyScope(storeId, access, sql`a.id`)}`);
   if (access.supplier) linkBranches.push(sql`SELECT l.party_id,l.source_key,'supplier' AS role,NULL AS customer_id
-    FROM ${xmPartyLinks} l INNER JOIN ${xmParties} a ON a.id=l.party_id AND a.store_id=${storeId}
+    FROM ${xmPartyLinks} l INNER JOIN ${xmParties} a ON a.id=l.party_id AND a.store_id=${storeId} AND a.archived=0 AND l.role='supplier'
     INNER JOIN ${v} v ON l.source_key=CONCAT('supplier:',v.id) AND v.store_id=${storeId}
-    WHERE l.store_id=${storeId}`);
+    WHERE l.store_id=${storeId} AND ${sensitivePartyScope(storeId, access, sql`a.id`)}`);
+  if (readLinks && access.employee) linkBranches.push(sql`SELECT l.party_id,l.source_key,'employee' AS role,NULL AS customer_id
+    FROM ${xmPartyLinks} l INNER JOIN ${xmParties} a ON a.id=l.party_id AND a.store_id=${storeId} AND a.archived=0
+    INNER JOIN ${e} emp ON BINARY l.source_key=BINARY CONCAT('employee:',emp.id) AND emp.store_id=${storeId} AND emp.is_archived=0
+    WHERE l.store_id=${storeId} AND l.role='employee' AND ${sensitivePartyScope(storeId, access, sql`a.id`)}`);
+  if (readLinks && access.delivery) linkBranches.push(sql`SELECT l.party_id,l.source_key,'delivery' AS role,NULL AS customer_id
+    FROM ${xmPartyLinks} l INNER JOIN ${xmParties} a ON a.id=l.party_id AND a.store_id=${storeId} AND a.archived=0
+    INNER JOIN ${c} ship ON BINARY l.source_key=BINARY CONCAT('delivery:',ship.id) AND ship.store_id=${storeId} AND ship.is_active=1
+    WHERE l.store_id=${storeId} AND l.role='delivery' AND ${sensitivePartyScope(storeId, access, sql`a.id`)}`);
   add("visible_links", linkBranches.length ? sql.join(linkBranches, sql` UNION ALL `) : sql`SELECT NULL AS party_id,NULL AS source_key,NULL AS role,NULL AS customer_id WHERE FALSE`);
   if (profile && access.debt) add("debt_stats", sql`SELECT ${d.customerProfileId} AS profile_id,
     SUM(CASE WHEN ${d.direction}='receivable' AND ${d.currency}='IQD' THEN ${d.remainingAmount} ELSE 0 END) AS iqd,
     SUM(CASE WHEN ${d.direction}='receivable' AND ${d.currency}='USD' THEN ${d.remainingAmount} ELSE 0 END) AS usd,
     SUM(CASE WHEN ${d.direction}='receivable' AND ${d.currency} NOT IN ('IQD','USD') THEN 1 ELSE 0 END) AS unknown_currency,
+    SUM(CASE WHEN ${d.direction}='payable' AND ${d.currency}='IQD' THEN ${d.remainingAmount} ELSE 0 END) AS pi,
+    SUM(CASE WHEN ${d.direction}='payable' AND ${d.currency}='USD' THEN ${d.remainingAmount} ELSE 0 END) AS pu,
+    SUM(CASE WHEN ${d.direction}='payable' AND ${d.currency} NOT IN ('IQD','USD') THEN 1 ELSE 0 END) AS unknown_payable,
     COUNT(*) AS records FROM ${d} WHERE ${d.storeId}=${storeId} AND ${d.remainingAmount}>0
     AND ${d.status} IN ('active','overdue') GROUP BY ${d.customerProfileId}`);
   if (profile && access.installment) {
@@ -198,7 +231,9 @@ export function partyBrowseSQL(storeId: string, access: Access, input: Input, co
       ${access.debt ? sql`COALESCE(ds.records,0)` : sql`NULL`} AS debtCount,
       ${access.installment ? sql`CASE WHEN uc.profile_id IS NOT NULL THEN NULL ELSE COALESCE(cs.records,0) END` : sql`NULL`} AS contractCount,
       ${access.maintenance ? sql`COALESCE(rs.records,0)` : sql`NULL`} AS repairCount,
-      NULL AS legacyName,'customer' AS roles,0 AS review
+      NULL AS legacyName,'customer' AS roles,0 AS review,NULL AS debtCurrency,
+      ${access.debt ? sql`IF(ds.unknown_payable=0,ds.pi,NULL)` : sql`NULL`} AS payableIqd,
+      ${access.debt ? sql`IF(ds.unknown_payable=0,ds.pu,NULL)` : sql`NULL`} AS payableUsd
       FROM ${storeCustomers} p ${sql.join(joins, sql` `)} WHERE p.store_id=${storeId}`);
     branches.push(sql`SELECT p.* FROM profile_cards p WHERE NOT EXISTS (SELECT 1 FROM visible_links l WHERE l.source_key=p.\`key\`)`);
   }
@@ -209,36 +244,38 @@ export function partyBrowseSQL(storeId: string, access: Access, input: Input, co
     ${profile ? sql`CASE WHEN p.\`key\` IS NOT NULL THEN 'due' ELSE 'none' END` : sql`'none'`} AS metric,
     ${profile ? sql`p.debtCount` : sql`NULL`} AS debtCount,${profile ? sql`p.contractCount` : sql`NULL`} AS contractCount,
     ${profile ? sql`p.repairCount` : sql`NULL`} AS repairCount,NULL AS legacyName,
-    (SELECT GROUP_CONCAT(DISTINCT l.role ORDER BY l.role) FROM visible_links l WHERE l.party_id=a.id) AS roles,0 AS review
+    (SELECT GROUP_CONCAT(DISTINCT l.role ORDER BY l.role) FROM visible_links l WHERE l.party_id=a.id) AS roles,0 AS review,NULL AS debtCurrency,
+    ${profile ? sql`p.payableIqd` : sql`NULL`} AS payableIqd,${profile ? sql`p.payableUsd` : sql`NULL`} AS payableUsd
     FROM ${xmParties} a ${profile ? sql`LEFT JOIN visible_links cl ON cl.party_id=a.id AND cl.role='customer'
-      LEFT JOIN profile_cards p ON p.\`key\`=cl.source_key` : sql``} WHERE a.store_id=${storeId}`);
+      LEFT JOIN profile_cards p ON p.\`key\`=cl.source_key` : sql``} WHERE a.store_id=${storeId}
+      AND ${sensitivePartyScope(storeId, access, sql`a.id`)}`);
   if (access.supplier) branches.push(sql`SELECT CONCAT('supplier:',${v.id}) AS \`key\`,${v.name} AS name,${v.id} AS code,${v.phone} AS phone,
     'supplier' AS kind,NULL AS category,0 AS archived,NULL AS iqd,NULL AS usd,'none' AS metric,
-    NULL AS debtCount,NULL AS contractCount,NULL AS repairCount,NULL AS legacyName,'supplier' AS roles,0 AS review
+    NULL AS debtCount,NULL AS contractCount,NULL AS repairCount,NULL AS legacyName,'supplier' AS roles,0 AS review,NULL AS debtCurrency,NULL AS payableIqd,NULL AS payableUsd
     FROM ${v} WHERE ${v.storeId}=${storeId} AND NOT EXISTS (SELECT 1 FROM visible_links l WHERE l.source_key=CONCAT('supplier:',${v.id}))`);
-  if (access.employee) branches.push(sql`SELECT CONCAT('employee:',${e.id}),${e.name},${e.id},NULL,'employee',NULL,${e.isArchived},NULL,NULL,'none',NULL,NULL,NULL,NULL,'employee',0
-    FROM ${e} WHERE ${e.storeId}=${storeId}`);
+  if (access.employee) branches.push(sql`SELECT CONCAT('employee:',${e.id}),${e.name},${e.id},NULL,'employee',NULL,${e.isArchived},NULL,NULL,'none',NULL,NULL,NULL,NULL,'employee',0,NULL,NULL,NULL
+    FROM ${e} WHERE ${e.storeId}=${storeId} AND NOT EXISTS (SELECT 1 FROM visible_links l WHERE l.source_key=CONCAT('employee:',${e.id}))`);
   if (access.delivery) branches.push(sql`SELECT CONCAT('delivery:',${c.id}),${c.name},${c.id},${c.phone},'delivery',NULL,NOT COALESCE(${c.isActive},0),
-    ${c.pendingBalanceDinar},${c.pendingBalanceUSD},'pending',NULL,NULL,NULL,NULL,'delivery',0 FROM ${c} WHERE ${c.storeId}=${storeId}`);
+    ${c.pendingBalanceDinar},${c.pendingBalanceUSD},'pending',NULL,NULL,NULL,NULL,'delivery',0,NULL,NULL,NULL FROM ${c} WHERE ${c.storeId}=${storeId} AND NOT EXISTS (SELECT 1 FROM visible_links l WHERE l.source_key=CONCAT('delivery:',${c.id}))`);
   // Legacy sales are exact historical-name groups, never customer profiles.
   const guest = workflow ? sql`AND NOT EXISTS (SELECT 1 FROM ${customerGuestSales} g WHERE g.store_id=${storeId} AND g.sale_id=${s.id})` : sql``;
   branches.push(sql`SELECT CONCAT('customer:legacy:',MAX(${s.customerName})),MAX(${s.customerName}),'',NULL,'customer',NULL,0,NULL,NULL,'none',NULL,NULL,NULL,
-    MAX(${s.customerName}),NULL,1 FROM ${s} WHERE ${s.storeId}=${storeId} AND ${s.status}='posted'
+    MAX(${s.customerName}),NULL,1,NULL,NULL,NULL FROM ${s} WHERE ${s.storeId}=${storeId} AND ${s.status}='posted'
     ${profile ? sql`AND ${s.customerProfileId} IS NULL` : sql``} ${guest} GROUP BY BINARY ${s.customerName}`);
-  if (profile) branches.push(sql`SELECT CONCAT('customer:orphan:',${s.id}),${s.customerName},${s.invoiceNumber},NULL,'customer',NULL,0,NULL,NULL,'none',NULL,NULL,NULL,NULL,NULL,1
+  if (profile) branches.push(sql`SELECT CONCAT('customer:orphan:',${s.id}),${s.customerName},${s.invoiceNumber},NULL,'customer',NULL,0,NULL,NULL,'none',NULL,NULL,NULL,NULL,NULL,1,NULL,NULL,NULL
     FROM ${s} WHERE ${s.storeId}=${storeId} AND ${s.status}='posted' AND ${s.customerProfileId} IS NOT NULL ${guest}
     AND NOT EXISTS (SELECT 1 FROM ${storeCustomers} p WHERE p.store_id=${storeId} AND p.id=${s.customerProfileId})`);
   if (access.debt) branches.push(sql`SELECT CONCAT('debt:',${d.id}),${d.customerName},${d.id},${access.phone ? sql`${d.customerPhone}` : sql`NULL`},'debt',NULL,0,
     CASE WHEN ${d.currency}='IQD' THEN ${d.remainingAmount} WHEN ${d.currency}='USD' THEN 0 ELSE NULL END,
     CASE WHEN ${d.currency}='USD' THEN ${d.remainingAmount} WHEN ${d.currency}='IQD' THEN 0 ELSE NULL END,
-    CASE WHEN ${d.direction} IN ('receivable','payable') THEN ${d.direction} ELSE 'none' END,1,NULL,NULL,NULL,NULL,1
+    CASE WHEN ${d.direction} IN ('receivable','payable') THEN ${d.direction} ELSE 'none' END,1,NULL,NULL,NULL,NULL,1,UPPER(${d.currency}),NULL,NULL
     FROM ${d} WHERE ${d.storeId}=${storeId} ${profile ? sql`AND NOT EXISTS (SELECT 1 FROM ${storeCustomers} p WHERE p.store_id=${storeId} AND p.id=${d.customerProfileId})` : sql``}`);
   if (access.installment) branches.push(sql`SELECT CONCAT('installment:',${i.id}),${i.customerName},${i.id},${access.phone ? sql`${i.customerPhone}` : sql`NULL`},'installment',NULL,0,
     CASE WHEN ${i.currency}='IQD' THEN ${i.remainingAmount} WHEN ${i.currency}='USD' THEN 0 ELSE NULL END,
     CASE WHEN ${i.currency}='USD' THEN ${i.remainingAmount} WHEN ${i.currency}='IQD' THEN 0 ELSE NULL END,
-    'contract',NULL,1,NULL,NULL,NULL,1 FROM ${i} WHERE ${i.storeId}=${storeId}
+    'contract',NULL,1,NULL,NULL,NULL,1,UPPER(${i.currency}),NULL,NULL FROM ${i} WHERE ${i.storeId}=${storeId}
     ${profile ? sql`AND NOT EXISTS (SELECT 1 FROM contract_owners o WHERE o.installment_id=${i.id} AND o.evidence_count=1 AND o.profile_count=1 AND o.valid_count=1)` : sql``}`);
-  if (access.maintenance) branches.push(sql`SELECT CONCAT('maintenance:',${m.id}),${m.customerName},${m.id},${access.phone ? sql`${m.customerPhone}` : sql`NULL`},'maintenance',NULL,0,NULL,NULL,'none',NULL,NULL,1,NULL,NULL,1
+  if (access.maintenance) branches.push(sql`SELECT CONCAT('maintenance:',${m.id}),${m.customerName},${m.id},${access.phone ? sql`${m.customerPhone}` : sql`NULL`},'maintenance',NULL,0,NULL,NULL,'none',NULL,NULL,1,NULL,NULL,1,NULL,NULL,NULL
     FROM ${m} WHERE ${m.storeId}=${storeId} ${profile ? sql`AND NOT EXISTS (SELECT 1 FROM ${storeCustomers} p WHERE p.store_id=${storeId} AND p.id=${m.customerProfileId})` : sql``}`);
   add("cards", sql.join(branches, sql` UNION ALL `));
   const predicates: SQL[] = [];
@@ -247,7 +284,7 @@ export function partyBrowseSQL(storeId: string, access: Access, input: Input, co
   if (input.filter === "review") predicates.push(sql`b.review=1`);
   else if (input.filter === "installment" || input.filter === "maintenance")
     predicates.push(sql`(b.review=0 OR (b.review=1 AND b.kind=${input.filter}))`);
-  else predicates.push(sql`b.review=0`);
+  else if (!input.includeUnlinked || !["all", "favorites", "recent"].includes(input.filter)) predicates.push(sql`b.review=0`);
   if (input.filter === "review" && input.reviewKind) predicates.push(sql`b.kind=${input.reviewKind}`);
   if (input.filter === "installment") predicates.push(sql`b.contractCount>0`);
   else if (input.filter === "maintenance") predicates.push(sql`b.repairCount>0`);
@@ -259,14 +296,27 @@ export function partyBrowseSQL(storeId: string, access: Access, input: Input, co
   let lookup: SQL | undefined;
   if (q) {
     const pattern = `%${escapeCustomerLike(q)}%`;
+    // A semi-join cannot multiply cards or narrow their full balances. A hidden
+    // or archived owner falls back to the original, authorized customer profile.
+    if (access.debt) add("debt_hits", sql`SELECT DISTINCT ${profile
+      ? sql`COALESCE(CONCAT('party:',dl.party_id),CONCAT('customer:',dp.id),CONCAT('debt:',${d.id}))`
+      : sql`CONCAT('debt:',${d.id})`} AS owner_key
+      FROM ${d} ${profile ? sql`LEFT JOIN ${storeCustomers} dp ON dp.store_id=${storeId} AND dp.id=${d.customerProfileId}
+        LEFT JOIN visible_links dl ON dl.role='customer' AND dl.customer_id=dp.id` : sql``}
+      WHERE ${d.storeId}=${storeId} AND ${debtMatch(q, access)}`);
     lookup = sql`(${normalized(sql`b.name`)} LIKE ${pattern} ESCAPE '!' OR ${normalized(sql`b.code`)} LIKE ${pattern} ESCAPE '!'
       OR ${normalized(sql`b.\`key\``)} LIKE ${pattern} ESCAPE '!'
       ${access.phone || access.supplier || access.delivery ? sql`OR ${normalized(sql`b.phone`)} LIKE ${pattern} ESCAPE '!'` : sql``}
+      ${access.debt ? sql`OR b.\`key\` IN (SELECT owner_key FROM debt_hits)` : sql``}
       OR EXISTS (SELECT 1 FROM visible_links l ${profile ? sql`LEFT JOIN profile_cards pc ON pc.\`key\`=l.source_key` : sql``}
         ${access.supplier ? sql`LEFT JOIN ${v} linked_supplier ON l.source_key=CONCAT('supplier:',linked_supplier.id) AND linked_supplier.store_id=${storeId}` : sql``}
+        ${readLinks && access.employee ? sql`LEFT JOIN ${e} staff ON l.source_key=CONCAT('employee:',staff.id) AND staff.store_id=${storeId}` : sql``}
+        ${readLinks && access.delivery ? sql`LEFT JOIN ${c} fleet ON l.source_key=CONCAT('delivery:',fleet.id) AND fleet.store_id=${storeId}` : sql``}
         WHERE b.\`key\`=CONCAT('party:',l.party_id) AND (${normalized(sql`l.source_key`)} LIKE ${pattern} ESCAPE '!'
         ${profile ? sql`OR ${normalized(sql`pc.code`)} LIKE ${pattern} ESCAPE '!' OR ${normalized(sql`pc.name`)} LIKE ${pattern} ESCAPE '!'
           ${access.phone ? sql`OR ${normalized(sql`pc.phone`)} LIKE ${pattern} ESCAPE '!'` : sql``}` : sql``}
+        ${readLinks && access.employee ? sql`OR ${normalized(sql`staff.name`)} LIKE ${pattern} ESCAPE '!'` : sql``}
+        ${readLinks && access.delivery ? sql`OR ${normalized(sql`fleet.name`)} LIKE ${pattern} ESCAPE '!' OR ${normalized(sql`fleet.phone`)} LIKE ${pattern} ESCAPE '!'` : sql``}
         ${access.supplier ? sql`OR ${normalized(sql`linked_supplier.name`)} LIKE ${pattern} ESCAPE '!'
           OR ${normalized(sql`linked_supplier.id`)} LIKE ${pattern} ESCAPE '!'
           OR ${normalized(sql`linked_supplier.phone`)} LIKE ${pattern} ESCAPE '!'` : sql``})))`;
@@ -277,7 +327,9 @@ export function partyBrowseSQL(storeId: string, access: Access, input: Input, co
   const reviewKind = input.filter === "review" ? input.reviewKind
     : partyReviewKinds.find(kind => kind === input.filter);
   const showUnlinked = input.filter === "all" || input.filter === "review" || reviewKind !== undefined;
-  const unlinked = count && showUnlinked ? sql`, (SELECT COUNT(DISTINCT b.\`key\`) FROM cards b
+  const unlinked = count && input.includeUnlinked && input.filter === "all"
+    ? sql`, COUNT(DISTINCT CASE WHEN b.review=1 THEN BINARY b.\`key\` END) AS unlinkedCount`
+    : count && showUnlinked ? sql`, (SELECT COUNT(DISTINCT b.\`key\`) FROM cards b
     WHERE b.archived=0 AND b.review=1 ${reviewKind ? sql`AND b.kind=${reviewKind}` : sql``}
     ${lookup ? sql`AND ${lookup}` : sql``}) AS unlinkedCount` : sql``;
   const order = input.filter === "recent" && selectedKeys.length
@@ -294,7 +346,12 @@ function statementPhone(phone: string | null, permitted: boolean) { return permi
 export const partyBrowseRouter = router({
   list: protectedProcedure.use(requirePermission("accountingView")).input(partyBrowseInput).query(async ({ ctx, input }) => {
     const storeId = activeStore(ctx), access = await permissions(ctx);
-    const [page, totals] = await Promise.all([db.execute(partyBrowseSQL(storeId, access, input)), db.execute(partyBrowseSQL(storeId, access, input, true))]);
+    const readLinks = isUnifiedOn(storeId, "read");
+    const pageSql = partyBrowseSQL(storeId, access, input, false, readLinks);
+    const totalSql = partyBrowseSQL(storeId, access, input, true, readLinks);
+    const [page, totals] = await db.transaction(async tx => [
+      await tx.execute(pageSql), await tx.execute(totalSql),
+    ], { isolationLevel: "repeatable read" });
     const summary = rows(totals)[0];
     const items = rows(page).map(card), total = number(summary?.total) ?? 0;
     const debtSummary = input.filter === "debt" && access.debt && number(summary?.unsupported) === 0
@@ -305,18 +362,34 @@ export const partyBrowseRouter = router({
       ...(unlinkedCount !== null ? { unlinkedCount } : {}), ...(debtSummary ? { debtSummary } : {}) };
   }),
   related: protectedProcedure.use(requirePermission("accountingView"))
-    .input(z.object({ key: z.string().min(1).max(512) }).strict()).query(async ({ ctx, input }): Promise<{ items: Card[] }> => {
+    .input(z.object({ key: z.string().min(1).max(512) }).strict()).query(async ({ ctx, input }): Promise<{ items: (Card & { partyOwnerId?: string; customerProfileId?: string | null })[] }> => {
       const storeId = activeStore(ctx), access = await permissions(ctx);
       const split = input.key.indexOf(":"), kind = input.key.slice(0, split), id = input.key.slice(split + 1);
       if (split < 1 || !id || id.length > 64) throw new TRPCError({ code: "NOT_FOUND" });
-      const items: Card[] = [], profiles: string[] = [];
+      const items: (Card & { partyOwnerId?: string; customerProfileId?: string | null })[] = [], profiles: string[] = [];
       if (kind === "party" || kind === "customer") {
-        // The list path intentionally never imports partyAccess at runtime.
-        const { requireParty } = await import("./partyAccess");
-        await requireParty(db, ctx, input.key, false);
+        if (customerWorkflowEnabled()) {
+          // Preserve the established physical-link guard on workflow-on reads.
+          const { requireParty } = await import("./partyAccess");
+          await requireParty(db, ctx, input.key, false);
+        } else {
+          // Legacy browse reads survive the workflow switch, not the HR fence.
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !ctx.user?.userId ||
+              storeId.trim() !== storeId || kind === "customer" && !customerDirectoryEnabled())
+            throw new TRPCError({ code: "NOT_FOUND" });
+          const [store] = await db.select({ id: schema.stores.id }).from(schema.stores)
+            .where(and(eq(schema.stores.id, storeId), eq(schema.stores.isActive, true))).limit(1);
+          if (store?.id !== storeId) throw new TRPCError({ code: "NOT_FOUND" });
+          const source = kind === "party" ? xmParties : storeCustomers;
+          const [identity] = await db.select({ id: source.id, name: source.name, store: source.storeId }).from(source)
+            .where(and(eq(source.storeId, storeId), eq(source.id, id),
+              kind === "party" ? sensitivePartyScope(storeId, access, sql`${xmParties.id}`) : undefined)).limit(1);
+          if (identity?.id !== id || identity.store !== storeId || !identity.name.trim())
+            throw new TRPCError({ code: "NOT_FOUND" });
+        }
         if (kind === "customer") profiles.push(id);
         else {
-          const links = await db.select({ key: xmPartyLinks.sourceKey }).from(xmPartyLinks)
+          const links = await db.select({ key: xmPartyLinks.sourceKey, role: xmPartyLinks.role }).from(xmPartyLinks)
             .where(and(eq(xmPartyLinks.storeId, storeId), eq(xmPartyLinks.partyId, id)));
           const customerIds = links.map(l => l.key).filter(k => k.startsWith("customer:")).map(k => k.slice(9));
           if (customerDirectoryEnabled() && customerIds.length) {
@@ -338,6 +411,28 @@ export const partyBrowseRouter = router({
                 ...statementPhone(p.phone, true), iqd: null, usd: null, metric: "none" as const })));
             }
           }
+          // Preserve the original statement entry for each role which the
+          // permitted directory now presents under the same stable card.
+          if (customerWorkflowEnabled() && isUnifiedOn(storeId, "read")) {
+            for (const kind of ["employee", "delivery"] as const) {
+              if (!access[kind]) continue;
+              const sources = links.filter(l => l.role === kind && l.key.startsWith(`${kind}:`));
+              if (sources.length > 1) throw new TRPCError({ code: "CONFLICT" });
+              const sourceId = sources[0]?.key.slice(kind.length + 1);
+              if (!sourceId || !/^[a-zA-Z0-9_-]{1,64}$/.test(sourceId)) continue;
+              if (kind === "employee") {
+                const t = schema.hrEmployees;
+                const [p] = await db.select({ id: t.id, name: t.name }).from(t)
+                  .where(and(eq(t.storeId, storeId), eq(t.id, sourceId), eq(t.isArchived, false))).limit(1);
+                if (p?.id === sourceId) items.push({ kind, id: p.id, name: p.name, code: p.id, iqd: null, usd: null, metric: "none" });
+              } else {
+                const t = schema.deliveryCompanies;
+                const [p] = await db.select({ id: t.id, name: t.name, iqd: t.pendingBalanceDinar, usd: t.pendingBalanceUSD }).from(t)
+                  .where(and(eq(t.storeId, storeId), eq(t.id, sourceId), eq(t.isActive, true))).limit(1);
+                if (p?.id === sourceId) items.push({ kind, id: p.id, name: p.name, code: p.id, iqd: number(p.iqd), usd: number(p.usd), metric: "pending" });
+              }
+            }
+          }
         }
         if (profiles.length && customerDirectoryEnabled()) {
           const [debts, contracts, repairs] = await Promise.all([
@@ -357,6 +452,22 @@ export const partyBrowseRouter = router({
               ...statementPhone(p.customerPhone, access.phone), ...statementCurrency(p.currency, p.remainingAmount), metric: "contract" as const })),
             ...repairs.map(p => ({ kind: "maintenance" as const, id: p.id, name: p.name, code: p.id,
               ...statementPhone(p.phone, access.phone), iqd: null, usd: null, metric: "none" as const })));
+        }
+        if (kind === "party" && partyFinanceEnabled() && access.debt) {
+          const explicit = rows(await db.execute(sql`SELECT d.id,d.customer_name name,d.customer_profile_id customerProfileId,d.currency,d.remaining_amount remaining,d.direction,
+            ${access.phone ? sql`d.customer_phone` : sql`NULL`} phone
+            FROM debts d INNER JOIN xm_party_obligations po ON po.store_id=d.store_id AND po.debt_id=d.id
+            WHERE d.store_id=${storeId} AND po.party_id=${id}
+              AND (NULLIF(d.customer_profile_id,'') IS NULL OR EXISTS(SELECT 1 FROM xm_party_links pl
+                WHERE pl.store_id=${storeId} AND pl.party_id=${id} AND BINARY pl.source_key=BINARY CONCAT('customer:',d.customer_profile_id)))`));
+          for (const p of explicit) {
+            const existing = items.find(item => item.kind === "debt" && item.id === String(p.id));
+            if (existing) { existing.partyOwnerId = id; existing.customerProfileId = p.customerProfileId as string | null; continue; }
+            items.push({ kind: "debt", id: String(p.id), name: String(p.name), code: String(p.id), partyOwnerId: id,
+              customerProfileId: p.customerProfileId as string | null,
+              ...statementPhone(p.phone as string | null, access.phone), ...statementCurrency(String(p.currency), p.remaining),
+              metric: p.direction === "payable" ? "payable" : p.direction === "receivable" ? "receivable" : "none" });
+          }
         }
         return { items };
       }

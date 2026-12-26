@@ -17,7 +17,9 @@ import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import { SCHEMA_FEATURES, assertSchemaFeatureConfiguration, schemaFeatureEnabled } from "./schema-features.mjs";
+import { SCHEMA_FEATURES, assertSchemaFeatureConfiguration } from "./schema-features.mjs";
+import { COMPLETION_STAGE, selectCompletionManifest, requiredManifestTables } from "./v4schema-manifest.mjs";
+export { COMPLETION_STAGE, COMPATIBILITY_MANIFEST } from "./v4schema-manifest.mjs";
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../drizzle/migrations");
 const migrations = [
@@ -54,29 +56,9 @@ const migrations = [
  * Each file is pinned: a changed file stops the bootstrap before it runs.
  */
 const compatibility = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../deploy/compatibility");
-export const COMPLETION_STAGE = [
-  { file: "hr_checkout_20261026.sql", sha256: "9e2068325f46c17606cfd5c6f4bfc76741ab14acecfd35296fa8f5cb2a64e87b" },
-  { file: "customer_purchases_20261124.sql", sha256: "454f614a759001bdb07a66fc53a95c8c16bc046c59a683dcf4250e43815c6a49" },
-  { file: "purchase_payment_terms_20261125.sql", sha256: "bbd0c8ba0c1196307a2013616a421ceb31d116fcb7dbb2f81798e3a74341a895" },
-  { file: "existing_stock_20261125.sql", sha256: "59c1a0b4ad3ccc3b1c496eac31456f628e625fbfaeaa7118fee27e83fdcd9ddf" },
-  { file: "attendance_full_day_approvals_20261126.sql", sha256: "fd32a9ac227c3ae12958e8ced476afeeb4d02fa7c16f548eced722d19be9e7a8" },
-  { file: "performance_indexes_20261126.sql", sha256: "475488d4d2ee5abc738b08698b39352cddb75b11416d909ce38d7a4f351ce75b" },
-  { file: "r0_core_profiles_20261218.sql", sha256: "f6c91a288b51e8dc04e8f6b6a75eb65183491ccd76a792f772d8422cdaa6beb9" },
-  { file: "r0_customer_directory_20261218.sql", feature: "customerDirectory", sha256: "7f9410dca20b1c83e22f5b8674066d0c94145e6ae1c5b4dae286cc3e90d09c05" },
-  { file: "r0_customer_workflow_20261218.sql", feature: "customerWorkflow", sha256: "10209ecf9ee00cb871285696e58a0d5e7127a2c953930d27c07f45cda3b8d459" },
-  { file: "r0_renewals_20261218.sql", feature: "renewals", sha256: "0b67e84b2434fbb7427b98fc77102b2896a4a2c937ce6bb7cc5473d956e93e07" },
-  { file: "r0_delegation_20261218.sql", feature: "delegation", sha256: "e138eaeff283c8b38dd3b74d5db7e3fd1b10a5399cbc32df76d2461e1e2b6523" },
-  { file: "r0_settlements_20261218.sql", feature: "settlements", sha256: "5d55f49327a490a59e2f89e39ae2b23104480e02be5d2d2b26b348ddc39a69e1" },
-  { file: "r0_plan_approvals_20261218.sql", feature: "planApprovals", sha256: "ab11722a5fe0a2ac8aced432238d821411f7380812a588a761c42867be8f8cff" },
-];
 /** What the completion stage must leave behind (checked via information_schema only). */
 export const COMPLETION_OBJECTS = {
-  tables: [
-    "attendance_checkout_corrections", "attendance_full_day_approvals", "customer_purchases",
-    "inventory_imei_locks", "inventory_manual_audit", "inventory_manual_batches",
-    "inventory_manual_entries", "purchase_payment_terms",
-    ...SCHEMA_FEATURES.flatMap((feature) => feature.tables),
-  ],
+  tables: [...new Set(COMPLETION_STAGE.flatMap(entry => entry.tables))],
   columns: [["hr_payroll", "calculation_snapshot"], ...["sales", "external_maintenance", "debts", "loyalty_customers", "points_transactions"].map((table) => [table, "customer_profile_id"])],
   indexes: [
     ["sales", "sales_store_profile_date_idx", ["store_id", "customer_profile_id", "saleDate"], false],
@@ -87,15 +69,15 @@ export const COMPLETION_OBJECTS = {
   ],
 };
 export async function loadCompletionStage(env = process.env, { r0Only = false, all = false } = {}) {
-  assertSchemaFeatureConfiguration(env);
+  const selected = new Set(selectCompletionManifest(env, { r0Only, all }).map(entry => entry.file));
   const out = [];
-  for (const { file, sha256, feature } of COMPLETION_STAGE) {
-    if (r0Only && !file.startsWith("r0_")) continue;
+  for (const { file, sha256, feature, r0 } of COMPLETION_STAGE) {
+    if (r0Only && !r0) continue;
     const text = await readFile(path.join(compatibility, file), "utf8");
     if (createHash("sha256").update(text).digest("hex") !== sha256) {
       throw new Error(`Completion-stage file changed; stop and review: ${file}`);
     }
-    if (!feature || feature === "customerDirectory" || all || schemaFeatureEnabled(feature, env)) {
+    if (selected.has(file)) {
       out.push({ file, feature, sql: text.replaceAll("--> statement-breakpoint", "") });
     }
   }
@@ -111,7 +93,9 @@ export async function applyCompletionStage(raw, stage) {
     const present = new Set(tables.map((row) => row.t));
     const optional = new Set(SCHEMA_FEATURES.flatMap((feature) => feature.tables));
     const selected = new Set(stage.map((item) => item.feature));
+    const retained = requiredManifestTables(present, {});
     const required = COMPLETION_OBJECTS.tables.filter((table) => !optional.has(table) ||
+      retained.has(table) ||
       SCHEMA_FEATURES.some((feature) => selected.has(feature.id) && feature.tables.includes(table)));
     const missing = required.filter((t) => !present.has(t));
     for (const [table, column] of COMPLETION_OBJECTS.columns) {

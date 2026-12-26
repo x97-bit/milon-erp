@@ -44,7 +44,7 @@
  * untracked is reported so the gap is visible rather than silent.
  */
 
-import { spanLabel } from "./spanEmitter";
+import { spanLabel } from "./spanLabel";
 import type { CallOutcome } from "./networkSampler";
 
 /** How many distinct call labels this module will track. Matches the Node

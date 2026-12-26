@@ -1,9 +1,17 @@
+import { postStockWriterMovement } from "./v4stockWriter";
+import { getNotificationPreferences } from "./notificationRouter";
+import { lowStockThresholdExpression } from "./notificationPolicy";
+import { posCartInput, readPosCart, posInventorySearchInput, posInventoryExactInput, searchPosInventory, findPosInventoryExact } from "./posInventorySearch";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { assertAccountingPeriodOpen, isCanonicalBusinessDate } from "./accountingPeriodGuard";
+import { assertStableTracking, inventoryPhysicalQuantity, postInventoryMovement, postInventoryLedger, stockUnitCost } from "./rem24inventoryPosting";
+import { rem24InventoryLedger } from "../drizzle/rem24inventory";
 import { EXISTING_STOCK_SUPPLIER_ID } from "../shared/existingStock";
 import { z } from "zod";
 import { formatStockCountNote } from "./stockCountNote";
 import { db, schema } from "./db";
 import { lockStoreFinance } from "./storeFinanceLock";
-import { eq, desc, sql, and, like, or, inArray } from "drizzle-orm";
+import { eq, desc, sql, and, like, or, inArray, lte } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
@@ -12,16 +20,26 @@ import { inventoryItemSchema, productTypeEnum, updateShape } from "./schemas";
 import { auditInventoryCreate, auditInventoryUpdate, auditInventoryDelete } from "./middleware/auditTrail";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { businessDate } from "../shared/businessDate";
-import { writeInventoryEdit } from "./inventoryCostEdit";
+import { v2Enabled } from "./v2Gate";
+import { touchesInventoryCost, writeInventoryEdit } from "./inventoryCostEdit";
 import { assertInventoryCreateMoney, assertInventoryEditMoney } from "./purchaseMoney";
 import { assertImeisAvailable, normalizeImei, normalizeImeiList } from "./imeiGuard";
 import { replacementInventoryConditions } from "./replacementInventory";
 
 import { inventoryDeleteReason, validateInventoryCount } from "./inventorySafety";
+import { assertStockRowChanged, assertCountPosition } from "./rem24inventorySafety";
+import { writeOffStock } from "./v5stockWriteOff";
+import { stockOpenings } from "../drizzle/v2stock";
+import { stockState } from "./v2stockReplay";
 
 const MAX_INVENTORY_QUANTITY = 100_000;
 const positiveQuantity = z.number().int().min(1).max(MAX_INVENTORY_QUANTITY);
 const nonNegativeQuantity = z.number().int().min(0).max(MAX_INVENTORY_QUANTITY);
+
+async function inventoryOperation<T>(tx: any, actor: any, kind: string, input: any, run: () => Promise<T>) {
+  if (input.requestId !== undefined) await lockStoreFinance(actor.storeId, tx);
+  return withOperation(tx, actor, kind, input, run);
+}
 
 function validateFiniteNonNegativeInventoryValues(input: Record<string, unknown>, refinement: z.RefinementCtx) {
   for (const field of [
@@ -42,7 +60,7 @@ function validateFiniteNonNegativeInventoryValues(input: Record<string, unknown>
   }
 }
 
-const inventoryCreateInput = inventoryItemSchema.superRefine((input, refinement) => {
+const inventoryCreateInput = inventoryItemSchema.extend({ requestId: operationRequestId.optional() }).superRefine((input, refinement) => {
   validateFiniteNonNegativeInventoryValues(input, refinement);
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > MAX_INVENTORY_QUANTITY) {
     refinement.addIssue({ code: z.ZodIssueCode.custom, path: ["quantity"], message: "يجب أن تكون الكمية عدداً صحيحاً موجباً" });
@@ -50,7 +68,7 @@ const inventoryCreateInput = inventoryItemSchema.superRefine((input, refinement)
   if (!Number.isInteger(input.minQuantity) || input.minQuantity < 0 || input.minQuantity > MAX_INVENTORY_QUANTITY) {
     refinement.addIssue({ code: z.ZodIssueCode.custom, path: ["minQuantity"], message: "يجب أن يكون حد التنبيه عدداً صحيحاً غير سالب" });
   }
-  if (input.productType === "phone" && input.quantity !== 1) {
+  if ((input.productType === "phone" || normalizeImei(input.imei)) && input.quantity !== 1) {
     refinement.addIssue({ code: z.ZodIssueCode.custom, path: ["quantity"], message: "كمية الهاتف يجب أن تكون قطعة واحدة" });
   }
 });
@@ -118,7 +136,18 @@ async function assertImeiEditAllowed(storeId: string, id: string, data: { imei?:
     await assertImeisAvailable(tx, storeId, [next], { excludeInventoryId: id, excludePurchaseId: current.purchaseId || undefined });
   });
 }
+async function recordCostChange(tx: any, actor: any, item: any, data: Record<string, unknown>) {
+  if (data.purchasePriceDinar === undefined) return;
+  const quantity = stockState(item).owned;
+  const nextCost = Number(data.purchasePriceDinar) + Number(item.maintenanceCostDinar || 0);
+  const delta = (nextCost - stockUnitCost(item)) * quantity;
+  if (delta === 0) return;
+  await postInventoryLedger(tx, {actor, item, after:{...item,totalCostDinar:nextCost}, postingId: nanoid(), eventType: "cost_adjustment", quantityBefore: quantity, quantityAfter: quantity, ownershipDelta:0,physicalDelta:0, sourceType: "inventory_cost_edit", sourceDocument: item.id, unitCostDinar: nextCost, valuationDeltaDinar: delta, notes: "تصحيح كلفة الصف الحالي فقط؛ لا إعادة كتابة كلفة المبيعات التاريخية"});
+}
 export const inventoryRouter = router({
+  availableByIds: protectedProcedure.use(requirePermission('inventoryView')).input(posCartInput).query(({ctx,input})=>readPosCart(db,ctx.user.storeId,input)),
+  searchAvailable: protectedProcedure.use(requirePermission('inventoryView')).input(posInventorySearchInput).query(({ctx,input})=>searchPosInventory(db,ctx.user.storeId,input)),
+  findAvailableExact: protectedProcedure.use(requirePermission('inventoryView')).input(posInventoryExactInput).query(({ctx,input})=>findPosInventoryExact(db,ctx.user.storeId,input)),
   // Filter before pagination: exchanges must be able to find stock beyond the first page.
   listReplacements: protectedProcedure.use(requirePermission("inventoryView")).input(z.object({
     page: z.number().int().min(1).default(1),
@@ -175,7 +204,8 @@ export const inventoryRouter = router({
       accessories: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' AND ${schema.inventory.productType} = 'accessory' THEN ${schema.inventory.quantity} ELSE 0 END), 0)`,
       spareParts: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' AND ${schema.inventory.productType} = 'spare_part' THEN ${schema.inventory.quantity} ELSE 0 END), 0)`,
       other: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' AND ${schema.inventory.productType} = 'other' THEN ${schema.inventory.quantity} ELSE 0 END), 0)`,
-      totalCostDinar: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' THEN ${schema.inventory.purchasePriceDinar} * ${schema.inventory.quantity} ELSE 0 END), 0)`,
+      totalCostDinar: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' THEN COALESCE(NULLIF(${schema.inventory.totalCostDinar}, 0), ${schema.inventory.purchasePriceDinar}, 0) * CASE WHEN ${schema.inventory.productType} = 'phone' THEN 1 ELSE ${schema.inventory.quantity} END ELSE 0 END), 0)`,
+      purchaseValueDinar: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' THEN ${schema.inventory.purchasePriceDinar} * CASE WHEN ${schema.inventory.productType} = 'phone' THEN 1 ELSE ${schema.inventory.quantity} END ELSE 0 END), 0)`,
       totalSaleValueDinar: sql<number>`COALESCE(SUM(CASE WHEN ${schema.inventory.status} = 'in_stock' THEN ${schema.inventory.salePriceDinar} * ${schema.inventory.quantity} ELSE 0 END), 0)`,
     }).from(schema.inventory).where(inventoryListConditions(ctx.user.storeId, input));
 
@@ -188,6 +218,8 @@ export const inventoryRouter = router({
       spareParts: numeric(result?.spareParts),
       other: numeric(result?.other),
       totalCostDinar: numeric(result?.totalCostDinar),
+      inventoryBookValueIQD: numeric(result?.totalCostDinar),
+      purchaseValueDinar: numeric(result?.purchaseValueDinar),
       totalSaleValueDinar: numeric(result?.totalSaleValueDinar),
     };
   }),
@@ -215,7 +247,7 @@ export const inventoryRouter = router({
     return items.filter(item => {
       if (maintenancePurchaseIds.has(item.purchaseId || '')) return false;
       const availableQuantity = Math.max(0, (item.quantity || 0) - (item.reservedQuantity || 0));
-      if (item.productType !== "phone" && availableQuantity <= 0) return false;
+      if (availableQuantity <= 0 || (item.productType === "phone" || item.imei) && item.quantity !== 1 || item.itemStatus === "in_maintenance" || item.itemStatus === "needs_maintenance") return false;
       return true;
     });
   }),
@@ -234,14 +266,15 @@ export const inventoryRouter = router({
     return items;
   }),
 
-  // Get low stock items (quantity <= minQuantity)
-  lowStock: protectedProcedure.use(requirePermission("inventoryView")).query(async ({ input, ctx }) => {
+  // Get low stock items using the shared product/store threshold policy.
+  lowStock: protectedProcedure.use(requirePermission("inventoryView")).query(async ({ ctx }) => {
+    const prefs = await getNotificationPreferences(ctx.user.storeId);
     const items = await db.select().from(schema.inventory)
       .where(and(
         eq(schema.inventory.storeId, ctx.user.storeId),
         eq(schema.inventory.status, "in_stock"),
         sql`${schema.inventory.productType} != 'phone'`,
-        sql`${schema.inventory.quantity} <= ${schema.inventory.minQuantity}`
+        lte(schema.inventory.quantity, lowStockThresholdExpression(schema.inventory.minQuantity, prefs.lowStockThreshold))
       ));
     return items;
   }),
@@ -254,7 +287,8 @@ export const inventoryRouter = router({
     // For phones, set quantity to 1 always
     const quantity = input.productType === "phone" ? 1 : input.quantity;
     
-    await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => inventoryOperation(tx, ctx.user, "inventory.create", input, async () => {
+    await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx});
     // The per-store lock inside the guard makes check-then-insert atomic for concurrent creates (PUR-03).
     await assertImeisAvailable(tx, ctx.user.storeId, createImei ? [createImei] : []);
     await tx.insert(schema.inventory).values({
@@ -284,15 +318,18 @@ export const inventoryRouter = router({
       notes: input.notes,
       status: "in_stock",
     });
-    });
+    await postInventoryMovement(tx, {actor: ctx.user, item: { ...input, id, imei: createImei, quantity, status: "in_stock", totalCostDinar: input.purchasePriceDinar }, movementType: "in", quantityBefore: 0, quantityAfter: quantity, sourceType: "opening", sourceDocument: id, source: "direct_opening", notes: "رصيد افتتاحي مباشر؛ ليس شراءً مدفوعاً ولا قيداً محاسبياً"});
     return { id };
+    }));
   }),
 
   createBulk: protectedProcedure.use(requirePermission("inventoryManage")).input(z.object({
     items: z.array(inventoryCreateInput).min(1).max(200),
+    requestId: operationRequestId.optional(),
   })).mutation(async ({ input, ctx }) => {
     for (const item of input.items) assertInventoryCreateMoney(item);
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => inventoryOperation(tx, ctx.user, "inventory.createBulk", input, async () => {
+      await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx});
       const imeis = normalizeImeiList(input.items.map((item) => item.imei), "يوجد IMEI مكرر في قائمة الاستيراد");
       await assertImeisAvailable(tx, ctx.user.storeId, imeis);
       const rows = input.items.map((item) => ({
@@ -323,13 +360,15 @@ export const inventoryRouter = router({
         status: "in_stock" as const,
       }));
       await tx.insert(schema.inventory).values(rows);
+      for (const row of rows) await postInventoryMovement(tx, {actor: ctx.user, item: row, movementType: "in", quantityBefore: 0, quantityAfter: row.quantity, sourceType: "opening", sourceDocument: row.id, source: "direct_opening", notes: "افتتاح استيراد؛ لا يمثل شراءً أو دفعاً"});
       return { ids: rows.map((row) => row.id) };
-    });
+    }));
   }),
 
   update: protectedProcedure.use(requirePermission("inventoryManage")).use(auditInventoryUpdate).input(z.object({
     id: z.string(),
     data: inventoryUpdateInput,
+    requestId: operationRequestId.optional(),
   })).mutation(async ({ input, ctx }) => {
     if (input.data.quantity !== undefined) {
       throw new TRPCError({
@@ -345,14 +384,23 @@ export const inventoryRouter = router({
       updateData.purchasePricePerUnit = String(input.data.purchasePricePerUnit);
     }
     assertInventoryEditMoney(input.data);
-    await assertImeiEditAllowed(ctx.user.storeId, input.id, input.data, updateData);
-    await writeInventoryEdit({ storeId: ctx.user.storeId, id: input.id, data: input.data, set: updateData });
-    return { success: true };
+    return db.transaction(async tx => inventoryOperation(tx, ctx.user, "inventory.update", input, async () => {
+      if (touchesInventoryCost(input.data) && v2Enabled(ctx.user.storeId, "freight")) await lockStoreFinance(ctx.user.storeId, tx);
+      await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx});
+      const [item] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, input.id), eq(schema.inventory.storeId, ctx.user.storeId))).limit(1).for("update");
+      if (!item) throw new TRPCError({code:"NOT_FOUND", message:"العنصر غير موجود"});
+      assertStableTracking(item, input.data);
+      await assertImeiEditAllowed(ctx.user.storeId, input.id, input.data, updateData, tx);
+      await writeInventoryEdit({ storeId: ctx.user.storeId, id: input.id, data: input.data, set: updateData, executor: tx });
+      await recordCostChange(tx, ctx.user, item, input.data);
+      return { success: true };
+    }));
   }),
 
   // Update inventory item and sync changes to linked sale_items
   updateWithSync: protectedProcedure.use(requirePermission("inventoryManage")).input(z.object({
     id: z.string(),
+    requestId: operationRequestId.optional(),
     data: z.object({
       name: z.string().optional(),
       model: z.string().optional(),
@@ -385,10 +433,16 @@ export const inventoryRouter = router({
     }
     assertInventoryEditMoney(input.data);
     // One transaction: the inventory write and the linked sale-item sync commit together or not at all.
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => inventoryOperation(tx, ctx.user, "inventory.updateWithSync", input, async () => {
+    if (touchesInventoryCost(input.data) && v2Enabled(ctx.user.storeId, "freight")) await lockStoreFinance(ctx.user.storeId, tx);
+    await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx});
+    const [item] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, input.id), eq(schema.inventory.storeId, ctx.user.storeId))).limit(1).for("update");
+    if (!item) throw new TRPCError({code:"NOT_FOUND", message:"العنصر غير موجود"});
+    assertStableTracking(item, input.data);
     await assertImeiEditAllowed(ctx.user.storeId, input.id, input.data, updateData, tx);
     await writeInventoryEdit({ storeId: ctx.user.storeId, id: input.id, data: input.data, set: updateData, executor: tx as any });
     
+    await recordCostChange(tx, ctx.user, item, input.data);
     // Find linked sale_items and update them (for phones)
     const linkedSaleItems = await tx.select().from(schema.saleItems).where(and(
       eq(schema.saleItems.inventoryId, input.id),
@@ -412,38 +466,45 @@ export const inventoryRouter = router({
     }
     
     return { success: true, updatedSaleItems: linkedSaleItems.length };
-    });
+    }));
   }),
 
   // Add stock to existing inventory item (for quantity-based products)
   addStock: protectedProcedure.use(requirePermission("inventoryManage")).input(z.object({
     id: z.string(),
     quantity: positiveQuantity,
+    requestId: operationRequestId.optional(),
   })).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => inventoryOperation(tx, ctx.user, "inventory.addStock", input, async () => {
+      await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx});
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       const [item] = await tx.select().from(schema.inventory).where(and(
         eq(schema.inventory.id, input.id),
         eq(schema.inventory.storeId, ctx.user.storeId),
       )).limit(1).for("update");
       if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "العنصر غير موجود" });
-      if (item.productType === "phone") {
+      if (item.productType === "phone" || item.imei) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "إضافة كمية جماعية غير مسموحة للهواتف ذات IMEI" });
       }
       if (item.status !== "in_stock") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن إضافة كمية إلى صنف خارج المخزون المتاح؛ استخدم إجراء إرجاع أو تسوية موثق" });
       }
-      const recordedQuantity = item.quantity || 0;
+      const recordedQuantity = Number(item.quantity);
+      const reserved = Number(item.reservedQuantity ?? 0);
+      if (!Number.isSafeInteger(recordedQuantity) || recordedQuantity < 0 || !Number.isSafeInteger(reserved) || reserved < 0 || reserved > recordedQuantity) throw new TRPCError({code:"PRECONDITION_FAILED",message:"رصيد أو حجز غير صالح؛ راجع التسوية قبل الإضافة"});
+      if (item.totalCostDinar == null && item.purchasePriceDinar == null) throw new TRPCError({code:"BAD_REQUEST",message:"تعذر إثبات أثر القيمة: كلفة تاريخية مفقودة؛ راجع الأصل قبل الإضافة"});
+      stockUnitCost(item);
       const newQuantity = recordedQuantity + input.quantity;
       if (!Number.isSafeInteger(newQuantity) || newQuantity > MAX_INVENTORY_QUANTITY) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "الكمية الناتجة غير صالحة" });
       }
       const movementId = nanoid();
       const movementDate = businessDate();
-      await tx.update(schema.inventory).set({ quantity: newQuantity }).where(and(
+      assertStockRowChanged(await tx.update(schema.inventory).set({ quantity: newQuantity }).where(and(
         eq(schema.inventory.id, input.id),
         eq(schema.inventory.storeId, ctx.user.storeId),
-      ));
+        eq(schema.inventory.quantity, recordedQuantity), eq(schema.inventory.status, "in_stock"),
+      )));
       await tx.insert(schema.inventoryMovements).values({
         id: movementId, storeId: ctx.user.storeId, inventoryItemId: item.id,
         movementType: "adjustment", quantity: input.quantity, productName: item.name,
@@ -453,21 +514,24 @@ export const inventoryRouter = router({
         performedByEmployeeId: attribution.employeeId, notes: `إضافة مخزون موثقة: +${input.quantity}`,
         movementDate,
       });
+      await postInventoryLedger(tx, {actor: ctx.user, item, postingId: movementId, eventType: "adjustment", quantityBefore: recordedQuantity, quantityAfter: newQuantity, sourceType: "adjustment", sourceDocument: item.id});
       return { success: true, newQuantity, movementId };
-    });
+    }));
   }),
 
   stockCount: protectedProcedure.use(requirePermission("inventoryManage")).input(z.object({
     id: z.string(),
     physicalQuantity: nonNegativeQuantity,
-    countDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    countDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
+    requestId: operationRequestId.optional(),
     notes: z.string().max(500).optional(),
     operation: z.enum(["count", "damage", "loss"]).default("count"),
     expectedQuantity: nonNegativeQuantity.optional(),
   }).superRefine((input, refinement) => {
     if (input.operation !== "count" && input.expectedQuantity === undefined) refinement.addIssue({ code: z.ZodIssueCode.custom, path: ["expectedQuantity"], message: "كمية النظام المتوقعة مطلوبة للتلف أو الفقد / Expected quantity is required for damage or loss" });
   })).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => inventoryOperation(tx, ctx.user, "inventory.stockCount", input, async () => {
+      await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: input.countDate, executor: tx});
       const [item] = await tx.select().from(schema.inventory).where(and(
         eq(schema.inventory.id, input.id),
         eq(schema.inventory.storeId, ctx.user.storeId),
@@ -476,17 +540,35 @@ export const inventoryRouter = router({
       )).limit(1).for("update");
       if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "الصنف غير موجود أو ليس متاحاً للجرد في متجرك" });
       const { recordedQuantity, difference } = validateInventoryCount(item, input.physicalQuantity, input.operation, input.notes, input.expectedQuantity);
+      assertCountPosition(item, input.physicalQuantity);
       const operationNote = input.operation === "count" ? input.notes : `${input.operation === "damage" ? "تلف / Damage" : "فقد / Loss"}: ${input.notes!.trim()}`;
-      await tx.update(schema.inventory).set({ quantity: input.physicalQuantity }).where(and(eq(schema.inventory.id, item.id), eq(schema.inventory.storeId, ctx.user.storeId)));
+      // A no-op count does not depend on changed-row vs matched-row driver flags.
+      if (difference !== 0) assertStockRowChanged(await tx.update(schema.inventory).set({ quantity: input.physicalQuantity }).where(and(eq(schema.inventory.id, item.id), eq(schema.inventory.storeId, ctx.user.storeId), eq(schema.inventory.quantity, recordedQuantity), eq(schema.inventory.status, "in_stock"))));
+      const countMovementId = nanoid();
       await tx.insert(schema.inventoryMovements).values({
-        id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: item.id,
+        id: countMovementId, storeId: ctx.user.storeId, inventoryItemId: item.id,
         movementType: "stock_count", quantity: difference, productName: item.name, productType: item.productType,
         imei: item.imei, source: "stock_count", destination: "inventory", referenceType: "stock_count", referenceId: item.id,
         performedBy: ctx.user.name || ctx.user.userId, performedByUserId: ctx.user.userId, notes: formatStockCountNote({ physicalQuantity: input.physicalQuantity, recordedQuantity, difference, notes: operationNote }),
         movementDate: input.countDate,
       });
+      await postInventoryLedger(tx, {actor: ctx.user, item, postingId: countMovementId, eventType: input.operation, quantityBefore: recordedQuantity, quantityAfter: input.physicalQuantity, sourceType: "stock_count", sourceDocument: item.id, date: input.countDate, notes: operationNote});
       return { success: true, itemId: item.id, recordedQuantity, physicalQuantity: input.physicalQuantity, difference };
-    });
+    }));
+  }),
+
+  writeOff: protectedProcedure.use(requirePermission("inventoryManage")).input(z.object({
+    id: z.string().min(1), requestId: operationRequestId.optional(),
+    reason: z.string().trim().min(5).max(500), kind: z.enum(["loss", "permanent_damage"]),
+    businessDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
+    confirmPermanent: z.literal(true), financialTreatment: z.literal("stock_only_pending_accounting_review"),
+  })).mutation(async ({ input, ctx }) => {
+    if (!["store_admin", "admin", "root"].includes(ctx.user.role)) throw new TRPCError({code:"FORBIDDEN", message:"شطب الجهاز يتطلب اعتماد مالك المتجر"});
+    return db.transaction(async tx => inventoryOperation(tx, ctx.user, "inventory.writeOff", input, async () => {
+      await assertAccountingPeriodOpen({storeId: ctx.user.storeId, effectiveDate: input.businessDate, executor: tx});
+      const result=await writeOffStock(tx,ctx.user,{...input,inventoryId:input.id});
+      return {...result,success:true,itemId:result.inventoryId};
+    }));
   }),
 
   // Advisory only: the deletion transaction repeats these guards under its store lock.
@@ -522,6 +604,8 @@ export const inventoryRouter = router({
       )).limit(1).for("update");
       if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "عنصر المخزون غير موجود في متجرك أو محمي بارتباط بيع أو قطع صيانة / Item not found or protected by sale/maintenance-part history" });
 
+      if (["written_off","voided","returned","used"].includes(item.status)) throw new TRPCError({code:"PRECONDITION_FAILED",message:"تصرف نهائي محفوظ للتاريخ؛ لا يمكن حذفه"});
+
       // Purchases are historical financial records, not disposable stock. This also
       // protects customer purchases and legacy links whose purchase row is missing.
       // Check the locked row before any trash, maintenance, or movement mutation.
@@ -535,8 +619,25 @@ export const inventoryRouter = router({
       if (typeof request !== "string" && item.quantity !== request.expectedQuantity) {
         throw new TRPCError({code:"CONFLICT", message:"تغيّرت كمية الصنف. راجع الكمية الجديدة قبل التأكيد / Quantity changed. Check the new quantity before confirming"});
       }
+      const [durableHistory] = await tx.select({id: rem24InventoryLedger.id}).from(rem24InventoryLedger).where(and(eq(rem24InventoryLedger.storeId, ctx.user.storeId), eq(rem24InventoryLedger.inventoryIdentity, `inventory:${item.id}`))).limit(1);
+      // A durable posting keeps the identity and snapshots even when a genuinely unlinked operational row is archived below.
       const protectedReason = inventoryDeleteReason(item);
       if (protectedReason) throw new TRPCError({ code: "PRECONDITION_FAILED", message: protectedReason === "sale" ? "الصنف مرتبط بسجل بيع؛ استخدم سجل البيع أو الإرجاع الموثق / Sale-linked stock cannot be deleted" : "الصنف محجوز؛ راجع طلبات الصيانة قبل الحذف / Reserved stock cannot be deleted" });
+
+      const [approvedOpening]=v2Enabled(ctx.user.storeId,'stock')?await tx.select({id:stockOpenings.id}).from(stockOpenings).where(and(eq(stockOpenings.storeId,ctx.user.storeId),eq(stockOpenings.identity,`inventory:${item.id}`))).limit(1):[];
+      if (durableHistory || approvedOpening) {
+        // Historical identities never enter the destructive trash/maintenance cleanup below.
+        if (item.status==='archived') throw new TRPCError({code:'CONFLICT',message:'الهوية مؤرشفة بالفعل؛ لا تكرر إخراج المخزون'});
+        if (item.status==='in_maintenance'||item.itemStatus==='in_maintenance') throw new TRPCError({code:'PRECONDITION_FAILED',message:'أعد الجهاز من الصيانة قبل أرشفة هويته'});
+        const [activeRepair]=await tx.select({id:schema.maintenance.id}).from(schema.maintenance).where(and(eq(schema.maintenance.storeId,ctx.user.storeId),eq(schema.maintenance.inventoryId,item.id),sql`${schema.maintenance.status} NOT IN ('completed','cancelled')`)).limit(1).for('update');
+        if(activeRepair)throw new TRPCError({code:'PRECONDITION_FAILED',message:'صيانة نشطة للهوية؛ لا يمكن أرشفتها قبل استعادة الحيازة'});
+        await assertAccountingPeriodOpen({storeId:ctx.user.storeId,effectiveDate:businessDate(),executor:tx});
+        const state=stockState(item);
+        const after={...item,status:'archived',reservedQuantity:0};
+        await postInventoryMovement(tx,{actor:ctx.user,item,after,movementType:'out',quantityBefore:state.physical,quantityAfter:0,ownershipDelta:-state.owned,physicalDelta:-state.physical,reservationDelta:-state.reserved,valuationDeltaDinar:-Number(state.value),maintenanceDeltaDinar:-Number(state.maintenance),sourceType:'inventory_archive',sourceDocument:item.id,notes:'أرشفة مع حفظ الهوية وجميع المستندات؛ ليست مصروف شطب معتمداً'});
+        assertStockRowChanged(await tx.update(schema.inventory).set({status:'archived',reservedQuantity:0}).where(and(eq(schema.inventory.id,item.id),eq(schema.inventory.storeId,ctx.user.storeId),eq(schema.inventory.status,item.status))));
+        return {success:true,archived:true,identity:`inventory:${item.id}`,financialTreatment:'stock_only_pending_accounting_review'};
+      }
 
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       // Genuinely unlinked devices may still have internal maintenance to archive.
@@ -573,6 +674,7 @@ export const inventoryRouter = router({
       // Fixed lock order across concurrent deletes that share spare-part stock; every quantity is validated before the first write.
       const orderedParts = [...relatedParts].sort((a, b) => (a.inventoryId < b.inventoryId ? -1 : a.inventoryId > b.inventoryId ? 1 : (a.id < b.id ? -1 : 1)));
       const returnTotals = new Map<string, number>();
+      const plan: Array<{part: typeof orderedParts[number]; parent: typeof relatedMaintenance[number]; partInventory: typeof schema.inventory.$inferSelect; before: number}> = [];
       for (const part of orderedParts) {
         const parent = relatedMaintenance.find((record) => record.id === part.maintenanceId);
         if (!parent || parent.status === "completed" || part.inventoryId === item.id) continue;
@@ -584,17 +686,23 @@ export const inventoryRouter = router({
           eq(schema.inventory.storeId, ctx.user.storeId),
         )).limit(1).for("update");
         if (!partInventory) { skippedParts.push({ partId: part.id }); continue; }
+        if (partInventory.productType !== "spare_part" || partInventory.imei || !["in_stock","used","sold"].includes(partInventory.status) || partInventory.saleId || ["in_maintenance","needs_maintenance"].includes(partInventory.itemStatus || "")) throw new TRPCError({code:"CONFLICT",message:"هوية أو حيازة قطعة الصيانة تغيرت؛ لا تعِد وحدات إلى صنف آخر"});
+        assertCountPosition(partInventory, Number(partInventory.quantity));
+        if (!Number.isSafeInteger(part.costDinar) || part.costDinar < 0) throw new TRPCError({code:"PRECONDITION_FAILED",message:"لقطة كلفة القطعة مفقودة أو غير صالحة؛ لا تستخدم سعر اليوم"});
         const total = (returnTotals.get(partInventory.id) || 0) + part.quantity;
         if (!Number.isSafeInteger(Number(partInventory.quantity)) || Number(partInventory.quantity) < 0 || Number(partInventory.quantity) + total > 2147483647) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "كمية قطعة الغيار المخزنة لا تسمح بإعادة القطع؛ راجع المخزون قبل حذف الجهاز" });
         }
         returnTotals.set(partInventory.id, total);
-        await tx.update(schema.inventory).set({
+        plan.push({part, parent, partInventory, before: Number(partInventory.quantity) + (total - part.quantity)});
+      }
+      for (const {part, parent, partInventory, before} of plan) {
+        assertStockRowChanged(await tx.update(schema.inventory).set({
           quantity: sql`${schema.inventory.quantity} + ${part.quantity}`,
           status: "in_stock",
-        }).where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
+        }).where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId), eq(schema.inventory.quantity, before))));
         const cleanupMovementId = nanoid();
-        await tx.insert(schema.inventoryMovements).values({
+        await postStockWriterMovement(tx, { actor:ctx.user,item:partInventory,quantityBefore:before,quantityAfter:before+part.quantity,unitCostDinar:part.costDinar, movement: {
           id: cleanupMovementId, storeId: ctx.user.storeId, inventoryItemId: partInventory.id,
           movementType: "in", quantity: part.quantity, productName: partInventory.name,
           productType: partInventory.productType, imei: partInventory.imei, source: "maintenance",
@@ -603,9 +711,10 @@ export const inventoryRouter = router({
           performedByEmployeeId: attribution.employeeId,
           notes: `استعادة قطعة بسبب حذف الجهاز المرتبط بالصيانة ${parent.id}`,
           movementDate: businessDate(),
-        });
+        } });
         returnedParts.push({ partId: part.id, inventoryId: partInventory.id, quantity: part.quantity, movementId: cleanupMovementId });
       }
+      if (durableHistory) await postInventoryMovement(tx, {actor:ctx.user,item,movementType:"out",quantityBefore:inventoryPhysicalQuantity(item),quantityAfter:0,sourceType:"inventory_archive",sourceDocument:item.id,notes:"أرشفة صف غير مرتبط؛ تحفظ الهوية واللقطة في دفتر دائم. الاستعادة تتطلب حركة عكس موثقة."});
       const trashId = nanoid();
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + 30);
@@ -633,6 +742,7 @@ export const inventoryRouter = router({
           eq(schema.inventoryMovements.storeId, ctx.user.storeId),
           inArray(schema.inventoryMovements.referenceId, maintenanceIds),
           eq(schema.inventoryMovements.referenceType, "maintenance"),
+          sql`NOT EXISTS (SELECT 1 FROM xm_inventory_ledger AS posted WHERE posted.store_id = ${ctx.user.storeId} AND posted.posting_id = ${schema.inventoryMovements.id})`,
         ));
         await tx.delete(schema.maintenanceParts).where(inArray(schema.maintenanceParts.maintenanceId, maintenanceIds));
         await tx.delete(schema.maintenance).where(and(
@@ -643,8 +753,9 @@ export const inventoryRouter = router({
       await tx.update(schema.inventoryMovements).set({ inventoryItemId: null }).where(and(
         eq(schema.inventoryMovements.storeId, ctx.user.storeId),
         eq(schema.inventoryMovements.inventoryItemId, item.id),
+        sql`NOT EXISTS (SELECT 1 FROM xm_inventory_ledger AS posted WHERE posted.store_id = ${ctx.user.storeId} AND posted.posting_id = ${schema.inventoryMovements.id})`,
       ));
-      await tx.delete(schema.inventory).where(and(eq(schema.inventory.id, input), eq(schema.inventory.storeId, ctx.user.storeId)));
+      assertStockRowChanged(await tx.delete(schema.inventory).where(and(eq(schema.inventory.id, input), eq(schema.inventory.storeId, ctx.user.storeId))));
       return { success: true };
     });
   }),

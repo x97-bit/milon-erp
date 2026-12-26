@@ -261,7 +261,7 @@ describe.skipIf(!localFixture)("customer directory on explicitly disposable loop
     expect(next.items).toHaveLength(6);
     expect(next).toMatchObject({ exactNameCount: 25, hasMore: false });
     expect(new Set([...page.items, ...next.items].map(row => row.id)).size).toBe(26);
-    expect(await caller.search({ query: "محمد سالم", offset: 100 })).toEqual({ items: [], exactNameCount: 25, hasMore: false });
+    expect(await caller.search({ query: "محمد سالم", offset: 100 })).toEqual({ items: [], exactNameCount: 25, hasMore: false, unlinkedHasMore: false });
   });
   it("names, Iraqi phone forms and full readable codes can be searched without store leakage", async () => {
     const a = customerDirectoryRouter.createCaller(context(A));
@@ -290,7 +290,7 @@ describe.skipIf(!localFixture)("customer directory on explicitly disposable loop
     ]);
     expect((await caller.search({ query: "%" })).items).toEqual([]);
     expect((await caller.search({ query: "' OR 1=1 --" })).items).toEqual([]);
-    expect(await caller.search({ query: "   " })).toEqual({ items: [], exactNameCount: 0, hasMore: false });
+    expect(await caller.search({ query: "   " })).toEqual({ items: [], exactNameCount: 0, hasMore: false, unlinkedHasMore: false });
   });
   it("turning OFF after populated fixtures prevents all customer table reads/writes", async () => {
     vi.stubEnv("MILON_CUSTOMER_DIRECTORY_ENABLED", "0");

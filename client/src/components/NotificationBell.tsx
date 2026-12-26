@@ -1,7 +1,7 @@
 import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import "@/styles/notification-center.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -23,13 +23,14 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspaceHref } from "@/lib/workspaceHistory";
 import { confirmWorkspaceLeave } from "@/lib/navigationLeaveGuard";
 import { internalWorkspaceHref } from "@/lib/workspaceNavigation";
+import { supportTicketNotificationHref } from "@/components/support/SupportNotificationLink";
 import { useWorkspaceLanguage, type WorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import {
   HRNotificationDetailDialog,
@@ -44,6 +45,8 @@ interface StoreNotification {
   message: string | null;
   isRead: boolean;
   actionUrl: string | null;
+  relatedEntityId?: string | null;
+  relatedEntityType?: string | null;
   priority: string;
   createdAt: string | Date;
 }
@@ -107,6 +110,13 @@ function timeAgo(value: string | Date, language: WorkspaceLanguage = "ar") {
   if (diffHours < 24) return language === "en" ? `${diffHours}h ago` : `منذ ${diffHours} س`;
   const diffDays = Math.floor(diffHours / 24);
   return language === "en" ? `${diffDays}d ago` : `منذ ${diffDays} ي`;
+}
+
+function NotificationPanel({ panelRef, ...props }: Omit<ComponentProps<typeof motion.div>, "ref"> & { panelRef: RefObject<HTMLDivElement | null> }) {
+  const isPresent = useIsPresent();
+  // AnimatePresence retains the last open element's props during its fade.
+  // Presence must own exit accessibility, not that stale open render.
+  return <motion.div {...props} ref={panelRef} inert={!isPresent} aria-hidden={isPresent ? undefined : true} data-notification-panel={isPresent ? "open" : "closed"} />;
 }
 
 export function NotificationBell({ collapsed = false, position = "sidebar" }: { collapsed?: boolean; position?: "sidebar" | "header" }) {
@@ -268,8 +278,6 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
   }, [open]);
 
   useLayoutEffect(() => {
-    // Exiting controls must not remain in the tab order during the short fade.
-    panelRef.current?.toggleAttribute("inert", !open);
     const previous = lastPanelFocus.current;
     if (!open || !previous || previous.isConnected) return;
     if (document.activeElement !== document.body && document.activeElement !== previous) return;
@@ -315,7 +323,10 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
   };
 
   const openFeedItem = (entry: FeedItem, keyboardActivation = false) => {
-    const destination = entry.source === "store" && entry.item.actionUrl ? internalWorkspaceHref(entry.item.actionUrl) : null;
+    const actionUrl = entry.source === "store"
+      ? supportTicketNotificationHref(entry.item) ?? entry.item.actionUrl
+      : null;
+    const destination = actionUrl ? internalWorkspaceHref(actionUrl) : null;
     // These feed rows are buttons, not native anchors. Check before either
     // route navigation or marking read when the user chooses to stay.
     if (destination && !confirmWorkspaceLeave(currentHref, destination)) return;
@@ -328,10 +339,9 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
       setSelectedHr(entry.item);
       return;
     }
-    const notification = entry.item;
-    if (notification.actionUrl) {
+    if (actionUrl) {
       focusDestinationOnNavigate.current = keyboardActivation && destination !== currentHref && !!panelRef.current?.contains(document.activeElement);
-      if (destination !== currentHref) navigate(notification.actionUrl);
+      if (destination !== currentHref) navigate(actionUrl);
       setOpen(false);
       if (destination === currentHref) triggerRef.current?.focus({ preventScroll: true });
     }
@@ -386,14 +396,13 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
 
       <AnimatePresence>
         {open && (
-          <motion.div
-            ref={panelRef}
+          <NotificationPanel
+            panelRef={panelRef}
             initial={{ opacity: reducedMotion ? 1 : 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reducedMotion ? 0 : 0.13 }}
             id="milon-notification-panel"
-            data-notification-panel={open ? "open" : "closed"}
             role="region"
             aria-label={text("قائمة الإشعارات", "Notification list")}
             className={`xm-notice-panel ${position === "header" ? "absolute inset-x-3 top-full mt-2 sm:inset-x-auto sm:left-0 text-start" : "absolute bottom-full mb-2 left-0"} z-50 sm:w-[420px] overflow-hidden rounded-2xl`}
@@ -486,7 +495,7 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
                     const Icon = TYPE_ICON[notification.type] || Bell;
                     const priority = entry.source === "store" ? priorityOf(entry.item.priority) : undefined;
                     const priorityLabel = priority ? text(PRIORITY_LABELS[priority].ar, PRIORITY_LABELS[priority].en) : null;
-                    const hasTarget = entry.source === "hr" || Boolean(entry.item.actionUrl);
+                    const hasTarget = entry.source === "hr" || Boolean(supportTicketNotificationHref(entry.item) ?? entry.item.actionUrl);
                     const descriptionId = `milon-notice-${position}-description-${index}`;
                     return (
                       <li key={`${entry.source}-${notification.id}`}>
@@ -529,7 +538,7 @@ export function NotificationBell({ collapsed = false, position = "sidebar" }: { 
                 </ul>
               )}
             </div>
-          </motion.div>
+          </NotificationPanel>
         )}
       </AnimatePresence>
 

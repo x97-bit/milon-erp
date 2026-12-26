@@ -5,6 +5,9 @@ import { randomUUID } from "crypto";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission, userHasPermission } from "./permissionMiddleware";
 import { notificationAudienceCondition } from "./notificationAudience";
+import { MAX_NOTIFICATION_THRESHOLD, notificationThresholds } from "./notificationPolicy";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { TRPCError } from "@trpc/server";
 // ============ HELPER: Create a notification ============
 export async function createStoreNotification(opts: {
   storeId: string;
@@ -17,9 +20,9 @@ export async function createStoreNotification(opts: {
   relatedEntityType?: string;
   actionUrl?: string;
   priority?: "low" | "normal" | "high" | "urgent";
-}) {
+}, executor: Pick<typeof db, "insert"> = db) {
   const id = randomUUID();
-  await db.insert(schema.storeNotifications).values({
+  await executor.insert(schema.storeNotifications).values({
     id,
     storeId: opts.storeId,
     recipientId: opts.recipientId || null,
@@ -36,8 +39,8 @@ export async function createStoreNotification(opts: {
 }
 
 // ============ HELPER: Check if notification type is enabled ============
-export async function isNotificationEnabled(storeId: string, type: string): Promise<boolean> {
-  const [prefs] = await db.select()
+export async function isNotificationEnabled(storeId: string, type: string, executor: Pick<typeof db, "select"> = db): Promise<boolean> {
+  const [prefs] = await executor.select()
     .from(schema.notificationPreferences)
     .where(eq(schema.notificationPreferences.storeId, storeId))
     .limit(1);
@@ -67,26 +70,13 @@ export async function isNotificationEnabled(storeId: string, type: string): Prom
 }
 
 // ============ HELPER: Get notification preferences with thresholds ============
-export async function getNotificationPreferences(storeId: string) {
-  const [prefs] = await db.select()
+export async function getNotificationPreferences(storeId: string, executor: Pick<typeof db, "select"> = db) {
+  const [prefs] = await executor.select()
     .from(schema.notificationPreferences)
     .where(eq(schema.notificationPreferences.storeId, storeId))
     .limit(1);
 
-  if (!prefs) {
-    // Return defaults
-    return {
-      lowStockThreshold: 5,
-      installmentOverdueDays: 1,
-      debtOverdueDays: 7,
-    };
-  }
-
-  return {
-    lowStockThreshold: prefs.lowStockThreshold,
-    installmentOverdueDays: prefs.installmentOverdueDays,
-    debtOverdueDays: prefs.debtOverdueDays,
-  };
+  return notificationThresholds(prefs);
 }
 
 export const notificationRouter = router({
@@ -254,9 +244,7 @@ export const notificationRouter = router({
         supportReply: true,
         dailySummary: true,
         hrNotifications: true,
-        lowStockThreshold: 5,
-        installmentOverdueDays: 1,
-        debtOverdueDays: 7,
+        ...notificationThresholds(),
       };
     }
 
@@ -270,14 +258,13 @@ export const notificationRouter = router({
       supportReply: prefs.supportReply,
       dailySummary: prefs.dailySummary,
       hrNotifications: prefs.hrNotifications,
-      lowStockThreshold: prefs.lowStockThreshold,
-      installmentOverdueDays: prefs.installmentOverdueDays,
-      debtOverdueDays: prefs.debtOverdueDays,
+      ...notificationThresholds(prefs),
     };
   }),
 
   // ============ UPDATE PREFERENCES ============
   updatePreferences: protectedProcedure.use(requirePermission("settingsAccess")).input(z.object({
+    requestId: operationRequestId.optional(),
     installmentOverdue: z.boolean().optional(),
     lowStock: z.boolean().optional(),
     warrantyExpiring: z.boolean().optional(),
@@ -287,45 +274,55 @@ export const notificationRouter = router({
     supportReply: z.boolean().optional(),
     dailySummary: z.boolean().optional(),
     hrNotifications: z.boolean().optional(),
-    lowStockThreshold: z.number().min(1).optional(),
-    installmentOverdueDays: z.number().min(1).optional(),
-    debtOverdueDays: z.number().min(1).optional(),
+    lowStockThreshold: z.number().int().min(0).max(MAX_NOTIFICATION_THRESHOLD).optional(),
+    installmentOverdueDays: z.number().int().min(0).max(MAX_NOTIFICATION_THRESHOLD).optional(),
+    debtOverdueDays: z.number().int().min(0).max(MAX_NOTIFICATION_THRESHOLD).optional(),
   })).mutation(async ({ ctx, input }) => {
     const storeId = ctx.user.storeId;
 
-    const [existing] = await db.select()
-      .from(schema.notificationPreferences)
-      .where(eq(schema.notificationPreferences.storeId, storeId))
-      .limit(1);
+    return db.transaction(async tx => withOperation(tx, ctx.user, "storeNotifications.updatePreferences", input, async () => {
+      // Serialize first-time creation with policy edits and the scheduled reader for this store.
+      const [store] = await tx.select({ id: schema.stores.id }).from(schema.stores)
+        .where(eq(schema.stores.id, storeId)).limit(1).for("update");
+      if (!store) throw new TRPCError({ code: "NOT_FOUND", message: "المتجر غير موجود" });
+      const [existing] = await tx.select()
+        .from(schema.notificationPreferences)
+        .where(eq(schema.notificationPreferences.storeId, storeId))
+        .limit(1);
 
-    if (existing) {
-      // Update existing
-      const updateData: any = {};
-      if (input.installmentOverdue !== undefined) updateData.installmentOverdue = input.installmentOverdue;
-      if (input.lowStock !== undefined) updateData.lowStock = input.lowStock;
-      if (input.warrantyExpiring !== undefined) updateData.warrantyExpiring = input.warrantyExpiring;
-      if (input.maintenanceReady !== undefined) updateData.maintenanceReady = input.maintenanceReady;
-      if (input.debtOverdue !== undefined) updateData.debtOverdue = input.debtOverdue;
-      if (input.subscriptionExpiring !== undefined) updateData.subscriptionExpiring = input.subscriptionExpiring;
-      if (input.supportReply !== undefined) updateData.supportReply = input.supportReply;
-      if (input.dailySummary !== undefined) updateData.dailySummary = input.dailySummary;
-      if (input.hrNotifications !== undefined) updateData.hrNotifications = input.hrNotifications;
-      if (input.lowStockThreshold !== undefined) updateData.lowStockThreshold = input.lowStockThreshold;
-      if (input.installmentOverdueDays !== undefined) updateData.installmentOverdueDays = input.installmentOverdueDays;
-      if (input.debtOverdueDays !== undefined) updateData.debtOverdueDays = input.debtOverdueDays;
+      if (existing) {
+        // Update existing
+        const updateData: any = {};
+        if (input.installmentOverdue !== undefined) updateData.installmentOverdue = input.installmentOverdue;
+        if (input.lowStock !== undefined) updateData.lowStock = input.lowStock;
+        if (input.warrantyExpiring !== undefined) updateData.warrantyExpiring = input.warrantyExpiring;
+        if (input.maintenanceReady !== undefined) updateData.maintenanceReady = input.maintenanceReady;
+        if (input.debtOverdue !== undefined) updateData.debtOverdue = input.debtOverdue;
+        if (input.subscriptionExpiring !== undefined) updateData.subscriptionExpiring = input.subscriptionExpiring;
+        if (input.supportReply !== undefined) updateData.supportReply = input.supportReply;
+        if (input.dailySummary !== undefined) updateData.dailySummary = input.dailySummary;
+        if (input.hrNotifications !== undefined) updateData.hrNotifications = input.hrNotifications;
+        if (input.lowStockThreshold !== undefined) updateData.lowStockThreshold = input.lowStockThreshold;
+        if (input.installmentOverdueDays !== undefined) updateData.installmentOverdueDays = input.installmentOverdueDays;
+        if (input.debtOverdueDays !== undefined) updateData.debtOverdueDays = input.debtOverdueDays;
 
-      await db.update(schema.notificationPreferences)
-        .set(updateData)
-        .where(eq(schema.notificationPreferences.id, existing.id));
-    } else {
-      // Create new
-      await db.insert(schema.notificationPreferences).values({
-        id: randomUUID(),
-        storeId,
-        ...input,
-      } as any);
-    }
+        await tx.update(schema.notificationPreferences)
+          .set(updateData)
+          .where(and(
+            eq(schema.notificationPreferences.id, existing.id),
+            eq(schema.notificationPreferences.storeId, storeId),
+          ));
+      } else {
+        // Create new
+        const { requestId: _requestId, ...preferences } = input;
+        await tx.insert(schema.notificationPreferences).values({
+          id: randomUUID(),
+          storeId,
+          ...preferences,
+        } as any);
+      }
 
-    return { success: true };
+      return { success: true };
+    }));
   }),
 });

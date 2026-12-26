@@ -45,7 +45,9 @@
  * network traffic the bubble makes.
  */
 
-import { isBoosthisDisabled, readFlagValue } from "./runtimeFlags";
+import { isBoosthisDisabled } from "./runtimeFlags";
+import { resolveBubbleVisibility } from "./bubbleVisibility";
+export { resolveBubbleVisibility } from "./bubbleVisibility";
 import { summary } from "./samples";
 import { capturePerfSnapshot } from "./snapshot";
 import {
@@ -174,36 +176,6 @@ export function computeControlRowSlots(
   return out;
 }
 
-const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
-const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
-
-type BubbleFlag =
-  | "BOOSTHIS_BUBBLE"
-  | "BOOSTHIS_NO_BUBBLE"
-  | "BOOSTHIS_FORCE_BUBBLE";
-
-/** Read exactly the named bubble flag through the shared flag reader — env
- *  var (Node/SSR), then `globalThis.NAME`, then `globalThis.__NAME__`. A page
- *  cannot set an environment variable, so the global spellings are the only
- *  ones a real browser install can use. */
-function readBubbleFlag(name: BubbleFlag): string | boolean | undefined {
-  return readFlagValue(name);
-}
-
-function parseBubbleDirective(raw: string | boolean | undefined): boolean | undefined {
-  if (raw === undefined) return undefined;
-  if (typeof raw === "boolean") return raw;
-  const value = raw.trim().toLowerCase();
-  if (TRUE_VALUES.has(value)) return true;
-  if (FALSE_VALUES.has(value)) return false;
-  return undefined;
-}
-
-function isTruthyAlias(raw: string | boolean | undefined): boolean {
-  if (typeof raw === "boolean") return raw;
-  return typeof raw === "string" && TRUE_VALUES.has(raw.trim().toLowerCase());
-}
-
 /** Dev-looking host? True for localhost / loopback / *.local / *.replit.dev.
  *  NOTE: the bubble no longer keys its default visibility off this helper (the
  *  default is now visible everywhere); it stays part of the public API for
@@ -225,30 +197,6 @@ export function isDevHost(hostname?: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Resolve whether the bubble should render right now. */
-export function resolveBubbleVisibility(option?: boolean): boolean {
-  // The absolute stop has its own fail-closed guard.
-  try {
-    if (isBoosthisDisabled()) return false;
-  } catch {
-    return false;
-  }
-
-  // Ordinary read failures are fail-open: they cannot silently hide the badge.
-  try {
-    const directive = parseBubbleDirective(readBubbleFlag("BOOSTHIS_BUBBLE"));
-    if (directive !== undefined) return directive;
-    if (isTruthyAlias(readBubbleFlag("BOOSTHIS_NO_BUBBLE"))) return false;
-    if (isTruthyAlias(readBubbleFlag("BOOSTHIS_FORCE_BUBBLE"))) return true;
-    if (option !== undefined) return option;
-  } catch {
-    return true;
-  }
-  // Default TRUE — visible on live/published sites too. An install that shows
-  // nothing in production reads as broken; hiding is an explicit opt-out.
-  return true;
 }
 
 /** Compute the display-only composite: weighted linear scores of the rated

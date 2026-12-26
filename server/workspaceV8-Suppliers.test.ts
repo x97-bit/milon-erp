@@ -3,10 +3,17 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { observable } from "@trpc/server/observable";
+import { trpc } from "@/lib/trpc";
 
 const state = vi.hoisted(() => ({
   language: "ar",
   loading: false,
+  fetching: false,
+  readError: false,
+  saving: false,
+  permissions: { suppliersManage: true, purchasesView: true },
   suppliers: [
     {
       id: "supplier-a",
@@ -16,6 +23,7 @@ const state = vi.hoisted(() => ({
       address: "عنوان تجريبي",
       notes: "ملاحظات تجريبية",
       createdAt: "2026-11-21",
+      preferredCurrency: "IQD",
     },
   ],
   add: vi.fn(),
@@ -25,11 +33,15 @@ const state = vi.hoisted(() => ({
   error: vi.fn(),
   fetch: vi.fn(),
 }));
-vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ permissions: { suppliersManage: true } }) }));
+vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ permissions: state.permissions }) }));
 vi.mock("@/hooks/useSuppliersStore", () => ({
   useSuppliersStore: () => ({
     suppliers: state.suppliers,
     isLoading: state.loading,
+    isFetching: state.fetching,
+    isError: state.readError,
+    isSaving: state.saving,
+    refetch: vi.fn(),
     addSupplier: state.add,
     updateSupplier: state.update,
     deleteSupplier: state.remove,
@@ -87,6 +99,9 @@ vi.mock("@/components/counter/CounterPage", () => ({
 import Suppliers from "@/pages/Suppliers";
 let root: Root;
 let container: HTMLDivElement;
+let queryClient: QueryClient;
+let rpcClient: ReturnType<typeof trpc.createClient>;
+let rpcCalls: string[];
 const input = (id: string) =>
   document.getElementById(`pearl05-supplier-${id}`) as HTMLInputElement;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
@@ -97,7 +112,11 @@ const button = (label: string) =>
 const labelledButton = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 async function render() {
-  await act(async () => root.render(createElement(Suppliers)));
+  await act(async () => root.render(createElement(trpc.Provider, {
+    client: rpcClient,
+    queryClient,
+    children: createElement(QueryClientProvider, { client: queryClient }, createElement(Suppliers)),
+  })));
 }
 async function click(node: HTMLButtonElement) {
   await act(async () => {
@@ -138,6 +157,11 @@ beforeEach(() => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   state.language = "ar";
   state.loading = false;
+  state.fetching = state.readError = state.saving = false;
+  state.permissions = { suppliersManage: true, purchasesView: true };
+  state.add.mockReset().mockResolvedValue({ id: "new-supplier" });
+  state.update.mockReset().mockResolvedValue({ id: "supplier-a" });
+  state.remove.mockReset().mockResolvedValue({ success: true });
   state.suppliers = [
     {
       id: "supplier-a",
@@ -147,17 +171,38 @@ beforeEach(() => {
       address: "عنوان تجريبي",
       notes: "ملاحظات تجريبية",
       createdAt: "2026-11-21",
+      preferredCurrency: "IQD",
     },
   ];
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  rpcCalls = [];
+  rpcClient = trpc.createClient({ links: [() => ({ op }) => observable(observer => {
+    rpcCalls.push(`${op.type}:${op.path}`);
+    if (op.type !== "query" || op.path !== "v2Capabilities" || op.input != null) {
+      observer.error(new Error("Unexpected supplier RPC in isolated test") as never);
+      return;
+    }
+    // Positive capability, but this role has no accountingView/suppliersView grant.
+    observer.next({ result: { data: ["advances"] } });
+    observer.complete();
+  })] });
 });
 afterEach(async () => {
-  await act(async () => root.unmount());
-  container.remove();
-  expect(state.fetch).not.toHaveBeenCalled();
-  vi.unstubAllGlobals();
+  try {
+    expect(container.hasChildNodes()).toBe(true);
+    expect(container.textContent).not.toContain("سلف المورد الحالية");
+    expect(container.textContent).not.toContain("Current supplier advances");
+    expect(rpcCalls).toEqual(["query:v2Capabilities"]);
+    expect(state.fetch).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    queryClient.clear();
+    container.remove();
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("Suppliers v8 narrow presentation and draft contracts", () => {
@@ -201,19 +246,33 @@ describe("Suppliers v8 narrow presentation and draft contracts", () => {
   it("keeps a locally rejected required-fields draft open without changing validation or sending a request", async () => {
     await render();
     await click(button("إضافة مورد"));
-    await type("name", "مسودة مورد");
+    await type("name", "   ");
     await type("notes", "تبقى بعد رفض الحقول المطلوبة");
     await submit();
     expect(dialog()).toBeTruthy();
-    expect(input("name").value).toBe("مسودة مورد");
+    expect(input("name").value).toBe("   ");
     expect(input("notes").value).toBe("تبقى بعد رفض الحقول المطلوبة");
     expect(state.error).toHaveBeenCalledWith("يرجى ملء الحقول المطلوبة");
     expect(state.add).not.toHaveBeenCalled();
     expect(state.update).not.toHaveBeenCalled();
     expect(state.success).not.toHaveBeenCalled();
     expect(input("name").required).toBe(true);
-    expect(input("phone").required).toBe(true);
+    // The current shared supplier schema permits an omitted phone, not an omitted name.
+    expect(input("phone").required).toBe(false);
     expect(input("email").type).toBe("email");
+  });
+
+  it("accepts a named supplier without an optional phone and keeps all other payload fields", async () => {
+    await render();
+    await click(button("إضافة مورد"));
+    await type("name", "مسودة مورد");
+    await type("notes", "الهاتف اختياري");
+    await submit();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.add).toHaveBeenCalledWith({ name: "مسودة مورد", phone: "", email: "", address: "", notes: "الهاتف اختياري", preferredCurrency: "USD" });
+    expect(state.error).not.toHaveBeenCalled();
+    expect(state.success).toHaveBeenCalledWith("تم إضافة المورد بنجاح");
+    expect(dialog()).toBeNull();
   });
 
   it("keeps the existing create and update payload shapes and protected field order", async () => {
@@ -236,8 +295,9 @@ describe("Suppliers v8 narrow presentation and draft contracts", () => {
     );
     await submit();
     expect(state.add).toHaveBeenCalledTimes(1);
-    expect(state.add).toHaveBeenCalledWith(payload);
+    expect(state.add).toHaveBeenCalledWith({ ...payload, preferredCurrency: "USD" });
     await click(labelledButton("تعديل المورد مورد تجريبي"));
+    expect((document.getElementById("pearl05-supplier-currency") as HTMLSelectElement).value).toBe("IQD");
     await type("notes", "ملاحظة معدّلة");
     await submit();
     expect(state.update).toHaveBeenCalledTimes(1);
@@ -247,8 +307,50 @@ describe("Suppliers v8 narrow presentation and draft contracts", () => {
       email: "supplier@example.test",
       address: "عنوان تجريبي",
       notes: "ملاحظة معدّلة",
+      preferredCurrency: "IQD",
     });
-    // Awaited server-result semantics are NOT claimed: the protected store exposes fire-and-forget mutations.
+    expect(state.success).toHaveBeenCalledWith("تم تحديث المورد بنجاح");
+    expect(dialog()).toBeNull();
+  });
+
+  it("preserves a rejected valid draft and retries the exact fields successfully without premature success", async () => {
+    state.add.mockRejectedValueOnce(new Error("تعذر حفظ المورد"));
+    await render();
+    await click(button("إضافة مورد"));
+    const payload = { name: "مورد كامل", phone: "+964 770 111 2222", email: "full@example.test", address: "بغداد", notes: "تبقى بعد فشل الحفظ" };
+    for (const [id, value] of Object.entries(payload)) await type(id, value);
+    await submit();
+    expect(dialog()).toBeTruthy();
+    for (const [id, value] of Object.entries(payload)) expect(input(id).value).toBe(value);
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.add).toHaveBeenLastCalledWith({ ...payload, preferredCurrency: "USD" });
+    expect(state.success).not.toHaveBeenCalled();
+    expect(state.error).toHaveBeenCalledWith("تعذر حفظ المورد");
+    await submit();
+    expect(state.add).toHaveBeenCalledTimes(2);
+    expect(state.add).toHaveBeenLastCalledWith({ ...payload, preferredCurrency: "USD" });
+    expect(state.success).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it("waits for a confirmed save, blocks duplicate submits and keeps the pending draft open", async () => {
+    let resolve!: (value: unknown) => void;
+    state.add.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await render();
+    await click(button("إضافة مورد"));
+    await type("name", "مورد قيد الحفظ");
+    await type("phone", "+964 770 111 2222");
+    await submit();
+    expect(dialog()).toBeTruthy();
+    expect(dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    expect(state.success).not.toHaveBeenCalled();
+    await submit();
+    await escape();
+    expect(dialog()).toBeTruthy();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    await act(async () => resolve({ id: "saved-supplier" }));
+    expect(dialog()).toBeNull();
+    expect(state.success).toHaveBeenCalledTimes(1);
   });
 
   it("uses the existing English locale, preserves the phone value and shows deletion identity without deleting on cancel", async () => {

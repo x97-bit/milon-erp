@@ -119,7 +119,7 @@ vi.mock("drizzle-orm", () => ({
   count: vi.fn(() => ({ type: "count" })),
 }));
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 vi.mock("./attendance/service", () => ({
   syncPayrollAttendance: attendanceMocks.syncPayrollAttendance,

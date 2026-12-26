@@ -15,9 +15,13 @@ const mocks = vi.hoisted(() => ({
   lockStoreFinance: vi.fn(async () => undefined),
 }));
 
-function selectChain(): any {
+function selectChain(fields?: {id?: unknown; saleItemId?: unknown}): any {
   const read: { table: unknown; predicate?: unknown; lock?: string } = { table: undefined };
   const consume = () => {
+    if (read.table === schema.warranties && fields?.id === schema.warranties.id && fields?.saleItemId === schema.warranties.saleItemId && read.lock === 'update') {
+      mocks.reads.push({ ...read });
+      return []; // No prior warranty reimbursement in these fixtures.
+    }
     if (!mocks.queue.length) throw new Error("Unexpected select: missing financial fixture");
     mocks.reads.push({ ...read });
     return mocks.queue.shift()!;
@@ -69,7 +73,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 // Keep both accounting guards and canonical date parsing real, including closed history.
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 
 const { returnsRouter, exchangesRouter } = await import("./returnsRouter");
 const { schema } = await import("./db");
@@ -105,8 +109,10 @@ function expectNoFinancialEffects() {
 
 // Each return reads its pending row, effective period, locked source rows,
 // historical period, prior item returns, complete invoice history, then receipts.
+// Posting evidence also captures warranty/account state before and after effects.
 function queueCashReturn(receipts: unknown[] = [receipt], inventory: unknown[] = [{ id: "inv-a", storeId: "store-a", status: "sold", purchaseId: null }]) {
-  queue([sale], [item], [pendingReturn], [], [sale], [item], [], [], [item], [], [], receipts, ...inventory.length ? [inventory] : []);
+  queue([sale], [item], [pendingReturn], [], [sale], [item], [], [], [item], [], [], receipts);
+  if (inventory.length) queue([], inventory, []);
 }
 
 describe("atomic returns and exchanges", () => {
@@ -164,6 +170,9 @@ describe("atomic returns and exchanges", () => {
     expect(mocks.set).toHaveBeenCalledWith(expect.objectContaining({ status: "returned", returnedQuantity: 1 }));
     expectFinanceLock();
     expectReceiptLock();
+    const posting = mocks.values.mock.calls.find(([value]) => value.postingJson)?.[0];
+    expect(posting).toMatchObject({ storeId: "store-a", returnId: pendingReturn.id });
+    expect(JSON.parse(posting.postingJson)).toMatchObject({ version: 1, amount: 50_000, quantity: 1, inventoryId: item.inventoryId, effects: result.effects });
   });
 
   it("rejects an exchange when the selected replacement is not available in the caller store", async () => {
@@ -212,7 +221,11 @@ describe("atomic returns and exchanges", () => {
     const installmentItem = { ...item, priceDinar: 40_000 };
     const installmentReturn = { ...pendingReturn, refundAmountDinar: 40_000 };
     const installment = { id: "inst-a", storeId: "store-a", currency: "IQD", status: "active", totalPrice: "40000", paidAmount: "0", remainingAmount: "40000", notes: null };
-    queue([installmentSale], [installmentItem], [installmentReturn], [], [installmentSale], [installmentItem], [], [], [installmentItem], [], [], [installment], [], [{ id: "inv-a", storeId: "store-a", purchaseId: null }], [installment]);
+    const settledInstallment = { ...installment, totalPrice: "0", remainingAmount: "0", status: "cancelled", nextPaymentDate: null };
+    const reversalCharge = { id: "return-charge", installmentId: installment.id, saleId: sale.id, returnId: installmentReturn.id, type: "return", amount: "-40000" };
+    queue([installmentSale], [installmentItem], [installmentReturn], [], [installmentSale], [installmentItem], [], [], [installmentItem], [], [], [installment], []);
+    queue([installment], [], [], [], [{ id: "inv-a", storeId: "store-a", purchaseId: null }], [installment]);
+    queue([settledInstallment], [], [reversalCharge], []);
     const caller = returnsRouter.createCaller(ownerContext);
     await expect(caller.create({ saleId: "sale-a", saleItemId: "item-a", returnDate: "2026-09-03", refundAmountDinar: 40_000, quantity: 1, status: "completed" })).resolves.toMatchObject({ status: "completed", effects: { cashRefund: 0, cashTransactionId: null, journalEntryId: "journal-return" } });
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ installmentId: "inst-a", type: "return", amount: "-40000", saleId: "sale-a", returnId: installmentReturn.id }));
@@ -221,6 +234,9 @@ describe("atomic returns and exchanges", () => {
     expect(mocks.journal).toHaveBeenCalledWith(expect.objectContaining({ creditAmountIQD: 40_000, referenceType: "return", entryDate: "2026-09-03" }));
     expectFinanceLock();
     expect(mocks.reads).toContainEqual(expect.objectContaining({ table: schema.installmentPayments, lock: "update" }));
+    const posting = mocks.values.mock.calls.find(([value]) => value.postingJson)?.[0];
+    expect(posting).toMatchObject({ storeId: "store-a", returnId: installmentReturn.id });
+    expect(JSON.parse(posting.postingJson)).toMatchObject({ before: { account: installment }, after: { account: settledInstallment }, charges: [reversalCharge], amount: 40_000, quantity: 1 });
   });
 
   it("rejects a return without sufficient receipts before stock or financial effects", async () => {

@@ -29,10 +29,11 @@ const state = vi.hoisted(() => ({
   addAccessoryStock: vi.fn(),
   createAccessorySale: vi.fn(),
   setLocation: vi.fn(),
+  reconcileAccessory: vi.fn(),
 }));
 
 vi.mock("@/hooks/usePermissions", () => ({
-  usePermissions: () => ({ permissions: state.permissions }),
+  usePermissions: () => ({ permissions: state.permissions, isAdmin: false }),
 }));
 vi.mock("@/hooks/useInventoryStore", () => ({
   useInventoryStore: () => ({
@@ -70,6 +71,7 @@ vi.mock("@/lib/trpc", () => ({
     accessories: {
       categories: { list: { useQuery: () => ({ data: [{ id: "cat-1", name: "Cases", nameAr: "أغلفة", icon: "package" }] }) } },
       inventory: {
+        reconcile: { useMutation: () => ({ mutate: state.reconcileAccessory, isPending: false }) },
         list: { useQuery: () => ({ data: state.accessories, isLoading: false, refetch: vi.fn() }) },
         stats: { useQuery: () => ({ data: { totalItems: 1, totalValue: 5_000, lowStockCount: 0, outOfStockCount: 0 } }) },
         lowStock: { useQuery: () => ({ data: [] }) },
@@ -116,12 +118,14 @@ beforeEach(() => {
     stockCount: vi.fn(), addItem: vi.fn(), addItems: vi.fn(), updateItem: vi.fn(), updateItemWithSync: vi.fn(),
     deleteInventoryItem: vi.fn(), createAccessory: vi.fn(), updateAccessory: vi.fn(), deleteAccessory: vi.fn(),
     addAccessoryStock: vi.fn(), createAccessorySale: vi.fn(), setLocation: vi.fn(),
+    reconcileAccessory: vi.fn(),
   });
   setPermissions({});
 });
 
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
+  expect(state.reconcileAccessory).not.toHaveBeenCalled();
   container?.remove();
   document.querySelectorAll("[data-radix-popper-content-wrapper]").forEach((node) => node.remove());
   root = undefined;

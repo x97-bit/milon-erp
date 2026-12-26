@@ -1,3 +1,9 @@
+import { useV4containerInventoryImport } from "@/hooks/v4containerInventoryImport";
+import { useV4containerInventorySubmission } from "@/hooks/v4containerInventorySubmission";
+import { useV5containerInventoryForm } from "@/hooks/v5containerInventoryForm";
+import { useFrontSubmissionLock } from "@/hooks/useFrontSubmissionLock";
+import { InventoryMaintenanceDialog } from "@/components/v4containerInventoryMaintenance";
+import DevelopmentPanels from "@/components/v2/DevelopmentPanels";
 import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 /*
@@ -6,7 +12,7 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  * Supports: phone, accessory, spare_part, other
  */
 
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import { InventoryDeleteDialog } from "@/components/inventory/InventoryDeleteDialog";
 import { StockDialog } from "@/components/inventory/StockDialog";
 import { canOfferInventoryMaintenance } from "@/lib/stockNavigation";
@@ -87,7 +93,7 @@ import {
 import { useInventoryStore } from "@/hooks/useInventoryStore";
 import { useSuppliersStore } from "@/hooks/useSuppliersStore";
 import { usePermissions } from "@/hooks/usePermissions";
-import { InventoryItem, NewInventoryItem } from "@/types/inventory";
+import { InventoryItem } from "@/types/inventory";
 import { BarcodeScanInput } from "@/components/BarcodeScanInput";
 import { Link } from "wouter";
 import { playSuccessSound } from "@/lib/scanSounds";
@@ -103,12 +109,6 @@ import {
   CounterPanel,
   CounterToolbar,
 } from "@/components/counter/CounterPage";
-import {
-  addWorksheetFromRows,
-  createExcelWorkbook,
-  downloadExcelWorkbook,
-  worksheetToObjectRows,
-} from "@/utils/excelWorkbook";
 import { businessDate } from "@shared/businessDate";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { ExistingStockDialog } from "@/components/inventory/ExistingStockDialog";
@@ -196,183 +196,11 @@ function InventoryMaintenanceRowActions({
   );
 }
 
-// Mounted only for a selected, purchase-linked phone. The native procedure owns
-// store scoping, permission enforcement, and the atomic maintenance transition.
-function InventoryMaintenanceDialog({
-  purchaseId,
-  canSend,
-  onClose,
-}: {
-  purchaseId: string;
-  canSend: boolean;
-  onClose: () => void;
-}) {
-  const uiCopy = useDisplayCopy();
-  const { text } = useWorkspaceLanguage();
-  const utils = trpc.useUtils();
-  const sendToMaintenance =
-    trpc.supplierPurchases.sendToMaintenance.useMutation();
-  const maintenanceOpenerRef = useRef<HTMLElement | null>(null);
-  const inFlight = useRef(false);
-  const [isSending, setIsSending] = useState(false);
-  const [maintenanceForm, setMaintenanceForm] = useState({
-    description: "",
-    technicianName: "",
-  });
-  const isBusy = isSending || sendToMaintenance.isPending;
-
-  const handleSend = async () => {
-    if (!canSend) {
-      toast.error(
-        uiCopy("يتطلب إرسال الجهاز للصيانة صلاحية إدارة المخزون وإدارة المشتريات")
-      );
-      return;
-    }
-    if (inFlight.current || isBusy) return;
-    inFlight.current = true;
-    setIsSending(true);
-    try {
-      // A free-text technician name is a note, never an employee assignment.
-      const description = [
-        maintenanceForm.description.trim(),
-        maintenanceForm.technicianName.trim()
-          ? `ملاحظة الفني: ${maintenanceForm.technicianName.trim()}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-      const result = await sendToMaintenance.mutateAsync({
-        purchaseId,
-        maintenanceDate: businessDate(),
-        description: description || undefined,
-      });
-      if (!result?.maintenanceId)
-        throw new Error(
-          "تعذر تأكيد إنشاء سجل الصيانة؛ حدّث القائمة قبل المحاولة مجدداً"
-        );
-      const refreshed = await Promise.allSettled([
-        utils.maintenance.list.invalidate(),
-        utils.inventory.invalidate(),
-        utils.supplierPurchases.invalidate(),
-      ]);
-      toast.success(uiCopy("تم إرسال الجهاز للصيانة"));
-      if (refreshed.some(result => result.status === "rejected")) {
-        toast.error(
-          uiCopy("تم إنشاء سجل الصيانة، لكن تعذر تحديث بعض القوائم؛ يرجى تحديث الصفحة")
-        );
-      }
-      onClose();
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : uiCopy("تعذر إرسال الجهاز للصيانة")
-      );
-    } finally {
-      inFlight.current = false;
-      setIsSending(false);
-    }
-  };
-
-  return (
-    <AlertDialog
-      open={canSend}
-      onOpenChange={open => {
-        if (!open && !inFlight.current) onClose();
-      }}
-    >
-      <AlertDialogContent onOpenAutoFocus={() => { maintenanceOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }} onCloseAutoFocus={event => { if (maintenanceOpenerRef.current?.isConnected) { event.preventDefault(); maintenanceOpenerRef.current.focus(); } }} className="counter-system pearl-inventory-modal border border-[#DCE1E7] bg-white shadow-none">
-        <AlertDialogHeader>
-          <AlertDialogTitle className="text-[1.1875rem] font-extrabold text-[#18283E]">
-            {text("إرسال للصيانة", "Send to maintenance")}
-          </AlertDialogTitle>
-          <AlertDialogDescription className="text-[0.9375rem] text-[#5D6A7A]">
-            {text(
-              "سيتم إرسال هذا العنصر إلى قسم الصيانة",
-              "This item will be sent to the maintenance workspace"
-            )}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="space-y-4 py-4">
-          <div>
-            <Label
-              htmlFor="inventory-maintenance-description"
-              className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]"
-            >
-              {text("وصف المشكلة", "Issue description")}
-            </Label>
-            <Input
-              id="inventory-maintenance-description"
-              value={maintenanceForm.description}
-              disabled={isBusy}
-              onChange={e =>
-                setMaintenanceForm({
-                  ...maintenanceForm,
-                  description: e.target.value,
-                })
-              }
-              placeholder={text(
-                "وصف المشكلة أو الصيانة المطلوبة...",
-                "Describe the issue or required maintenance…"
-              )}
-              className="h-12 border-[#DCE1E7] bg-white"
-            />
-          </div>
-          <div>
-            <Label
-              htmlFor="inventory-maintenance-technician-note"
-              className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]"
-            >
-              {text("اسم الفني (ملاحظة فقط)", "Technician name (note only)")}
-            </Label>
-            <Input
-              id="inventory-maintenance-technician-note"
-              value={maintenanceForm.technicianName}
-              disabled={isBusy}
-              onChange={e =>
-                setMaintenanceForm({
-                  ...maintenanceForm,
-                  technicianName: e.target.value,
-                })
-              }
-              placeholder={text("اسم الفني المسؤول...", "Technician name…")}
-              className="h-12 border-[#DCE1E7] bg-white"
-            />
-            <p className="mt-2 text-xs text-[#5D6A7A]">
-              {text(
-                "التكليف الرسمي للفني يتم من قسم الصيانة.",
-                "Assign the technician officially in the maintenance workspace."
-              )}
-            </p>
-          </div>
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel
-            disabled={isBusy}
-            className="counter-action-secondary h-11 px-5 text-[0.9375rem]"
-          >
-            {text("إلغاء", "Cancel")}
-          </AlertDialogCancel>
-          <AlertDialogAction
-            disabled={!canSend || isBusy}
-            onClick={event => {
-              event.preventDefault();
-              void handleSend();
-            }}
-            className="h-11 border border-[#18283E] bg-[#18283E] px-5 text-[0.9375rem] font-bold text-white hover:bg-[#18283E]"
-          >
-            <Wrench className="me-2 h-4 w-4" aria-hidden="true" />
-            {isBusy
-              ? text("جاري الإرسال...", "Sending…")
-              : text("إرسال للصيانة", "Send to maintenance")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
 
 export default function Inventory() {
   const uiCopy = useDisplayCopy();
   const { text, locale, isRtl } = useWorkspaceLanguage();
+  const inventorySelectorId = useId();
   const inventoryCopy = (ar: string, en: string, ckb: string) => locale === "ckb" ? ckb : text(ar, en);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [headerToolsOpen, setHeaderToolsOpen] = useState(() =>
@@ -458,8 +286,12 @@ export default function Inventory() {
     isRefreshing ||
     searchQuery !== debouncedSearchQuery;
   const canShowInventory = !isResultsPending && !hasQueryError;
+  const inventorySave = useFrontSubmissionLock();
+  const importSave = useFrontSubmissionLock();
+  const templateDownload = useFrontSubmissionLock();
+  const stockSave = useFrontSubmissionLock();
   // One saving state for add and edit: the form buttons stay disabled until the server answers.
-  const isCreating = isCreatingItems || isUpdating;
+  const isCreating = isCreatingItems || isUpdating || inventorySave.busy;
   const { suppliers } = useSuppliersStore();
   const utils = trpc.useUtils();
 
@@ -480,8 +312,9 @@ export default function Inventory() {
     enabled: lowStockCount > 0 && !lowStockCountError,
   });
   const [showLowStockPanel, setShowLowStockPanel] = useState(false);
-  const [showForm, setShowForm] = useState(false);
-  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const { showForm, setShowForm, editingItem, formData, setFormData,
+    imeiList, setImeiList, colorList, setColorList, resetDraft, editDraft, handleQuantityChange,
+    handleImeiChange, handleColorChange } = useV5containerInventoryForm();
   const invFormUnsaved = useUnsavedChanges();
   useEffect(() => {
     const wasOpen = inventoryDiscardWasOpenRef.current;
@@ -519,10 +352,7 @@ export default function Inventory() {
   const stockPopupOpenerRef = useRef<HTMLElement | null>(null);
   const deleteOpenerRef = useRef<HTMLElement | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [importData, setImportData] = useState<any[]>([]);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [isImporting, setIsImporting] = useState(false);
+  const { showImportModal, setShowImportModal, importData, importError, isImporting, handleExcelImport, handleConfirmImport, downloadTemplate } = useV4containerInventoryImport({ canManageInventory, suppliers, addItems });
   const [sendToMaintenanceId, setSendToMaintenanceId] = useState<string | null>(
     null
   );
@@ -551,7 +381,9 @@ export default function Inventory() {
       setCountError("");
     },
     onError: error => { setCountError(error.message); toast.error(error.message); },
+    onSettled: () => stockSave.finish(),
   });
+  const stockCountBusy = stockCountMutation.isPending || stockSave.busy;
   const openSendToMaintenance = (item: InventoryItem) => {
     if (!canSendToMaintenance) {
       toast.error(
@@ -594,31 +426,6 @@ export default function Inventory() {
     setMaintenancePurchaseId(original.purchaseId);
     setSendToMaintenanceId(item.id);
   };
-
-  // Form state - supports all product types
-  const [formData, setFormData] = useState<
-    NewInventoryItem & { quantity: number }
-  >({
-    name: "",
-    productType: "phone",
-    supplierId: "",
-    supplierName: "",
-    model: "",
-    modelNumber: "",
-    modelType: "",
-    storage: "",
-    color: "",
-    imei: "",
-    purchaseDate: businessDate(),
-    imageUrl: "",
-    quantity: 1,
-    minQuantity: 0,
-    salePriceDinar: 0,
-  });
-
-  // Multiple IMEI inputs for bulk add (phones only)
-  const [imeiList, setImeiList] = useState<string[]>([""]);
-  const [colorList, setColorList] = useState<string[]>([""]);
 
   // Filter inventory
   // Filtering is now done server-side via useInventoryStore options
@@ -664,34 +471,16 @@ export default function Inventory() {
       </span>
     ) : null;
   const hasActiveFilters = Boolean(
-    searchQuery || typeFilter !== "all" || statusFilter !== "all"
+    searchQuery || typeFilter !== "all" || statusFilter !== "all" || hideZero
   );
 
   const resetForm = () => {
-    setFormData({
-      name: "",
-      productType: "phone",
-      supplierId: "",
-      supplierName: "",
-      model: "",
-      modelNumber: "",
-      modelType: "",
-      storage: "",
-      color: "",
-      imei: "",
-      purchaseDate: businessDate(),
-      quantity: 1,
-      minQuantity: 0,
-    });
-    setImeiList([""]);
-    setColorList([""]);
-    setEditingItem(null);
-    setShowForm(false);
+    resetDraft();
     invFormUnsaved.resetDirty();
   };
 
   const requestCloseInventoryForm = () => {
-    if (isCreating) return;
+    if (isCreating || inventorySave.inFlight.current) return;
     const active = document.activeElement;
     inventoryFormDraftFocusRef.current =
       active instanceof HTMLElement &&
@@ -711,189 +500,29 @@ export default function Inventory() {
     });
   };
 
-  const handleQuantityChange = (quantity: number) => {
-    const newQuantity = Math.max(1, Math.min(100, quantity));
-    setFormData({ ...formData, quantity: newQuantity });
-
-    if (formData.productType === "phone") {
-      // Adjust IMEI list to match quantity
-      const newImeiList = [...imeiList];
-      while (newImeiList.length < newQuantity) {
-        newImeiList.push("");
-      }
-      while (newImeiList.length > newQuantity) {
-        newImeiList.pop();
-      }
-      setImeiList(newImeiList);
-
-      // Adjust color list to match quantity
-      const newColorList = [...colorList];
-      while (newColorList.length < newQuantity) {
-        newColorList.push(colorList[0] || "");
-      }
-      while (newColorList.length > newQuantity) {
-        newColorList.pop();
-      }
-      setColorList(newColorList);
+  const { handleSubmit: submitInventoryDraft } = useV4containerInventorySubmission({ canManageInventory, formData, editingItem, imeiList, colorList, addItems, addItem, updateItem, updateItemWithSync, resetForm });
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canManageInventory || !canShowInventory || isCreating) return;
+    return inventorySave.run(() => submitInventoryDraft(event));
+  };
+  const confirmCurrentImport = () => {
+    if (!canManageInventory || !canShowInventory || isImporting) return;
+    return importSave.run(handleConfirmImport);
+  };
+  const requestImportClose = () => {
+    if (!isImporting && !importSave.inFlight.current) setShowImportModal(false);
+  };
+  const downloadInventoryTemplate = () => templateDownload.run(async () => {
+    try { await downloadTemplate(); }
+    catch (error) {
+      toast.error(error instanceof Error ? error.message : text("تعذر تنزيل قالب المخزون", "Unable to download the inventory template"));
     }
-  };
-
-  const handleImeiChange = (index: number, value: string) => {
-    const newImeiList = [...imeiList];
-    newImeiList[index] = value;
-    setImeiList(newImeiList);
-  };
-
-  const handleColorChange = (index: number, value: string) => {
-    const newColorList = [...colorList];
-    newColorList[index] = value;
-    setColorList(newColorList);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canManageInventory) return;
-
-    if (!formData.supplierId) {
-      toast.error(uiCopy("يرجى اختيار المورد"));
-      return;
-    }
-
-    try {
-      if (formData.productType === "phone") {
-        const combinedModel = formData.model || "";
-        if (!combinedModel.trim()) {
-          toast.error(uiCopy("يرجى اختيار الموديل"));
-          return;
-        }
-
-        if (editingItem) {
-          if (!(formData.imei || "").trim()) {
-            toast.error(uiCopy("IMEI مطلوب"));
-            return;
-          }
-          const updateData = {
-            supplierId: formData.supplierId,
-            supplierName: formData.supplierName,
-            model: combinedModel,
-            productType: formData.productType as ProductType,
-            color: formData.color,
-            imei: formData.imei,
-            storage: formData.storage,
-            imageUrl: formData.imageUrl,
-            salePriceDinar: formData.salePriceDinar || 0,
-          };
-          if (editingItem.status === "sold") {
-            await updateItemWithSync(editingItem.id, updateData);
-            toast.success(uiCopy("تم تحديث الجهاز والفاتورة المرتبطة"));
-          } else {
-            await updateItem(editingItem.id, updateData);
-            toast.success(uiCopy("تم تحديث العنصر"));
-          }
-          resetForm();
-          return;
-        }
-
-        const validImeis = imeiList.filter(imei => imei.trim() !== "");
-        if (validImeis.length === 0) {
-          toast.error(uiCopy("يرجى إدخال IMEI واحد على الأقل"));
-          return;
-        }
-        if (new Set(validImeis).size !== validImeis.length) {
-          toast.error(uiCopy("يوجد IMEI مكرر في القائمة"));
-          return;
-        }
-
-        // The page is only a convenience check; the transactional server batch is authoritative.
-        await addItems(
-          validImeis.map(imei => {
-            const originalIndex = imeiList.findIndex(value => value === imei);
-            return {
-              name: combinedModel || "Phone",
-              productType: "phone",
-              supplierId: formData.supplierId,
-              supplierName: formData.supplierName,
-              model: combinedModel,
-              storage: formData.storage,
-              color: colorList[originalIndex] || formData.color || "",
-              imei: imei.trim(),
-              imageUrl: formData.imageUrl,
-            };
-          })
-        );
-        toast.success(uiCopy`تم إضافة ${validImeis.length} جهاز`);
-      } else {
-        if (!formData.name.trim()) {
-          toast.error(uiCopy("يرجى إدخال اسم المنتج"));
-          return;
-        }
-        if (!editingItem && formData.quantity <= 0) {
-          toast.error(uiCopy("يرجى إدخال الكمية"));
-          return;
-        }
-
-        if (editingItem) {
-          // Quantity is read-only here; stock changes go through a stock count.
-          await updateItem(editingItem.id, {
-            name: formData.name,
-            productType: formData.productType as ProductType,
-            supplierId: formData.supplierId,
-            color: formData.color,
-            minQuantity: formData.minQuantity,
-            imageUrl: formData.imageUrl,
-            salePriceDinar: formData.salePriceDinar || 0,
-          });
-          toast.success(uiCopy("تم تحديث العنصر"));
-          resetForm();
-          return;
-        }
-
-        await addItem({
-          name: formData.name,
-          productType: formData.productType as ProductType,
-          supplierId: formData.supplierId,
-          supplierName: formData.supplierName,
-          model: formData.name,
-          color: formData.color,
-          quantity: formData.quantity,
-          minQuantity: formData.minQuantity,
-          imageUrl: formData.imageUrl,
-          salePriceDinar: formData.salePriceDinar || 0,
-        });
-        toast.success(uiCopy("تم إضافة العنصر"));
-      }
-      resetForm();
-    } catch (error) {
-      // Keep the modal and all user input intact so the operator can correct the server-reported issue.
-      toast.error(
-        error instanceof Error ? error.message : uiCopy("تعذر حفظ عنصر المخزون")
-      );
-    }
-  };
+  });
 
   const handleEdit = (item: InventoryItem) => {
-    if (!canManageInventory) return;
-    setFormData({
-      name: item.name || item.model || "",
-      productType: item.productType || "phone",
-      supplierId: item.supplierId || "",
-      supplierName: "",
-      model: item.model || "",
-      modelNumber: "",
-      modelType: "",
-      storage: item.storage || "",
-      color: item.color || "",
-      imei: item.imei || "",
-      purchaseDate: item.purchaseDate || "",
-      quantity: item.quantity ?? 1,
-      minQuantity: item.minQuantity || 0,
-      imageUrl: item.imageUrl || "",
-      salePriceDinar: item.salePriceDinar || 0,
-    });
-    setImeiList([item.imei || ""]);
-    setColorList([item.color || ""]);
-    setEditingItem(item);
-    setShowForm(true);
+    if (!canManageInventory || !canShowInventory || inventorySave.inFlight.current) return;
+    editDraft(item);
   };
 
   const handleDelete = async (quantity: number) => {
@@ -906,128 +535,6 @@ export default function Inventory() {
     if (selectedItemId === id) setSelectedItemId(null);
   };
 
-  // Excel Import/Export Functions
-  const handleExcelImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!canManageInventory) return;
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setImportError(null);
-    setImportData([]);
-
-    try {
-      const workbook = await createExcelWorkbook();
-      await workbook.xlsx.load(await file.arrayBuffer());
-      const worksheet = workbook.worksheets[0];
-      if (!worksheet) throw new Error("INVENTORY_IMPORT_SHEET_MISSING");
-      const jsonData = worksheetToObjectRows(worksheet);
-
-      const transformedData = jsonData.map((row, index) => {
-        const model = row["Model"] || row["model"] || row["الموديل"] || "";
-        const color = row["Color"] || row["color"] || row["اللون"] || "";
-        const imei = String(
-          row["IMEI"] || row["imei"] || row["الرقم التسلسلي"] || ""
-        );
-        const storage = row["Storage"] || row["storage"] || row["السعة"] || "";
-        const supplierName =
-          row["Supplier"] || row["supplier"] || row["المورد"] || "";
-        const notes = row["Notes"] || row["notes"] || row["ملاحظات"] || "";
-
-        return {
-          rowNumber: index + 2,
-          model,
-          color,
-          imei,
-          storage,
-          supplierName,
-          notes,
-          isValid: Boolean(model && color && imei),
-          error: !model
-            ? "Model required"
-            : !color
-              ? "Color required"
-              : !imei
-                ? "IMEI required"
-                : null,
-        };
-      });
-
-      setImportData(transformedData);
-      setShowImportModal(true);
-    } catch (err) {
-      setImportError("Failed to parse Excel file. Please check the format.");
-      toast.error(uiCopy("فشل في قراءة ملف Excel"));
-    }
-
-    e.target.value = "";
-  };
-
-  const handleConfirmImport = async () => {
-    if (!canManageInventory) return;
-    const validItems = importData.filter(item => item.isValid);
-    if (validItems.length === 0) {
-      toast.error(uiCopy("لا توجد عناصر صالحة للاستيراد"));
-      return;
-    }
-
-    setIsImporting(true);
-    setImportError(null);
-    try {
-      // One awaited, transactional server batch avoids silent partial imports.
-      await addItems(
-        validItems.map(item => {
-          const supplier = item.supplierName
-            ? suppliers.find(
-                s => s.name.toLowerCase() === item.supplierName.toLowerCase()
-              )
-            : undefined;
-          return {
-            name: item.model || "Phone",
-            productType: "phone" as const,
-            model: item.model,
-            color: item.color,
-            imei: item.imei,
-            storage: item.storage,
-            supplierId: supplier?.id,
-            supplierName: item.supplierName,
-            notes: item.notes,
-          };
-        })
-      );
-      setShowImportModal(false);
-      setImportData([]);
-      toast.success(uiCopy`تم استيراد ${validItems.length} عنصر بنجاح`);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "تعذر استيراد عناصر المخزون";
-      setImportError(message);
-      toast.error(message);
-    } finally {
-      setIsImporting(false);
-    }
-  };
-
-  const downloadTemplate = async () => {
-    const workbook = await createExcelWorkbook();
-    addWorksheetFromRows(
-      workbook,
-      "Inventory",
-      [
-        ["Model", "Color", "IMEI", "Storage", "Supplier", "Notes"],
-        [
-          "iPhone 13 Pro Max 256GB",
-          "Gold",
-          "352396471872693",
-          "256GB",
-          "اسم المورد",
-          "ملاحظات اختيارية",
-        ],
-      ],
-      [28, 16, 22, 14, 22, 28]
-    );
-    await downloadExcelWorkbook(workbook, "inventory_template.xlsx");
-    toast.success(uiCopy("تم تحميل القالب"));
-  };
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -1181,7 +688,8 @@ export default function Inventory() {
                 </summary>
                 <div id="inventory-more-tools-content" className="inventory-focus-tools-content">
                   <Button
-                    onClick={downloadTemplate}
+                    onClick={downloadInventoryTemplate}
+                    disabled={templateDownload.busy}
                     variant="outline"
                     size="sm"
                     className="counter-action-secondary min-h-11 flex-shrink-0 gap-1.5 px-3"
@@ -1244,6 +752,7 @@ export default function Inventory() {
             </>
           }
         />
+        {import.meta.env.MODE === 'development' && <DevelopmentPanels section="inventory" />}
 
         {/* Main Content */}
         <div className="inventory-focus-content space-y-4">
@@ -1320,7 +829,7 @@ export default function Inventory() {
             <dl className="grid gap-3 border-t border-[#DCE1E7] px-4 py-3 sm:grid-cols-2">
               <div>
                 <dt className="text-[#5D6A7A]">
-                  {text("قيمة المخزون (كلفة)", "Inventory value (cost)")}
+                  {text("قيمة المخزون الدفترية (تشمل الصيانة)", "Inventory book value (including maintenance)")}
                 </dt>
                 <dd className="counter-num milon-v8-number mt-1 break-words font-extrabold text-[var(--milon-ink)]">
                   <bdi dir="ltr">
@@ -1328,6 +837,10 @@ export default function Inventory() {
                     IQD
                   </bdi>
                 </dd>
+                <p className="mt-1 text-xs text-[#5D6A7A]">
+                  {text("قيمة الشراء الأصلية بالدينار:", "Original purchase value in IQD:")}{" "}
+                  <bdi dir="ltr">{typeStats?.purchaseValueDinar?.toLocaleString("en-US") ?? "—"} IQD</bdi>
+                </p>
               </div>
               <div>
                 <dt className="text-[#5D6A7A]">
@@ -1803,10 +1316,16 @@ export default function Inventory() {
                     </p>
                     <p className="text-[0.9375rem] text-[#5D6A7A]">
                       {hasActiveFilters
-                        ? text(
-                            "غيّر البحث أو نوع المنتج أو الحالة لعرض بقية السجل.",
-                            "Change the search, product type or status to see other records."
-                          )
+                        ? hideZero
+                          ? inventoryCopy(
+                              "ألغِ «إخفاء الكمية صفر» أو غيّر بقية الفلاتر لعرض السجلات.",
+                              "Turn off “Hide zero quantity” or change other filters to see records.",
+                              "«شاردنەوەی بڕی سفر» ناچالاک بکە یان فلتەرەکانی تر بگۆڕە بۆ پیشاندانی تۆمارەکان."
+                            )
+                          : text(
+                              "غيّر البحث أو نوع المنتج أو الحالة لعرض بقية السجل.",
+                              "Change the search, product type or status to see other records."
+                            )
                         : canManageInventory
                           ? text(
                               'اضغط "إضافة عنصر" لإضافة أول عنصر',
@@ -2525,21 +2044,27 @@ export default function Inventory() {
       </CounterPage>
       <ModalPortal>
         <AnimatePresence>
-          <StockDialog open={canManageInventory && Boolean(stockCountItem)} onClose={() => setStockCountItem(null)}
-            restoreFocusTo={() => stockPopupOpenerRef.current} busy={stockCountMutation.isPending} titleId="stock-count-title" dir={isRtl ? "rtl" : "ltr"}
+          <StockDialog open={canManageInventory && Boolean(stockCountItem)} onClose={() => { if (!stockSave.inFlight.current) setStockCountItem(null); }}
+            restoreFocusTo={() => stockPopupOpenerRef.current} busy={stockCountBusy} titleId="stock-count-title" dir={isRtl ? "rtl" : "ltr"}
             className="counter-system pearl-inventory-modal pearl-inventory-dialog flex max-w-md flex-col gap-0 overflow-hidden p-0">
             {stockCountItem && (
               <form
                 onClick={event => event.stopPropagation()}
                 onSubmit={event => {
                   event.preventDefault();
-                  if (!canManageInventory || !canShowInventory || stockCountMutation.isPending) return;
+                  if (!canManageInventory || !canShowInventory || stockCountBusy || stockSave.inFlight.current) return;
+                  const current = inventory.find(item => item.id === stockCountItem.id);
+                  if (!current || current.quantity !== stockCountItem.quantity || current.reservedQuantity !== stockCountItem.reservedQuantity || current.status !== stockCountItem.status) {
+                    setCountError(text("تغير سجل المخزون؛ أغلق الجرد وأعد فتحه من النتائج الحالية.", "Inventory changed; close the count and reopen it from current results."));
+                    return;
+                  }
                   const quantity = Number(physicalQuantity);
                   if (!physicalQuantity.trim() || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 100000 || quantity < (stockCountItem.reservedQuantity ?? 0)
                     || (stockOperation !== "count" && (!stockCountNotes.trim() || quantity >= (stockCountItem.quantity ?? 0)))) {
                     setCountError(inventoryCopy("راجع الكمية الصحيحة والحجز، وأدخل سبب التلف أو الفقد.", "Review the whole-number quantity and reservations; supply a damage/loss reason.", "بڕی ژمارەی تەواو و حجز بپشکنە؛ هۆکاری تێکچوون یان ونبوون بنووسە.")); return;
                   }
                   setCountError("");
+                  if (!stockSave.begin()) return;
                   stockCountMutation.mutate({
                     id: stockCountItem.id,
                     physicalQuantity: quantity,
@@ -2565,8 +2090,8 @@ export default function Inventory() {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      onClick={() => setStockCountItem(null)}
-                      disabled={stockCountMutation.isPending}
+                      onClick={() => { if (!stockSave.inFlight.current) setStockCountItem(null); }}
+                      disabled={stockCountBusy}
                       aria-label={text(
                         "إغلاق جرد المخزون",
                         "Close stock count"
@@ -2579,7 +2104,7 @@ export default function Inventory() {
                 </div>
                 <div className="milon-v8-dialog-body min-h-0 space-y-4 overflow-y-auto p-5">
                   <Label htmlFor="stock-operation">{inventoryCopy("الإجراء", "Workflow", "ڕێکاری کار")}</Label>
-                  <select id="stock-operation" value={stockOperation} disabled={stockCountMutation.isPending} className="h-11 w-full rounded-md border bg-card px-3" onChange={event => { setStockOperation(event.target.value as "count" | "damage" | "loss"); setCountError(""); }}>
+                  <select id="stock-operation" value={stockOperation} disabled={stockCountBusy} className="h-11 w-full rounded-md border bg-card px-3" onChange={event => { setStockOperation(event.target.value as "count" | "damage" | "loss"); setCountError(""); }}>
                     <option value="count">{inventoryCopy("جرد فعلي", "Physical count", "ژماردنی ڕاستەقینە")}</option>
                     <option value="damage">{inventoryCopy("تلف — سبب مطلوب", "Damage — reason required", "تێکچوون — هۆکار پێویستە")}</option>
                     <option value="loss">{inventoryCopy("فقد — سبب مطلوب", "Loss — reason required", "ونبوون — هۆکار پێویستە")}</option>
@@ -2632,7 +2157,7 @@ export default function Inventory() {
                       max={stockOperation === "count" ? 100000 : stockCountItem.quantity ?? 0}
                       step="1"
                       required
-                      disabled={stockCountMutation.isPending}
+                      disabled={stockCountBusy}
                       value={physicalQuantity}
                       onChange={event =>
                         setPhysicalQuantity(event.target.value)
@@ -2650,7 +2175,7 @@ export default function Inventory() {
                       name="stock-count-notes"
                       required={stockOperation !== "count"}
                       maxLength={500}
-                      disabled={stockCountMutation.isPending}
+                      disabled={stockCountBusy}
                       value={stockCountNotes}
                       onChange={event => setStockCountNotes(event.target.value)}
                       placeholder={text(
@@ -2671,8 +2196,8 @@ export default function Inventory() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setStockCountItem(null)}
-                    disabled={stockCountMutation.isPending}
+                    onClick={() => { if (!stockSave.inFlight.current) setStockCountItem(null); }}
+                    disabled={stockCountBusy}
                     className="counter-action-secondary"
                   >
                     {text("إلغاء", "Cancel")}
@@ -2682,11 +2207,11 @@ export default function Inventory() {
                       type="button"
                       variant="outline"
                       onClick={() => {
-                        if (!isAdmin || !canShowInventory || stockCountMutation.isPending) return;
+                        if (!isAdmin || !canShowInventory || stockCountBusy || stockSave.inFlight.current) return;
                         setStockCountItem(null);
                         setExistingStockOpen({ reason: "inventory_surplus" });
                       }}
-                      disabled={stockCountMutation.isPending}
+                      disabled={stockCountBusy}
                       data-existing-stock-surplus
                       className="counter-action-secondary"
                     >
@@ -2695,10 +2220,10 @@ export default function Inventory() {
                   )}
                   <Button
                     type="submit"
-                    disabled={stockCountMutation.isPending}
+                    disabled={stockCountBusy || !canShowInventory}
                     className="counter-action-primary"
                   >
-                    {stockCountMutation.isPending
+                    {stockCountBusy
                       ? text("جاري الاعتماد...", "Approving…")
                       : stockOperation === "count" ? text("اعتماد الجرد", "Approve count") : inventoryCopy("تسجيل حركة النقص", "Record reduction movement", "تۆمارکردنی جووڵەی کەمبوون")}
                   </Button>
@@ -2867,10 +2392,11 @@ export default function Inventory() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Supplier */}
                     <div>
-                      <Label className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]">
+                      <Label id={`${inventorySelectorId}-supplier-label`} htmlFor={`${inventorySelectorId}-supplier`} className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]">
                         {text("المورد *", "Supplier *")}
                       </Label>
                       <SupplierCombobox
+                        {...{ id: `${inventorySelectorId}-supplier`, "aria-labelledby": `${inventorySelectorId}-supplier-label`, "aria-required": true }}
                         suppliers={suppliers}
                         value={formData.supplierId || ""}
                         onValueChange={handleSupplierChange}
@@ -2933,10 +2459,11 @@ export default function Inventory() {
 
                         {/* Model Selection */}
                         <div className="md:col-span-2">
-                          <Label className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]">
+                          <Label id={`${inventorySelectorId}-model-label`} htmlFor={`${inventorySelectorId}-model`} className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]">
                             {text("الموديل *", "Model *")}
                           </Label>
                           <ModelCombobox
+                            {...{ id: `${inventorySelectorId}-model`, "aria-labelledby": `${inventorySelectorId}-model-label`, "aria-required": true }}
                             models={IPHONE_MODELS}
                             value={formData.model || ""}
                             onValueChange={value =>
@@ -2951,10 +2478,11 @@ export default function Inventory() {
 
                         {/* Color for phones */}
                         <div>
-                          <Label className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]">
+                          <Label id={`${inventorySelectorId}-color-label`} htmlFor={`${inventorySelectorId}-color`} className="mb-2 block text-[0.8125rem] font-bold text-[#5D6A7A]">
                             {text("اللون", "Colour")}
                           </Label>
                           <ColorCombobox
+                            {...{ id: `${inventorySelectorId}-color`, "aria-labelledby": `${inventorySelectorId}-color-label` }}
                             colors={IPHONE_COLORS}
                             value={formData.color || ""}
                             onValueChange={value =>
@@ -3359,8 +2887,8 @@ export default function Inventory() {
 
         {/* Import Modal */}
         <AnimatePresence>
-          <StockDialog open={canManageInventory && showImportModal} onClose={() => setShowImportModal(false)}
-            busy={isImporting} titleId="stock-import-title" dir={isRtl ? "rtl" : "ltr"}
+          <StockDialog open={canManageInventory && showImportModal} onClose={requestImportClose}
+            busy={isImporting || importSave.busy} titleId="stock-import-title" dir={isRtl ? "rtl" : "ltr"}
             className="counter-system pearl-inventory-modal pearl-inventory-dialog flex max-w-3xl flex-col gap-0 overflow-hidden p-0">
               <div
                 onClick={e => e.stopPropagation()}
@@ -3390,8 +2918,8 @@ export default function Inventory() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => !isImporting && setShowImportModal(false)}
-                      disabled={isImporting}
+                      onClick={requestImportClose}
+                      disabled={isImporting || importSave.busy}
                       aria-label={text(
                         "إغلاق استيراد المخزون",
                         "Close inventory import"
@@ -3513,16 +3041,16 @@ export default function Inventory() {
                 <div className="milon-v8-dialog-footer flex shrink-0 flex-wrap gap-3 border-t border-[var(--milon-line)] p-6">
                   <Button
                     variant="outline"
-                    onClick={() => setShowImportModal(false)}
-                    disabled={isImporting}
+                    onClick={requestImportClose}
+                    disabled={isImporting || importSave.busy}
                     className="counter-action-secondary h-11 flex-1 text-[0.9375rem]"
                   >
                     {text("إلغاء", "Cancel")}
                   </Button>
                   <Button
-                    onClick={handleConfirmImport}
+                    onClick={confirmCurrentImport}
                     disabled={
-                      isImporting ||
+                      isImporting || importSave.busy || !canShowInventory ||
                       importData.filter(i => i.isValid).length === 0
                     }
                     className="counter-action-primary h-11 flex-1 text-[0.9375rem]"

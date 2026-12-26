@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Request, Response } from "express";
+import { getTableColumns, getTableName } from "drizzle-orm";
+import { backupCatalogForInstalledSchema, TABLES_TO_BACKUP } from "./scheduledBackup";
 
-const { snapshotConnection } = vi.hoisted(() => ({
+const { snapshotConnection, snapshotFixture } = vi.hoisted(() => ({
+  snapshotFixture: { data: {} as Record<string, { count: number; rows: Record<string, unknown>[] }> },
   snapshotConnection: {
     query: vi.fn().mockResolvedValue([[], []]),
     commit: vi.fn().mockResolvedValue(undefined),
@@ -12,7 +15,7 @@ const { snapshotConnection } = vi.hoisted(() => ({
 
 vi.mock("drizzle-orm/mysql2", () => ({
   drizzle: vi.fn(() => ({
-    select: vi.fn(() => ({ from: vi.fn().mockResolvedValue([{ id: 1, name: "Synthetic row" }]) })),
+    select: vi.fn(() => ({ from: vi.fn(async (table: any) => structuredClone(snapshotFixture.data[getTableName(table)].rows)) })),
   })),
 }));
 
@@ -33,51 +36,36 @@ vi.mock("./db", () => ({
   pool: { getConnection: vi.fn().mockResolvedValue(snapshotConnection) },
 }));
 
-// Mock the schema module
-vi.mock("../drizzle/schema", async (importOriginal) => ({
-  ...(await importOriginal()),
-  suppliers: { name: "suppliers" },
-  supplierPurchases: { name: "supplier_purchases" },
-  supplierPayments: { name: "supplier_payments" },
-  maintenance: { name: "maintenance" },
-  maintenanceParts: { name: "maintenance_parts" },
-  maintenanceEvents: { name: "maintenance_events" },
-  inventory: { name: "inventory" },
-  saleItems: { name: "sale_items" },
-  returns: { name: "returns" },
-  exchanges: { name: "exchanges" },
-  externalMaintenanceParts: { name: "external_maintenance_parts" },
-  externalMaintenancePhotos: { name: "external_maintenance_photos" },
-  exchangeRateHistory: { name: "exchange_rate_history" },
-  users: { name: "users" },
-  settings: { name: "settings" },
-  trash: { name: "trash" },
-  userPermissions: { name: "user_permissions" },
-  productCategories: { name: "product_categories" },
-  expenses: { name: "expenses" },
-  dailyFinancialSummary: { name: "daily_financial_summary" },
-  debtPayments: { name: "debt_payments" },
-  installments: { name: "installments" },
-  installmentPayments: { name: "installment_payments" },
-  accessoriesCategories: { name: "accessories_categories" },
-  accessoriesInventory: { name: "accessories_inventory" },
-  accessoriesSales: { name: "accessories_sales" },
-  storeMembers: { name: "store_members" },
-  subscriptions: { name: "subscriptions" },
-  stores: { name: "stores" },
-  auditLog: { name: "audit_log" },
-  inventoryMovements: { name: "inventory_movements" },
-  loyaltySettings: { name: "loyalty_settings" },
-  spinLog: { name: "spin_log" },
-  wheelPrizes: { name: "wheel_prizes" },
-  raffles: { name: "raffles" },
-  predictionContests: { name: "prediction_contests" },
-  predictionEntries: { name: "prediction_entries" },
-}));
+// Keep real Drizzle definitions: complete validation needs physical columns,
+// primary/unique keys and foreign keys, not objects containing only a name.
+const coreCatalog = backupCatalogForInstalledSchema([], false, {});
+const coreTableCount = Object.keys(coreCatalog).length;
+const fullRow = (name: string, overrides: Record<string, unknown>): Record<string, unknown> => ({
+  ...Object.fromEntries(Object.entries(getTableColumns(TABLES_TO_BACKUP[name])).filter(([key]) => key !== "customerProfileId").map(([key, column]) => [key,
+    !column.notNull ? null : column.dataType === "date" ? "2026-10-02T11:12:13.000Z" :
+    column.dataType === "number" ? typeof column.default === "number" ? column.default : 0 :
+    column.dataType === "boolean" ? typeof column.default === "boolean" ? column.default : false :
+    typeof column.default === "string" ? column.default : `${overrides.id || name}-${key}`])),
+  ...overrides,
+});
+const completeSnapshot = (saleIds: string[] = []) => {
+  const data: Record<string, { count: number; rows: Record<string, unknown>[] }> = Object.fromEntries(Object.keys(coreCatalog).map(name => [name, { count: 0, rows: [] }]));
+  const put = (name: string, rows: Record<string, unknown>[]) => { data[name] = { count: rows.length, rows }; };
+  if (saleIds.length) {
+    put("stores", [fullRow("stores", { id: "store-a" })]);
+    put("inventory", [fullRow("inventory", { id: "inventory-a", storeId: "store-a", quantity: saleIds.length })]);
+    put("sales", saleIds.map(id => fullRow("sales", { id, storeId: "store-a", saleType: "cash", totalPriceDinar: 100, subtotalDinar: 100, totalPriceUSD: 0, discountAmount: 0 })));
+    put("sale_items", saleIds.map(id => fullRow("sale_items", { id: `${id}-line`, storeId: "store-a", saleId: id, inventoryId: "inventory-a", quantity: 1, returnedQuantity: 0, priceDinar: 100, priceUSD: 0 })));
+  }
+  return data;
+};
+const envelope = (data: ReturnType<typeof completeSnapshot>, totalRows = Object.values(data).reduce((sum, table) => sum + table.count, 0)) => ({
+  metadata: { version: "2.0", encryption: "aes-256-gcm", tables: Object.keys(data).length, totalRows }, data,
+});
 
 // Mock global fetch
 const mockFetch = vi.fn();
-global.fetch = mockFetch;
+const originalFetch = global.fetch;
 
 describe("Scheduled Backup Handler", () => {
   let originalEnv: NodeJS.ProcessEnv;
@@ -87,11 +75,20 @@ describe("Scheduled Backup Handler", () => {
     process.env.BUILT_IN_FORGE_API_URL = "https://forge.example.com";
     process.env.BUILT_IN_FORGE_API_KEY = "test-api-key";
     process.env.JWT_SECRET = "scheduled-backup-test-secret";
+    process.env.MILON_RENEWAL_REQUESTS = "0";
+    process.env.MILON_CUSTOMER_DIRECTORY_ENABLED = "0";
+    process.env.MILON_CUSTOMER_WORKFLOW_ENABLED = "0";
+    process.env.MILON_UNIFIED_PARTIES = "0";
     vi.clearAllMocks();
+    mockFetch.mockReset();
+    global.fetch = mockFetch;
+    snapshotConnection.query.mockResolvedValue([[], []]);
+    snapshotFixture.data = completeSnapshot(["sale-1", "sale-2"]);
   });
 
   afterEach(() => {
     process.env = originalEnv;
+    global.fetch = originalFetch;
   });
 
   it("should export all tables and upload to S3", async () => {
@@ -136,6 +133,11 @@ describe("Scheduled Backup Handler", () => {
     expect(responseData.backup.retentionDays).toBe(30);
     const { db } = await import("./db");
     expect(db.insert).toHaveBeenCalledTimes(1);
+    expect(responseData.backup.tables).toBe(coreTableCount);
+    expect(responseData.backup.totalRows).toBe(6);
+    const { validateBackupForRestore } = await import("./scheduledBackup");
+    const uploaded = Buffer.from(mockFetch.mock.calls[1][1].body).toString("utf-8");
+    expect(validateBackupForRestore(uploaded).data).toEqual(snapshotFixture.data);
     expect(snapshotConnection.query).toHaveBeenCalledWith("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
     expect(snapshotConnection.commit).toHaveBeenCalledOnce();
     expect(snapshotConnection.release).toHaveBeenCalledOnce();
@@ -144,23 +146,18 @@ describe("Scheduled Backup Handler", () => {
   it("validates that an encrypted snapshot can be read for restoration before it is uploaded", async () => {
     const { validateBackupForRestore } = await import("./scheduledBackup");
     const { encrypt } = await import("./utils/encryption");
-    const encrypted = encrypt(JSON.stringify({
-      metadata: { encryption: "aes-256-gcm", tables: 1, totalRows: 2 },
-      data: { sales: { count: 2, rows: [{ id: "sale-1" }, { id: "sale-2" }] } },
-    }));
+    const data = completeSnapshot(["sale-1", "sale-2"]);
+    const encrypted = encrypt(JSON.stringify(envelope(data)));
 
     const restored = validateBackupForRestore(encrypted);
-    expect(restored.metadata).toMatchObject({ encryption: "aes-256-gcm", tables: 1, totalRows: 2 });
-    expect(restored.data.sales.rows).toEqual([{ id: "sale-1" }, { id: "sale-2" }]);
+    expect(restored.metadata).toMatchObject({ encryption: "aes-256-gcm", tables: coreTableCount, totalRows: 6 });
+    expect(restored.data.sales.rows).toEqual(data.sales.rows);
   });
 
   it("rejects a snapshot whose metadata row count does not match its tables", async () => {
     const { validateBackupForRestore } = await import("./scheduledBackup");
     const { encrypt } = await import("./utils/encryption");
-    const encrypted = encrypt(JSON.stringify({
-      metadata: { encryption: "aes-256-gcm", tables: 1, totalRows: 99 },
-      data: { sales: { count: 1, rows: [{ id: "sale-1" }] } },
-    }));
+    const encrypted = encrypt(JSON.stringify(envelope(completeSnapshot(["sale-1"]), 99)));
 
     expect(() => validateBackupForRestore(encrypted)).toThrow("metadata row count");
   });
@@ -169,12 +166,9 @@ describe("Scheduled Backup Handler", () => {
     delete process.env.BACKUP_RESTORE_DRILL_DATABASE_URL;
     const { runFullRestoreDrill } = await import("./scheduledBackup");
     const { encrypt } = await import("./utils/encryption");
-    const result = await runFullRestoreDrill(encrypt(JSON.stringify({
-      metadata: { encryption: "aes-256-gcm", tables: 1, totalRows: 1 },
-      data: { sales: { count: 1, rows: [{ id: "sale-1" }] } },
-    })));
+    const result = await runFullRestoreDrill(encrypt(JSON.stringify(envelope(completeSnapshot(["sale-1"])))));
 
-    expect(result).toMatchObject({ status: "not_configured", tableCount: 1, totalRows: 1 });
+    expect(result).toMatchObject({ status: "not_configured", tableCount: coreTableCount, totalRows: 4 });
   });
 
   it("refuses a restore drill target that points at the production database", async () => {
@@ -183,10 +177,7 @@ describe("Scheduled Backup Handler", () => {
     const { runFullRestoreDrill } = await import("./scheduledBackup");
     const { encrypt } = await import("./utils/encryption");
 
-    await expect(runFullRestoreDrill(encrypt(JSON.stringify({
-      metadata: { encryption: "aes-256-gcm", tables: 1, totalRows: 0 },
-      data: { sales: { count: 0, rows: [] } },
-    })))).rejects.toThrow("separate non-production database");
+    await expect(runFullRestoreDrill(encrypt(JSON.stringify(envelope(completeSnapshot()))))).rejects.toThrow("separate non-production database");
   });
 
   it("expires application access to manifests whose 30-day retention window has ended", async () => {

@@ -1,3 +1,6 @@
+import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
+import { businessDate } from "../shared/businessDate";
+import { canIssueReward, issueInventoryReward } from "./rem24inventoryPosting";
 import { z } from "zod";
 import { router, publicProcedure } from "./trpc";
 import { publicCapabilityRateLimit, spinCustomerRateLimit, spinRateLimit } from "./middleware/trpcRateLimit";
@@ -176,6 +179,7 @@ export const publicGameRouter = router({
       const context = requireEnabledContext(await resolvePublicGameContext(tx, input.token), ["game"]);
       const storeId = context.settings.storeId;
       requireCustomerCapability(input.capability, storeId, input.phone);
+      await assertAccountingPeriodOpen({storeId,effectiveDate:businessDate(),executor:tx});
       const customerRows = await tx.execute(sql`
         SELECT id, user_id AS userId, name, total_points AS totalPoints,
                lifetime_points AS lifetimePoints
@@ -210,30 +214,29 @@ export const publicGameRouter = router({
         .filter(prize => prize.prizeType === "inventory_item" && prize.inventoryId)
         .map(prize => prize.inventoryId!);
 
-      const stockMap: Record<string, { quantity: number; status: string; productType: string }> = {};
+      const stockMap: Record<string, { quantity: number; reservedQuantity: number; status: string; productType: string; itemStatus: string; imei: string | null }> = {};
       if (inventoryPrizeIds.length > 0) {
         const stockItems = await tx.execute(sql`
-          SELECT id, quantity, status, product_type AS productType
+          SELECT id, quantity, reserved_quantity AS reservedQuantity, status, product_type AS productType, item_status AS itemStatus, imei
           FROM inventory
           WHERE store_id = ${storeId}
             AND id IN (${sql.join(inventoryPrizeIds.map(id => sql`${id}`), sql`, `)})
           FOR UPDATE
         `);
         for (const item of ((stockItems as any)[0] || [])) {
-          stockMap[item.id] = { quantity: item.quantity, status: item.status, productType: item.productType };
+          stockMap[item.id] = item;
         }
       }
 
       const prizes = allActivePrizes.filter(prize => {
         if (prize.prizeType !== "inventory_item" || !prize.inventoryId) return true;
         const stock = stockMap[prize.inventoryId];
-        if (!stock || stock.status !== "in_stock") return false;
-        return stock.productType === "phone" || stock.quantity > 0;
+        return canIssueReward(stock);
       });
       if (prizes.length === 0) throw new TRPCError({ code: "CONFLICT", message: "لا توجد جوائز مفعلة حالياً" });
       const winner = spinWheelRandom(prizes);
 
-      await tx.insert(spinLog).values({
+      const [spinInsert] = await tx.insert(spinLog).values({
         userId: context.settings.userId,
         storeId,
         customerPhone: input.phone,
@@ -246,19 +249,7 @@ export const publicGameRouter = router({
       });
 
       if (winner.prizeType === "inventory_item" && winner.inventoryId) {
-        const stock = stockMap[winner.inventoryId];
-        if (!stock) throw new TRPCError({ code: "CONFLICT", message: "الجائزة لم تعد متاحة" });
-        if (stock.productType === "phone") {
-          await tx.update(inventory).set({ status: "sold", quantity: 0 }).where(and(
-            eq(inventory.id, winner.inventoryId), eq(inventory.storeId, storeId), eq(inventory.status, "in_stock"),
-          ));
-        } else {
-          const nextQuantity = stock.quantity - 1;
-          if (nextQuantity < 0) throw new TRPCError({ code: "CONFLICT", message: "الجائزة لم تعد متاحة" });
-          await tx.update(inventory).set({ quantity: nextQuantity, status: nextQuantity === 0 ? "sold" : "in_stock" }).where(and(
-            eq(inventory.id, winner.inventoryId), eq(inventory.storeId, storeId), eq(inventory.status, "in_stock"),
-          ));
-        }
+        await issueInventoryReward(tx, {actor:{storeId,userId:context.settings.userId},inventoryId:winner.inventoryId,sourceType:"public_game_reward",sourceDocument:String(spinInsert.insertId)});
       }
 
       if (winner.prizeType === "bonus_points" && winner.prizeValue) {

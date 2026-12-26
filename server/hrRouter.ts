@@ -1,3 +1,5 @@
+import { bankDocumentSelection } from "../shared/v4bankSelection";
+import { prepareV5BankDocument, postV5BankDocument, reverseV5BankDocument, withV5BankOperation } from "./v5bankDocument";
 import { buildEmployeeStatement } from "./hrEmployeeStatement";
 import { z } from "zod";
 import { db, schema } from "./db";
@@ -7,7 +9,7 @@ import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure, clearPrincipalCache } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
 import { sanitizeInput } from "./schemas";
-import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry } from "./financePostingService";
 import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
 import { businessDate, businessMonthStart, businessDayStartUtc, businessDayEndUtcExclusive, isCanonicalBusinessDate } from "../shared/businessDate";
 import { mapWithConcurrency } from "./utils/boundedConcurrency";
@@ -18,6 +20,11 @@ import { hrWholeAmount } from "./hrMoneyInput";
 import { payrollPaymentReversalSourceId } from "./hrPayrollPaymentIdentity";
 import { addCalendarMonthsClamped, splitAdvanceInstallments } from "./hrAdvancePlan";
 import { planAdvanceRecovery } from "./hrAdvanceRecovery";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { hrAdvanceFunding } from "../drizzle/rem24hr";
+import { fundAdvance, reverseAdvanceFunding } from "./hrAdvanceFunding";
+import { assertAdvancePlan, assertPayrollRecoveryInvariant, assertPayrollRecoverySources, payrollEntitlement, recordPayrollRecovery, releasePayrollExcess } from "./hrRecoveryLedger";
+import { recordPayrollCost, reversePayrollCost } from "./hrPayrollCosts";
 import { hasPayrollFinancialIntRange, isUnchangedAutomaticPayrollDraft, payrollRefreshAuditFinancials, readAutomaticPayrollBaseline } from "./payrollRefresh";
 import { buildHrPayrollAttendanceReport } from "./hrPayrollAttendanceReport";
 import { hrPayrollAttendanceReportInputSchema } from "../shared/hrPayrollAttendanceReport";
@@ -272,6 +279,11 @@ async function transitionPendingAdvance(
     if (!advance) throw new TRPCError({ code: "NOT_FOUND", message: "السلفة غير موجودة في متجرك" });
     if (advance.status !== "pending") {
       throw new TRPCError({ code: "BAD_REQUEST", message: `لا يمكن ${verb} سلفة حالتها ليست قيد الانتظار` });
+    }
+    if (values.status === "approved") {
+      const children = await tx.select().from(schema.hrAdvanceInstallments)
+        .where(eq(schema.hrAdvanceInstallments.advanceId, advance.id)).for("update");
+      assertAdvancePlan(advance, children);
     }
     const result = await tx.update(schema.hrAdvances).set(values).where(and(
       eq(schema.hrAdvances.id, id),
@@ -1105,7 +1117,10 @@ export const hrRouter = router({
       const advances = await db.select().from(schema.hrAdvances)
         .where(and(...conditions))
         .orderBy(desc(schema.hrAdvances.createdAt));
-      return serializeList(advances);
+      const funding = advances.length ? await db.select().from(hrAdvanceFunding)
+        .where(and(eq(hrAdvanceFunding.storeId, storeId), inArray(hrAdvanceFunding.advanceId, advances.map(a => a.id)))) : [];
+      const byAdvance = new Map(funding.map(f => [f.advanceId, f]));
+      return advances.map(advance => serializeDates({ ...advance, funding: byAdvance.has(advance.id) ? serializeDates(byAdvance.get(advance.id)!) : null }));
     }),
 
     // Read-only detail for the notification dialog. Store-scoped and gated by
@@ -1143,14 +1158,16 @@ export const hrRouter = router({
     }),
 
     create: protectedProcedure.use(requirePermission("hrAdvancesManage")).input(z.object({
+      requestId: operationRequestId.optional(),
       employeeId: z.string(),
       amount: hrWholeAmount(1),
       currency: z.enum(["IQD", "USD"]).default("IQD"),
       requestDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
       reason: z.string().max(500).optional().transform(v => v ? sanitizeInput(v) : v),
       numberOfInstallments: z.number().int().min(1).max(24).default(1),
-    })).mutation(async ({ input, ctx }) => {
-      const [employee] = await db.select({ id: schema.hrEmployees.id }).from(schema.hrEmployees)
+    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "hr.advances.create", input, async () => {
+      await lockPayrollFinalizationStore(tx, ctx.user.storeId);
+      const [employee] = await tx.select({ id: schema.hrEmployees.id }).from(schema.hrEmployees)
         .where(and(
           eq(schema.hrEmployees.id, input.employeeId),
           eq(schema.hrEmployees.storeId, ctx.user.storeId),
@@ -1168,7 +1185,7 @@ export const hrRouter = router({
       }
       const id = nanoid();
       const monthlyInstallment = installmentAmounts[0];
-      await db.insert(schema.hrAdvances).values({
+      await tx.insert(schema.hrAdvances).values({
         id,
         storeId: ctx.user.storeId,
         employeeId: input.employeeId,
@@ -1198,10 +1215,10 @@ export const hrRouter = router({
             isPaid: false,
           });
         }
-        await db.insert(schema.hrAdvanceInstallments).values(installments);
+        await tx.insert(schema.hrAdvanceInstallments).values(installments);
       }
       return { id };
-    }),
+    }))),
 
     approve: protectedProcedure.use(requirePermission("hrAdvancesManage")).input(z.object({
       id: z.string(),
@@ -1230,6 +1247,35 @@ export const hrRouter = router({
       }
       return { success: true };
     }),
+
+    disburse: protectedProcedure.use(requirePermission("hrAdvancesManage"))
+      .use(requirePermission("accountingManage")).input(z.object({
+        requestId: operationRequestId.optional(), id: z.string().min(1).max(64),
+        paymentMethod: z.enum(["cash", "bank_transfer"]),
+        reference: z.string().trim().min(3).max(500).transform(sanitizeInput),
+      }).strict()).mutation(({ input, ctx }) => db.transaction(tx => withOperation(tx, ctx.user, "hr.advances.disburse", input, async () => {
+        await lockPayrollFinalizationStore(tx, ctx.user.storeId);
+        return fundAdvance(tx, ctx.user, input, false);
+      }))),
+
+    documentOpening: protectedProcedure.use(requirePermission("hrAdvancesManage"))
+      .use(requirePermission("accountingManage")).input(z.object({
+        requestId: operationRequestId.optional(), id: z.string().min(1).max(64),
+        reference: z.string().trim().min(10).max(500).transform(sanitizeInput),
+        effectiveDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح"),
+      }).strict()).mutation(({ input, ctx }) => db.transaction(tx => withOperation(tx, ctx.user, "hr.advances.documentOpening", input, async () => {
+        await lockPayrollFinalizationStore(tx, ctx.user.storeId);
+        return fundAdvance(tx, ctx.user, input, true);
+      }))),
+
+    voidDisbursement: protectedProcedure.use(requirePermission("hrAdvancesManage"))
+      .use(requirePermission("accountingManage")).input(z.object({
+        requestId: operationRequestId.optional(), id: z.string().min(1).max(64),
+        reason: z.string().trim().min(3).max(500).transform(sanitizeInput),
+      }).strict()).mutation(({ input, ctx }) => db.transaction(tx => withOperation(tx, ctx.user, "hr.advances.voidDisbursement", input, async () => {
+        await lockPayrollFinalizationStore(tx, ctx.user.storeId);
+        return reverseAdvanceFunding(tx, ctx.user, input);
+      }))),
 
     reject: protectedProcedure.use(requirePermission("hrAdvancesManage")).input(z.object({
       id: z.string(),
@@ -1293,11 +1339,12 @@ export const hrRouter = router({
     generate: protectedProcedure.use(requirePermission("hrPayrollManage")).input(z.object({
       month: z.number().int().min(1).max(12),
       year: z.number().int().min(2020).max(2100),
+      requestId: operationRequestId.optional(),
       // Historical/manual drafts cannot be safely inferred. The UI must make
       // this manager-confirmed choice explicit before automatic amounts reset.
       refreshPolicy: z.enum(["preserve_manual", "recalculate_drafts"]).default("preserve_manual"),
     }).strict()).mutation(async ({ input, ctx }) => {
-      return db.transaction(async (tx) => {
+      return db.transaction(async (tx) => withOperation(tx, ctx.user, "hr.payroll.generate", input, async () => {
         const storeId = ctx.user.storeId;
         const { startDate, endDate } = monthBounds(input.year, input.month);
         const today = businessDate();
@@ -1590,7 +1637,7 @@ export const hrRouter = router({
         const eligibleAdvanceEmployees = calculationEmployees
           .filter((employee) => !explicitRecalculationIds.has(existingByEmployee.get(employee.id)?.id || ""))
           .map((employee) => employee.id);
-        const approvedAdvances = eligibleAdvanceEmployees.length > 0
+        const candidateAdvances = eligibleAdvanceEmployees.length > 0
           ? await tx.select().from(schema.hrAdvances)
             .where(and(
               eq(schema.hrAdvances.storeId, storeId),
@@ -1599,6 +1646,18 @@ export const hrRouter = router({
             ))
             .for("update")
           : [];
+        const fundingRows = candidateAdvances.length > 0 ? await tx.select().from(hrAdvanceFunding)
+          .where(and(eq(hrAdvanceFunding.storeId, storeId), inArray(hrAdvanceFunding.advanceId, candidateAdvances.map(a => a.id)))) : [];
+        const fundedIds = new Set(fundingRows.filter(f => {
+          const a = candidateAdvances.find(a => a.id === f.advanceId);
+          return a && !f.reversedAt && a.amount === f.amount && a.currency === f.currency && f.effectiveDate <= payrollThrough;
+        }).map(f => f.advanceId));
+        const approvedAdvances = candidateAdvances.filter(a => fundedIds.has(a.id));
+        for (const advance of approvedAdvances) {
+          const children = await tx.select().from(schema.hrAdvanceInstallments)
+            .where(eq(schema.hrAdvanceInstallments.advanceId, advance.id)).for("update");
+          assertAdvancePlan(advance, children);
+        }
         const advanceById = new Map(approvedAdvances.map((advance) => [advance.id, advance]));
         const dueInstallments = approvedAdvances.length > 0
           ? await tx.select().from(schema.hrAdvanceInstallments)
@@ -1636,7 +1695,14 @@ export const hrRouter = router({
         const singleAdvanceRecoveries: Array<{ advance: (typeof approvedAdvances)[number]; recovered: number; settled: boolean }> = [];
         const deferredAdvanceEmployees = new Set<string>();
 
-        const payrollRecords = calculationEmployees.map((employee) => {
+        const payrollRecords: Array<{
+          id: string; storeId: string; employeeId: string; month: number; year: number;
+          baseSalary: number; overtimePay: number; bonuses: number; deductions: number;
+          advancesDeducted: number; netSalary: number; currency: string;
+          bonusNotes: string | null; deductionNotes: string | null;
+          calculationSnapshot: NonNullable<typeof schema.hrPayroll.$inferInsert.calculationSnapshot> & {attendanceDeductionEvidence?: ReturnType<typeof finalizePayrollAttendanceEvidence>}; status: "draft";
+        }> = [];
+        for (const employee of calculationEmployees) {
           const existing = existingByEmployee.get(employee.id);
           const isExplicitReviewReset = !!existing && explicitRecalculationIds.has(existing.id);
           const priorSnapshot = readAutomaticPayrollBaseline(existing?.calculationSnapshot);
@@ -1667,11 +1733,13 @@ export const hrRouter = router({
           }
           const rewards = rewardsByEmployee.get(employee.id) || 0;
           const penalties = penaltiesByEmployee.get(employee.id) || 0;
-          const priorAdvanceDeduction = existing?.advancesDeducted || 0;
           const deductions = absenceDeduction + lateDeduction + earlyLeaveDeduction + penalties;
           const bonuses = rewards;
+          const priorAdvanceDeduction = existing ? await releasePayrollExcess(tx, storeId, existing,
+            payrollEntitlement({ baseSalary, overtimePay, bonuses, deductions })) : 0;
           let advancesDeducted = priorAdvanceDeduction;
-          if (!isExplicitReviewReset) {
+          if (!isExplicitReviewReset && priorAdvanceDeduction === (existing?.advancesDeducted || 0)) {
+            // A release used locked sources; do not apply stale pre-release candidates.
             // Recover only what this payroll can pay for; the rest stays owed (never forgiven).
             const plan = planAdvanceRecovery({
               capacity: baseSalary + overtimePay + bonuses - deductions - priorAdvanceDeduction,
@@ -1743,7 +1811,7 @@ export const hrRouter = router({
               expectedMonthly: { absence: absenceDeduction, late: lateDeduction, earlyLeave: earlyLeaveDeduction },
             })
             : null;
-          return {
+          payrollRecords.push({
             id: generatedIdsByEmployee.get(employee.id)!,
             storeId,
             employeeId: employee.id,
@@ -1760,8 +1828,8 @@ export const hrRouter = router({
             deductionNotes,
             calculationSnapshot: attendanceDeductionEvidence ? { ...baseline, attendanceDeductionEvidence } : baseline,
             status: "draft" as const,
-          };
-        });
+          });
+        }
 
         for (const record of payrollRecords) {
           if (!hasPayrollFinancialIntRange(record)) {
@@ -1770,6 +1838,7 @@ export const hrRouter = router({
               message: "تعذر حفظ كشف الراتب لأن أحد المبالغ خارج نطاق الراتب المسموح. راجع الراتب أو السلف أو قواعد الدوام.",
             });
           }
+          assertPayrollRecoveryInvariant(record);
         }
         const createdRecords = payrollRecords.filter((record) => !existingByEmployee.has(record.employeeId));
         const refreshedRecords = payrollRecords.filter((record) => existingByEmployee.has(record.employeeId));
@@ -1795,7 +1864,7 @@ export const hrRouter = router({
                 reviewKind: legacyReviewDrafts.some((payroll) => payroll.id === before.id) ? "legacy" : "manual_adjustment",
                 priorUpdatedAt: before.updatedAt instanceof Date ? before.updatedAt.toISOString() : before.updatedAt ? new Date(before.updatedAt).toISOString() : null,
                 asOf: payrollThrough,
-                advancesPreserved: true,
+                advancesPreserved: before.advancesDeducted === record.advancesDeducted,
                 humanNotesPreserved: true,
                 before: payrollRefreshAuditFinancials(before),
                 after: payrollRefreshAuditFinancials(record),
@@ -1838,6 +1907,7 @@ export const hrRouter = router({
           if (claim && "affectedRows" in claim && claim.affectedRows !== 1) {
             throw new TRPCError({ code: "CONFLICT", message: "تعذر ربط قسط السلفة بالراتب؛ أعد المحاولة بعد مراجعة السلفة." });
           }
+          await recordPayrollRecovery(tx, storeId, payrollId, advance.id, installment.amount, installment.id);
           bump(claimedInstallmentsByAdvance, advance.id, installment.amount);
         }
         for (const [advanceId, claimedAmount] of claimedInstallmentsByAdvance) {
@@ -1860,6 +1930,7 @@ export const hrRouter = router({
         }
         for (const { advance, recovered, settled } of singleAdvanceRecoveries) {
           const payrollId = generatedIdsByEmployee.get(advance.employeeId)!;
+          await recordPayrollRecovery(tx, storeId, payrollId, advance.id, recovered);
           const newTotalPaid = (advance.totalPaid || 0) + recovered;
           // A partly recovered advance stays approved and unlinked so the next payroll
           // collects the rest; only a fully recovered one is closed against this payroll.
@@ -1907,6 +1978,7 @@ export const hrRouter = router({
         }));
         const recalculatedWithReviewCount = isExplicitRecalculation ? reviewDraftIds.size : 0;
         const warnings = [
+          candidateAdvances.length > approvedAdvances.length ? "لم تُسترد السلف المعتمدة غير الموثق صرفها؛ وثّق الصرف أو الرصيد السابق أولاً." : null,
           locked > 0 ? `لم تُحدَّث ${locked} سجلات مقفلة (معتمدة أو مصروفة).` : null,
           inactiveReviewCount > 0 ? `لم تُحدَّث ${inactiveReviewCount} مسودات لموظفين غير نشطين.` : null,
           legacyReviewCount > 0 ? `${legacyReviewCount} مسودة قديمة بحاجة مراجعة؛ اختر إعادة حساب المسودات بعد تأكيد المدير.` : null,
@@ -1934,19 +2006,21 @@ export const hrRouter = router({
           asOf: payrollThrough,
           warning: warnings.length > 0 ? warnings.join(" ") : null,
         };
-      });
+      }));
     }),
 
     // Update individual payroll record (add bonuses, adjust deductions)
     update: protectedProcedure.use(requirePermission("hrPayrollManage")).input(z.object({
+      requestId: operationRequestId.optional(),
       id: z.string(),
       bonuses: hrWholeAmount(0).optional(),
       deductions: hrWholeAmount(0).optional(),
       bonusNotes: z.string().max(500).optional(),
       deductionNotes: z.string().max(500).optional(),
       notes: z.string().max(500).optional(),
-    }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
-      const { id, ...updates } = input;
+    }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "hr.payroll.update", input, async () => {
+      await lockPayrollFinalizationStore(tx, ctx.user.storeId);
+      const { id, requestId: _requestId, ...updates } = input;
       const [record] = await tx.select().from(schema.hrPayroll)
         .where(and(eq(schema.hrPayroll.id, id), eq(schema.hrPayroll.storeId, ctx.user.storeId)))
         .limit(1)
@@ -1956,15 +2030,19 @@ export const hrRouter = router({
 
       const bonuses = updates.bonuses ?? record.bonuses;
       const deductions = updates.deductions ?? record.deductions;
-      const netSalary = Math.max(0, record.baseSalary + record.overtimePay + bonuses - deductions - record.advancesDeducted);
+      const capacity = payrollEntitlement({ ...record, bonuses, deductions });
+      const advancesDeducted = await releasePayrollExcess(tx, ctx.user.storeId, record, capacity);
+      const netSalary = capacity - advancesDeducted;
       // The gross sum can leave the signed INT range even when each input is valid.
-      if (!hasPayrollFinancialIntRange({ ...record, bonuses, deductions, netSalary })) {
+      if (!hasPayrollFinancialIntRange({ ...record, bonuses, deductions, advancesDeducted, netSalary })) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "المبالغ خارج النطاق المسموح لكشف الراتب" });
       }
+      assertPayrollRecoveryInvariant({ ...record, bonuses, deductions, advancesDeducted, netSalary });
       await tx.update(schema.hrPayroll).set({
         ...updates,
         bonuses,
         deductions,
+        advancesDeducted,
         netSalary,
         updatedAt: new Date(),
       }).where(and(
@@ -1972,8 +2050,16 @@ export const hrRouter = router({
         eq(schema.hrPayroll.storeId, ctx.user.storeId),
         eq(schema.hrPayroll.status, "draft"),
       ));
+      await tx.insert(schema.auditLog).values({
+        id: nanoid(), storeId: ctx.user.storeId, userId: ctx.user.userId,
+        action: "hr_payroll_manual_adjustment", resource: "hr_payroll", resourceId: id,
+        details: JSON.stringify({
+          before: { bonuses: record.bonuses, deductions: record.deductions, advancesDeducted: record.advancesDeducted, netSalary: record.netSalary },
+          after: { bonuses, deductions, advancesDeducted, netSalary }, currency: record.currency, notes: updates.notes ?? null,
+        }),
+      });
       return { success: true };
-    })),
+    }))),
 
     // Confirm payroll (lock it)
     confirm: protectedProcedure.use(requirePermission("hrPayrollManage")).input(z.object({
@@ -1999,6 +2085,10 @@ export const hrRouter = router({
         month: schema.hrPayroll.month,
         year: schema.hrPayroll.year,
         calculationSnapshot: schema.hrPayroll.calculationSnapshot,
+        baseSalary: schema.hrPayroll.baseSalary, overtimePay: schema.hrPayroll.overtimePay,
+        bonuses: schema.hrPayroll.bonuses, deductions: schema.hrPayroll.deductions,
+        advancesDeducted: schema.hrPayroll.advancesDeducted, netSalary: schema.hrPayroll.netSalary,
+        currency: schema.hrPayroll.currency,
       }).from(schema.hrPayroll)
         .where(and(
           eq(schema.hrPayroll.storeId, storeId),
@@ -2008,6 +2098,10 @@ export const hrRouter = router({
         ))
         .for("update");
       if (drafts.length === 0) return { success: true, count: 0 };
+      for (const draft of drafts) {
+        assertPayrollRecoveryInvariant(draft);
+        await assertPayrollRecoverySources(tx, storeId, draft);
+      }
       await assertPayrollCheckoutTimelineClosed(tx, storeId, drafts);
       await tx.update(schema.hrPayroll).set({ status: "confirmed", updatedAt: new Date() })
         .where(and(
@@ -2021,10 +2115,12 @@ export const hrRouter = router({
 
     // Mark as paid
     markPaid: protectedProcedure.use(requirePermission("hrPayrollManage")).input(z.object({
+      requestId: operationRequestId.optional(),
       ids: z.array(z.string()).min(1).max(100),
+      bank: bankDocumentSelection.optional(),
       paymentMethod: z.enum(["cash", "bank_transfer"]).default("cash"),
       paymentReference: z.string().trim().min(3).max(120).optional(),
-    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withV5BankOperation(tx, ctx.user, "hr.payroll.markPaid", input, async () => {
       await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
       if (input.paymentMethod === "bank_transfer" && !input.paymentReference) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع التحويل البنكي مطلوب لتوثيق صرف الراتب" });
@@ -2042,6 +2138,12 @@ export const hrRouter = router({
       if (payrolls.some((payroll) => payroll.status !== "confirmed")) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن صرف راتب لم يتم اعتماده أو تم صرفه سابقاً" });
       }
+      if (input.bank && payrolls.some(p=>p.currency!==input.bank!.currency)) throw new TRPCError({code:"BAD_REQUEST",message:"صرف مجموعة الرواتب يتطلب عملة حساب واحدة"});
+      for (const payroll of payrolls) {
+        await prepareV5BankDocument(tx,ctx.user,{...input,currency:payroll.currency === "USD" ? "USD" : "IQD"});
+        assertPayrollRecoveryInvariant(payroll);
+        await assertPayrollRecoverySources(tx, ctx.user.storeId, payroll);
+      }
       await assertPayrollCheckoutTimelineClosed(tx, ctx.user.storeId, payrolls);
       const employees = await tx.select({ id: schema.hrEmployees.id, name: schema.hrEmployees.name }).from(schema.hrEmployees)
         .where(and(eq(schema.hrEmployees.storeId, ctx.user.storeId), inArray(schema.hrEmployees.id, payrolls.map((payroll) => payroll.employeeId))));
@@ -2053,12 +2155,12 @@ export const hrRouter = router({
         const amount = payroll.netSalary || 0;
         const isUsd = payroll.currency === "USD";
         const employeeName = employeeNames.get(payroll.employeeId) || "موظف";
-        const cashTransaction = input.paymentMethod === "cash" ? await addCashTransaction({
+        const cashTransaction = input.paymentMethod === "cash" && amount > 0 ? await addCashTransaction({
           storeId: ctx.user.storeId, userId: ctx.user.userId, transactionType: "payroll_payment", direction: "out",
           amountIQD: isUsd ? 0 : amount, amountUSD: isUsd ? amount : 0, currency: payroll.currency,
           referenceType: "payroll", referenceId: payroll.id, description: `صرف راتب ${employeeName} عن ${payroll.month}/${payroll.year}`, executor: tx,
         }) : null;
-        if (input.paymentMethod === "cash" && !cashTransaction) {
+        if (input.paymentMethod === "cash" && amount > 0 && !cashTransaction) {
           throw new TRPCError({ code: "CONFLICT", message: "افتح القاصة أولاً لتسجيل صرف الراتب النقدي" });
         }
         const journalEntry = await addJournalEntry({
@@ -2067,20 +2169,24 @@ export const hrRouter = router({
           creditAmountIQD: isUsd ? 0 : amount, creditAmountUSD: isUsd ? amount : 0,
           referenceType: "payroll", referenceId: payroll.id, relatedParty: employeeName, entryDate, executor: tx,
         });
+        await recordPayrollCost(tx, ctx.user.storeId, payroll, journalEntry.id, entryDate);
         await tx.update(schema.hrPayroll).set({
           status: "paid", paidAt, paidBy: ctx.user.userId, paymentMethod: input.paymentMethod,
           paymentReference: input.paymentMethod === "bank_transfer" ? input.paymentReference : null,
           cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id, updatedAt: paidAt,
         }).where(and(eq(schema.hrPayroll.id, payroll.id), eq(schema.hrPayroll.storeId, ctx.user.storeId), eq(schema.hrPayroll.status, "confirmed")));
+        if(amount>0) await postV5BankDocument(tx,ctx.user,{...input,bank:input.bank?{...input.bank,reference:input.bank.reference.slice(0,35)+":"+journalEntry.id}:undefined,currency:isUsd?"USD":"IQD",journalEntryId:journalEntry.id,reason:"صرف راتب: "+employeeName});
       }
       return { success: true, count: payrolls.length };
-    })),
+    }))),
 
     voidPayment: protectedProcedure.use(requirePermission("hrPayrollManage")).input(z.object({
+      requestId: operationRequestId.optional(),
       id: z.string(),
       reason: z.string().trim().min(3).max(500),
       reversalDate: z.string().refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
-    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withV5BankOperation(tx, ctx.user, "hr.payroll.voidPayment", input, async () => {
+      await lockPayrollFinalizationStore(tx, ctx.user.storeId);
       // The reversal posts on `reversalDate`: refuse it before any effect when
       // that day lies inside a closed accounting period.
       const reversalDate = parseCanonicalBusinessDate(input.reversalDate || businessDate());
@@ -2091,6 +2197,8 @@ export const hrRouter = router({
       )).limit(1).for("update");
       if (!payroll) throw new TRPCError({ code: "NOT_FOUND", message: "كشف الراتب غير موجود في متجرك" });
       if (payroll.status !== "paid") throw new TRPCError({ code: "BAD_REQUEST", message: "يمكن عكس كشف راتب تم صرفه فقط" });
+      if (payroll.cashTransactionId && reversalDate !== businessDate()) throw new TRPCError({ code: "BAD_REQUEST", message: "عكس الصرف النقدي يسجّل بتاريخ اليوم فقط" });
+      if (payroll.paidAt && reversalDate < businessDate(new Date(payroll.paidAt))) throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تأريخ العكس قبل الصرف الأصلي" });
       // One reversal per payment event, not per payroll: a re-paid payroll must be reversible again.
       const reversalSourceId = payrollPaymentReversalSourceId(payroll);
       const [existingReversal] = await tx.select({ id: schema.financialReversals.id }).from(schema.financialReversals).where(and(
@@ -2140,6 +2248,7 @@ export const hrRouter = router({
         entryDate: reversalDate,
         executor: tx,
       });
+      await reversePayrollCost(tx, ctx.user.storeId, payroll, reversalJournal.id, reversalDate);
       const reopened = await tx.update(schema.hrPayroll).set({
         status: "confirmed",
         paidAt: null,
@@ -2168,8 +2277,9 @@ export const hrRouter = router({
         reversalJournalEntryId: reversalJournal.id,
         reversedBy: ctx.user.userId,
       });
-      return { success: true, reversalId, reversalCashTransactionId: reversalCashTransaction?.id || null, reversalJournalEntryId: reversalJournal.id };
-    })),
+      const bankPosting = payroll.paymentMethod === "bank_transfer" && amount>0 ? await reverseV5BankDocument(tx,ctx.user,{originalJournalEntryId:payroll.journalEntryId!,reversalJournalEntryId:reversalJournal.id,reference:"reverse:"+reversalJournal.id,reason:input.reason}) : null;
+      return { success: true, bankPosting, reversalId, reversalCashTransactionId: reversalCashTransaction?.id || null, reversalJournalEntryId: reversalJournal.id };
+    }))),
 
     employeeStatement: protectedProcedure.use(requirePermission("hrPayrollView")).input(z.object({
       employeeId: z.string(),
@@ -2715,9 +2825,11 @@ export const hrRouter = router({
     }),
 
     markPaid: protectedProcedure.use(requirePermission("hrAdvancesManage")).input(z.object({
+      requestId: operationRequestId.optional(),
       installmentId: z.string(),
       paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCanonicalBusinessDate, "التاريخ غير صالح").optional(),
-    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    })).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withOperation(tx, ctx.user, "hr.installments.markPaid", input, async () => {
+      await lockPayrollFinalizationStore(tx, ctx.user.storeId);
       // Resolve the global child ID to a tenant-scoped parent before mutating either row.
       // Lock the parent first, matching payroll generation's advance-then-installment order.
       const [installmentReference] = await tx.select({ advanceId: schema.hrAdvanceInstallments.advanceId })
@@ -2750,6 +2862,8 @@ export const hrRouter = router({
       if (advance.status !== "approved") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تسديد قسط إلا لسلفة معتمدة غير مسددة" });
       }
+      const [funding] = await tx.select().from(hrAdvanceFunding).where(and(eq(hrAdvanceFunding.storeId, ctx.user.storeId), eq(hrAdvanceFunding.advanceId, advance.id))).limit(1);
+      if (!funding || funding.reversedAt || funding.amount !== advance.amount || funding.currency !== advance.currency) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "وثّق صرف السلفة أو رصيدها السابق قبل استردادها" });
       const today = businessDate();
       const paidDate = input.paidDate || today;
       // The till row is written now, so a cash repayment can only be dated today;
@@ -2795,6 +2909,7 @@ export const hrRouter = router({
       ));
 
       const newTotalPaid = advance.totalPaid + installment.amount;
+      if (newTotalPaid > advance.amount) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "التسديد يتجاوز رصيد السلفة" });
       const newRemaining = advance.amount - newTotalPaid;
       await tx.update(schema.hrAdvances).set({
         totalPaid: newTotalPaid,
@@ -2806,7 +2921,7 @@ export const hrRouter = router({
         eq(schema.hrAdvances.storeId, ctx.user.storeId),
       ));
       return { success: true };
-    })),
+    }))),
   }),
 
   // ═══════════════════════════════════════════════════════════════

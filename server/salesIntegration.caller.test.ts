@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // The existing queue represents business reads, including the unique invoice probe.
+let lockedStock: any[] | undefined;
 function selectChain(fields?: any): any {
   let table: unknown;
   let predicate: unknown;
@@ -35,7 +36,15 @@ function selectChain(fields?: any): any {
       return [{ storeId: "system", key: "sales_sn_sequence_lock", value: "0" }];
     }
     // The store mutex is not a business read and must not consume a sale row.
+    if (table === schema.warranties && fields?.saleItemId) return [];
     if (table === schema.stores) return [{ id: "store-a" }];
+    if (table === schema.inventory) {
+      // The writer validates the snapshot a second time under the same lock.
+      if (lockedStock && (predicate as any)?.args?.length === 2) return structuredClone(lockedStock);
+      const rows=mocks.selectQueue.shift() || [];
+      if ((predicate as any)?.args?.length > 2) lockedStock=structuredClone(rows);
+      return rows;
+    }
     return mocks.selectQueue.shift() || [];
   });
   chain.then = (resolve: any, reject: any) => Promise.resolve(mocks.selectQueue.shift() || []).then(resolve, reject);
@@ -52,7 +61,7 @@ vi.mock("./db", () => ({
     userPermissions: { userId: "userId" },
     sales: { id: "id", storeId: "storeId", createdAt: "createdAt", invoiceNumber: "invoiceNumber", paymentMethod: "paymentMethod", saleType: "saleType", status: "status" },
     saleItems: { id: "id", saleId: "saleId", storeId: "storeId", status: "status", returnedQuantity: "returnedQuantity" },
-    inventory: { id: "id", storeId: "storeId", status: "status", saleId: "saleId", quantity: "quantity", reservedQuantity: "reservedQuantity", itemStatus: "itemStatus" },
+    inventory: { id: "id", storeId: "storeId", status: "status", saleId: "saleId", purchaseId: "purchaseId", quantity: "quantity", reservedQuantity: "reservedQuantity", itemStatus: "itemStatus" },
     inventoryMovements: { id: "id" },
     supplierPurchases: { id: "id", status: "status", storeId: "storeId" },
     installments: { id: "id", storeId: "storeId", status: "status" },
@@ -66,7 +75,7 @@ vi.mock("./db", () => ({
     loyaltyCustomers: { storeId: "storeId", phone: "phone", id: "id" },
     pointsTransactions: { id: "id", storeId: "storeId", invoiceId: "invoiceId" },
     raffles: { storeId: "storeId", status: "status" },
-    warranties: { storeId: "storeId", warrantyNumber: "warrantyNumber", saleId: "saleId", status: "status" },
+    warranties: { id:"id",saleItemId:"saleItemId",storeId: "storeId", warrantyNumber: "warrantyNumber", saleId: "saleId", status: "status" },
     returns: { saleId: "saleId", storeId: "storeId", status: "status" },
     exchanges: { id: "id", saleId: "saleId", storeId: "storeId", status: "status", originalItemId: "originalItemId" },
     cashRegisterTransactions: { storeId: "storeId", referenceType: "referenceType", referenceId: "referenceId" },
@@ -78,7 +87,7 @@ vi.mock("drizzle-orm", () => ({
   eq: vi.fn((...args) => ({ type: "eq", args })),
   ne: vi.fn(),
   desc: vi.fn((value) => ({ type: "desc", value })),
-  sql: Object.assign(vi.fn(), { join: vi.fn() }),
+  sql: Object.assign(vi.fn((strings: TemplateStringsArray, ...args: any[]) => ({ type: "sql", text: strings.join("?"), args })), { join: vi.fn() }),
   and: vi.fn((...args) => ({ type: "and", args })),
   count: vi.fn(), gte: vi.fn(), lte: vi.fn(), like: vi.fn(), or: vi.fn(), inArray: vi.fn(), sum: vi.fn(), countDistinct: vi.fn(),
 }));
@@ -92,7 +101,7 @@ vi.mock("./accountingPeriodGuard", async (importOriginal) => {
     parseCanonicalBusinessDate: mocks.parseCanonicalBusinessDate,
   };
 });
-vi.mock("./cashRegisterRouter", () => ({ assertSalesTillOpen: mocks.till, addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ assertSalesTillOpen: mocks.till, addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 vi.mock("./auth", () => ({ logAuditEvent: mocks.audit }));
 vi.mock("./notificationRouter", () => ({ createStoreNotification: vi.fn(async () => undefined) }));
 
@@ -124,16 +133,17 @@ function saleInput(overrides: Record<string, unknown> = {}) {
 
 describe("sales cross-module integration", () => {
   beforeEach(() => {
+    lockedStock=undefined;
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-05T12:00:00.000Z"));
     vi.clearAllMocks();
     mocks.selectQueue.length = 0;
     mocks.select.mockImplementation(selectChain);
-    mocks.values.mockResolvedValue({});
+    mocks.values.mockResolvedValue([{ affectedRows: 1 }]);
     mocks.insert.mockImplementation(() => ({ values: mocks.values }));
-    mocks.set.mockReturnValue({ where: vi.fn().mockResolvedValue({}) });
+    mocks.set.mockReturnValue({ where: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) });
     mocks.update.mockImplementation(() => ({ set: mocks.set }));
-    mocks.delete.mockImplementation(() => ({ where: vi.fn().mockResolvedValue({}) }));
+    mocks.delete.mockImplementation(() => ({ where: vi.fn().mockResolvedValue([{ affectedRows: 1 }]) }));
     (db.transaction as any).mockImplementation(async (callback: any) => callback({ execute: vi.fn(async () => ({ affectedRows: 1 })), select: mocks.select, insert: mocks.insert, update: mocks.update, delete: mocks.delete }));
     mocks.till.mockResolvedValue({ sessionId: "session-a" });
     mocks.cash.mockResolvedValue({ id: "cash-a", sessionId: "session-a" });
@@ -219,6 +229,7 @@ describe("sales cross-module integration", () => {
       type: "and", args: [
         { type: "eq", args: [schema.inventory.id, "inventory-a"] },
         { type: "eq", args: [schema.inventory.storeId, "store-a"] },
+        { type: "sql", text: "NOT EXISTS (SELECT 1 FROM maintenance AS sale_maintenance WHERE sale_maintenance.store_id = ? AND sale_maintenance.status NOT IN ('completed','cancelled') AND (sale_maintenance.inventory_id = ? OR sale_maintenance.purchase_id = ?))", args: ["store-a", schema.inventory.id, schema.inventory.purchaseId] },
       ],
     });
     expect(mocks.till.mock.invocationCallOrder[0]).toBeLessThan(mocks.rowLock.mock.invocationCallOrder[1]);
@@ -326,7 +337,7 @@ describe("sales cross-module integration", () => {
       [{ refundAmountDinar: 15_000 }],
       [{ id: "cash-original", direction: "in", amountIQD: 45_000 }],
       [], // completed exchanges on the invoice
-      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, quantity: 3 }],
+      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, productType: "accessory", status: "in_stock", itemStatus: "in_stock", saleId: null, quantity: 3, reservedQuantity: 0 }],
     );
     const caller = salesRouter.createCaller(ownerContext);
 
@@ -346,7 +357,8 @@ describe("sales cross-module integration", () => {
       [],
       [{ id: "cash-original", direction: "in", amountIQD: 100_000 }],
       [], // completed exchanges on the invoice
-      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, quantity: 1 }],
+      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, productType: "phone", imei: "IMEI-1", status: "sold", itemStatus: "sold", saleId: "sale-a", quantity: 1, reservedQuantity: 0 }],
+      [], [], // no other active inventory or purchase holds the restored IMEI
     );
     const caller = salesRouter.createCaller(ownerContext);
 
@@ -373,7 +385,8 @@ describe("sales cross-module integration", () => {
       [],
       [],
       [], // completed exchanges on the invoice
-      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, quantity: 1 }],
+      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, productType: "phone", imei: "IMEI-2", status: "sold", itemStatus: "sold", saleId: "sale-installment", quantity: 1, reservedQuantity: 0 }],
+      [], [], // no other active inventory or purchase holds the restored IMEI
       [{ id: "installment-a", storeId: "store-a", totalPrice: "90000", paidAmount: "0", notes: "" }],
     );
     const caller = salesRouter.createCaller(ownerContext);
@@ -392,7 +405,8 @@ describe("sales cross-module integration", () => {
       [],
       [],
       [], // completed exchanges on the invoice
-      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, quantity: 1 }],
+      [{ id: "inventory-a", storeId: "store-a", purchaseId: null, productType: "phone", imei: "IMEI-3", status: "sold", itemStatus: "sold", saleId: "sale-loyalty", quantity: 1, reservedQuantity: 0 }],
+      [], [], // no other active inventory or purchase holds the restored IMEI
       [{ reason: "purchase", pointsAdded: 10, pointsDeducted: 0 }],
       [{ id: "loyalty-a", storeId: "store-a", phone: "07700000000", customerProfileId: null, totalPoints: 20, lifetimePoints: 20 }],
     );

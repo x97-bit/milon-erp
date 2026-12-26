@@ -19,6 +19,7 @@ export const BACKUP_RELATIONS: BackupRelation[] = [
   { child: "supplierPayments", column: "supplierId", parent: "suppliers", optional: false, customerSentinel: true },
   { child: "customerPurchases", column: "purchaseId", parent: "supplierPurchases", optional: false },
   { child: "purchasePaymentTerms", column: "purchaseId", parent: "supplierPurchases", optional: false },
+  { child: "purchasePaymentTerms", column: "supplierPaymentId", parent: "supplierPayments", optional: true },
   { child: "inventory", column: "purchaseId", parent: "supplierPurchases", optional: true },
   { child: "inventory", column: "supplierId", parent: "suppliers", optional: true, customerSentinel: true },
   { child: "inventory", column: "saleId", parent: "sales", optional: true },

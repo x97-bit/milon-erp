@@ -1,0 +1,677 @@
+{
+  "client/src/components/SalesForm.tsx": {
+    "previous": "5b196777e87fc8bee7e87729f14c62e9b9965b821d294446bc70729ac8ac5570",
+    "sha256": "a22580a02772f4dcf3b747241d3089e7f3763758c08e15bc3425b0ecfd300832",
+    "edits": [
+      [
+        37,
+        0,
+        "import { PosUnifiedCustomerSelector } from \"@/components/sales/pos/PosUnifiedCustomerSelector\";\n"
+      ],
+      [
+        135,
+        1,
+        "  const { text: workspaceText, isRtl, language, locale } = useWorkspaceLanguage();\n"
+      ],
+      [
+        157,
+        0,
+        "  const [customerPickerMode, setCustomerPickerMode] = useState<\"directory\" | \"unified\">(\"directory\");\n"
+      ],
+      [
+        158,
+        0,
+        "  const [unifiedCustomerPending, setUnifiedCustomerPending] = useState(false);\n  const unifiedCustomerPendingRef = useRef(false);\n  const onUnifiedCustomerPendingChange = useCallback((pending: boolean) => {\n    unifiedCustomerPendingRef.current = pending;\n    setUnifiedCustomerPending(pending);\n  }, []);\n"
+      ],
+      [
+        181,
+        0,
+        "    setCustomerPickerMode(\"directory\");\n"
+      ],
+      [
+        316,
+        1,
+        "  const changeCustomer = () => { setCustomerPickerMode(\"directory\"); setCustomerProfile(null); setCustomerName(\"\"); setCustomerPhone(\"\"); setGuestMode(false); reviewBalance.current = null; };\n"
+      ],
+      [
+        495,
+        0,
+        "    setCustomerPickerMode(\"directory\");\n"
+      ],
+      [
+        538,
+        1,
+        "    if (submittingRef.current || checkoutRefreshRef.current || customerOverlayOpen || unifiedCustomerPendingRef.current) return;\n"
+      ],
+      [
+        860,
+        1,
+        "  const checkoutDisabled = !tillGate.canSell || isSubmitting || refreshingCheckout || unifiedCustomerPending || selectedItems.length === 0 || Boolean(stockConflictItem);\n"
+      ],
+      [
+        1005,
+        2,
+        "            {directoryEnabled && !trustedCustomerProfile && customerPickerMode === \"unified\" && <PosUnifiedCustomerSelector\n              key={JSON.stringify([customerDraftGeneration, customerName, customerPhone, customerProfile?.id, customerSearchDirty, guestMode, saleType])}\n              disabled={!canAddSale || isSubmitting || refreshingCheckout || customerOverlayOpen || prompt !== null || invoiceEntry !== null}\n              onPendingChange={onUnifiedCustomerPendingChange}\n              onSelect={profile => {\n                setCustomerProfile(profile);\n                setCustomerName(profile.name);\n                setCustomerPhone(profile.phone || \"\");\n                setGuestMode(false);\n                setCustomerSearchDirty(false);\n                setExistingDebtId(\"\");\n                setExistingDebtSummary(null);\n                setExistingDebtSelectionValid(true);\n                clearInvalid(\"customer\");\n                reviewBalance.current = null;\n              }}\n            />}\n            {trustedCustomerProfile ? <CustomerCard profile={trustedCustomerProfile} disabled={isSubmitting || refreshingCheckout || unifiedCustomerPending} onChange={changeCustomer} onSaved={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || \"\"); reviewBalance.current = null; }} onOpenChange={setCustomerOverlayOpen} /> : directoryEnabled ? customerPickerMode === \"directory\" ? <PosCustomerPicker key={customerDraftGeneration} name={guestMode && saleType === \"delivery\" ? \"\" : customerName} phone={guestMode && saleType === \"delivery\" ? \"\" : customerPhone} selected={null} inputRef={fieldRefs.customer} scope=\"sale\" optionalForCash={saleType === \"cash\"} disabled={!canAddSale || isSubmitting || refreshingCheckout || unifiedCustomerPending} required={requiresProfile} onOpenChange={setCustomerOverlayOpen} onDirtyChange={setCustomerSearchDirty} onClear={changeCustomer} onSelect={profile => { setCustomerProfile(profile); setCustomerName(profile.name); setCustomerPhone(profile.phone || \"\"); setGuestMode(false); setCustomerSearchDirty(false); setExistingDebtId(\"\"); clearInvalid(\"customer\"); reviewBalance.current = null; }} /> : null : !directoryUnverified ? <p role=\"status\">{text(\"دليل الزبائن غير متاح؛ أعد التحقق.\", \"Customer directory unavailable; retry verification.\")}</p> : null}\n            {directoryEnabled && !trustedCustomerProfile && <button\n              type=\"button\"\n              className=\"btn\"\n              data-testid=\"pos-customer-picker-switch\"\n              disabled={!canAddSale || isSubmitting || refreshingCheckout || customerOverlayOpen || prompt !== null || invoiceEntry !== null}\n              onClick={() => {\n                // Unmount the inactive search, invalidating any pending identity read.\n                setCustomerPickerMode(mode => mode === \"directory\" ? \"unified\" : \"directory\");\n                setGuestMode(false);\n                setCustomerSearchDirty(true);\n                setCustomerDraftGeneration(value => value + 1);\n              }}\n            >{customerPickerMode === \"directory\"\n              ? locale === \"ckb\" ? \"گەڕان لە هەژمارە یەکگرتووەکان\" : text(\"البحث في الحسابات الموحدة\", \"Search unified accounts\")\n              : locale === \"ckb\" ? \"گەڕان لە کڕیاران / کڕیاری نوێ\" : text(\"بحث الزبائن / زبون جديد\", \"Customer search / new customer\")}</button>}\n"
+      ]
+    ]
+  },
+  "client/src/components/debts/DebtAccountAdditionDialog.tsx": {
+    "previous": "5e796999b84a54d6093f08c849b1f32407127e0cb21fd168388c8044cdaa7288",
+    "sha256": "c7721cf400a237c7443dc99a5ba7a2be4753cc343997ee3b4ed63905be0c1f95",
+    "edits": [
+      [
+        49,
+        1,
+        ""
+      ],
+      [
+        63,
+        1,
+        ""
+      ],
+      [
+        76,
+        3,
+        "  const [currency, setCurrency] = useState<\"IQD\" | \"USD\">(\"IQD\");\n"
+      ],
+      [
+        96,
+        1,
+        "    setCurrency(initialAccount?.currency === \"USD\" ? \"USD\" : \"IQD\");\n"
+      ],
+      [
+        103,
+        1,
+        "  }, [open, initialAccount?.id, initialAccount?.customerProfileId, initialDirection]);\n"
+      ]
+    ]
+  },
+  "client/src/components/debts/ExistingDebtAccountPicker.tsx": {
+    "previous": "4858a1939830036775392f4e01332a1d362fde31d59c77d3037be4770d278da3",
+    "sha256": "ee4765bb33730babfe981c38f91e502189798572c3e56d00690dbb1a55d7b06d",
+    "edits": [
+      [
+        71,
+        4,
+        "  const { text, isRtl } = useWorkspaceLanguage();\n"
+      ],
+      [
+        88,
+        4,
+        ""
+      ],
+      [
+        107,
+        1,
+        ""
+      ],
+      [
+        109,
+        1,
+        "    { enabled: canViewDebts && hasSearch }\n"
+      ],
+      [
+        117,
+        1,
+        ""
+      ],
+      [
+        120,
+        1,
+        "  }, [onChange, scope, value]);\n"
+      ],
+      [
+        137,
+        1,
+        ""
+      ],
+      [
+        140,
+        1,
+        "      (responseAccounts || []).filter(\n"
+      ],
+      [
+        159,
+        1,
+        ""
+      ],
+      [
+        179,
+        1,
+        "    (query.isLoading || query.isFetching || query.isError || !resolvedSelected);\n"
+      ],
+      [
+        196,
+        9,
+        ""
+      ],
+      [
+        212,
+        1,
+        "    if (query.isLoading || query.isFetching || query.isError) {\n"
+      ],
+      [
+        254,
+        7,
+        "        onChange={event => setSearch(event.target.value)}\n"
+      ],
+      [
+        264,
+        1,
+        "          ? text(\"ابحث باسم الزبون أو هاتفه أو رمز ملفه\", \"Search by customer name, phone or profile code\")\n"
+      ],
+      [
+        275,
+        1,
+        "        disabled={disabled}\n"
+      ],
+      [
+        295,
+        17,
+        ""
+      ],
+      [
+        318,
+        1,
+        "          : query.isLoading || query.isFetching\n"
+      ],
+      [
+        323,
+        3,
+        "                ? text(\"لا يوجد حساب قديم مطابق للبحث والاتجاه والعملة المحددة.\", \"No existing account matches the search, direction and currency.\")\n"
+      ]
+    ]
+  },
+  "client/src/components/maintenance/MaintenanceIntakeIdentity.tsx": {
+    "previous": "cb30c4a7295d42fb6e7d40987b7f0acc0f35f89028bc20c506b82ef39d61ed15",
+    "sha256": "a5f8c9765bced7db5bca2c84656663d8c8c3bedb83192ba45d32ae2eb45b78fb",
+    "edits": [
+      [
+        5,
+        0,
+        "import { GlobalPartySelector } from '@/components/statements/GlobalPartySelector';\nimport type { UnifiedHit } from \"@shared/unified\";\nimport { trpc } from \"@/lib/trpc\";\nimport { resolveMaintenanceUnifiedCustomer } from \"./maintenanceUnifiedCustomer\";\n"
+      ],
+      [
+        60,
+        1,
+        "  const utils = trpc.useUtils();\n"
+      ],
+      [
+        63,
+        2,
+        "  const mounted = React.useRef(false);\n  const generation = React.useRef(0);\n  const pending = React.useRef(false);\n  const [lookup, setLookup] = React.useState({ pending: false, error: false });\n  // Invalidate immediately on context changes, including permission/flag loss.\n  const context = [props.selected, props.disabled, props.canLink, props.available,\n    props.lockedCustomerProfileId, props.editing];\n  const previousContext = React.useRef(context);\n  if (context.some((value, index) => value !== previousContext.current[index])) {\n    generation.current++;\n    previousContext.current = context;\n  }\n"
+      ],
+      [
+        66,
+        2,
+        "    mounted.current = true;\n    return () => { mounted.current = false; generation.current++; };\n  }, []);\n  const cancelLookup = () => {\n    generation.current++;\n    // The profile form can report the same dirty state after a parent render.\n    // Invalidate stale requests, but do not trigger another render when idle.\n    setLookup(current => current.pending || current.error ? { pending: false, error: false } : current);\n    if (pending.current) {\n      pending.current = false;\n"
+      ],
+      [
+        70,
+        6,
+        "  };\n  React.useEffect(() => {\n    cancelLookup();\n  }, [props.selected, props.disabled, props.canLink, props.available,\n    props.lockedCustomerProfileId, props.editing]);\n  const selectUnified = async (profileId: string, party: UnifiedHit) => {\n    const currentProps = latest.current;\n    if (!mounted.current || currentProps.disabled || !currentProps.canLink ||\n      !currentProps.available || currentProps.lockedCustomerProfileId) return;\n    const version = ++generation.current;\n    const isCurrent = () => mounted.current && generation.current === version &&\n      !latest.current.disabled && latest.current.canLink && latest.current.available &&\n      !latest.current.lockedCustomerProfileId;\n    pending.current = true;\n    setLookup({ pending: true, error: false });\n    currentProps.onDirtyChange(true);\n    currentProps.onOpenChange(true);\n    try {\n      const profile = await resolveMaintenanceUnifiedCustomer(profileId, party,\n        (input) => utils.customerDirectory.maintenanceById.fetch(input, {\n          staleTime: 0, gcTime: 0, retry: false,\n        }), isCurrent);\n      if (!isCurrent()) return;\n      pending.current = false;\n      setLookup({ pending: false, error: !profile });\n      latest.current.onOpenChange(false);\n      if (profile) latest.current.onSelect(profile);\n    } catch {\n      if (!isCurrent()) return;\n      pending.current = false;\n      setLookup({ pending: false, error: true });\n      latest.current.onOpenChange(false);\n    }\n"
+      ],
+      [
+        116,
+        18,
+        "            <>\n              <GlobalPartySelector\n                role=\"customer\"\n                disabled={props.disabled}\n                onSelect={(profileId, party) => void selectUnified(profileId, party)}\n              />\n              {lookup.pending && (\n                <p role=\"status\">{copy(\n                  \"جارٍ التحقق من ملف الزبون؛ لم يتم الربط بعد.\",\n                  \"Verifying the customer profile; not linked yet.\",\n                  \"پەڕگەی کڕیار دەپشکنرێت؛ هێشتا نەبەستراوەتەوە.\",\n                )}</p>\n              )}\n              {lookup.error && (\n                <p role=\"alert\">{copy(\n                  \"تعذر تأكيد الملف المختار. لم تتغير الهوية؛ أعد الاختيار أو تابع بدون ملف.\",\n                  \"Could not verify the selected profile. Identity is unchanged; select again or continue without a profile.\",\n                  \"پشتڕاستکردنەوەی پەڕگەکە سەرکەوتوو نەبوو. ناسنامە نەگۆڕاوە؛ دووبارە هەڵبژێرە یان بێ پەڕگە بەردەوام بە.\",\n                )}</p>\n              )}\n              <PosCustomerPicker\n                name=\"\"\n                phone=\"\"\n                selected={props.selected}\n                scope=\"maintenance\"\n                disabled={props.disabled}\n                onSelect={(profile) => { cancelLookup(); props.onSelect(profile); }}\n                onClear={() => { cancelLookup(); props.onClear(); }}\n                onOpenChange={(open) => { cancelLookup(); props.onOpenChange(open); }}\n                onDirtyChange={(dirty) => {\n                  cancelLookup();\n                  props.onDirtyChange(dirty);\n                }}\n              />\n            </>\n"
+      ],
+      [
+        181,
+        1,
+        "          {(props.selected || lookup.pending) && (\n"
+      ],
+      [
+        186,
+        1,
+        "              onClick={() => { cancelLookup(); props.onClear(); }}\n"
+      ]
+    ]
+  },
+  "client/src/components/sales/pos/PosCustomerPicker.tsx": {
+    "previous": "363b9abb9ac75c5f32fb2527684e8031cda5dfeb2255af5415e66ebb64a52f72",
+    "sha256": "87e925ac8790087c827188a145a235b118128ff9174537930438b91d45acef6a",
+    "edits": [
+      [
+        0,
+        1,
+        ""
+      ],
+      [
+        55,
+        3,
+        ""
+      ],
+      [
+        73,
+        1,
+        "    callbacks.current.onOpenChange?.(creating);\n"
+      ],
+      [
+        75,
+        1,
+        "  }, [creating]);\n"
+      ],
+      [
+        80,
+        2,
+        "    const search = () => { if (!latest.current.disabled && !creating) { setOpen(true); control.current?.focus(); } };\n    const create = () => { if (!latest.current.disabled && !creating) { creationGeneration.current = identity.current.generation; setOpen(false); setCreating(true); } };\n"
+      ],
+      [
+        85,
+        1,
+        "  }, [scope, creating, control]);\n"
+      ],
+      [
+        92,
+        1,
+        ""
+      ],
+      [
+        95,
+        1,
+        "    if (latest.current.disabled || creating || !fresh || !currentFresh.current || latest.current.query !== debounced || latest.current.offset !== offset || !items.some(row => row.id === profile.id)) return;\n"
+      ],
+      [
+        101,
+        2,
+        "    {selected ? <div className=\"xm-customer-inline\" data-testid=\"pos-selected-customer\"><div><Suggestion profile={selected} /></div><button type=\"button\" disabled={disabled} onClick={() => { onClear(); setQuery(\"\"); setOpen(true); control.current?.focus(); }}>{text(\"تغيير\", \"Change\")}</button></div> : <div className=\"xm-customer-control\"><Search size={scope === \"sale\" ? 20 : 18} aria-hidden=\"true\" /><input id={id} ref={control} role=\"combobox\" aria-autocomplete=\"list\" aria-expanded={open} aria-controls={`${id}-results`} aria-activedescendant={open && active >= 0 && items[active] ? `${id}-option-${active}` : undefined} aria-required={required} aria-describedby={`${id}-help`} autoComplete=\"off\" dir=\"auto\" maxLength={255} data-testid=\"pos-customer-search\" title={searchHint} placeholder={compactSearch ? text(\"بحث\", \"Search\") : searchHint} disabled={disabled || creating} value={query}\n      onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}\n"
+      ],
+      [
+        110,
+        1,
+        "      <button type=\"button\" disabled={disabled || creating} data-testid=\"pos-customer-create\" aria-label={text(\"إضافة زبون جديد\", \"Add new customer\")} title={scope === \"sale\" ? text(\"إضافة زبون جديد · F6\", \"Add new customer · F6\") : text(\"إضافة زبون جديد\", \"Add new customer\")} onClick={openCreate}>\n"
+      ],
+      [
+        115,
+        1,
+        "    {open && !selected && <div className=\"xm-customer-dropdown\" onMouseDown={event => event.preventDefault()}>\n"
+      ],
+      [
+        117,
+        1,
+        "        {!query.trim() ? (compactSearch ? searchHint : text(\"اكتب للبحث عن زبون\", \"Type to find a customer\")) : result.isError && debounced === query.trim() ? <>{text(\"تعذر البحث. النتائج غير معروفة.\", \"Search failed. Results are unknown.\")} <button type=\"button\" disabled={disabled} onClick={() => void result.refetch()}>{text(\"إعادة المحاولة\", \"Retry\")}</button></> : !fresh ? <><Spinner size={16} />{text(\"جارٍ البحث…\", \"Searching…\")}</> : !items.length ? text(\"لا يوجد تطابق لهذا البحث\", \"No match for this search\") : text(\"تحقق من الرمز ثم اختر الزبون\", \"Check the code, then select the customer\")}\n"
+      ],
+      [
+        121,
+        11,
+        ""
+      ],
+      [
+        135,
+        4,
+        ""
+      ],
+      [
+        229,
+        1,
+        "    if (editing || blocked || busy.current || !review?.items.includes(row)) return;\n"
+      ],
+      [
+        281,
+        1,
+        "      {reviewRequired && <section className=\"xm-customer-shared\" aria-labelledby={`${id}-identity-review`} data-testid=\"pos-customer-identity-review\"><strong id={`${id}-identity-review`}>{text(\"راجع الملفات المطابقة قبل الحفظ\", \"Review matching profiles before saving\")}</strong><p role=\"status\" aria-live=\"polite\">{saving || reading ? text(\"جارٍ التحقق من الملفات…\", \"Checking profiles…\") : text(\"تحقق من الاسم والرمز والهاتف المخفي. لا يتم اختيار أي ملف تلقائياً.\", \"Check the name, code and masked phone. No profile is selected automatically.\")}</p>{review && !review.items.length && <p>{text(\"لم تعد هناك ملفات مطابقة. يمكنك إعادة الحفظ.\", \"There are no longer any matches. You can retry saving.\")}</p>}{review && review.items.length > 0 && <><ul>{review.items.map(row => <li key={row.id}><span className=\"xm-customer-result\"><span className=\"xm-customer-result-name\" dir=\"auto\">{row.name}</span><span className=\"xm-customer-result-meta\"><bdi dir=\"ltr\">{row.publicCode}</bdi><span>{row.last4 ? <bdi dir=\"ltr\">•••• {row.last4}</bdi> : text(\"بدون هاتف\", \"No phone\")}</span></span></span>{!editing && <button type=\"button\" className=\"xm-customer-result\" disabled={blocked} onClick={() => void chooseReviewed(row)} aria-label={text(`اختيار الملف الموجود ${row.publicCode}`, `Select existing profile ${row.publicCode}`)}>{text(\"اختيار الملف الموجود\", \"Select existing profile\")}</button>}</li>)}</ul><label className=\"xm-customer-checkbox\"><input type=\"checkbox\" checked={verifiedSeparate} disabled={blocked} onChange={event => setVerifiedSeparate(event.target.checked)} />{text(\"تحققت من أن هذا شخص آخر\", \"I verified this is a different person\")}</label></>}{!review && !saving && <button type=\"button\" disabled={blocked} onClick={() => void retryReview()}>{text(\"إعادة فحص الملفات المطابقة\", \"Retry identity review\")}</button>}</section>}\n"
+      ]
+    ]
+  },
+  "client/src/components/statements/Hub.tsx": {
+    "previous": "2e8601544bc05beba92a1dc6d5a935647b1a7c7858154aaf542ecc494e6ad928",
+    "sha256": "683844b407c624789d3e42c54b41f7c8340fc492c7fe318e682efdbcceb0d45a",
+    "edits": [
+      [
+        434,
+        1,
+        "    setFull(false);\n    if (c.kind === \"party\" && !c.archived && valid(id) && cap.data?.enabled && !cap.isError)\n      openUnified(id.slice(6));\n"
+      ],
+      [
+        439,
+        13,
+        ""
+      ],
+      [
+        459,
+        2,
+        "      <nav><strong>{t(\"الحساب الموحّد\", \"Unified account\", \"هەژماری یەکگرتوو\")}</strong>\n        <button type=\"button\" data-directory-back=\"\" onClick={returnToDirectory}>{t(\"رجوع للحسابات\", \"Back to accounts\", \"گەڕانەوە بۆ هەژمارەکان\")}</button>\n        {unified !== 'all' && <button type=\"button\" onClick={()=>openUnified('all')}>{t(\"كل الحسابات\", \"All accounts\", \"هەموو هەژمارەکان\")}</button>}\n"
+      ],
+      [
+        468,
+        1,
+        "      </> : <>\n"
+      ],
+      [
+        470,
+        2,
+        "        {permissions?.accountingManage && <UnifiedReview onOpen={openUnified}/>}\n      </>}\n"
+      ],
+      [
+        478,
+        1,
+        "          {modal\n"
+      ],
+      [
+        486,
+        1,
+        "      {!modal && (\n"
+      ],
+      [
+        496,
+        0,
+        "      {cap.data?.enabled && !cap.isError && current.key.startsWith('party:') && !current.archived && <button type=\"button\" className=\"sh-open\" onClick={()=>openUnified(current.key.slice(6))}>{t(\"فتح الحساب الموحّد\", \"Open unified account\", \"کردنەوەی هەژماری یەکگرتوو\")}</button>}\n"
+      ],
+      [
+        504,
+        3,
+        ""
+      ],
+      [
+        633,
+        2,
+        "              {cap.data?.enabled && !cap.isError && <button type=\"button\" data-filter=\"unified\" onClick={()=>openUnified('all')}>\n                <ContactRound/>{permissions?.accountingManage ? t(\"مراجعة الهويات\", \"Identity review\", \"پشکنینی ناسنامە\") : t(\"دليل الحساب الموحّد\", \"Unified directory\", \"پێڕستی هەژماری یەکگرتوو\")}\n"
+      ],
+      [
+        813,
+        1,
+        "                        {action}\n"
+      ],
+      [
+        892,
+        1,
+        "                {action} · {current.name}\n"
+      ]
+    ]
+  },
+  "client/src/components/statements/PartyEditor.tsx": {
+    "previous": "def9ec6d6787b8a1cbc66ea48921fe5c828c9cfb8070036f7d9b3cf77f102daa",
+    "sha256": "2c5472cf038f6019b245079537dd6eadb1413b79407263a66fc295a799c1dcdb",
+    "edits": [
+      [
+        95,
+        2,
+        "    person: t(\"شخص\", \"Person\", \"کەس\"),\n    company: t(\"شركة\", \"Company\", \"کۆمپانیا\"),\n"
+      ],
+      [
+        225,
+        1,
+        "        void save();\n"
+      ],
+      [
+        238,
+        1,
+        "                {labels[o]}\n"
+      ],
+      [
+        243,
+        3,
+        ""
+      ],
+      [
+        342,
+        1,
+        "        <button type=\"submit\" className=\"pc-primary\" disabled={busy}>\n"
+      ]
+    ]
+  },
+  "client/src/components/statements/PartyInfo.tsx": {
+    "previous": "c347ed58a732aa45fa8b810543cc32146a4e53e2f146d9763e469b02a60a1e2a",
+    "sha256": "0d3b4b87e049e5a7b31734ad700ee443a578add6432ec47b717c6ed2849da67d",
+    "edits": [
+      [
+        14,
+        1,
+        ""
+      ],
+      [
+        21,
+        1,
+        ""
+      ],
+      [
+        176,
+        13,
+        ""
+      ],
+      [
+        213,
+        1,
+        "                        ((k === \"customer\"\n"
+      ],
+      [
+        240,
+        1,
+        "              <div className=\"pc-row\" key={x.kind}>\n"
+      ],
+      [
+        287,
+        5,
+        ""
+      ]
+    ]
+  },
+  "client/src/components/statements/PartyPanel.tsx": {
+    "previous": "0a69600f336ac98af8089d44c6d64da9cefa763481800e2b5a159ecb11b53d30",
+    "sha256": "2b702dbe76648fba50928bc370b257704ddb8b6e9b6101bbb873f88a8cf75ff1",
+    "edits": [
+      [
+        0,
+        1,
+        "import { useState } from \"react\";\n"
+      ],
+      [
+        15,
+        2,
+        ""
+      ],
+      [
+        24,
+        2,
+        ""
+      ],
+      [
+        39,
+        2,
+        "  const records = related.isError || related.isFetching ? [] : related.data?.items ?? [];\n"
+      ],
+      [
+        44,
+        8,
+        ""
+      ],
+      [
+        55,
+        1,
+        "    manage ? \"info\" : canRel && [\"debt\", \"maintenance\", \"installment\"].includes(filter)\n"
+      ],
+      [
+        63,
+        8,
+        ""
+      ],
+      [
+        118,
+        19,
+        ""
+      ],
+      [
+        143,
+        17,
+        ""
+      ],
+      [
+        172,
+        5,
+        "      {!!roles.length && !unavailable && (\n        <div className=\"pc-actions\">\n          <button\n            aria-pressed={!role}\n            onClick={() => {\n              setRole(\"\");\n              setClaimsOnly(false);\n              set(\"info\");\n              pick(\"\");\n            }}\n          >\n            {t(\"الحساب الأساسي\", \"Main profile\", \"هەژماری سەرەکی\")}\n          </button>\n          {roles.map((x) => (\n            <button\n              key={x.kind}\n              aria-pressed={source === x}\n              onClick={() => {\n                setRole(x.kind + \":\" + x.id);\n                setClaimsOnly(false);\n                set(\"statement\");\n                pick(\"\");\n              }}\n            >\n              {kinds[x.kind]} · {x.name}\n            </button>\n          ))}\n        </div>\n      )}\n      <div className=\"pc-tabs\">\n"
+      ],
+      [
+        191,
+        1,
+        "      </div>\n"
+      ],
+      [
+        208,
+        1,
+        ""
+      ]
+    ]
+  },
+  "client/src/pages/Debts.tsx": {
+    "previous": "99b1eb91a5b1fe8efffcbc0127695e626372c4a9dd9e813eab127c6cd3df770f",
+    "sha256": "1f81957574bcc2463dbab7b7cc68083d93687c57f022b4b9b5070ba65cb5fe15",
+    "edits": [
+      [
+        60,
+        1,
+        "import { GlobalPartySelector } from \"@/components/statements/GlobalPartySelector\";\n"
+      ],
+      [
+        62,
+        0,
+        "import type { UnifiedHit } from \"@shared/unified\";\n"
+      ],
+      [
+        152,
+        2,
+        ""
+      ],
+      [
+        155,
+        1,
+        ""
+      ],
+      [
+        189,
+        4,
+        ""
+      ],
+      [
+        228,
+        2,
+        "    profileAvailable && selectedProfile && formData.direction === \"receivable\");\n"
+      ],
+      [
+        233,
+        1,
+        "  }, { enabled: checkProfile, staleTime: 0, retry: false });\n"
+      ],
+      [
+        235,
+        1,
+        "  const lookupFailed = checkProfile && !checkingAccount && (accountLookup.isError || !accountLookup.data);\n"
+      ],
+      [
+        244,
+        1,
+        "    enabled: !!(showAddDialog && !editingDebt && !selectedProfile && canReadDebts && canEdit),\n"
+      ],
+      [
+        383,
+        1,
+        "  const unifiedCustomerContext = JSON.stringify([showAddDialog, editingDebt?.id, canReadDebts, canEdit, targetId, profileAvailable, formBlocked, formData.direction, formData.currency]);\n"
+      ],
+      [
+        391,
+        11,
+        "  const selectUnifiedCustomer = async (profileId: string, party: UnifiedHit) => {\n    if (!showAddDialog || editingDebt || !canReadDebts || !canEdit || targetId || !profileAvailable || formBlocked || formLock.current || formData.direction !== \"receivable\") return;\n"
+      ],
+      [
+        413,
+        1,
+        ""
+      ],
+      [
+        416,
+        2,
+        "      const profile = await resolveUnifiedDebtCustomer(profileId, party,\n        input => utils.customerDirectory.search.fetch(input, { staleTime: 0 }), current);\n"
+      ],
+      [
+        420,
+        1,
+        ""
+      ],
+      [
+        433,
+        1,
+        "  const resetForm = () => { cancelUnifiedCustomer(); setSelectedProfile(null); setFormData({ direction: directionFilter === \"payable\" ? \"payable\" : \"receivable\", customerName: \"\", customerPhone: \"\", description: \"\", currency: \"IQD\", totalAmount: \"\", notes: \"\", amountReason: \"\" }); };\n"
+      ],
+      [
+        481,
+        2,
+        ""
+      ],
+      [
+        488,
+        4,
+        "    if (!canEdit || formBlocked || formLock.current || blockNewAccount || unifiedCustomerRequest.current.pending) return;\n    if (!editingDebt && formData.direction === \"receivable\" && (workflowUnready || (profileRequired && (!profileAvailable || !selectedProfile)))) {\n      setFormError(text(\"اختر ملف عميل محفوظ؛ يجب أن يكون دليل العملاء متاحاً\", \"Select a saved customer; the customer directory must be available\"));\n"
+      ],
+      [
+        661,
+        2,
+        "    if (!canEdit || !canReadDebts) return;\n"
+      ],
+      [
+        668,
+        10,
+        "  const matchingExistingAccounts = selectedProfile ? profileAccounts : (legacySuggestions.isError ? [] : legacySuggestions.data || []).filter(account =>\n"
+      ],
+      [
+        684,
+        3,
+        ""
+      ],
+      [
+        753,
+        2,
+        "              {canReadDebts && <Button onClick={() => openAccountAddition()} className=\"counter-action-primary\" data-testid=\"debt-add-existing\"><Plus aria-hidden=\"true\" className=\"w-4 h-4\" />{text(\"إضافة إلى حساب سابق\", \"Add to existing account\")}</Button>}\n              <Button onClick={openCreateDialog} variant=\"outline\" className=\"counter-action-secondary\"><Plus aria-hidden=\"true\" className=\"w-4 h-4 ms-2\" />{text(\"إضافة دين جديد\", \"Register new debt\")}</Button>\n"
+      ],
+      [
+        1275,
+        1,
+        "              <DialogTitle>{editingDebt ? text(\"تعديل السجل\", \"Edit account\") : text(\"إضافة دين جديد\", \"Register new debt\")}</DialogTitle>\n"
+      ],
+      [
+        1316,
+        18,
+        "              {!editingDebt && formData.direction === \"receivable\" && profileRequired ? (\n"
+      ],
+      [
+        1335,
+        0,
+        "                {showAddDialog && canReadDebts && profileAvailable && <GlobalPartySelector role=\"customer\" disabled={formBlocked || unifiedCustomerLoading} onSelect={selectUnifiedCustomer} />}\n"
+      ],
+      [
+        1336,
+        4,
+        "                <PosCustomerPicker name=\"\" phone=\"\" selected={selectedProfile} required scope=\"debt\" disabled={formBlocked || unifiedCustomerLoading || !profileAvailable}\n                  onSelect={(profile) => { cancelUnifiedCustomer(); setFormError(\"\"); setSelectedProfile(profile); setFormData(previous => ({ ...previous, customerName: profile.name, customerPhone: profile.phone || \"\" })); }}\n                  onClear={() => { cancelUnifiedCustomer(); setFormError(\"\"); setSelectedProfile(null); setFormData(previous => ({ ...previous, customerName: \"\", customerPhone: \"\" })); }} />\n"
+      ],
+      [
+        1375,
+        1,
+        "                  <Select disabled={!!editingDebt || formPending} value={formData.currency} onValueChange={(v: \"IQD\" | \"USD\") => { setFormError(\"\"); setFormData({ ...formData, currency: v }); }}>\n"
+      ],
+      [
+        1427,
+        7,
+        "              {!editingDebt && canReadDebts && profileAccounts.length < 2 && matchingExistingAccounts.length > 0 && <section className=\"border border-[var(--milon-line)] bg-[var(--milon-hover)] p-3\" data-testid=\"existing-debt-suggestions\">\n                {selectedProfile ? <p className=\"text-sm font-semibold\" role=\"status\">{workspaceLocale === \"ckb\" ? \"ئەم کڕیارە بە هەمان دراو هەژماری هەیە. بۆ زیادکردن هەژمارەکە بکەرەوە.\" : text(\"لهذا الزبون حساب بنفس العملة. افتح الحساب أدناه لإضافة حركة بدل تسجيل حساب جديد.\", \"This customer already has an account in this currency. Open it below to add a transaction.\")}</p> : <>\n"
+      ],
+      [
+        1435,
+        2,
+        "                <p className=\"mt-1 text-xs leading-5 text-muted-foreground\">{text(\"تأكد من الهاتف ومعرّف الحساب قبل الاختيار. الأسماء المتشابهة ليست دليلاً على أن الزبون نفسه، ولن يُدمج أي رصيد تلقائياً.\", \"Check the phone and account ID before selecting. Similar names do not identify the same customer; balances are never automatically merged.\")}</p></>}\n                <div className=\"mt-2 grid gap-2\">{matchingExistingAccounts.slice(0, 5).map(account => <Button key={account.id} type=\"button\" disabled={formPending} variant=\"outline\" className=\"h-auto min-h-11 justify-start whitespace-normal text-start\" onClick={() => { setShowAddDialog(false); openAccountAddition(account, { amount: formData.totalAmount, description: formData.description, notes: formData.notes }); }}><Plus className=\"h-4 w-4 shrink-0\" /><span>{account.customerName} · {account.customerPhone || text(\"دون هاتف\", \"No phone\")} · {formatAmount(account.remainingAmount, account.currency)}<span className=\"block text-xs text-muted-foreground\"><bdi dir=\"ltr\">{account.id}</bdi></span></span></Button>)}</div>\n"
+      ],
+      [
+        1459,
+        3,
+        "              <Button type=\"submit\" disabled={formBlocked || blockNewAccount || unifiedCustomerLoading} className=\"counter-action-primary min-h-12\">\n"
+      ],
+      [
+        1463,
+        1,
+        "              </Button>\n"
+      ],
+      [
+        1562,
+        1,
+        "        {additionOpen && <DebtAccountAdditionDialog\n"
+      ]
+    ]
+  }
+}

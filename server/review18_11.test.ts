@@ -5,7 +5,8 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { businessDate } from "../shared/businessDate";
 
 // Execute the actual owned page with inert adapters, never importing the API/server.
 const source = readFileSync(
@@ -41,7 +42,12 @@ function renderMovement(movementType: string, quantity: number, english: boolean
   const stats = Object.freeze({ weeklyIn: 23, weeklyOut: 17 });
   const wrapper = ({ children }: any) => React.createElement("div", null, children);
   const icon = () => null;
+  const writeOff = vi.fn();
+  const success = vi.fn();
   const imports: Record<string, unknown> = {
+    sonner: { toast: { success, error: vi.fn() } },
+    "@/hooks/usePermissions": { usePermissions: () => ({ permissions: { inventoryView: true, inventoryManage: false }, isAdmin: false }) },
+    "@shared/businessDate": { businessDate },
     react: React,
     "react/jsx-runtime": jsxRuntime,
     "@/components/counter/CounterPage": {
@@ -55,7 +61,9 @@ function renderMovement(movementType: string, quantity: number, english: boolean
     "@/components/OperationalQueryState": { OperationalQueryState: wrapper },
     "@/lib/trpc": {
       trpc: {
+        inventory: { writeOff: { useMutation: () => ({ mutate: writeOff, isPending: false }) } },
         inventoryMovements: {
+          ledger: { useQuery: () => ({ data: undefined, isFetching: false, isError: false, refetch: vi.fn() }) },
           list: {
             useQuery: (input: unknown) => {
               queries.push(input);
@@ -117,6 +125,8 @@ function renderMovement(movementType: string, quantity: number, english: boolean
     },
   });
   const html = renderToStaticMarkup(React.createElement(module.exports.default!));
+  expect(writeOff).not.toHaveBeenCalled();
+  expect(success).not.toHaveBeenCalled();
   expect(JSON.stringify(rows)).toBe(before);
   expect(row.quantity).toBe(quantity);
   expect(row.costPriceIQD).toBe(125000);

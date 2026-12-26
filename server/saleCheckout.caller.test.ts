@@ -14,7 +14,7 @@ vi.mock("./db", async () => {
 });
 vi.mock("./auth", () => ({ logAuditEvent: fixture.audit }));
 vi.mock("./accountingPeriodGuard", async (original) => ({ ...await original<typeof import("./accountingPeriodGuard")>(), assertAccountingPeriodOpen: fixture.period }));
-vi.mock("./cashRegisterRouter", () => ({ assertSalesTillOpen: fixture.till, addCashTransaction: vi.fn(), requireCashTransaction: vi.fn(async () => ({ id: "cash" })), addJournalEntry: fixture.journal }));
+vi.mock("./financePostingService", () => ({ assertSalesTillOpen: fixture.till, addCashTransaction: vi.fn(), requireCashTransaction: vi.fn(async () => ({ id: "cash" })), addJournalEntry: fixture.journal }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: vi.fn(async ({ userId }: any) => ({ userId, employeeId: null })) }));
 vi.mock("./notificationRouter", () => ({ createStoreNotification: vi.fn() }));
 
@@ -80,7 +80,7 @@ function adapter(releases: (() => void)[] = []) {
       return query;
     },
     insert(table: any) { return { async values(values: any) { fixture.writes.push({ table, values }); const rows = fixture.rows.get(table) || []; rows.push({ ...values }); fixture.rows.set(table, rows); } }; },
-    update(table: any) { return { set(values: any) { return { async where(where: any) { fixture.writes.push({ table, values }); for (const row of fixture.rows.get(table) || []) if (predicate(table, where, row)) Object.assign(row, values); } }; } }; },
+    update(table: any) { return { set(values: any) { return { async where(where: any) { fixture.writes.push({ table, values }); let affectedRows=0; for (const row of fixture.rows.get(table) || []) if (predicate(table, where, row)) { Object.assign(row, values); affectedRows++; } return [{affectedRows}]; } }; } }; },
   };
 }
 const owner = (storeId = "store-a") => ({ req: {} as any, res: {} as any, user: { userId: "owner", storeId, role: "store_admin" as const, name: "Owner" } });
@@ -124,7 +124,10 @@ describe("Workflow sale caller, synthetic adapter only", () => {
   it("posts an atomic guest marker and replays without stock, journal, or receipt duplicates", async () => {
     const caller = salesRouter.createCaller(owner()); const first = await caller.create(guest());
     expect(fixture.rows.get(customerGuestSales)).toEqual([{ storeId: "store-a", saleId: first.id }]);
-    expect(fixture.rows.get(schema.sales)?.[0]).toMatchObject({ customerName: "Walk-in guest" });
+    // The display label is localized from the explicit marker, never stored as a fictional identity.
+    expect(fixture.rows.get(schema.sales)?.[0]).toMatchObject({ customerName: "" });
+    expect(fixture.rows.get(schema.sales)?.[0].customerProfileId).toBeUndefined();
+    expect(fixture.rows.get(storeCustomers)).toEqual([profile("p-a")]);
     const writes = fixture.writes.length; const repeat = await caller.create(guest());
     expect(repeat.id).toBe(first.id); expect(fixture.writes).toHaveLength(writes); expect(fixture.journal).toHaveBeenCalledTimes(1);
   });
@@ -136,6 +139,12 @@ describe("Workflow sale caller, synthetic adapter only", () => {
   it.each(["credit", "installment"])("rejects guest %s before business writes", async saleType => {
     await expect(salesRouter.createCaller(owner()).create({ ...guest(), saleType, installmentMonths: saleType === "installment" ? 3 : undefined })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(fixture.writes).toHaveLength(0);
+  });
+  it("rejects an ambiguous guest-and-profile identity without invoice, stock or financial writes", async () => {
+    await expect(salesRouter.createCaller(owner()).create({ ...guest(), customerProfileId: "p-a" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fixture.writes).toHaveLength(0);
+    expect(fixture.journal).not.toHaveBeenCalled();
+    expect(fixture.rows.get(schema.inventory)?.[0]).toMatchObject({ quantity: 100, status: "in_stock" });
   });
   it("rejects a stale financed balance before posting anything", async () => {
     await expect(salesRouter.createCaller(owner()).create(input({ customerBalanceVersion: "stale", requestId }))).rejects.toMatchObject({ code: "CONFLICT" });

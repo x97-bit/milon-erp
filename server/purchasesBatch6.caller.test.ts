@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   reads: [] as { table?: any; locked: boolean; where?: any }[],
   select: vi.fn(), insert: vi.fn(), update: vi.fn(), remove: vi.fn(), execute: vi.fn(),
   guard: vi.fn(),
+  operationReceipt: undefined as any,
 }));
 vi.mock("./db", async () => ({
   db: {
@@ -23,9 +24,12 @@ vi.mock("./auth", () => ({
   logAuditEvent: async () => undefined,
   credentialVersion: () => "synthetic", credentialsMatch: () => true, isSessionActive: async () => true,
 }));
-vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: h.guard }));
+vi.mock("./accountingPeriodGuard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./accountingPeriodGuard")>(),
+  assertAccountingPeriodOpen: h.guard,
+}));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: async ({ userId }: any) => ({ userId, employeeId: null }) }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: async () => ({ id: "cash-test", sessionId: "session-test" }),
   requireCashTransaction: async () => ({ id: "cash-test", sessionId: "session-test" }),
   addJournalEntry: async () => ({ id: "journal-test", sequenceNumber: 1 }),
@@ -41,6 +45,7 @@ import { inventoryRouter } from "./inventoryRouter";
 import { accessoriesRouter } from "./accessoriesRouter";
 import { trashRouter, backupDataRouter } from "./backupRouter";
 import * as schema from "../drizzle/schema";
+import { operationReceipts } from "../drizzle/operationReceipts";
 
 const ctx = { req: {} as any, res: {} as any, user: { userId: "synthetic-owner", storeId: "pur-synthetic-store", role: "store_admin" as const, name: "Synthetic Owner" } };
 const queue = (...rows: any[][]) => h.queue.push(...rows);
@@ -54,14 +59,29 @@ function selectChain(): any {
   c.from = (table: any) => { record.table = table; return c; };
   c.where = (where: any) => { record.where = where; return c; };
   c.for = () => { record.locked = true; return c; };
-  c.then = (resolve: any, reject: any) => Promise.resolve(h.queue.shift() || []).then(resolve, reject);
+  c.then = (resolve: any, reject: any) => {
+    // Finance mutexes can be acquired again inside a guarded operation. They
+    // must not consume the queued supplier, exchange-rate or purchase read.
+    const explicitStoreLock = h.queue[0]?.length === 1 && h.queue[0][0]?.id === ctx.user.storeId;
+    const rows = record.table === operationReceipts ? [h.operationReceipt]
+      : record.table === schema.stores && record.locked && !explicitStoreLock ? [{ id: ctx.user.storeId }]
+      : (h.queue.shift() || []);
+    return Promise.resolve(rows).then(resolve, reject);
+  };
   return c;
 }
 
 beforeEach(() => {
   vi.clearAllMocks(); h.queue.length = 0; h.writes.length = 0; h.reads.length = 0;
+  h.operationReceipt = undefined;
   h.select.mockImplementation(selectChain);
-  h.insert.mockImplementation((table: any) => ({ values: async (data: any) => { h.writes.push({ kind: "insert", table, data }); return [{ affectedRows: 1 }]; } }));
+  h.insert.mockImplementation((table: any) => ({ values: (data: any) => {
+    h.writes.push({ kind: "insert", table, data });
+    if (table === operationReceipts) h.operationReceipt = { ...data, result: null };
+    const result: any = Promise.resolve([{ affectedRows: 1 }]);
+    result.onDuplicateKeyUpdate = () => result;
+    return result;
+  } }));
   h.update.mockImplementation((table: any) => ({ set: (data: any) => ({ where: async () => { h.writes.push({ kind: "update", table, data }); return [{ affectedRows: 1 }]; } }) }));
   h.remove.mockImplementation((table: any) => ({ where: async () => { h.writes.push({ kind: "delete", table }); return [{ affectedRows: 1 }]; } }));
   h.execute.mockImplementation(async (data: any) => { h.writes.push({ kind: "execute", data }); return [{ affectedRows: 1 }]; });
@@ -69,7 +89,7 @@ beforeEach(() => {
 });
 
 describe("PUR-05 stock count locks the baseline and respects reservations", () => {
-  const row = (extra: Record<string, unknown> = {}) => ({ id: "inventory-test", productType: "accessory", name: "Cover", quantity: 10, reservedQuantity: 0, status: "in_stock", ...extra });
+  const row = (extra: Record<string, unknown> = {}) => ({ id: "inventory-test", productType: "accessory", name: "Cover", quantity: 10, totalCostDinar: 1000, reservedQuantity: 0, status: "in_stock", ...extra });
   it("reads the item under a row lock before computing the difference", async () => {
     queue([row()]);
     await inventoryRouter.createCaller(ctx).stockCount({ id: "inventory-test", physicalQuantity: 12, countDate: "2026-11-25" });
@@ -90,14 +110,14 @@ describe("PUR-05 stock count locks the baseline and respects reservations", () =
 describe("PUR-09 legacy accessory add-stock is atomic", () => {
   const add = (input: Record<string, unknown>) => accessoriesRouter.createCaller(ctx).inventory.addStock({ id: "accessory-test", quantity: 5, ...input } as any);
   it("reads the row under a lock and increments inside the database", async () => {
-    queue([{ id: "accessory-test", quantity: 10, status: "active" }]);
+    queue([{ id: "accessory-test", quantity: 10, purchasePriceDinar: 1000, status: "active" }]);
     await expect(add({})).resolves.toMatchObject({ success: true, newQuantity: 15 });
     expect(h.reads.find((r) => r.table === schema.accessoriesInventory)?.locked).toBe(true);
     const write = h.writes.find((w) => w.kind === "update" && w.table === schema.accessoriesInventory)!;
     expect(typeof write.data.quantity).toBe("object"); // a SQL expression, not a number computed from the stale read
   });
   it("reactivates an out-of-stock item", async () => {
-    queue([{ id: "accessory-test", quantity: 0, status: "out_of_stock" }]);
+    queue([{ id: "accessory-test", quantity: 0, purchasePriceDinar: 1000, status: "out_of_stock" }]);
     await add({});
     expect(h.writes.find((w) => w.kind === "update")!.data.status).toBe("active");
   });
@@ -150,19 +170,19 @@ describe("PUR-04 purchase and supplier-payment money is exact", () => {
 });
 
 describe("PUR-06 inventory cost edits keep the cost sales consume consistent", () => {
-  const standalone = { id: "inventory-test", productType: "accessory", name: "Cover", purchaseId: null, purchaseCurrency: "IQD", purchasePriceDinar: 1000, maintenanceCostDinar: 500, totalCostDinar: 1500, status: "in_stock" };
+  const standalone = { id: "inventory-test", productType: "accessory", name: "Cover", purchaseId: null, quantity: 10, purchaseCurrency: "IQD", purchasePriceDinar: 1000, maintenanceCostDinar: 500, totalCostDinar: 1500, status: "in_stock" };
   const edit = (data: Record<string, unknown>, route: "update" | "updateWithSync" = "updateWithSync") => (inventoryRouter.createCaller(ctx) as any)[route]({ id: "inventory-test", data });
 
   for (const route of ["update", "updateWithSync"] as const) {
     it(`${route}: a standalone item's cost edit rewrites totalCostDinar = price + maintenance under a row lock`, async () => {
-      queue([standalone]);
+      queue([standalone], [standalone]);
       await edit({ purchasePriceDinar: 2000 }, route);
       expect(h.reads.find((r) => r.table === schema.inventory)?.locked).toBe(true);
       const write = h.writes.find((w) => w.kind === "update" && w.table === schema.inventory)!;
       expect(write.data).toMatchObject({ purchasePriceDinar: 2000, totalCostDinar: 2500 });
     });
     it(`${route}: a purchase-linked item's cost edit is refused and writes nothing`, async () => {
-      queue([{ ...standalone, purchaseId: "purchase-test" }]);
+      queue([{ ...standalone, purchaseId: "purchase-test" }], [{ ...standalone, purchaseId: "purchase-test" }]);
       await expect(edit({ purchasePriceDinar: 2000 }, route)).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(h.writes).toEqual([]);
     });
@@ -172,15 +192,16 @@ describe("PUR-06 inventory cost edits keep the cost sales consume consistent", (
     await expect(edit({ purchasePriceDinar: 1000.5 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(edit({ purchasePriceUSD: 1.005 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.reads).toEqual([]);
-    queue([{ ...standalone, maintenanceCostDinar: 2_000_000_000 }]);
+    queue([{ ...standalone, maintenanceCostDinar: 2_000_000_000 }], [{ ...standalone, maintenanceCostDinar: 2_000_000_000 }]);
     await expect(edit({ purchasePriceDinar: 1_000_000_000 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.writes).toEqual([]);
   });
-  it("an edit that does not touch cost needs no lock and leaves totalCostDinar alone", async () => {
+  it("an edit that does not touch cost uses only the preflight lock and leaves totalCostDinar alone", async () => {
+    queue([standalone]);
     await edit({ notes: "synthetic" });
     const write = h.writes.find((w) => w.kind === "update" && w.table === schema.inventory)!;
     expect(write.data).not.toHaveProperty("totalCostDinar");
-    expect(h.reads.some((r) => r.table === schema.inventory && r.locked)).toBe(false);
+    expect(h.reads.filter((r) => r.table === schema.inventory && r.locked)).toHaveLength(1);
   });
 });
 
@@ -242,15 +263,15 @@ describe("PUR-03 / PUR-10 one active device identity per store", () => {
     expect(insertedInventory()[0].data.imei).toBe("356000000000002");
   });
   it("inventory update refuses moving an item onto an IMEI active on another item", async () => {
-    queue([{ imei: "111", purchaseId: null }], lock, [{ imei: "222" }]);
+    queue([{ imei: "111", productType: "phone", quantity: 1, status: "in_stock", purchaseId: null }], [{ imei: "111", purchaseId: null }], lock, [{ imei: "222" }]);
     await expect(inventoryRouter.createCaller(ctx).update({ id: "inventory-test", data: { imei: "2 2 2" } } as any)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(h.writes).toEqual([]);
   });
-  it("inventory update accepts an unchanged IMEI without a lock and normalizes a changed one", async () => {
-    queue([{ imei: "3560 1", purchaseId: null }]);
+  it("inventory update accepts an unchanged IMEI without a store lock and normalizes a changed one", async () => {
+    queue([{ imei: "3560 1", productType: "phone", quantity: 1, status: "in_stock", purchaseId: null }], [{ imei: "3560 1", purchaseId: null }]);
     await inventoryRouter.createCaller(ctx).update({ id: "inventory-test", data: { imei: "35601" } } as any);
     expect(h.reads.some((r) => r.table === schema.stores)).toBe(false);
-    queue([{ imei: "111", purchaseId: null }], lock, [], []);
+    queue([{ imei: "111", productType: "phone", quantity: 1, status: "in_stock", purchaseId: null }], [{ imei: "111", purchaseId: null }], lock, [], []);
     await inventoryRouter.createCaller(ctx).update({ id: "inventory-test", data: { imei: " 9 9 9 " } } as any);
     expect(h.writes.filter((w) => w.kind === "update" && w.table === schema.inventory).pop()!.data.imei).toBe("999");
   });
@@ -278,14 +299,14 @@ describe("PUR-03 / PUR-10 one active device identity per store", () => {
 });
 
 describe("PUR-07 inventory trash restore brings back the archived maintenance graph", () => {
-  const device = { id: "device-test", storeId: ctx.user.storeId, productType: "phone", name: "iPhone", imei: null, status: "in_maintenance", createdAt: "2026-11-20T10:00:00.000Z", updatedAt: "2026-11-21T10:00:00.000Z" };
+  const device = { id: "device-test", storeId: ctx.user.storeId, productType: "phone", name: "iPhone", totalCostDinar: 350_000, quantity: 1, imei: null, status: "in_maintenance", createdAt: "2026-11-20T10:00:00.000Z", updatedAt: "2026-11-21T10:00:00.000Z" };
   const job = { id: "maint-test", storeId: ctx.user.storeId, inventoryId: "device-test", purchaseId: null, status: "in_progress", startedAt: "2026-11-21T09:00:00.000Z", completedAt: null, createdAt: "2026-11-21T08:00:00.000Z" };
   const part = { id: "part-row", maintenanceId: "maint-test", inventoryId: "stock-test", partName: "Screen", quantity: 2, costDinar: 5000, createdAt: "2026-11-21T09:30:00.000Z" };
   const consumption = { id: "move-use", storeId: ctx.user.storeId, inventoryItemId: "stock-test", movementType: "out", quantity: 2, referenceType: "maintenance", referenceId: "maint-test" };
   const deviceMove = { id: "move-device", storeId: ctx.user.storeId, inventoryItemId: "device-test", movementType: "in", quantity: 1, referenceType: "manual", referenceId: null };
   const event = { id: "event-test", storeId: ctx.user.storeId, maintenanceType: "internal", maintenanceId: "maint-test", eventType: "part_added", metadata: "{\"q\":2}", createdAt: "2026-11-21T09:30:00.000Z" };
   const cleanup = { id: "move-cleanup", storeId: ctx.user.storeId, inventoryItemId: "stock-test", movementType: "in", quantity: 2, referenceType: "inventory_deletion_cleanup", referenceId: "device-test" };
-  const stock = { id: "stock-test", storeId: ctx.user.storeId, productType: "spare_part", name: "Screen", status: "in_stock", quantity: 7, reservedQuantity: 0 };
+  const stock = { id: "stock-test", storeId: ctx.user.storeId, productType: "spare_part", name: "Screen", totalCostDinar: 5000, status: "in_stock", quantity: 7, reservedQuantity: 0 };
   const bundle = (extra: Record<string, unknown> = {}) => ({ maintenance: [job], parts: [part], movements: [consumption, deviceMove], events: [event], returnedParts: [{ partId: "part-row", inventoryId: "stock-test", quantity: 2, movementId: "move-cleanup" }], ...extra });
   const trashRow = (related: unknown) => ({ id: "trash-test", storeId: ctx.user.storeId, itemType: "inventory", itemData: JSON.stringify(device), relatedData: related === null ? null : JSON.stringify(related) });
   const restore = () => trashRouter.createCaller(ctx).restore({ trashId: "trash-test", userId: "ignored" });
@@ -357,7 +378,7 @@ describe("PUR-07 inventory trash restore brings back the archived maintenance gr
     expect(inserts(schema.inventory)).toHaveLength(1);
   });
   it("inventory delete records the exact parts it returned to stock", async () => {
-    queue(lock, [{ ...device, purchaseId: null }], [job], [part], [consumption, deviceMove], [event], [stock]);
+    queue(lock, [{ ...device, purchaseId: null }], [], [job], [part], [consumption, deviceMove], [event], [stock]);
     await inventoryRouter.createCaller(ctx).delete("device-test");
     const trash = inserts(schema.trash)[0];
     const cleanupWrite = inserts(schema.inventoryMovements).find((m) => m.referenceType === "inventory_deletion_cleanup")!;
@@ -436,16 +457,16 @@ describe("PUR-07 inventory trash restore brings back the archived maintenance gr
   });
   describe("review hardening: inventory delete validates before it writes", () => {
     it("refuses a part quantity that is not a positive integer or would overflow the stock, before any write", async () => {
-      queue(lock, [{ ...device, purchaseId: null }], [job], [{ ...part, quantity: 1.5 }], [consumption], [event]);
+      queue(lock, [{ ...device, purchaseId: null }], [], [job], [{ ...part, quantity: 1.5 }], [consumption], [event]);
       await expect(inventoryRouter.createCaller(ctx).delete("device-test")).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       expect(h.writes).toEqual([]);
-      queue(lock, [{ ...device, purchaseId: null }], [job], [part], [consumption], [event], [{ ...stock, quantity: 2147483647 }]);
+      queue(lock, [{ ...device, purchaseId: null }], [], [job], [part], [consumption], [event], [{ ...stock, quantity: 2147483647 }]);
       await expect(inventoryRouter.createCaller(ctx).delete("device-test")).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       expect(h.writes).toEqual([]);
     });
     it("records a part whose stock row is missing as skipped, and locks parts in id order", async () => {
       const a = { ...part, id: "part-a", inventoryId: "stock-b" }, b = { ...part, id: "part-b", inventoryId: "stock-a" };
-      queue(lock, [{ ...device, purchaseId: null }], [job], [a, b], [], [event], [{ ...stock, id: "stock-a" }], []);
+      queue(lock, [{ ...device, purchaseId: null }], [], [job], [a, b], [], [event], [{ ...stock, id: "stock-a" }], []);
       await inventoryRouter.createCaller(ctx).delete("device-test");
       const related = JSON.parse(inserts(schema.trash)[0].relatedData);
       expect(related.returnedParts.map((e: any) => e.inventoryId)).toEqual(["stock-a"]);
@@ -501,28 +522,28 @@ describe("PUR-04 review hardening: every persisted amount must fit and be repres
 });
 
 describe("PUR-06 review hardening: every cost edit resyncs the cost sales consume", () => {
-  const standalone = { id: "inventory-test", productType: "accessory", name: "Cover", purchaseId: null, purchaseCurrency: "IQD", purchasePriceDinar: 1000, maintenanceCostDinar: 500, totalCostDinar: 9, status: "in_stock" };
+  const standalone = { id: "inventory-test", productType: "accessory", name: "Cover", purchaseId: null, quantity: 10, purchaseCurrency: "IQD", purchasePriceDinar: 1000, maintenanceCostDinar: 500, totalCostDinar: 9, status: "in_stock" };
   const edit = (data: Record<string, unknown>, route: "update" | "updateWithSync" = "update") => (inventoryRouter.createCaller(ctx) as any)[route]({ id: "inventory-test", data });
 
   it("a per-unit-only edit still locks the row and rewrites totalCostDinar from the stored cost", async () => {
-    queue([standalone]);
+    queue([standalone], [standalone]);
     await edit({ purchasePricePerUnit: 5 });
     expect(h.reads.find((r) => r.table === schema.inventory)?.locked).toBe(true);
     expect(h.writes.find((w) => w.kind === "update" && w.table === schema.inventory)!.data).toMatchObject({ totalCostDinar: 1500 });
   });
   it("a USD-only edit rewrites totalCostDinar", async () => {
-    queue([standalone]);
+    queue([standalone], [standalone]);
     await edit({ purchasePriceUSD: 3.5 });
     expect(h.writes.find((w) => w.kind === "update" && w.table === schema.inventory)!.data).toMatchObject({ totalCostDinar: 1500 });
   });
   it("a currency-only edit of a purchase-linked item is refused (the currency changes what the cost means)", async () => {
-    queue([{ ...standalone, purchaseId: "purchase-test" }]);
+    queue([{ ...standalone, purchaseId: "purchase-test" }], [{ ...standalone, purchaseId: "purchase-test" }]);
     await expect(edit({ purchaseCurrency: "USD" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.writes).toEqual([]);
   });
   it("a negative, fractional or oversized stored maintenance cost is refused, not truncated or clamped", async () => {
     for (const maintenanceCostDinar of [-5, 12.5, "abc"]) {
-      queue([{ ...standalone, maintenanceCostDinar }]);
+      queue([{ ...standalone, maintenanceCostDinar }], [{ ...standalone, maintenanceCostDinar }]);
       await expect(edit({ purchasePriceDinar: 2000 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     }
     expect(h.writes).toEqual([]);
@@ -539,13 +560,27 @@ describe("PUR-06 review hardening: every cost edit resyncs the cost sales consum
   });
 });
 
-describe("PUR-04 review hardening: switching a purchase into USD takes the store rate, not the IQD snapshot of 1", () => {
-  it("prices the edited purchase at the store's current USD rate", async () => {
-    const iqdPurchase = { ...purchase, supplierId: "supplier-test", purchaseCurrency: "IQD", priceOriginal: "1000.00", exchangeRateAtPurchase: "1", quantity: 1, purchaseDate: "2026-11-25", imei: null };
-    // store lock, purchase (locked), purchase terms (none), then the store rate and the linked inventory.
-    queue([{ id: ctx.user.storeId }], [iqdPurchase], [], [{ exchangeRate: "1500" }], []);
-    const result = await supplierPurchasesRouter.createCaller(ctx).update({ id: "purchase-test", data: { purchaseCurrency: "USD", priceOriginal: 10 } });
-    expect(result).toMatchObject({ purchasePriceDinar: 15000, exchangeRateAtPurchase: 1500 });
+describe("PUR-04 review hardening: USD conversion respects immutable purchase currency", () => {
+  it("rejects switching a posted IQD purchase into USD without rewriting its snapshot", async () => {
+    const iqdPurchase = { ...purchase, purchaseCurrency: "IQD", priceOriginal: "1000.00", exchangeRateAtPurchase: "1", imei: null };
+    queue([{ id: ctx.user.storeId }], [iqdPurchase], [], []);
+    await expect(supplierPurchasesRouter.createCaller(ctx).update({ id: "purchase-test", requestId: "currency-correction-1", correctionReason: "تصحيح عملة فاتورة المورد", correctionDate: "2026-11-26", data: { purchaseCurrency: "USD", priceOriginal: 10 } }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST", message: "لا تُحوّل عملة شراء مسجل؛ استخدم تسوية عملات مستقلة حفاظاً على الدفعات والتاريخ" });
+    expect(h.writes.filter(w => w.table !== operationReceipts)).toEqual([]);
+    expect(iqdPurchase).toMatchObject({ purchaseCurrency: "IQD", priceOriginal: "1000.00", exchangeRateAtPurchase: "1" });
+    expect(h.queue).toHaveLength(0);
+  });
+  it("rejects an otherwise documented correction without a stable operation reference before writes", async () => {
+    queue([{ id: ctx.user.storeId }], [purchase], [], []);
+    await expect(supplierPurchasesRouter.createCaller(ctx).update({ id: purchase.id, correctionReason: "تصحيح سعر فاتورة المورد", correctionDate: "2026-11-26", data: { priceOriginal: 1100 } }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST", message: "التصحيح المالي يحتاج مرجع عملية ثابتاً؛ حدّث التطبيق" });
+    expect(h.writes).toEqual([]);
+  });
+  it("prices a new USD purchase at the store's current rate rather than an IQD snapshot of 1", async () => {
+    queue([{ id: "supplier-test", storeId: ctx.user.storeId, balanceUSD: "0", balanceIQD: 0 }], [{ exchangeRate: "1500" }], [], []);
+    await supplierPurchasesRouter.createCaller(ctx).create({ supplierId: "supplier-test", purchaseDate: "2026-11-25", productType: "accessory", name: "Cover", quantity: 1, purchaseCurrency: "USD", priceOriginal: 10 });
+    const source = h.writes.find(w => w.kind === "insert" && w.table === schema.supplierPurchases)!.data;
+    expect(source).toMatchObject({ priceIQD: 15000, exchangeRateAtPurchase: "1500" });
   });
 });
 
@@ -580,7 +615,7 @@ describe("PUR-03: backup import cannot create duplicate active IMEIs", () => {
     expect(h.writes.filter((w) => w.kind === "insert")).toEqual([]);
   });
   it("refuses an imported active IMEI that is already active in the store", async () => {
-    queue(lockRow, [{ imei: "350000000000002" }]);
+    queue(lockRow, lockRow, [{ imei: "350000000000002" }]);
     await expect(run({ inventory: [inv("a", "350000000000002")] })).rejects.toMatchObject({ code: "CONFLICT" });
     expect(h.writes.filter((w) => w.kind === "insert")).toEqual([]);
   });

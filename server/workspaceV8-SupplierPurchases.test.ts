@@ -29,6 +29,13 @@ function mutation() { return { mutate: mock.write, mutateAsync: mock.write, isPe
 vi.mock("@/hooks/usePermissions", () => ({ usePermissions: () => ({ permissions: { purchasesManage: true, suppliersManage: true, purchasesView: true, debtsManage: true } }) }));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    unified: {
+      capabilities: { useQuery: () => ({ data: { enabled: false, write: false, visible: [] }, isError: false }) },
+      search: { useQuery: (_input: unknown, options: { enabled: boolean }) => {
+        if (options.enabled) throw new Error('Unexpected unified search with feature disabled');
+        return { data: undefined, isFetching: false };
+      } },
+    },
     useUtils: () => ({ inventory: { invalidate: vi.fn() }, trash: { invalidate: vi.fn() } }),
   // SupplierPurchases now reads grants for its «عرض التقرير» link (no grants by default).
   permissions: { get: { useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: () => undefined }) } },

@@ -43,9 +43,10 @@ vi.mock("./db", () => {
     },
   };
 });
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async importOriginal => ({
+  ...await importOriginal<typeof import("drizzle-orm")>(),
   eq: mocks.eq, and: mocks.and, desc: vi.fn(),
-  sql: Object.assign(vi.fn(() => ({})), { join: vi.fn(() => ({})) }),
+  sql: Object.assign(vi.fn(() => ({})), { join: vi.fn(() => ({})), raw: (await importOriginal<typeof import("drizzle-orm")>()).sql.raw }),
   like: vi.fn(), or: mocks.or, inArray: mocks.inArray,
 }));
 vi.mock("./permissionMiddleware", () => ({ requirePermission: () => async ({ next }: any) => next() }));
@@ -80,11 +81,12 @@ describe("inventory device maintenance cleanup", () => {
   it("cleans an inventory-linked maintenance without a purchase ID, deletes only live internal events, and preserves movement history atomically", async () => {
     mocks.queue.push(
       [{ id: "device-a", storeId: "store-a", purchaseId: null, status: "in_stock", productType: "phone", name: "iPhone", quantity: 1 }],
+      [], // No durable ledger yet for this legacy device; this is a non-locking history read.
       [{ id: "maintenance-active", storeId: "store-a", purchaseId: null, inventoryId: "device-a", status: "in_progress" }],
-      [{ id: "part-use", maintenanceId: "maintenance-active", inventoryId: "part-a", quantity: 1 }],
+      [{ id: "part-use", maintenanceId: "maintenance-active", inventoryId: "part-a", quantity: 1, costDinar: 5 }],
       [{ id: "move-device" }, { id: "move-maintenance" }],
       [{ id: "event-internal", storeId: "store-a", maintenanceType: "internal", maintenanceId: "maintenance-active" }],
-      [{ id: "part-a", storeId: "store-a", name: "شاشة", quantity: 2, productType: "spare_part", imei: null }],
+      [{ id: "part-a", storeId: "store-a", name: "شاشة", quantity: 2, productType: "spare_part", status: "in_stock", imei: null }],
     );
     const caller = inventoryRouter.createCaller(context);
     await expect(caller.delete("device-a")).resolves.toEqual({ success: true });
@@ -110,11 +112,44 @@ describe("inventory device maintenance cleanup", () => {
     const deletedTableNames = mocks.remove.mock.calls.map(([table]) => table._name);
     expect(deletedTableNames).toContain("maintenanceEvents");
     expect(deletedTableNames.indexOf("maintenanceEvents")).toBeLessThan(deletedTableNames.indexOf("maintenance"));
+    expect(mocks.set).toHaveBeenCalledWith({ quantity: expect.anything(), status: "in_stock" });
+    const archive = mocks.values.mock.calls.map(([value]) => value).find(value => value.itemType === "inventory");
+    expect(JSON.parse(archive.relatedData)).toMatchObject({
+      maintenance: [{ id: "maintenance-active", status: "in_progress" }],
+      parts: [{ id: "part-use", inventoryId: "part-a", quantity: 1 }],
+      returnedParts: [{ partId: "part-use", inventoryId: "part-a", quantity: 1, movementId: expect.any(String) }],
+      skippedParts: [],
+    });
+    const movementId = JSON.parse(archive.relatedData).returnedParts[0].movementId;
+    expect(mocks.values).toHaveBeenCalledTimes(3);
+    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({id: movementId, inventoryItemId: 'part-a', quantity: 1}));
+    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({postingId:movementId, sourceType:'inventory_deletion_cleanup', sourceDocument:'device-a', inventoryIdentity:'inventory:part-a', quantityBefore:2, quantityAfter:3, signedDelta:1, physicalDelta:1, ownershipDelta:1}));
+    expect(mocks.deleteWhere).toHaveBeenCalledTimes(4);
+    expect(mocks.queue).toEqual([]);
+  });
+
+  it.each([2147483645,2147483646])('preflights repeated parts and preserves contiguous balances from %i',async quantity=>{
+    const stock={id:'p',storeId:'store-a',quantity,productType:'spare_part',status:'in_stock',name:'part'};
+    mocks.queue.push([{id:'d',storeId:'store-a',status:'in_stock',productType:'phone',quantity:1}],[],
+      [{id:'repair',inventoryId:'d',storeId:'store-a',status:'in_progress'}],
+      ['u1','u2'].map(id=>({id,maintenanceId:'repair',inventoryId:'p',quantity:1,costDinar:5})),[],[],[stock],[stock]);
+    const run=inventoryRouter.createCaller(context).delete('d');
+    if(quantity===2147483646){
+      await expect(run).rejects.toMatchObject({code:'PRECONDITION_FAILED'});
+      expect(mocks.update).not.toHaveBeenCalled();expect(mocks.insert).not.toHaveBeenCalled();expect(mocks.remove).not.toHaveBeenCalled();
+    }else{
+      await expect(run).resolves.toEqual({success:true});
+      const entries=mocks.values.mock.calls.map(([row])=>row).filter(row=>row.postingId);
+      expect(entries.map(row=>[row.quantityBefore,row.quantityAfter,row.valuationDeltaDinar])).toEqual([[quantity,quantity+1,'5'],[quantity+1,quantity+2,'5']]);
+      expect(new Set(entries.map(row=>row.postingId)).size).toBe(2);
+    }
+    expect(mocks.queue).toEqual([]);
   });
 
   it("archives completed-maintenance history without restoring already-consumed parts twice", async () => {
     mocks.queue.push(
       [{ id: "device-completed", storeId: "store-a", purchaseId: null, status: "in_stock", productType: "phone", name: "iPhone", quantity: 1 }],
+      [], // No durable ledger yet; completed maintenance must still be the next row set.
       [{ id: "maintenance-completed", storeId: "store-a", purchaseId: null, inventoryId: "device-completed", status: "completed" }],
       [{ id: "part-use-completed", maintenanceId: "maintenance-completed", inventoryId: "part-a", quantity: 1 }],
       [{ id: "move-completed" }],
@@ -128,6 +163,11 @@ describe("inventory device maintenance cleanup", () => {
     expect(mocks.set).toHaveBeenCalledWith({ inventoryItemId: null });
     expect(mocks.lock).toHaveBeenCalledTimes(5);
     expect(mocks.deleteWhere).toHaveBeenCalledTimes(4);
+    expect(mocks.set).not.toHaveBeenCalledWith(expect.objectContaining({ quantity: expect.anything() }));
+    const archive = mocks.values.mock.calls[0][0];
+    expect(JSON.parse(archive.relatedData)).toMatchObject({ maintenance: [{ id: "maintenance-completed", status: "completed" }], returnedParts: [], skippedParts: [] });
+    expect(mocks.values).toHaveBeenCalledTimes(1);
+    expect(mocks.queue).toEqual([]);
   });
 
   it.each([

@@ -24,6 +24,7 @@ export function useSuppliersStore() {
       email: supplier.email || undefined,
       address: supplier.address || undefined,
       notes: supplier.notes || undefined,
+      preferredCurrency: supplier.preferredCurrency === "IQD" ? "IQD" : "USD",
       createdAt: supplier.createdAt?.toISOString() || new Date().toISOString(),
     }));
   }, [suppliersData]);
@@ -48,6 +49,7 @@ export function useSuppliersStore() {
       email: data.email,
       address: data.address,
       notes: data.notes,
+      preferredCurrency: data.preferredCurrency,
     });
   }, [createMutation]);
 
@@ -60,6 +62,7 @@ export function useSuppliersStore() {
         email: data.email,
         address: data.address,
         notes: data.notes,
+        preferredCurrency: data.preferredCurrency,
       },
     });
   }, [updateMutation]);

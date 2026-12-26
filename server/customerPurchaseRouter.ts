@@ -1,3 +1,13 @@
+import { consistentSellerParty, exclusiveSellerSource, matchesSellerSource, sellerDebtHistory, sellerMovementId, sellerMinor } from './v6SellerSource';
+import { storeCustomers } from '../drizzle/customerDirectorySchema';
+import { xmPartyLinks } from '../drizzle/partyDirectory';
+import { partyObligations } from '../drizzle/rem24party';
+import { customerWorkflowEnabled } from './customerWorkflow';
+import { customerDirectoryWritesEnabled } from './customerProfileGate';
+import { v2Enabled } from './v2Gate';
+import { partyFinanceEnabled } from './partyObligation';
+import { postStockWriterMovement } from "./v4stockWriter";
+import { operationRequestId, withOperation } from "./operationReceipt";
 import { ACTIVE_INVENTORY_STATUSES, ACTIVE_PURCHASE_STATUSES } from "./imeiGuard";
 import { z } from "zod";
 import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
@@ -8,7 +18,7 @@ import { router, protectedProcedure } from "./trpc";
 import { requirePermission, userHasPermission } from "./permissionMiddleware";
 import { auditTrail } from "./middleware/auditTrail";
 import { sanitizeInput, productTypeEnum } from "./schemas";
-import { addJournalEntry, requireCashTransaction } from "./cashRegisterRouter";
+import { addJournalEntry, requireCashTransaction } from "./financePostingService";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { resolveOperationalAttribution } from "./operationalAttribution";
@@ -144,11 +154,13 @@ const idPhotoInput = z.object({
 }).strict();
 
 export const customerPurchaseCreateInput = z.object({
+  requestId: operationRequestId.optional(),
   purchaseDate: isoDate,
   seller: z.object({
     name: text(255).pipe(z.string().min(2, "اكتب اسم البائع")),
     phone: text(50).pipe(z.string().regex(/^[0-9+\-\s]{7,20}$/, "رقم هاتف البائع غير صالح")),
     idNumber: optionalText(100),
+    customerProfileId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   }).strict(),
   device: z.object({
     productType: productTypeEnum.default("phone"),
@@ -214,6 +226,13 @@ export const customerPurchasesRouter = router({
       if (input.settlement !== "cash" && !(await userHasPermission(ctx.user, "debtsManage"))) {
         throw new TRPCError({ code: "FORBIDDEN", message: "تسجيل المبلغ ديناً علينا يحتاج صلاحية إدارة الديون؛ اختر الدفع نقداً أو اطلب الصلاحية" });
       }
+      const profileId = input.seller.customerProfileId;
+      if (profileId && (input.settlement === 'cash' || !customerWorkflowEnabled() || !customerDirectoryWritesEnabled())) {
+        throw new TRPCError({code:'PRECONDITION_FAILED',message:'اختيار ملف البائع متاح للدين فقط عند تفعيل الدليل.'});
+      }
+      if (input.settlement !== 'cash' && customerWorkflowEnabled() && !profileId) {
+        throw new TRPCError({code:'BAD_REQUEST',message:'اختر ملف البائع قبل تسجيل المبلغ ديناً.'});
+      }
       const resolvedPayment = resolvePurchasePayment({
         input: {
           method: CUSTOMER_SETTLEMENT_TO_PAYMENT_METHOD[input.settlement],
@@ -235,11 +254,18 @@ export const customerPurchasesRouter = router({
         ? (await uploadPrivateCustomerIdPhoto({ storeId, customerPurchaseId, contentType: input.idPhoto.contentType, base64: input.idPhoto.base64 })).fileKey
         : null;
       const imei = normalizeImei(input.device.imei) || null;
-      return db.transaction(async (tx) => {
+      return db.transaction(async (tx) => withOperation(tx,ctx.user,"customerPurchases.create",input,async () => {
+        await lockStoreFinance(storeId, tx);
         await assertAccountingPeriodOpen({ storeId, effectiveDate: input.purchaseDate, executor: tx });
         const attribution = await resolveOperationalAttribution({ storeId, userId: ctx.user.userId, executor: tx });
         const [store] = await tx.select({ exchangeRate: schema.stores.exchangeRate }).from(schema.stores).where(eq(schema.stores.id, storeId)).limit(1);
         if (!store) throw new TRPCError({ code: "NOT_FOUND", message: "إعدادات المتجر غير موجودة" });
+        if (profileId) {
+          const [seller] = await tx.select().from(storeCustomers).where(and(eq(storeCustomers.storeId,storeId),eq(storeCustomers.id,profileId))).limit(1).for('update');
+          if (!seller || seller.id!==profileId || seller.storeId!==storeId || seller.name!==input.seller.name || (seller.phone && seller.phone!==input.seller.phone)) {
+            throw new TRPCError({code:'CONFLICT',message:'ملف البائع غير متاح أو تغيّر. راجع الاختيار قبل الحفظ.'});
+          }
+        }
         const history = imei ? await checkCustomerPurchaseImei(tx, storeId, imei) : null;
         if (imei && history?.blocking) throw new TRPCError({ code: "CONFLICT", message: blockingMessage(history.blocking, imei) });
 
@@ -285,14 +311,14 @@ export const customerPurchasesRouter = router({
             status: "in_stock", itemStatus: input.condition.grade === "needs_maintenance" ? "needs_maintenance" : "ready",
             purchaseDate: input.purchaseDate,
           });
-          await tx.insert(schema.inventoryMovements).values({
+          await postStockWriterMovement(tx, { actor:ctx.user,item:{id:inventoryId,storeId,name:input.device.name,productType:input.device.productType,quantity:1,status:"in_stock",imei,purchaseId,purchasePriceDinar:priceDinar,totalCostDinar:priceDinar},quantityBefore:0,quantityAfter:1, movement: {
             id: nanoid(), storeId, inventoryItemId: inventoryId, movementType: "in", quantity: 1,
             productName: input.device.name || model || "", productType: input.device.productType, imei,
             source: "customer_purchase", destination: "inventory", referenceType: "purchase", referenceId: purchaseId,
             performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId,
             performedByEmployeeId: attribution.employeeId, notes: "دخول من شراء زبون (مستعمل)",
             movementDate: input.purchaseDate,
-          });
+          } });
         }
 
         const amountIQD = input.currency === "IQD" ? input.price : 0;
@@ -325,9 +351,10 @@ export const customerPurchasesRouter = router({
         }
         if (owedNow > 0) {
           debtId = `debt-${nanoid(10)}`;
-          debtTransactionId = `dtx-${nanoid(10)}`;
+          debtTransactionId = profileId ? sellerMovementId({storeId,id:customerPurchaseId,purchaseId,debtId,currency:input.currency},profileId,owedNow) : `dtx-${nanoid(10)}`;
           await tx.insert(schema.debts).values({
             id: debtId, storeId, userId: ctx.user.userId,
+            ...(profileId ? {customerProfileId:profileId} : {}),
             customerName: input.seller.name, customerPhone: input.seller.phone,
             description: `ثمن جهاز مشترى من الزبون: ${deviceLabel}`,
             direction: "payable", currency: input.currency,
@@ -367,7 +394,7 @@ export const customerPurchasesRouter = router({
           cashTransactionId, journalEntryId, debtId,
           priorSalesCount: history?.sales.length || 0,
         };
-      });
+      }));
     }),
 
   /** Receipt + detail view for one customer purchase (by supplier_purchases id). */
@@ -408,10 +435,10 @@ export const customerPurchasesRouter = router({
    * removes the stock row with an «out» movement and keeps every record.
    */
   void: protectedProcedure.use(requirePermission("purchasesManage")).use(auditCustomerPurchaseVoid)
-    .input(z.object({ id: z.string().min(1).max(64), reason: z.string().trim().min(3, "اكتب سبب الإلغاء").max(500).transform(sanitizeInput) }).strict())
+    .input(z.object({ requestId: operationRequestId.optional(), id: z.string().min(1).max(64), reason: z.string().trim().min(3, "اكتب سبب الإلغاء").max(500).transform(sanitizeInput) }).strict())
     .mutation(async ({ input, ctx }) => {
       const storeId = ctx.user.storeId;
-      return db.transaction(async (tx) => {
+      return db.transaction(async (tx) => withOperation(tx,ctx.user,"customerPurchases.void",input,async () => {
         await lockStoreFinance(storeId, tx);
         const [record] = await tx.select().from(schema.customerPurchases).where(and(
           eq(schema.customerPurchases.storeId, storeId),
@@ -459,11 +486,17 @@ export const customerPurchasesRouter = router({
         if (existingReversal) throw new TRPCError({ code: "CONFLICT", message: "تم عكس هذا الشراء مسبقاً" });
 
         const amount = Number(record.amount || 0);
+        if (!['cash','partial','payable'].includes(record.settlement) || !['IQD','USD'].includes(record.currency) || !(amount>0) || purchase.id!==record.purchaseId || purchase.storeId!==storeId || record.storeId!==storeId || purchase.supplierId!==CUSTOMER_PURCHASE_SUPPLIER_ID || purchase.purchaseCurrency!==record.currency || Number(purchase.priceOriginal)!==amount) {
+          throw new TRPCError({code:'CONFLICT',message:'بيانات مصدر شراء الجهاز لا تتطابق.'});
+        }
         const currency = record.currency === "USD" ? "USD" : "IQD";
         // Cash part (cash / partial) and debt part (payable / partial) are reversed separately.
         const [termsRow] = await tx.select().from(schema.purchasePaymentTerms).where(and(
           eq(schema.purchasePaymentTerms.storeId, storeId), eq(schema.purchasePaymentTerms.purchaseId, record.purchaseId),
         )).limit(1);
+        if (termsRow && (termsRow.sourceType!=='customer' || termsRow.currency!==currency || Number(termsRow.totalAmount)!==amount || termsRow.method!==CUSTOMER_SETTLEMENT_TO_PAYMENT_METHOD[record.settlement as CustomerPurchaseCreateInput['settlement']] || termsRow.cashTransactionId!==record.cashTransactionId || termsRow.journalEntryId!==record.journalEntryId)) {
+          throw new TRPCError({code:'CONFLICT',message:'شروط الدفع لا تطابق مستند شراء الجهاز.'});
+        }
         const cashPart = record.settlement === "cash" ? amount : record.settlement === "partial" ? Number(termsRow?.paidNow || 0) : 0;
         const debtPart = record.settlement === "payable" ? amount : record.settlement === "partial" ? Math.max(0, Math.round((amount - cashPart) * 100) / 100) : 0;
         if (record.settlement === "partial" && !(cashPart > 0 && debtPart > 0)) {
@@ -480,12 +513,37 @@ export const customerPurchasesRouter = router({
           const [debt] = await tx.select().from(schema.debts).where(and(
             eq(schema.debts.storeId, storeId), eq(schema.debts.id, record.debtId),
           )).for("update").limit(1);
-          // Customer purchases have no saved-profile provenance; null is not a wildcard.
-          if (!debt || debt.direction !== "payable" || debt.customerProfileId) throw new TRPCError({ code: "CONFLICT", message: "سجل الدين المرتبط غير موجود أو لا يطابق هوية المصدر" });
+          const conflict = () => new TRPCError({code:'CONFLICT',message:'سجل الدين المرتبط غير موجود أو لا يطابق هوية المصدر'});
+          if (!debt || !record.debtTransactionId) throw conflict();
+          const [original] = await tx.select().from(schema.debtTransactions).where(and(
+            eq(schema.debtTransactions.id,record.debtTransactionId),eq(schema.debtTransactions.debtId,debt.id),
+          )).limit(1).for('update');
+          if (!original || !matchesSellerSource(record,debt,original,debtPart,purchase)) throw conflict();
+          const sourceOwners = await tx.select().from(schema.customerPurchases).where(or(
+            eq(schema.customerPurchases.debtId,debt.id),eq(schema.customerPurchases.debtTransactionId,original.id),
+          )).limit(2).for('update');
+          if (!exclusiveSellerSource(record,sourceOwners)) throw conflict();
+          // A paid source is never voidable. Preserve the public refusal even
+          // if its payment history is also incomplete. No writes precede it.
           if (Number(debt.paidAmount || 0) > 0) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "سُدد جزء من ثمن الجهاز للزبون؛ اعكس الدفعات أولاً ثم ألغِ الشراء" });
           }
-          const newTotal = Math.max(0, Math.round((Number(debt.totalAmount || 0) - debtPart) * 100) / 100);
+          const movements = await tx.select().from(schema.debtTransactions).where(eq(schema.debtTransactions.debtId,debt.id)).for('update');
+          const payments = await tx.select().from(schema.debtPayments).where(eq(schema.debtPayments.debtId,debt.id)).for('update');
+          if (!sellerDebtHistory(debt,original,movements,payments)) throw conflict();
+          if (debt.customerProfileId) {
+            const profile = debt.customerProfileId;
+            if (!customerDirectoryWritesEnabled()) throw conflict();
+            const [owner] = await tx.select().from(storeCustomers).where(and(eq(storeCustomers.storeId,storeId),eq(storeCustomers.id,profile))).limit(1).for('update');
+            if (owner?.id!==profile || owner.storeId!==storeId) throw conflict();
+            if (v2Enabled(storeId,'party') || partyFinanceEnabled()) {
+              const links = await tx.select().from(xmPartyLinks).where(and(eq(xmPartyLinks.storeId,storeId),eq(xmPartyLinks.sourceKey,`customer:${profile}`))).limit(2).for('update');
+              const obligations = await tx.select().from(partyObligations).where(and(eq(partyObligations.storeId,storeId),eq(partyObligations.debtId,debt.id))).limit(2).for('update');
+              if (!consistentSellerParty(profile,links,obligations)) throw conflict();
+            }
+          }
+          if (sellerMinor(debt.paidAmount,currency)!==0n || sellerMinor(debt.totalAmount,currency)!==sellerMinor(debtPart,currency) || sellerMinor(debt.remainingAmount,currency)!==sellerMinor(debtPart,currency)) throw conflict();
+          const newTotal = 0;
           await tx.update(schema.debts).set({
             totalAmount: String(newTotal), remainingAmount: String(newTotal),
             status: newTotal === 0 ? "paid" : debt.status, updatedAt: new Date(),
@@ -516,14 +574,14 @@ export const customerPurchasesRouter = router({
           reversalJournalEntryId = journal.id;
         }
         const attribution = await resolveOperationalAttribution({ storeId, userId: ctx.user.userId, executor: tx });
-        await tx.insert(schema.inventoryMovements).values({
+        await postStockWriterMovement(tx, { actor:ctx.user,item,quantityBefore:1,quantityAfter:0, movement: {
           id: nanoid(), storeId, inventoryItemId: item.id, movementType: "out", quantity: 1,
           productName: item.name || item.model || "", productType: item.productType, imei: item.imei || null,
           source: "inventory", destination: "customer_purchase_void", referenceType: "purchase", referenceId: purchase.id,
           performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId,
           performedByEmployeeId: attribution.employeeId, notes: `إلغاء شراء من زبون: ${input.reason}`,
           movementDate: reversalDate,
-        });
+        } });
         await tx.delete(schema.inventory).where(and(eq(schema.inventory.id, item.id), eq(schema.inventory.storeId, storeId)));
         await tx.update(schema.supplierPurchases).set({ status: "voided" }).where(and(
           eq(schema.supplierPurchases.id, purchase.id), eq(schema.supplierPurchases.storeId, storeId),
@@ -538,7 +596,7 @@ export const customerPurchasesRouter = router({
           status: "voided", voidReason: input.reason, voidedAt: new Date(), voidedByUserId: ctx.user.userId, reversalId,
         }).where(and(eq(schema.customerPurchases.id, record.id), eq(schema.customerPurchases.storeId, storeId)));
         return { success: true, reversalId, reversalCashTransactionId, reversalJournalEntryId };
-      });
+      }));
     }),
 });
 

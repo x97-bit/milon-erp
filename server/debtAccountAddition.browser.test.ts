@@ -117,6 +117,56 @@ afterEach(async () => {
 });
 
 describe("add movement to an existing debt account", () => {
+  it("starts generic search in initial USD/payable and never silently selects a compatible result", async () => {
+    mocks.accounts = [{ ...account, direction: "payable" }];
+    await render({ initialAccount: null, initialCurrency: "USD", initialDirection: "payable" });
+    expect(mocks.queryCalls.at(-1)).toEqual({ input: { direction: "payable", currency: "USD", scope: "manual-adjustment" }, enabled: false });
+    await input("existing-debt-account-search", "زبون");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+    expect(mocks.queryCalls.at(-1)?.input).toEqual({ search: "زبون", direction: "payable", currency: "USD", scope: "manual-adjustment" });
+    await input("account-add-amount", "3.25");
+    await input("account-add-description", "USD movement");
+    await submit();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    const select = document.getElementById("existing-debt-account-select") as HTMLSelectElement;
+    await act(async () => { select.value = account.id; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await submit();
+    expect(mocks.mutate).toHaveBeenCalledOnce();
+    expect(mocks.mutate.mock.calls[0][0]).toMatchObject({ debtId: account.id, amount: 3.25 });
+    expect(mocks.mutate.mock.calls[0][0].customerProfileId).toBeUndefined();
+  });
+
+  it.each(["IQD", "USD"] as const)("initialAccount overrides a contradictory initialCurrency %s and direction", async currency => {
+    const initialAccount = { ...account, currency, direction: "payable" };
+    await render({ initialAccount, initialCurrency: currency === "IQD" ? "USD" : "IQD", initialDirection: "receivable" });
+    expect(document.querySelector('[data-testid="debt-account-add-target"]')?.textContent).toContain(currency);
+    expect(document.querySelector('[data-testid="debt-account-add-target"]')?.textContent).toContain("دين علينا");
+    expect(document.getElementById("account-add-currency")).toBeNull();
+    await input("account-add-amount", "25");
+    await input("account-add-description", "Account priority");
+    await submit();
+    expect(mocks.mutate.mock.calls[0][0]).toMatchObject({ debtId: account.id, amount: 25 });
+  });
+
+  it("reopens with a fresh initial currency and clears a selected generic account after search edits", async () => {
+    mocks.accounts = [{ ...account, currency: "IQD" }];
+    await render({ initialAccount: null });
+    await input("existing-debt-account-search", "زبون");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+    const select = document.getElementById("existing-debt-account-select") as HTMLSelectElement;
+    await act(async () => { select.value = account.id; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await input("account-add-amount", "25");
+    await input("account-add-description", "Old search choice");
+    await input("existing-debt-account-search", "077new");
+    expect(document.querySelector('[data-testid="debt-account-add-target"]')).toBeNull();
+    await submit(); expect(mocks.mutate).not.toHaveBeenCalled();
+    await render({ open: false, initialAccount: null });
+    await render({ initialAccount: null, initialCurrency: "USD" });
+    expect(mocks.queryCalls.at(-1)?.input).toMatchObject({ currency: "USD" });
+    expect(document.querySelector('[data-testid="debt-account-add-target"]')).toBeNull();
+    expect((document.getElementById("account-add-amount") as HTMLInputElement).value).toBe("");
+  });
+
   it("generic dialog chooses a profiled homonym by full public code and submits only its exact server identity", async () => {
     const shared = { ...account, customerName: "نفس الاسم", customerPhone: "00000000000", currency: "IQD" };
     mocks.accounts = [
@@ -162,6 +212,8 @@ describe("add movement to an existing debt account", () => {
       { ...account, id: "profile-homonym", customerProfileId: "profile-b", publicCode: "C-00000-0000B", currency: "IQD" },
     ];
     await render({ initialAccount: null });
+    await input("existing-debt-account-search", "زبون");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
     const select = document.getElementById("existing-debt-account-select") as HTMLSelectElement;
     const legacy = Array.from(select.options).find(option => option.textContent?.includes("حساب قديم — بلا ملف"))!;
     await act(async () => {
@@ -179,6 +231,8 @@ describe("add movement to an existing debt account", () => {
   it("generic selected profile cannot submit while its scoped query is fetching or has failed", async () => {
     mocks.accounts = [{ ...account, id: "profile-debt-b", customerProfileId: "profile-b", publicCode: "C-00000-0000B", currency: "IQD" }];
     await render({ initialAccount: null });
+    await input("existing-debt-account-search", "C-00000-0000B");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
     const select = document.getElementById("existing-debt-account-select") as HTMLSelectElement;
     await act(async () => {
       select.value = "profile-debt-b";

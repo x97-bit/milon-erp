@@ -27,7 +27,7 @@ vi.mock("./db", async () => ({
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.period }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
 
 // Actual router, tRPC validation, permissions middleware, schemas and BigInt helper.
 const { debtRouter } = await import("./debtRouter");

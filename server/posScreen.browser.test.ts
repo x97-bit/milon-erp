@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   gate: { data: { state: "open", openedBy: "مالك", openedAt: new Date().toISOString() } as unknown, isLoading: false, isError: false, refetch: () => Promise.resolve() },
   permissions: {} as Record<string, boolean>,
   navigate: [] as string[],
+  receiptStatus: vi.fn(),
 }));
 const fullPermissionSnapshot = () => Object.fromEntries(
   Object.keys(RESTRICTED_EMPLOYEE_PERMISSIONS).map((key) => [key, true]),
@@ -17,6 +18,7 @@ const fullPermissionSnapshot = () => Object.fromEntries(
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({ client: { sales: { receiptStatus: { query: state.receiptStatus } } } }),
     permissions: {
       get: { useQuery: () => ({ data: { userId: "synthetic-pos-user", ...state.permissions }, isLoading: false, isError: false, refetch: vi.fn() }) },
     },
@@ -44,7 +46,8 @@ vi.mock("@/components/ui/dialog", () => {
 });
 vi.mock("@/components/InvoiceModal", () => ({ InvoiceModal: () => React.createElement("div", { "data-testid": "invoice-modal" }) }));
 
-import { SalesForm } from "@/components/SalesForm";
+import { SalesForm, readPosDraft, posDraftKey } from "@/components/SalesForm";
+import { buildSalesCreatePayload } from "@/hooks/useSalesStore";
 import type { SalesFormData } from "@/types/sales";
 
 const PHONE = { id: "p1", name: "ايفون 15 برو", productType: "phone", imei: "356789012345678", color: "أسود", storage: "256GB", quantity: 1, reservedQuantity: 0, salePriceDinar: 1_200_000, purchasePriceDinar: 1_000_000, totalCostDinar: null, barcode: null, model: null };
@@ -53,11 +56,11 @@ const CHARGER = { id: "c1", name: "شاحن أصلي 20W", productType: "accesso
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
-async function render(onSubmit: (data: SalesFormData, ids: string[]) => unknown) {
+async function render(onSubmit: (data: SalesFormData, ids: string[]) => unknown, draftScope?: string) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => root?.render(React.createElement(SalesForm, { onSubmit: onSubmit as any, isOpen: true, onClose: () => state.navigate.push("/dashboard") })));
+  await act(async () => root?.render(React.createElement(SalesForm, { onSubmit: onSubmit as any, isOpen: true, draftScope, onClose: () => state.navigate.push("/dashboard") })));
 }
 const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 const text = (selector: string) => q(selector)?.textContent?.trim() ?? "";
@@ -116,6 +119,7 @@ beforeEach(() => {
   state.gate = { data: { state: "open", openedBy: "مالك", openedAt: new Date().toISOString() }, isLoading: false, isError: false, refetch: () => Promise.resolve() };
   state.permissions = fullPermissionSnapshot();
   state.navigate = [];
+  state.receiptStatus.mockReset().mockResolvedValue({ state: "unknown" });
   sessionStorage.setItem("authOpenId", "synthetic-pos-owner");
   sessionStorage.setItem("authRole", "store_admin");
   sessionStorage.setItem("authDisplayName", "مصطفى");
@@ -125,7 +129,7 @@ afterEach(async () => {
   container?.remove();
   root = undefined;
   container = undefined;
-  sessionStorage.clear();
+  sessionStorage.clear(); localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -265,7 +269,7 @@ describe("cashier new-sale screen", () => {
   });
 
   it("keeps the cart when the server refuses the sale", async () => {
-    const onSubmit = vi.fn(async () => false);
+    const onSubmit = vi.fn(async () => { throw Object.assign(new Error("Synthetic stock refusal"), { data: { code: "CONFLICT" } }); });
     await render(onSubmit);
     await addBySearch("6900001");
     await type("#pos-cust", "زبون");
@@ -279,8 +283,61 @@ describe("cashier new-sale screen", () => {
     expect(draftSnapshot()).toEqual(draft);
     expect(q("[data-testid=pos-success-dialog]")).toBeNull();
     expect(q("[data-testid=pos-review-dialog] [role=alert]")?.textContent).toContain("السلة محفوظة");
+    expect(q("[data-testid=pos-pending-recovery]")).toBeNull();
     await key(document.body, "F9");
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["false response", "unknown exception"])("restores an uncertain %s and reconciles a committed receipt without a second sale", async outcome => {
+    const onSubmit = vi.fn(async () => { if (outcome === "unknown exception") throw new Error("Connection lost after possible commit"); return false; });
+    const scope = "synthetic-store:synthetic-cashier:receipt";
+    await render(onSubmit, scope); await addBySearch("6900001"); await type("#pos-cust", "زبون الاستعادة");
+    await type("#pos-disc", "1000"); await type("#pos-recv", "30000");
+    const draft = draftSnapshot(); const review = await openReview(onSubmit);
+    await click(button("تأكيد وحفظ البيع", review));
+    expect(onSubmit).toHaveBeenCalledTimes(1); expect(draftSnapshot()).toEqual(draft);
+    const [data, ids] = onSubmit.mock.calls[0] as unknown as [SalesFormData, string[]];
+    expect(ids).toEqual(["c1"]); expect(data).toMatchObject({ priceDinar: 24000, subtotalDinar: 25000, discountAmount: 1000, customerName: "زبون الاستعادة", items: [{ inventoryId: "c1", quantity: 1, priceDinar: 25000 }] });
+    expect(data.requestId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(q("[data-testid=pos-success-dialog]")).toBeNull();
+    expect(q("[data-testid=pos-pending-recovery]")).toBeTruthy();
+    expect(q("[data-testid=pos-screen]")?.parentElement?.hasAttribute("inert")).toBe(true);
+    await key(document.body, "F9"); await key(document.body, "F2"); await key(document.body, "Escape");
+    expect(onSubmit).toHaveBeenCalledTimes(1); expect(draftSnapshot()).toEqual(draft);
+    expect(q("[data-testid=pos-confirm-dialog]")).toBeNull();
+    const draftKey = posDraftKey(scope, sessionStorage.getItem("xm:pos-tab:v1")!);
+    expect(readPosDraft(draftKey)?.pending).toEqual(JSON.parse(JSON.stringify({ data, inventoryIds: ids })));
+    await act(async () => root?.unmount()); container?.remove();
+    await render(onSubmit, scope);
+    expect(draftSnapshot()).toEqual(draft); expect(q("[data-testid=pos-pending-recovery]")).toBeTruthy();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await click(button("التحقق من اعتماد البيع"));
+    expect(state.receiptStatus).toHaveBeenCalledTimes(1); expect(state.receiptStatus.mock.calls[0][0]).toEqual(buildSalesCreatePayload(data));
+    expect(onSubmit).toHaveBeenCalledTimes(1); expect(draftSnapshot()).toEqual(draft);
+    expect(q("[data-testid=pos-pending-recovery]")).toBeTruthy();
+    state.receiptStatus.mockResolvedValueOnce({ state: "committed", result: { id: "saved-recovery", invoiceNumber: "SN-RECOVERY", totalPriceDinar: 24000 } });
+    await click(button("التحقق من اعتماد البيع"));
+    expect(state.receiptStatus).toHaveBeenCalledTimes(2); expect(state.receiptStatus.mock.calls[1][0]).toEqual(buildSalesCreatePayload(data));
+    expect(onSubmit).toHaveBeenCalledTimes(1); expect(rows()).toHaveLength(0);
+    expect(q("[data-testid=pos-pending-recovery]")).toBeNull(); expect(readPosDraft(draftKey)?.pending ?? null).toBeNull();
+    expect(text("[data-testid=pos-recovery-result]")).toContain("SN-RECOVERY");
+    expect(q("[data-testid=pos-success-dialog]")).toBeNull();
+  });
+
+  it("retries only the saved exact intent after receipt lookup, retaining the attempt on lookup failure", async () => {
+    const onSubmit = vi.fn<(data: SalesFormData, ids: string[]) => Promise<any>>().mockResolvedValueOnce(false).mockResolvedValueOnce({ id: "retry-accepted", invoiceNumber: "SN-RETRY", totalPriceDinar: 25000 });
+    await render(onSubmit, "synthetic-store:synthetic-cashier:retry"); await addBySearch("6900001"); await type("#pos-cust", "زبون المحاولة");
+    await click(button("تأكيد وحفظ البيع", await openReview(onSubmit)));
+    const first = structuredClone(onSubmit.mock.calls[0]);
+    state.receiptStatus.mockRejectedValueOnce(new Error("Lookup unavailable"));
+    await click(button("إعادة نفس المحاولة المحفوظة"));
+    expect(onSubmit).toHaveBeenCalledTimes(1); expect(rows()).toHaveLength(1); expect(q("[data-testid=pos-pending-recovery]")).toBeTruthy();
+    expect(text("[data-testid=pos-recovery-result]")).toContain("تعذرت المصالحة");
+    await click(button("إعادة نفس المحاولة المحفوظة"));
+    expect(state.receiptStatus).toHaveBeenCalledTimes(2); expect(state.receiptStatus.mock.calls.every(([payload]) => JSON.stringify(payload) === JSON.stringify(buildSalesCreatePayload(first[0])))).toBe(true);
+    expect(onSubmit).toHaveBeenCalledTimes(2); expect(onSubmit.mock.calls[1]).toEqual(first);
+    expect(rows()).toHaveLength(0); expect(q("[data-testid=pos-pending-recovery]")).toBeNull();
+    expect(text("[data-testid=pos-recovery-result]")).toContain("SN-RETRY");
   });
 
   it("refuses a short cash payment, a missing customer and a transfer without a reference", async () => {

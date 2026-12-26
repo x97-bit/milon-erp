@@ -1,0 +1,78 @@
+import asyncio, json, sys
+from pathlib import Path
+from urllib.parse import urlsplit
+from playwright.async_api import async_playwright
+
+async def main():
+    config=json.loads(Path(sys.argv[1]).read_text())
+    origin=f"http://127.0.0.1:{config['port']}"
+    out=Path(config['root']); failures=[]; records=[]; blocked=[]
+    async with async_playwright() as pw:
+        browser=await pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run'])
+        async def context_for(identity, width=1440, height=1000):
+            ctx=await browser.new_context(viewport={'width':width,'height':height},locale='ar-IQ',service_workers='block',reduced_motion='reduce')
+            async def route(r):
+                u=urlsplit(r.request.url)
+                if u.hostname not in ('127.0.0.1','localhost'):
+                    blocked.append(r.request.url); await r.abort()
+                else: await r.continue_()
+            await ctx.route('**/*',route)
+            await ctx.add_cookies([{'name':'milon_session','value':config['tokens'][identity],'url':origin,'httpOnly':True,'sameSite':'Strict'}])
+            return ctx
+        for width,height,label in [(1440,1000,'desktop'),(390,844,'phone')]:
+            ctx=await context_for('owner',width,height); page=await ctx.new_page(); errors=[]
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            await page.goto(origin+'/platform-access')
+            try: await page.get_by_text('تفويض محدود جديد',exact=True).wait_for(timeout=30000)
+            except Exception:
+                await page.screenshot(path=str(out/'failed-preview.png'),full_page=True)
+                print(json.dumps({'body':await page.locator('body').inner_text(),'errors':errors,'blocked':blocked},ensure_ascii=False),flush=True)
+                raise
+            await page.screenshot(path=str(out/f'owner-{label}.png'),full_page=True)
+            fields=page.locator('form input')
+            await fields.nth(0).fill('delegate'); await fields.nth(1).fill('store-a')
+            await fields.nth(2).fill('2026-12-10T20:00'); await fields.nth(3).fill('ticket-a'); await fields.nth(4).fill('Synthetic browser scoped support assignment')
+            await page.get_by_role('button',name='مراجعة قبل التأكيد').click()
+            await page.get_by_role('dialog').wait_for()
+            await page.screenshot(path=str(out/f'confirmation-{label}.png'),full_page=True)
+            if width==1440:
+                await page.get_by_role('button',name='تأكيد المنح المحدود').click()
+                await page.get_by_text('تم حفظ التفويض وسجل السبب.',exact=True).wait_for(timeout=15000)
+            bounds=await page.evaluate('({scroll:document.documentElement.scrollWidth,width:innerWidth})')
+            if bounds['scroll']>bounds['width']+2: failures.append(f'{label} horizontal overflow {bounds}')
+            if errors: failures.extend(errors)
+            records.append({'view':label,'bounds':bounds,'errors':errors})
+            await ctx.close()
+        owner=await context_for('owner'); op=await owner.new_page(); await op.goto(origin+'/platform-access'); await op.get_by_text('تفويض محدود جديد',exact=True).wait_for(timeout=30000)
+        for template in ('operations_monitor','subscriptions_officer'):
+            granted=await op.evaluate('''async(input)=>{const r=await fetch('/api/trpc/platformDelegation.grant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({json:input,meta:{values:{expiresAt:['Date']},v:1}})});return {status:r.status,body:await r.json()}}''',{'delegateId':'delegate','template':template,'storeId':'store-a','expiresAt':'2026-12-10T20:00:00.000Z','reason':'Synthetic browser '+template})
+            if granted['status']!=200: failures.append(f"template grant {template} HTTP {granted['status']}")
+        await owner.close()
+        ctx=await context_for('delegate'); page=await ctx.new_page(); await page.goto(origin+'/platform-access')
+        await page.get_by_text('وصولك الحالي',exact=True).wait_for(timeout=30000)
+        await page.get_by_text('Synthetic ticket-a',exact=True).wait_for(timeout=15000)
+        await page.get_by_text('قراءة فقط · لا استعادة أو حظر أو تنزيل.',exact=True).wait_for(timeout=15000)
+        await page.get_by_text('sub-a: basic · expired',exact=True).wait_for(timeout=15000)
+        await page.screenshot(path=str(out/'delegate-desktop.png'),full_page=True)
+        await page.locator('label').filter(has_text='الرد').locator('input').fill('Synthetic browser service response')
+        await page.locator('label').filter(has_text='السبب').locator('input').fill('Synthetic browser authorized reply')
+        await page.get_by_role('button',name='حفظ الرد',exact=True).click()
+        await page.get_by_text('Synthetic delegate: Synthetic browser service response',exact=True).first.wait_for(timeout=15000)
+        await page.locator('label').filter(has_text='معرف الاشتراك').locator('input').fill('sub-a')
+        await page.locator('label').filter(has_text='معرف الخطة المعتمدة').locator('input').fill('plan-approved')
+        await page.locator('label').filter(has_text='سبب الاقتراح').locator('input').fill('Synthetic browser draft only')
+        await page.get_by_role('button',name='حفظ اقتراح غير منفذ',exact=True).click()
+        await page.get_by_text('تم حفظ الاقتراح فقط.',exact=True).wait_for(timeout=15000)
+        # Use the actual cookie HTTP transport for an owner revocation, then repeat the delegate read.
+        grants=await page.evaluate('''async()=> { const r=await fetch('/api/trpc/platformDelegation.access');return await r.json();}''')
+        data=grants['result']['data']['json']; support=[g for g in data['grants'] if g['template']=='platform_support'][0]
+        owner=await context_for('owner'); op=await owner.new_page(); await op.goto(origin+'/platform-access'); await op.get_by_text('تفويض محدود جديد',exact=True).wait_for(timeout=30000)
+        revoke=await op.evaluate('''async(input)=>{const r=await fetch('/api/trpc/platformDelegation.revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({json:input})});return {status:r.status,body:await r.json()}}''',{'grantId':support['id'],'reason':'Synthetic browser revoke-next-read'})
+        if revoke['status']!=200: failures.append(f"revoke HTTP {revoke['status']}")
+        next_read=await page.evaluate('''async(input)=>{const r=await fetch('/api/trpc/platformDelegation.ticket?input='+encodeURIComponent(JSON.stringify({json:input})));return {status:r.status,body:await r.json()}}''',{'grantId':support['id'],'storeId':'store-a','ticketId':'ticket-a'})
+        if next_read['status']!=403: failures.append(f"next revoked read HTTP {next_read['status']}")
+        await owner.close(); await ctx.close()
+        ctx=await context_for('employee',390,844); page=await ctx.new_page(); await page.goto(origin+'/platform-access'); await page.get_by_text('لا يوجد تفويض نشط. لا وصول عابر للمتاجر.',exact=True).wait_for(timeout=30000)
+        await page.screenshot(path=str(out/'employee-denied-phone.png'),full_page=True); await ctx.close(); await browser.close()
+    print(json.dumps({'failures':failures,'records':records,'blocked_external':blocked,'httpMutation':True,'revokeStatus':revoke['status'],'nextReadStatus':next_read['status'],'synthetic':True,'screenshots':sorted(p.name for p in out.glob('*.png'))},ensure_ascii=False))
+asyncio.run(main())

@@ -956,7 +956,7 @@ it("deduplicates concurrent custom account requests and version-checks edits, li
     category: "شركة",
   });
   await expect(
-    api.partyDirectory.archive({ id: x.id, version: 1, archived: true }),
+    api.partyDirectory.archive({ id: x.id, code: x.code, reason: "Synthetic archive guard", confirmed: true, version: 1, archived: true }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
   await expect(
     api.partyDirectory.link({
@@ -998,7 +998,7 @@ it("deduplicates concurrent custom account requests and version-checks edits, li
     ),
   ).toBe(true);
   await expect(
-    api.partyDirectory.archive({ id: x.id, version: 3, archived: true }),
+    api.partyDirectory.archive({ id: x.id, code: x.code, reason: "Synthetic archive guard", confirmed: true, version: 3, archived: true }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
   await api.partyDirectory.unlink({
     id: x.id,
@@ -1038,14 +1038,14 @@ it("deduplicates concurrent custom account requests and version-checks edits, li
   expect(
     (await api.partyDirectory.expenseOptions({ q: "", offset: 0 })).length,
   ).toBe(1);
-  await api.partyDirectory.archive({ id: x.id, version: 4, archived: true });
+  await api.partyDirectory.archive({ id: x.id, code: x.code, reason: "Synthetic archive guard", confirmed: true, version: 4, archived: true });
   await expect(api.partyDirectory.attach(note)).rejects.toMatchObject({
     code: "FORBIDDEN",
   });
   expect((await api.partyDirectory.detail({ key })).profile?.archived).toBe(
     true,
   );
-  await api.partyDirectory.archive({ id: x.id, version: 5, archived: false });
+  await api.partyDirectory.archive({ id: x.id, code: x.code, reason: "Synthetic archive guard", confirmed: true, version: 5, archived: false });
   const prefs = { list: false, stars: [key], recent: [key] };
   await api.partyDirectory.savePreferences({ version: 0, settings: prefs });
   expect((await api.partyDirectory.preferences()).settings).toEqual(prefs);

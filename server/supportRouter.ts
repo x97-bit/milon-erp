@@ -490,7 +490,7 @@ export const supportRouter = router({
           message: input.message.substring(0, 200),
           relatedEntityId: input.ticketId,
           relatedEntityType: "support_ticket",
-          actionUrl: "/support",
+          actionUrl: `/support?ticket=${encodeURIComponent(input.ticketId)}`,
           priority: "normal",
         });
       } catch (e) {

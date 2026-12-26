@@ -60,6 +60,7 @@ const schema = {
   trash: { id: "trash.id" },
   financialReversals: { id: "financialReversals.id", storeId: "financialReversals.storeId", sourceType: "financialReversals.sourceType", sourceId: "financialReversals.sourceId" },
   subscriptions: { storeId: "subscriptions.storeId" },
+  auditLog: { id: "auditLog.id", storeId: "auditLog.storeId", resource: "auditLog.resource", action: "auditLog.action", resourceId: "auditLog.resourceId" },
 };
 
 vi.mock("./db", () => ({
@@ -92,7 +93,7 @@ vi.mock("./middleware/auditTrail", () => ({
   auditPurchaseCreate: async ({ next }: any) => next(),
   auditPurchaseDelete: async ({ next }: any) => next(),
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: vi.fn(),
   addJournalEntry: vi.fn(),
   requireCashTransaction: vi.fn(),
@@ -217,7 +218,7 @@ describe("supplier purchase read enrichment", () => {
 
   it("enriches the paginated read without writes, raw rows, or historical money-field changes", async () => {
     const original = purchase("purchase-a");
-    queue([original], [{ count: 1 }], []); // Legacy purchase has no payment-terms row.
+    queue([original], [{ count: 1 }], [], []); // Legacy purchase has no payment terms or dated corrections.
     mocks.inventoryRows.push(
       { storeId: "store-a", purchaseId: "purchase-a", salePriceDinar: 250_000, status: "in_stock", quantity: 1, reservedQuantity: 0, blockedByInternalMaintenance: 0 },
       { storeId: "store-a", purchaseId: "purchase-a", salePriceDinar: 0, status: "in_stock", quantity: 1, reservedQuantity: 1, blockedByInternalMaintenance: 0 },
@@ -252,12 +253,43 @@ describe("supplier purchase read enrichment", () => {
 
   it("chunks an unbounded supplier history into bounded availability reads rather than one query per purchase", async () => {
     const purchases = Array.from({ length: 201 }, (_, index) => purchase(`purchase-${index}`));
-    queue(purchases, []); // Empty batch of terms preserves every legacy purchase's credit interpretation.
+    queue(purchases, [], []); // Empty batches of terms and corrections preserve legacy credit interpretation.
 
     const result = await supplierPurchasesRouter.createCaller(context).listBySupplier({ supplierId: "supplier-a" });
     expect(result).toHaveLength(201);
     expect(result.every(item => item.paymentTerms === null)).toBe(true);
     expect(mocks.inventoryBatchCalls).toHaveLength(2);
     expect(mocks.inventoryBatchCalls.map(({ condition }) => condition.conditions.find((entry: any) => entry.type === "inArray").values.length)).toEqual([200, 1]);
+  });
+
+  it("projects a dated correction while preserving the immutable purchase and read-only availability enrichment", async () => {
+    const original = purchase("purchase-a");
+    const correction = {
+      id: "correction-a", storeId: "store-a", resourceId: "purchase-a", createdAt: new Date("2026-09-08T10:00:00Z"),
+      details: JSON.stringify({ version: 2, storeId: "store-a", purchaseId: "purchase-a", supplierId: "supplier-a",
+        effectiveDate: "2026-09-08", reason: "تصحيح فاتورة المورد", sequence: 1, currency: "USD", delta: 100,
+        before: original, after: { ...original, priceOriginal: "550.00", priceUSD: "550.00", priceIQD: 814_000 },
+        inventoryPolicy: "remaining_stock_only", historicalSaleCostRecalculated: false }),
+    };
+    queue([original], [{ count: 1 }], [], [correction]);
+    mocks.inventoryRows.push({ storeId: "store-a", purchaseId: "purchase-a", salePriceDinar: 250_000,
+      status: "in_stock", quantity: 2, reservedQuantity: 1, blockedByInternalMaintenance: 0 });
+
+    const result = await supplierPurchasesRouter.createCaller(context).list({ page: 1, limit: 50 });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ priceOriginal: "550.00", priceUSD: "550.00", priceIQD: 814_000,
+      exchangeRateAtPurchase: "1480.00", correctionCount: 1, correctionDate: "2026-09-08", paymentTerms: null,
+      inventoryAvailability: { state: "available", recordedQuantity: 2, availableQuantity: 1, linkedInventoryCount: 1 } });
+    expect(original).toEqual(purchase("purchase-a"));
+    expect(mocks.eq).toHaveBeenCalledWith("auditLog.storeId", "store-a");
+    expect(mocks.eq).toHaveBeenCalledWith("auditLog.resource", "supplier_purchases");
+    expect(mocks.eq).toHaveBeenCalledWith("auditLog.action", "supplier_purchase_financial_correction");
+    expect(mocks.inArray).toHaveBeenCalledWith("auditLog.resourceId", ["purchase-a"]);
+    expect(mocks.queue).toHaveLength(0);
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.delete).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });

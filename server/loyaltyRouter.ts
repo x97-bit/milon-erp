@@ -1,3 +1,7 @@
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
+import { businessDate } from "../shared/businessDate";
+import { canIssueReward, issueInventoryReward } from "./rem24inventoryPosting";
 import { z } from "zod";
 import { randomInt } from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -479,11 +483,9 @@ export const loyaltyRouter = router({
           eq(inventory.status, "in_stock")
         ))
         .orderBy(desc(inventory.createdAt));
-      // Filter: phones only need status=in_stock, non-phones also need quantity > 0
-      return items.filter(item => {
-        if (item.productType !== "phone" && (item.quantity || 0) <= 0) return false;
-        return true;
-      });
+      // Selection and final issuance share the same net-of-reservations rule.
+      // The issuance service still repeats this check under the stock-row lock.
+      return items.filter(canIssueReward);
     }),
 
     // Get active prizes
@@ -627,13 +629,15 @@ export const loyaltyRouter = router({
       .input(z.object({
         // Legacy client fields remain accepted for compatibility but are never
         // used for financial or customer authority.
+        requestId: operationRequestId.optional(),
         customerPhone: z.string().optional(),
         invoiceId: z.string(),
         invoiceTotal: z.number().optional(),
         invoiceProfit: z.number().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        return db.transaction(async (tx) => {
+        return db.transaction(async (tx) => withOperation(tx, ctx.user, "loyalty.wheel.spin", input, async () => {
+          await assertAccountingPeriodOpen({storeId:ctx.user.storeId,effectiveDate:businessDate(),executor:tx});
           // The sale row is the per-invoice mutex. spin_log lacks a unique
           // (store_id, invoice_id) constraint, so this lock plus the existing
           // row guard serializes application-level duplicate-spin attempts.
@@ -751,6 +755,9 @@ export const loyaltyRouter = router({
               quantity: inventory.quantity,
               status: inventory.status,
               productType: inventory.productType,
+              reservedQuantity: inventory.reservedQuantity,
+              itemStatus: inventory.itemStatus,
+              imei: inventory.imei,
             }).from(inventory)
               .where(and(
                 eq(inventory.storeId, ctx.user.storeId),
@@ -762,7 +769,7 @@ export const loyaltyRouter = router({
           const prizes = allActivePrizes.filter((prize) => {
             if (prize.prizeType !== "inventory_item" || !prize.inventoryId) return true;
             const stock = stockMap.get(prize.inventoryId);
-            return Boolean(stock && stock.status === "in_stock" && (stock.productType === "phone" || stock.quantity > 0));
+            return canIssueReward(stock);
           });
           if (prizes.length === 0) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "لا توجد جوائز مفعلة في العجلة" });
@@ -780,30 +787,7 @@ export const loyaltyRouter = router({
               || { ...winner, nameAr: "حظ أوفر", realCost: "0", prizeType: "nothing", prizeValue: null, inventoryId: null };
 
           if (finalPrize.prizeType === "inventory_item" && finalPrize.inventoryId) {
-            const stock = stockMap.get(finalPrize.inventoryId);
-            if (!stock || stock.status !== "in_stock" || (stock.productType !== "phone" && stock.quantity <= 0)) {
-              throw new TRPCError({ code: "CONFLICT", message: "جائزة المخزون لم تعد متاحة" });
-            }
-            const updateResult = stock.productType === "phone"
-              ? await tx.update(inventory).set({ status: "sold", quantity: 0 })
-                .where(and(
-                  eq(inventory.id, stock.id),
-                  eq(inventory.storeId, ctx.user.storeId),
-                  eq(inventory.status, "in_stock"),
-                ))
-              : await tx.update(inventory).set({
-                quantity: stock.quantity - 1,
-                status: stock.quantity - 1 <= 0 ? "sold" : "in_stock",
-              }).where(and(
-                eq(inventory.id, stock.id),
-                eq(inventory.storeId, ctx.user.storeId),
-                eq(inventory.status, "in_stock"),
-                gt(inventory.quantity, 0),
-              ));
-            const affectedRows = Number((updateResult as any)?.[0]?.affectedRows ?? (updateResult as any)?.affectedRows ?? 0);
-            if (affectedRows === 0) {
-              throw new TRPCError({ code: "CONFLICT", message: "جائزة المخزون لم تعد متاحة" });
-            }
+            await issueInventoryReward(tx, {actor:ctx.user,inventoryId:finalPrize.inventoryId,sourceType:"wheel_reward",sourceDocument:sale.id});
           }
 
           await tx.insert(spinLog).values({
@@ -857,7 +841,7 @@ export const loyaltyRouter = router({
             invoiceTotal,
             invoiceProfit,
           };
-        });
+        }));
       }),
 
     // Check if invoice qualifies for spin
@@ -950,9 +934,10 @@ export const loyaltyRouter = router({
 
     // Draw a random winner from loyalty customers
     draw: protectedProcedure.use(requirePermission("gamesManage"))
-      .input(z.object({ raffleId: z.number() }))
+      .input(z.object({ raffleId: z.number(), requestId: operationRequestId.optional() }))
       .mutation(async ({ input, ctx }) => {
-        return db.transaction(async (tx) => {
+        return db.transaction(async (tx) => withOperation(tx, ctx.user, "loyalty.raffles.draw", input, async () => {
+          await lockStoreFinance(ctx.user.storeId,tx);
           const [raffle] = await tx.select().from(raffles)
             .where(and(
               eq(raffles.id, input.raffleId),
@@ -972,6 +957,7 @@ export const loyaltyRouter = router({
             };
           }
 
+          await assertAccountingPeriodOpen({storeId:ctx.user.storeId,effectiveDate:businessDate(),executor:tx});
           let invItem: any = null;
           if (raffle.inventoryId) {
             [invItem] = await tx.select().from(inventory)
@@ -1041,34 +1027,8 @@ export const loyaltyRouter = router({
             throw new TRPCError({ code: "CONFLICT", message: "تعذر إكمال السحب، حاول مرة أخرى" });
           }
 
-          // Deduct inventory if raffle is linked to an inventory item. The source
-          // row was already locked by (id, storeId), and the update keeps the same
-          // tenant predicate so a legacy cross-store reference cannot be consumed.
           if (raffle.inventoryId && invItem) {
-            let inventoryUpdate: unknown;
-            if (invItem.productType === "phone") {
-              // Phones: mark as sold directly
-              inventoryUpdate = await tx.update(inventory).set({
-                status: "sold",
-                quantity: 0,
-              }).where(and(
-                eq(inventory.id, raffle.inventoryId),
-                eq(inventory.storeId, ctx.user.storeId),
-              ));
-            } else {
-              // Non-phones: decrement quantity, mark sold if depleted
-              const newQty = Math.max(invItem.quantity - 1, 0);
-              inventoryUpdate = await tx.update(inventory).set({
-                quantity: newQty,
-                status: newQty <= 0 ? "sold" : "in_stock",
-              }).where(and(
-                eq(inventory.id, raffle.inventoryId),
-                eq(inventory.storeId, ctx.user.storeId),
-              ));
-            }
-            if (affectedRows(inventoryUpdate) === 0) {
-              throw new TRPCError({ code: "CONFLICT", message: "عنصر جائزة السحب لم يعد متاحاً" });
-            }
+            await issueInventoryReward(tx, {actor:ctx.user,inventoryId:raffle.inventoryId,sourceType:"raffle_reward",sourceDocument:String(input.raffleId)});
           }
 
           return {
@@ -1076,7 +1036,7 @@ export const loyaltyRouter = router({
             winner: { phone: winner.phone, name: winner.name },
             eligibleCount: eligible.length,
           };
-        });
+        }));
       }),
 
     delete: protectedProcedure.use(requirePermission("gamesManage"))
@@ -1114,12 +1074,14 @@ export const loyaltyRouter = router({
             throw new TRPCError({ code: "CONFLICT", message: "السحب مكتمل ولا يمكن إنشاء رابط جديد له" });
           }
           if (raffle.inventoryId) {
-            const [prize] = await tx.select({ quantity: inventory.quantity, status: inventory.status })
+            const [prize] = await tx.select({ quantity: inventory.quantity, status: inventory.status,
+              reservedQuantity: inventory.reservedQuantity, productType: inventory.productType,
+              itemStatus: inventory.itemStatus, imei: inventory.imei })
               .from(inventory)
               .where(and(eq(inventory.id, raffle.inventoryId), eq(inventory.storeId, ctx.user.storeId)))
               .limit(1)
               .for("update");
-            if (!prize || prize.status === "sold" || Number(prize.quantity ?? 0) <= 0) {
+            if (!canIssueReward(prize)) {
               throw new TRPCError({ code: "CONFLICT", message: "عنصر جائزة السحب لم يعد متاحاً" });
             }
           }

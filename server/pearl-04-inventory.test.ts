@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   refreshing: false,
   error: false,
   stockCount: vi.fn(),
+  writeOff: vi.fn(),
   add: vi.fn(),
   addMany: vi.fn(),
   update: vi.fn(),
@@ -28,7 +29,7 @@ const state = vi.hoisted(() => ({
   movementQueries: [] as any[],
 }));
 vi.mock("@/hooks/usePermissions", () => ({
-  usePermissions: () => ({ permissions: state.permissions }),
+  usePermissions: () => ({ permissions: state.permissions, isAdmin: false }),
 }));
 vi.mock("@/hooks/useSuppliersStore", () => ({
   useSuppliersStore: () => ({
@@ -73,11 +74,13 @@ vi.mock("@/lib/trpc", () => ({
       lowStockAlerts: { invalidate: vi.fn() },
     }),
     inventory: {
+      writeOff: { useMutation: () => ({ mutate: state.writeOff, isPending: false }) },
       stockCount: {
         useMutation: () => ({ mutate: state.stockCount, isPending: false }),
       },
     },
     inventoryMovements: {
+      ledger: { useQuery: () => ({ data: undefined, isFetching: false, isError: false, refetch: vi.fn() }) },
       list: {
         useQuery: (query: unknown) => {
           state.movementQueries.push(query);
@@ -149,6 +152,7 @@ function detail() {
 function assertNoWrite() {
   for (const mutation of [
     state.stockCount,
+    state.writeOff,
     state.add,
     state.addMany,
     state.update,

@@ -76,7 +76,12 @@ const executor = {
 };
 
 vi.mock("./db", () => ({
-  db: { ...executor, transaction: vi.fn(async (callback: any) => callback(executor)) },
+  db: { ...executor, transaction: vi.fn(async (callback: any) => {
+    const i = mocks.inserts.length, u = mocks.updates.length;
+    const tx = { ...executor, rollback: (): never => { throw new Error("synthetic transaction rolled back"); } };
+    try { return await callback(tx); }
+    catch (error) { mocks.inserts.length = i; mocks.updates.length = u; throw error; }
+  }) },
   schema,
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },

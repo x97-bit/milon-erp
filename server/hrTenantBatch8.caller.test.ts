@@ -81,7 +81,7 @@ vi.mock("./auth", () => ({
   credentialVersion: vi.fn(), revokePrincipalSessions: vi.fn(), revokeSession: vi.fn(),
 }));
 vi.mock("bcryptjs", () => ({ default: { hash: vi.fn(), compare: vi.fn() } }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(async () => undefined), parseCanonicalBusinessDate: vi.fn() }));
 vi.mock("./attendance/service", () => ({
   syncPayrollAttendance: vi.fn(), syncStoreAttendance: vi.fn(), getAttendanceSettings: vi.fn(), computeEmployeeRange: vi.fn(),

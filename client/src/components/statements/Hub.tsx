@@ -1,3 +1,7 @@
+import { GlobalPartySelector } from './GlobalPartySelector';
+import { UnifiedReview } from './UnifiedReview';
+import { UnifiedEditor } from './UnifiedEditor';
+import { UnifiedReportView } from './UnifiedReportView';
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -15,13 +19,13 @@ import {
   Star,
   History,
   LayoutGrid,
+  SlidersHorizontal,
   List,
   Search,
   X,
   ChevronLeft,
   ChevronRight,
   Expand,
-  FileText,
 } from "lucide-react";
 import type { Card, Kind } from "../../../../server/statementDirectory";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
@@ -29,7 +33,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useLocation, useSearch } from "wouter";
 import { PartyPanel } from "./PartyPanel";
 import { NewParty } from "./PartyEditor";
-import { DirectStatement } from "./DirectStatement";
+import { DirectStatement, type DirectAudienceFilter } from "./DirectStatement";
 import { trpc } from "@/lib/trpc";
 import type { PartyCard, PartyReviewKind } from "../../../../server/partyBrowse";
 import "./hub.css";
@@ -160,7 +164,7 @@ function usePreferences() {
           version: version.current,
         });
         version.current = result.version;
-        utils.partyDirectory.preferences.setData(undefined, result);
+        utils.partyDirectory.preferences.setData(undefined, old => ({ ...old, ...result }));
       }
       set(null);
       fail(false);
@@ -190,11 +194,14 @@ function usePreferences() {
     queued.current = settings;
     void flush();
   }
-  return { prefs, change, failed: failed || remote.isError };
+  return { prefs, change, failed: failed || remote.isError, cap: {data:remote.data?.unified,isError:remote.isError} };
 }
 export function Hub() {
+  return <AccountDirectory key={stockKey()} />;
+}
+function AccountDirectory() {
   const { locale } = useWorkspaceLanguage(),
-    { canView } = usePermissions();
+    { canView, permissions } = usePermissions();
   const lang: Lang = locale === "ckb" || locale === "en" ? locale : "ar",
     t = words(lang);
   const labels = {
@@ -202,7 +209,7 @@ export function Hub() {
     archived: t("الأرشيف", "Archive", "ئەرشیف"),
     review: t("للمراجعة", "Review", "پێداچوونەوە"),
     direct: t("المبيعات المباشرة", "Direct sales", "فرۆشتنی ڕاستەوخۆ"),
-    all: t("الكل", "All", "هەموو"),
+    all: t("الحسابات", "Accounts", "هەژمارەکان"),
     customer: t("الزبائن", "Customers", "کڕیاران"),
     supplier: t("الموردون", "Suppliers", "دابینکەران"),
     debt: t("الديون", "Debts", "قەرزەکان"),
@@ -224,7 +231,7 @@ export function Hub() {
     maintenance: t("صيانة", "Repair", "چاککردنەوە"),
   };
   const metrics = {
-    due: t("المستحق لنا", "Due to us", "ماوە بۆ ئێمە"),
+    due: t("لنا · ديون وأقساط مفتوحة", "Open debts & contracts due to us", "قەرز و قیستی کراوە بۆ ئێمە"),
     debts: t("الديون دون الأقساط", "Debt excl. contracts", "قەرز بەبێ قیست"),
     receivable: t("لنا", "Receivable", "بۆ ئێمە"),
     payable: t("علينا", "Payable", "لەسەر ئێمە"),
@@ -247,6 +254,22 @@ export function Hub() {
   const search = useSearch(),
     [, navigate] = useLocation(),
     params = new URLSearchParams(search);
+  const { prefs, change, failed, cap } = usePreferences();
+  const unified = !cap.isError && cap.data?.enabled ? params.get("unified") : null;
+  const filters = useRef<HTMLDetailsElement>(null);
+  const returnFocus = useRef(false);
+  function openUnified(id: string) {
+    if (unified && selected && selected !== `party:${id}`) close(false);
+    const next = new URLSearchParams(params);
+    next.set("unified", id);
+    navigate(`/account-statements?${next}`, { replace: !!unified });
+  }
+  function returnToDirectory() {
+    const next = new URLSearchParams(params);
+    next.delete("unified");
+    returnFocus.current = true;
+    navigate(`/account-statements${next.size ? `?${next}` : ""}`, { replace: true });
+  }
   const tab = params.get("tab");
   const extra: Filter[] = [
     "party",
@@ -260,6 +283,11 @@ export function Hub() {
     allowed.find((k) => tabs[k] === tab) ??
     extra.find((k) => k === tab) ??
     "all";
+  const audienceParam = params.get("audience");
+  const directAudience: DirectAudienceFilter =
+    filter === "direct" && (audienceParam === "guest" || audienceParam === "registered")
+      ? audienceParam
+      : "all";
   const reviewKinds: PartyReviewKind[] = ["customer", "debt", "installment", "maintenance"];
   const reviewScope = filter === "review"
     ? reviewKinds.find(k => k === params.get("reviewKind"))
@@ -268,8 +296,9 @@ export function Hub() {
     [term, setTerm] = useState(""),
     [offset, page] = useState(0),
     [selected, setSelected] = useState(""),
-    [full, setFull] = useState(false);
-  const { prefs, change, failed } = usePreferences();
+    [full, setFull] = useState(false),
+    [manage, setManage] = useState(false);
+
   const utils = trpc.useUtils();
   useEffect(() => {
     const h = setTimeout(() => setTerm(q.trim()), 220);
@@ -284,33 +313,44 @@ export function Hub() {
         : undefined;
   const directory = trpc.partyBrowse.list.useQuery(
     { filter: filter === "direct" ? "all" : filter, q: term, offset, keys,
+      ...(["all", "favorites", "recent"].includes(filter) ? { includeUnlinked: true } : {}),
       ...(reviewScope ? { reviewKind: reviewScope } : {}) },
     {
-      enabled: filter !== "direct" && !waiting,
+      enabled: !unified && filter !== "direct" && !waiting,
       retry: false,
       staleTime: 10000,
       refetchOnMount: "always",
     },
   );
+  // A disabled debounce query can still carry the previous search's data/error.
+  // Placeholder data also belongs to another key, not this directory scope.
+  const refreshing = waiting || directory.isLoading || directory.isFetching ||
+    directory.isPlaceholderData || (!directory.data && !directory.isError);
+  const lookupFailed = !waiting && !directory.isFetching && directory.isError;
+  const ready = !refreshing && !lookupFailed && !!directory.data;
   const results =
-    waiting || directory.isError || filter === "direct"
+    !ready || filter === "direct"
       ? []
       : (directory.data?.items ?? []);
   const current = results.find((x) => x.key === selected);
   const debtSummary =
-    filter === "debt" && !waiting && !directory.isError
+    filter === "debt" && ready
       ? directory.data?.debtSummary
       : undefined;
-  const unlinkedCount = !waiting && !directory.isError && !directory.isFetching
-    ? directory.data?.unlinkedCount
-    : undefined;
+  const unlinkedCount = ready ? directory.data?.unlinkedCount : undefined;
+  const reviewOnly = filter === "all" && offset === 0 && !results.length && (unlinkedCount ?? 0) > 0;
   const countUnit = filter === "review"
     ? t("بطاقات للمراجعة", "Review cards", "کارتەکانی پێداچوونەوە")
     : filter === "debt"
       ? t("بطاقات حسابات الدين، لا عدد سجلات الدين", "Debt account cards, not debt records", "کارتی هەژماری قەرز، نەک ژمارەی تۆمارەکان")
       : filter === "all"
-        ? t("بطاقات نشطة دون سجلات المراجعة", "Active cards excluding review records", "کارتە چالاکەکان بەبێ تۆمارەکانی پێداچوونەوە")
+        ? t("بطاقات تشمل غير المرتبط", "Cards including unlinked records", "کارتەکان لەگەڵ تۆمارە نەبەستراوەکان")
         : t("بطاقات مطابقة", "Matching cards", "کارتە دۆزراوەکان");
+  const emptyText = filter === "customer"
+    ? t("لا يوجد زبون مطابق في هذا المرشح", "No matching customers in this filter", "هیچ کڕیارێک لەم پاڵاوتنەدا نەدۆزرایەوە")
+    : filter === "debt"
+      ? t("لا يوجد دين مطابق في هذا المرشح", "No matching debts in this filter", "هیچ قەرزێک لەم پاڵاوتنەدا نەدۆزرایەوە")
+      : t("لا توجد حسابات مطابقة", "No matching accounts", "هیچ هەژمارێک نەدۆزرایەوە");
   const moneyLines = (iqd?: number | null, usd?: number | null) => {
     const values = (
       [
@@ -334,7 +374,7 @@ export function Hub() {
         </bdi>
       ))
     ) : (
-      <FileText />
+      <small>{t("المبلغ غير متاح", "Amount unavailable", "بڕەکە بەردەست نییە")}</small>
     );
   };
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -351,8 +391,14 @@ export function Hub() {
     return () => m.removeEventListener("change", sync);
   }, []);
   const modal = mobile || full;
+  useEffect(() => {
+    if (unified || refreshing || !returnFocus.current) return;
+    returnFocus.current = false;
+    if (!modal && current) opener.current?.focus();
+  }, [unified, refreshing, current, modal]);
   function close(restore = true) {
     setSelected("");
+    setManage(false);
     setFull(false);
     if (restore)
       requestAnimationFrame(
@@ -361,34 +407,76 @@ export function Hub() {
           opener.current.focus({ preventScroll: true }),
       );
   }
-  function select(f: Filter) {
+  function select(f: Filter, audience: DirectAudienceFilter = "all", resetScope = false) {
     close(false);
+    if (filters.current) filters.current.open = false;
     page(0);
+    params.delete("unified");
     params.set("tab", f in tabs ? tabs[f as Kind] : f);
-    const scope = f === "review"
+    if (f === "direct" && audience !== "all") params.set("audience", audience);
+    else params.delete("audience");
+    const scope = f === "review" && !resetScope
       ? reviewScope ?? reviewKinds.find(k => k === filter && visible[k])
       : undefined;
     if (scope) params.set("reviewKind", scope);
     else params.delete("reviewKind");
     navigate("/account-statements?" + params.toString(), { replace: true });
   }
+  function changeDirectAudience(audience: DirectAudienceFilter) {
+    if (audience === "all") params.delete("audience");
+    else params.set("audience", audience);
+    navigate("/account-statements?" + params.toString(), { replace: true });
+  }
   function choose(c: PartyCard, button: HTMLButtonElement) {
     opener.current = button;
     const id = c.key;
     setSelected(id);
-    setFull(false);
+    setManage(false);
+    setFull(c.kind === "party");
     if (valid(id))
       change({
         recent: [id, ...prefs.recent.filter((x) => x !== id)].slice(0, 12),
       });
   }
+  function preserveCustomerAccess(partyKey: string, customerKey: string) {
+    // Only an authorized physical link, returned by PartyPanel, is evidence.
+    // Keep the original favorite too, so unlinking does not lose access to it.
+    if (!valid(partyKey) || !partyKey.startsWith("party:") ||
+        !valid(customerKey) || !customerKey.startsWith("customer:")) return;
+    const stars = prefs.stars.length < 200 && prefs.stars.includes(customerKey) && !prefs.stars.includes(partyKey)
+      ? [...new Set(prefs.stars.flatMap(k => k === customerKey ? [partyKey, k] : [k]))]
+      : prefs.stars;
+    const recent = prefs.recent.includes(customerKey)
+      ? [...new Set(prefs.recent.map(k => k === customerKey ? partyKey : k))].slice(0, 12)
+      : prefs.recent;
+    if (stars !== prefs.stars || recent !== prefs.recent) change({ stars, recent });
+  }
   const action = t("عرض الكشف", "View statement", "پیشاندانی کەشف");
   const exit = t("إغلاق", "Close", "داخستن");
+  if (unified) {
+    const create = unified === "create" && cap.data?.write;
+    const detail = !create && unified !== "all" && /^[a-zA-Z0-9_-]{1,64}$/.test(unified);
+    return <section className="xm-party-space" dir={lang === "en" ? "ltr" : "rtl"}>
+      <nav><strong>{detail ? t("الكشف الشامل للحساب", "Comprehensive account statement", "کەشفی گشتیی هەژمار") : t("مراجعة الهويات", "Identity review", "پشکنینی ناسنامە")}</strong>
+        <button type="button" data-directory-back="" onClick={returnToDirectory}>{detail && selected === `party:${unified}` ? t("رجوع إلى الملف", "Back to profile", "گەڕانەوە بۆ پڕۆفایل") : t("رجوع للحسابات", "Back to accounts", "گەڕانەوە بۆ هەژمارەکان")}</button>
+        {detail && permissions?.accountingManage && current?.key === `party:${unified}` && <button type="button" data-manage-account="" onClick={() => {
+          setManage(true); setFull(true); returnToDirectory();
+        }}>{t("إدارة الحساب", "Manage account", "بەڕێوەبردنی هەژمار")}</button>}
+      </nav>
+      {create ? <UnifiedEditor onOpen={openUnified}/> : detail ? <>
+       <UnifiedReportView key={unified} id={unified}/>
+       {cap.data?.write&&<details key={'edit:'+unified}><summary>{t('إدارة صفات الحساب وربط الملفات','Manage roles and profile links','بەڕێوەبردنی سیفەتەکان و بەستنی پڕۆفایل')}</summary><UnifiedEditor id={unified} onOpen={openUnified}/></details>}
+      </> : permissions?.accountingManage ? <>
+        <GlobalPartySelector onSelect={openUnified}/>
+        <UnifiedReview onOpen={openUnified}/>
+      </> : <p role="status">{t("استخدم الحسابات لفتح الملف وكشفه.", "Open a profile and its statement from Accounts.", "لە هەژمارەکانەوە پڕۆفایل و کەشفەکەی بکەرەوە.")}</p>}
+    </section>;
+  }
   const panel = current && (
     <>
       <div className="sh-cap">
         <b>
-          {modal
+          {current.kind === "party" ? t("ملف الشخص أو الشركة", "Person or company profile", "پڕۆفایلی کەس یان کۆمپانیا") : modal
             ? t("كشف الحساب", "Statement", "کەشفی هەژمار")
             : t("معاينة الكشف", "Preview", "پێشبینین")}
         </b>
@@ -396,7 +484,7 @@ export function Hub() {
           <X />
         </button>
       </div>
-      {!modal && (
+      {!modal && current.kind !== "party" && (
         <button className="sh-open" type="button" onClick={() => setFull(true)}>
           <Expand />
           {t(
@@ -413,6 +501,10 @@ export function Hub() {
         compact={!modal}
         close={() => close()}
         filter={filter}
+        manage={manage && !!permissions?.accountingManage}
+        onOpenStatement={cap.data?.enabled && !cap.isError && current.kind === "party" && !current.archived
+          ? () => openUnified(current.key.slice(6)) : undefined}
+        onLinkedCustomer={customerKey => preserveCustomerAccess(current.key, customerKey)}
       />
     </>
   );
@@ -425,37 +517,32 @@ export function Hub() {
       <div className="sh-directory">
         <div className="pc-head">
           <div className="pc-actions">
-            <button
-              aria-pressed={filter !== "direct"}
-              onClick={() => select("all")}
-            >
-              {" "}
-              <Users />
-              {t("الحسابات", "Accounts", "هەژمارەکان")}
-            </button>
-            {extra.includes("direct") && (
-              <button
-                data-filter="direct"
-                aria-pressed={filter === "direct"}
-                onClick={() => select("direct")}
-              >
-                <ReceiptText />
-                {labels.direct}
+            {filter !== "all" && <button type="button" data-filter="all" onClick={() => select("all")}>
+              <Users />{filter === "review" || !q.trim() ? labels.all : t("كل الحسابات · بنفس البحث", "All accounts · same search", "هەموو هەژمارەکان · بە هەمان گەڕان")}
+            </button>}
+            {extra.includes("direct") && filter !== "direct" && (
+              <button type="button" data-filter="direct" onClick={() => select("direct")}
+                title={t("يشمل مبيعات العابرين الموثّقين؛ حدّد الهوية داخل الكشف", "Includes proven walk-in sales. Filter by identity in the statement.", "فرۆشتنی میوانان لەخۆدەگرێت؛ ناسنامە لە کەشف هەڵبژێرە.")}>
+                <ReceiptText />{labels.direct}
               </button>
             )}
           </div>
-          <NewParty
+          {filter !== "direct" && (cap.data?.enabled && !cap.isError && cap.data.write ? <button className="pc-primary" type="button" onClick={()=>openUnified('create')}>{t('إنشاء حساب','Create account','دروستکردنی هەژمار')}</button> : <NewParty
             lang={lang}
-            done={(s) => {
+            done={(s, archived) => {
               setQ(s);
               setTerm(s.trim());
-              select("all");
+              select(archived ? "archived" : "all");
               void utils.partyBrowse.invalidate();
             }}
-          />
+          />)}
         </div>
         {filter === "direct" ? (
-          <DirectStatement lang={lang} />
+          <DirectStatement
+            lang={lang}
+            audienceFilter={directAudience}
+            onAudienceChange={changeDirectAudience}
+          />
         ) : (
           <>
             <div className="sh-search">
@@ -469,7 +556,9 @@ export function Hub() {
                   "Search accounts",
                   "گەڕان لە هەژمارەکان",
                 )}
-                placeholder={t(
+                placeholder={visible.debt && ["all", "debt", "review", "recent", "favorites"].includes(filter) ? t(
+                  "اسم، هاتف، رمز أو وصف الدين", "Name, phone, code or debt description", "ناو، مۆبایل، کۆد یان وەسفی قەرز",
+                ) : t(
                   "ابحث بالاسم أو الهاتف أو رمز الحساب",
                   "Name, phone or code",
                   "ناو، ژمارەی مۆبایل یان کۆدی هەژمار",
@@ -481,9 +570,7 @@ export function Hub() {
                 }}
               />
               <b aria-live="polite" aria-label={countUnit} title={countUnit}>
-                {waiting || directory.isError
-                  ? "—"
-                  : (directory.data?.total.toLocaleString("en-US") ?? "…")}
+                {refreshing ? "…" : lookupFailed ? "—" : (directory.data?.total.toLocaleString("en-US") ?? "…")}
               </b>
               <div className="sh-view">
                 {[false, true].map((list) => {
@@ -506,10 +593,13 @@ export function Hub() {
                 })}
               </div>
             </div>
+            <details className="sh-filters" ref={filters}>
+              <summary><SlidersHorizontal />{t("تصفية", "Filters", "پاڵاوتن")}
+                <b>{filter === "all" ? t("الكل", "All", "هەموو") : labels[filter]}{reviewScope && ` · ${labels[reviewScope]}`}</b>
+              </summary>
             <div className="sh-tabs">
               {(
                 [
-                  "all",
                   "favorites",
                   "recent",
                   "party",
@@ -537,22 +627,31 @@ export function Hub() {
                     <Icon />
                     {labels[f]}
                     {f === "review" && reviewScope && ` · ${labels[reviewScope]}`}
-                    {f === "review" && unlinkedCount !== undefined && (
-                      <small> · {unlinkedCount.toLocaleString("en-US")}</small>
-                    )}
+                    {f === "review" && unlinkedCount !== undefined && ` · ${unlinkedCount.toLocaleString("en-US")}`}
                   </button>
                 );
               })}
+              {cap.data?.enabled && !cap.isError && permissions?.accountingManage && <button type="button" data-filter="unified" onClick={()=>openUnified('all')}>
+                <ContactRound/>{t("مراجعة الهويات", "Identity review", "پشکنینی ناسنامە")}
+              </button>}
             </div>
-            <small className="sh-note" role="status">
-              {countUnit}
-              {unlinkedCount !== undefined && (
-                <> · {t("بطاقات غير مرتبطة مميزة", "Distinct unlinked cards", "کارتە جیاوازە نەبەستراوەکان")}: {unlinkedCount.toLocaleString("en-US")}</>
-              )}
-              {(filter === "all" || filter === "review" || reviewKinds.some(k => k === filter)) && (
-                <> · {t("المراجعة ضمن صلاحياتك والبحث الحالي", "Review is limited to your permissions and current search", "پێداچوونەوە لە سنووری دەسەڵات و گەڕانی ئێستاتدایە")}</>
-              )}
-            </small>
+            </details>
+            {ready && (
+              <div className="sh-scope">
+                <details>
+                  <summary>{t("كيف يُحسب العدد؟", "What is counted?", "ژمارەکە چۆن هەژمار دەکرێت؟")}</summary>
+                  <span>{countUnit}</span>
+                  {unlinkedCount !== undefined && <span> · {t("بطاقات غير مرتبطة مميزة", "Distinct unlinked cards", "کارتە جیاوازە نەبەستراوەکان")}: {unlinkedCount.toLocaleString("en-US")}</span>}
+                  <p>{t("البحث ضمن صلاحياتك. البطاقة ليست شخصاً بالضرورة، وتشابه الاسم أو الهاتف لا يثبت الهوية.", "Search respects your access. A card is not necessarily a person; a matching name or phone does not verify identity.", "گەڕان بەپێی دەسەڵاتتە. کارت بە پێویستی کەس نییە؛ ناو یان مۆبایلی هاوشێوە ناسنامە پشتڕاست ناکاتەوە.")}</p>
+                </details>
+                {reviewOnly && <button type="button" data-open-review="" onClick={() => select("review")}>
+                  {t("عرض النتائج غير المرتبطة", "View unlinked matches", "پیشاندانی ئەنجامە نەبەستراوەکان")} <bdi>{unlinkedCount?.toLocaleString("en-US")}</bdi>
+                </button>}
+                {reviewScope && <button type="button" data-review-all="" onClick={() => select("review", "all", true)}>
+                  {t("كل أنواع المراجعة", "All review types", "هەموو جۆرەکانی پێداچوونەوە")}
+                </button>}
+              </div>
+            )}
             {failed && (
               <small role="status">
                 {t(
@@ -587,17 +686,17 @@ export function Hub() {
                 </span>
               </div>
             )}
-            {filter === "review" && (
-              <div className="pc-warn">
+            {filter === "review" && ready && results.length > 0 && (
+              <div className="sh-review-note">
                 {reviewScope && <b>{labels[reviewScope]} · </b>}
                 {t(
-                  "سجلات بلا ارتباط موثّق. لا تُضاف تلقائياً إلى أي حساب.",
-                  "Unverified records. Not assigned automatically.",
-                  "تۆمارە ناپشتڕاستکراوەکان خۆکار نابەسترێنەوە.",
+                  "الارتباط بهوية الزبون غير موثّق. لا تُنسب هذه البطاقات إلى شخص بالاسم أو الهاتف.",
+                  "Customer identity links are unverified. Names or phones do not assign these cards to a person.",
+                  "بەستنی ناسنامەی کڕیار پشتڕاست نەکراوەتەوە. ناو یان مۆبایل ئەم کارتانە بە کەسێک نابەستێتەوە.",
                 )}
               </div>
             )}
-            {waiting || directory.isLoading ? (
+            {refreshing ? (
               <p className="sh-note" role="status">
                 {t(
                   "جاري تحميل الحسابات",
@@ -605,7 +704,7 @@ export function Hub() {
                   "بارکردنی هەژمارەکان",
                 )}
               </p>
-            ) : directory.isError ? (
+            ) : lookupFailed ? (
               <p role="alert" className="pc-warn">
                 {t(
                   "تعذّر تحميل الحسابات",
@@ -617,21 +716,22 @@ export function Hub() {
                 </button>
               </p>
             ) : (
-              !results.length && (
+              ready && !results.length && !reviewOnly && (
                 <p className="sh-blank">
-                  {t(
-                    "لا توجد حسابات مطابقة",
-                    "No matching accounts",
-                    "هیچ هەژمارێک نەدۆزرایەوە",
-                  )}
+                  {offset > 0 && (directory.data?.total ?? 0) > 0
+                    ? t("لا توجد بطاقات في هذه الصفحة؛ ارجع إلى الصفحة السابقة", "No cards on this page; return to the previous page", "لە ئەم پەڕەیە کارت نییە؛ بگەڕێوە بۆ پەڕەی پێشوو")
+                    : emptyText}
+                  {filter !== "all" && <small>{t("يمكن الرجوع إلى كل الحسابات بنفس البحث؛ هذا المرشح لا يحدد وجود سجل في غيره.", "Return to all accounts with the same search. This filter does not establish whether other records exist.", "بە هەمان گەڕان بگەڕێوە بۆ هەموو هەژمارەکان؛ ئەم پاڵاوتنە بوونی تۆماری تر دیاری ناکات.")}</small>}
                 </p>
               )
             )}
-            <div className="sh-grid" data-list={prefs.list}>
+            <div className="sh-grid" data-list={prefs.list} aria-busy={refreshing}>
               {results.map((c) => {
                 const id = c.key;
                 const Icon = icons[c.kind],
                   star = prefs.stars.includes(id);
+                const privateCode = c.code && c.key === `${c.kind}:${c.code}` && c.code.length > 12;
+                const displayCode = privateCode ? `…${c.code.slice(-6)}` : c.code;
                 const hasPayable = !!(c.payableIqd || c.payableUsd);
                 return (
                   <article
@@ -643,6 +743,7 @@ export function Hub() {
                     <button
                       type="button"
                       className="sh-pick"
+                      ref={node => { if (node && id === selected) opener.current = node; }}
                       aria-pressed={id === selected}
                       onClick={(e) => choose(c, e.currentTarget)}
                     >
@@ -651,67 +752,52 @@ export function Hub() {
                           <Icon />
                         </span>
                         {c.kind === "party"
-                          ? c.category || single.party
+                          ? [c.category, ...Object.keys(single).filter(k => c.roles?.includes(k)).map(k => single[k as Kind])].filter(Boolean).join(" · ") || single.party
                           : single[c.kind]}
                       </span>
                       <span className="sh-identity">
                         <strong dir="auto">{c.name}</strong>
-                        {c.review &&
-                          ["debt", "installment", "maintenance"].includes(
-                            c.kind,
-                          ) && (
+                        {(c.kind === "debt" || c.review) && c.legacyName === undefined && (
                             <span className="pc-unlinked">
-                              {t(
-                                "غير مرتبط بملف زبون",
-                                "Not linked to a customer profile",
-                                "بە فایلی کڕیارەوە نەبەستراوە",
-                              )}
+                              {c.kind === "debt"
+                                ? t("دين مستقل · بلا ارتباط موثّق بزبون", "Independent debt · Not linked to a verified customer", "قەرزی سەربەخۆ · بە کڕیارێکەوە نەبەستراوەی پشتڕاستکراو")
+                                : t("غير مرتبط بملف زبون موثّق", "No verified customer profile link", "بە فایلی کڕیارێکی پشتڕاستکراوەوە نەبەستراوە")}
                             </span>
                           )}
-                        <bdi dir="ltr" title={c.code}>
+                        <bdi dir="ltr" title={privateCode ? undefined : c.code}>
                           {c.legacyName !== undefined
                             ? t(
                                 "اسم تاريخي غير موثّق",
                                 "Historical group",
                                 "ناوی مێژوویی",
                               )
-                            : c.code}
+                            : displayCode}
                         </bdi>
                       </span>
                       <span className="sh-amount">
                         {(!hasPayable || !!c.iqd || !!c.usd) && (
                           <>
-                            <small>
-                              {c.metric === "none"
-                                ? t("حسب السجل", "By record", "بەپێی تۆمار")
-                                : metrics[c.metric]}
-                            </small>
-                            {moneyLines(
-                              c.debtCurrency === "USD" ? null : c.iqd,
-                              c.usd,
+                            {c.metric === "none" ? (
+                              <small>{t("الرصيد غير معروض هنا", "Balance not shown here", "باڵانس لێرە پیشان نەدراوە")}</small>
+                            ) : (
+                              <>
+                                <small>{metrics[c.metric]}</small>
+                                {moneyLines(c.debtCurrency === "USD" ? null : c.iqd, c.usd)}
+                              </>
                             )}
                           </>
                         )}
                         {hasPayable && (
                           <>
-                            <small>{metrics.payable}</small>
+                            <small>{c.metric === "due" ? t("علينا · ديون مفتوحة", "Open debts payable", "قەرزی کراوە لەسەر ئێمە") : metrics.payable}</small>
                             {moneyLines(c.payableIqd, c.payableUsd)}
                           </>
                         )}
                       </span>
                       {!prefs.list &&
-                      (c.debtCount ||
-                        c.contractCount ||
-                        c.repairCount ||
-                        (c.kind === "party" && c.roles?.length)) ? (
+                      (c.debtCount || c.contractCount || c.repairCount) ? (
                         <span className="pc-badges">
                           {[
-                            c.kind === "party" && c.roles?.includes("supplier")
-                              ? single.supplier
-                              : "",
-                            c.kind === "party" && c.roles?.includes("customer")
-                              ? single.customer
-                              : "",
                             c.debtCount ? `${labels.debt} ${c.debtCount}` : "",
                             c.contractCount
                               ? `${labels.installment} ${c.contractCount}`
@@ -725,7 +811,7 @@ export function Hub() {
                         </span>
                       ) : null}
                       <span className="sh-link">
-                        {action}
+                        {c.kind === "party" ? t("فتح الملف", "Open profile", "کردنەوەی پڕۆفایل") : action}
                         {lang === "en" ? <ChevronRight /> : <ChevronLeft />}
                       </span>
                     </button>
@@ -734,7 +820,7 @@ export function Hub() {
                         type="button"
                         className="sh-star"
                         aria-pressed={star}
-                        aria-label={`${labels.favorites} · ${c.name} · ${c.code}`}
+                        aria-label={`${labels.favorites} · ${c.name} · ${displayCode}`}
                         onClick={() => {
                           if (star && filter === "favorites" && selected === id)
                             close(false);
@@ -752,7 +838,7 @@ export function Hub() {
                 );
               })}
             </div>
-            {(offset > 0 || directory.data?.more) && (
+            {ready && (offset > 0 || directory.data?.more) && (
               <div className="pc-actions">
                 <button
                   disabled={!offset}
@@ -804,7 +890,7 @@ export function Hub() {
               onCloseAutoFocus={(e) => e.preventDefault()}
             >
               <Dialog.Title className="sr-only">
-                {action} · {current.name}
+                {current.kind === "party" ? t("فتح الملف", "Open profile", "کردنەوەی پڕۆفایل") : action} · {current.name}
               </Dialog.Title>
               {panel}
             </Dialog.Content>

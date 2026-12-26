@@ -20,7 +20,8 @@ function accountingFixture(): any {
 function harness(canvasSizes: Array<{ width: number; height: number }>) {
   let call = 0;
   const rendered = vi.fn(async () => ({ ...canvasSizes[Math.min(call++, canvasSizes.length - 1)], toDataURL: () => "data:image/jpeg;base64,page" }));
-  const pdf = { addPage: vi.fn(), addImage: vi.fn(), output: vi.fn(() => new Blob(["pdf"], { type: "application/pdf" })), save: vi.fn() };
+  const addPage = vi.fn();
+  const pdf = { addPage, getNumberOfPages: () => 1 + addPage.mock.calls.length, setPage: vi.fn(), setFontSize: vi.fn(), setTextColor: vi.fn(), text: vi.fn(), addImage: vi.fn(), output: vi.fn(() => new Blob(["pdf"], { type: "application/pdf" })), save: vi.fn() };
   vi.doMock("html2canvas", () => ({ default: rendered }));
   vi.doMock("jspdf", () => ({ default: vi.fn(() => pdf) }));
   vi.doMock("@/utils/cairoFont", () => ({ CAIRO_FONT_BASE64: "" }));
@@ -47,6 +48,8 @@ describe("UIX-07 report PDF keeps A4 proportions", () => {
     const rects = drawn(pdf);
     expect(rects).toHaveLength(3);
     expect(pdf.addPage).toHaveBeenCalledTimes(2);
+    expect(pdf.setPage.mock.calls).toEqual([[1], [2], [3]]);
+    expect(pdf.text.mock.calls.map(call => call[0])).toEqual(["1/3", "2/3", "3/3"]);
     const mmPerPx = 210 / 1350;
     let drawnSourceMm = 0;
     for (const r of rects) {

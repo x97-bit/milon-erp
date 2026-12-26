@@ -92,17 +92,17 @@ describe("report documents keep IQD and USD separate", () => {
       summary: { purchasesCount: 1, quantity: 4, totalIQD: 400000, totalUSD: 300, paidIQD: 100000, paidUSD: 50, paymentsCount: 2, remainingIQD: 300000, remainingUSD: 250, warehouseCount: 1, maintenanceCount: 0 },
       suppliers: [], byType: [], rows: [], truncated: false,
     } as never, ctx);
-    expect(doc.metrics[3].value).toBe("300,000 IQD · $250");
+    expect(doc.metrics.find(metric => metric.label === "المتبقي للموردين")?.value).toBe("300,000 IQD · $250");
   });
 });
 describe("stock report document is the complete count sheet", () => {
   const ctx: DocumentContext = { text: (ar) => ar, storeName: "متجر تجريبي", periodLabel: "كل الفترات", generatedAt: "24/11/2026" };
-  const item = (id: string, over: Record<string, unknown> = {}) => ({ id, name: `صنف ${id}`, productType: "accessory", color: "", storage: "", imei: "", barcode: "", quantity: 2, reservedQuantity: 0, lowStock: false, currency: "IQD", valueIQD: 2000, valueUSD: 0, salePriceDinar: 1500, itemStatus: "", purchaseDate: "", ...over });
+  const item = (id: string, over: Record<string, unknown> = {}) => ({ id, name: `صنف ${id}`, productType: "accessory", color: "", storage: "", imei: "", barcode: "", quantity: 2, reservedQuantity: 0, lowStock: false, currency: "IQD", valueIQD: 2000, valueUSD: 0, inventoryBookValueIQD: 2000, salePriceDinar: 1500, itemStatus: "", purchaseDate: "", ...over });
   const data = (over: Record<string, unknown> = {}) => ({
     range: { startDate: null, endDate: null }, productType: "all", asOf: "2026-11-24", slowDays: 60,
-    summary: { itemsCount: 3, quantity: 5, valueIQD: 4000, valueUSD: 650.25, saleValueIQD: 0, lowStockCount: 1, inMaintenanceCount: 0, slowCount: 0, countsCount: 0, countShortage: 0, countSurplus: 0 },
+    summary: { itemsCount: 3, quantity: 5, valueIQD: 4000, valueUSD: 650.25, inventoryBookValueIQD: 1006370, saleValueIQD: 0, lowStockCount: 1, inMaintenanceCount: 0, slowCount: 0, countsCount: 0, countShortage: 0, countSurplus: 0 },
     byType: [], slowItems: [], counts: [], truncated: false,
-    items: [item("a"), item("b", { productType: "phone", imei: "35 123", color: "أسود", storage: "128GB", quantity: 1, currency: "USD", valueIQD: 0, valueUSD: 650.25, lowStock: true }), item("c", { reservedQuantity: 1 })],
+    items: [item("a"), item("b", { productType: "phone", imei: "35 123", color: "أسود", storage: "128GB", quantity: 1, currency: "USD", valueIQD: 0, valueUSD: 650.25, inventoryBookValueIQD: 1002370, lowStock: true }), item("c", { reservedQuantity: 1 })],
     itemsTruncated: false, maintenanceItems: [], maintenanceTruncated: false,
     ...over,
   });
@@ -110,8 +110,9 @@ describe("stock report document is the complete count sheet", () => {
     const doc = buildStockDocument(data() as never, ctx);
     const sheet = doc.tables.find((table) => table.title.startsWith("قائمة الجرد"))!;
     expect(sheet.rows).toHaveLength(3);
-    expect(sheet.columns.map((column) => column.kind)).toEqual([undefined, undefined, undefined, undefined, "number", "number", "iqd", "usd", "iqd", undefined]);
-    expect(sheet.rows[1]).toEqual(["صنف b", "هاتف", "أسود · 128GB", "35 123", 1, 0, 0, 650.25, 1500, "—"]);
+    expect(sheet.columns.map((column) => column.kind)).toEqual([undefined, undefined, undefined, undefined, "number", "number", "iqd", "usd", "iqd", "iqd", undefined]);
+    expect(sheet.rows[1]).toEqual(["صنف b", "هاتف", "أسود · 128GB", "35 123", 1, 0, 0, 650.25, 1002370, 1500, "—"]);
+    expect(doc.metrics.find(metric => metric.label === "القيمة الدفترية المرسملة")?.value).toBe("1,006,370 IQD");
     expect(sheet.note).toContain("القائمة كاملة");
     expect(doc.tables.some((table) => table.title.startsWith("أجهزة وقطع في الصيانة"))).toBe(false);
   });
@@ -122,4 +123,3 @@ describe("stock report document is the complete count sheet", () => {
     expect(doc.tables.find((table) => table.title.startsWith("أجهزة وقطع في الصيانة"))!.rows).toHaveLength(1);
   });
 });
-

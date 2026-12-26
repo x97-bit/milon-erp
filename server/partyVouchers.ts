@@ -6,13 +6,16 @@ import { and, eq, desc, asc, gte, lte, inArray } from "drizzle-orm";
 import { db, schema } from "./db";
 import { partyVouchers, type PartyVoucher } from "../drizzle/partyVouchers";
 import { router, protectedProcedure, type TRPCContext } from "./trpc";
-import { requirePermission, userHasPermission } from "./permissionMiddleware";
+import { requirePermission } from "./permissionMiddleware";
 import { requireParty } from "./partyAccess";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
-import { assertSalesTillOpen, reserveJournalSequence } from "./cashRegisterRouter";
+import { assertSalesTillOpen, reserveJournalSequence } from "./financePostingService";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { businessDate } from "../shared/businessDate";
+import { partyAdvances, partySettlements } from "../drizzle/rem24party";
+import { authorizeFinancialParty, partyFinanceEnabled } from "./partyObligation";
+import { operationRequestId, withOperation } from "./operationReceipt";
 
 export const voucherPartyKey = z.string().max(128).regex(/^(customer|supplier|party|employee|delivery):[A-Za-z0-9_-]+$/);
 const requestKey = z.string().min(16).max(96).regex(/^[A-Za-z0-9_-]+$/);
@@ -20,12 +23,12 @@ const date = z.string().refine((s) => { try { parseCanonicalBusinessDate(s); ret
 const currency = z.enum(["IQD", "USD"]);
 const amount = z.string().max(24);
 export const createVoucherInput = z.object({
-  partyKey: voucherPartyKey, idempotencyKey: requestKey,
+  partyKey: voucherPartyKey, idempotencyKey: requestKey, requestId: operationRequestId.optional(),
   direction: z.enum(["in", "out"]), currency, amount,
   effectiveDate: date, description: z.string().trim().min(3).max(500),
 }).strict();
 export const reverseVoucherInput = z.object({
-  partyKey: voucherPartyKey, voucherId: z.string().min(1).max(64), idempotencyKey: requestKey,
+  partyKey: voucherPartyKey, voucherId: z.string().min(1).max(64), idempotencyKey: requestKey, requestId: operationRequestId.optional(),
   effectiveDate: date, reason: z.string().trim().min(3).max(500),
 }).strict();
 const rangeInput = z.object({ partyKey: voucherPartyKey, from: date.optional(), to: date.optional(), asOf: date.optional() }).strict()
@@ -69,9 +72,9 @@ function storeOf(ctx: TRPCContext): string {
   if (!ctx.user?.storeId) throw new TRPCError({ code: "NOT_FOUND", message: "Store access required" });
   return ctx.user.storeId;
 }
-async function verifiedParty(tx: any, ctx: TRPCContext, partyKey: string, write: boolean) {
+async function verifiedParty(tx: any, ctx: TRPCContext, partyKey: string, write: boolean, lock?: boolean) {
   const storeId = storeOf(ctx);
-  const party = await requireParty(tx, ctx, partyKey, write);
+  const party = lock === undefined ? await requireParty(tx, ctx, partyKey, write) : await requireParty(tx, ctx, partyKey, write, lock);
   if (party.storeId !== storeId) throw new TRPCError({ code: "NOT_FOUND", message: "Party not found" });
   return party;
 }
@@ -80,7 +83,7 @@ async function replay(tx: any, storeId: string, key: string, hash: string): Prom
   if (existing && existing.requestHash !== hash) throw new TRPCError({ code: "CONFLICT", message: "Idempotency key already belongs to a different request" });
   return existing;
 }
-function receipt(voucher: PartyVoucher, replayed = false) { return { state: "committed" as const, replayed, voucher }; }
+function receipt(voucher: PartyVoucher, replayed = false) { return { state: "committed" as const, replayed, voucher: { ...voucher, createdAt: new Date(voucher.createdAt).toISOString() } }; }
 function currentDate(effectiveDate: string) {
   if (effectiveDate !== businessDate()) throw new TRPCError({ code: "BAD_REQUEST", message: "Immediate cash vouchers must use today's Asia/Baghdad date" });
 }
@@ -101,10 +104,10 @@ async function requireBalance(tx: any, storeId: string, sessionId: string, direc
   }
   if (available < minor) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Insufficient till balance (${denomination})` });
 }
-async function post(tx: any, ctx: TRPCContext, input: {
+export async function postPartyVoucher(tx: any, ctx: TRPCContext, input: {
   partyKey: string; partyName: string; idempotencyKey: string; requestHash: string; direction: "in" | "out";
-  currency: "IQD" | "USD"; amount: string; effectiveDate: string; description: string; reversalOf?: string;
-}): Promise<PartyVoucher> {
+  currency: "IQD" | "USD"; amount: string; effectiveDate: string; description: string; reversalOf?: string; purpose?: "advance" | "advance_refund";
+}, voucherTable: any = partyVouchers): Promise<PartyVoucher> {
   const storeId = storeOf(ctx);
   currentDate(input.effectiveDate);
   await assertAccountingPeriodOpen({ storeId, effectiveDate: input.effectiveDate, executor: tx });
@@ -114,7 +117,7 @@ async function post(tx: any, ctx: TRPCContext, input: {
   const attribution = await resolveOperationalAttribution({ storeId, userId: ctx.user!.userId, executor: tx });
   const sequenceNumber = await reserveJournalSequence(storeId, tx);
   const id = nanoid(); const cashTransactionId = nanoid(); const journalEntryId = nanoid();
-  const kind = input.reversalOf ? "reversal" : input.direction === "in" ? "receipt" : "payment";
+  const kind = input.reversalOf ? "reversal" : input.purpose || (input.direction === "in" ? "receipt" : "payment");
   const referenceType = input.reversalOf ? "party_voucher_reversal" : "party_voucher";
   const transactionType = input.reversalOf ? "party_voucher_reversal" : input.direction === "in" ? "party_receipt" : "party_payment";
   const iqd = input.currency === "IQD" ? Number(parsed.minor) : 0; // bounded INT, exact
@@ -130,7 +133,7 @@ async function post(tx: any, ctx: TRPCContext, input: {
   const voucher: PartyVoucher = { id, storeId, partyKey: input.partyKey, partyName: input.partyName, idempotencyKey: input.idempotencyKey, requestHash: input.requestHash,
     kind, reversalOf: input.reversalOf ?? null, direction: input.direction, currency: input.currency, amount: parsed.canonical,
     effectiveDate: input.effectiveDate, description: input.description, userId: ctx.user!.userId, sessionId, cashTransactionId, journalEntryId, journalSequence: sequenceNumber, createdAt: new Date() };
-  await tx.insert(partyVouchers).values(voucher);
+  await tx.insert(voucherTable).values(voucher);
   return voucher;
 }
 function rangeWhere(storeId: string, input: RangeInput) {
@@ -167,32 +170,71 @@ const write = protectedProcedure.use(requirePermission("accountingView", "accoun
 export const partyVouchersRouter = router({
   permissions: read.input(z.object({ partyKey: voucherPartyKey }).strict()).query(({ ctx, input }) => db.transaction(async (tx) => {
     await verifiedParty(tx, ctx, input.partyKey, false);
-    return { canWrite: await userHasPermission(ctx.user, "accountingManage"), today: businessDate(), timeZone: "Asia/Baghdad" as const };
+    let canWrite = true;
+    try {
+      // Same accounting, store, linked-role and active-party guards as posting,
+      // but a capability read neither posts money nor takes posting locks.
+      await verifiedParty(tx, ctx, input.partyKey, true, false);
+    } catch (error) {
+      if (!(error instanceof TRPCError) || error.code !== "FORBIDDEN") throw error;
+      canWrite = false;
+    }
+    return { canWrite, financeEnabled: partyFinanceEnabled() && input.partyKey.startsWith("party:"), today: businessDate(), timeZone: "Asia/Baghdad" as const };
+  })),
+  createAdvance: write.input(createVoucherInput.extend({ approved: z.literal(true) }).strict()).mutation(({ ctx, input }) => db.transaction(async tx => {
+    const match = /^party:([A-Za-z0-9_-]{1,64})$/.exec(input.partyKey);
+    if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر هوية طرف محفوظة للمقدم" });
+    const storeId = storeOf(ctx); await lockStoreFinance(storeId, tx);
+    const party = await authorizeFinancialParty(tx, ctx, match[1]);
+    return withOperation(tx, ctx.user!, "partyVouchers.createAdvance", input, async () => {
+      const hash = createHash("sha256").update("party-advance-v1:" + voucherRequestHash("create", input)).digest("hex");
+      const existing = await replay(tx, storeId, input.idempotencyKey, hash);
+      if (existing) {
+        const [advance] = await tx.select().from(partyAdvances).where(and(eq(partyAdvances.storeId, storeId), eq(partyAdvances.partyId, match[1]), eq(partyAdvances.voucherId, existing.id))).limit(1).for("update");
+        if (!advance) throw new TRPCError({ code: "CONFLICT", message: "مرجع الطلب يخص سنداً مستقلاً وليس مقدماً" });
+        return { ...receipt(existing, true), advanceId: advance.id, remaining: advance.remaining };
+      }
+      const voucher = await postPartyVoucher(tx, ctx, { ...input, partyName: party.name, requestHash: hash, purpose: "advance" });
+      const id = nanoid();
+      await tx.insert(partyAdvances).values({ id, storeId, partyId: match[1], direction: input.direction, currency: input.currency,
+        amount: voucher.amount, remaining: voucher.amount, voucherId: voucher.id, effectiveDate: input.effectiveDate, userId: ctx.user!.userId });
+      return { ...receipt(voucher), advanceId: id, remaining: voucher.amount };
+    });
   })),
   create: write.input(createVoucherInput).mutation(({ ctx, input }) => db.transaction(async (tx) => {
     const storeId = storeOf(ctx); await lockStoreFinance(storeId, tx);
     const party = await verifiedParty(tx, ctx, input.partyKey, true);
-    const hash = voucherRequestHash("create", input); const existing = await replay(tx, storeId, input.idempotencyKey, hash);
-    if (existing) return receipt(existing, true); // BEFORE date, session, period or balance checks
-    return receipt(await post(tx, ctx, { ...input, partyName: party.name, requestHash: hash }));
+    return withOperation(tx, ctx.user!, "partyVouchers.create", input, async () => {
+      const hash = voucherRequestHash("create", input); const existing = await replay(tx, storeId, input.idempotencyKey, hash);
+      if (existing) return receipt(existing, true); // BEFORE date, session, period or balance checks
+      return receipt(await postPartyVoucher(tx, ctx, { ...input, partyName: party.name, requestHash: hash }));
+    });
   })),
   reverse: write.input(reverseVoucherInput).mutation(({ ctx, input }) => db.transaction(async (tx) => {
     const storeId = storeOf(ctx); await lockStoreFinance(storeId, tx);
     const party = await verifiedParty(tx, ctx, input.partyKey, true);
+    return withOperation(tx, ctx.user!, "partyVouchers.reverse", input, async () => {
     const hash = voucherRequestHash("reverse", input); const existing = await replay(tx, storeId, input.idempotencyKey, hash);
     if (existing) return receipt(existing, true);
     const [source] = await tx.select().from(partyVouchers).where(and(eq(partyVouchers.storeId, storeId), eq(partyVouchers.partyKey, input.partyKey), eq(partyVouchers.id, input.voucherId))).limit(1).for("update");
     if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "Voucher not found" });
+    if (["advance", "advance_refund"].includes(source.kind)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "سند مقدم أو رد مقدم؛ استخدم دورة المقدم الموثقة ولا تعكس النقد مستقلاً" });
+    if (partyFinanceEnabled()) {
+      const [advance] = await tx.select().from(partyAdvances).where(and(eq(partyAdvances.storeId, storeId), eq(partyAdvances.voucherId, source.id))).limit(1).for("update");
+      const [refund] = await tx.select().from(partySettlements).where(and(eq(partySettlements.storeId, storeId), eq(partySettlements.voucherId, source.id))).limit(1).for("update");
+      if (advance || refund) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "السند مرتبط بمقدم؛ استخدم رد المقدم أو عكس تخصيصه لمنع ازدواج النقد" });
+    }
     if (source.kind === "reversal") throw new TRPCError({ code: "BAD_REQUEST", message: "A reversal cannot be reversed" });
     const [reversed] = await tx.select({ id: partyVouchers.id }).from(partyVouchers).where(and(eq(partyVouchers.storeId, storeId), eq(partyVouchers.reversalOf, source.id))).limit(1).for("update");
     if (reversed) throw new TRPCError({ code: "CONFLICT", message: "Voucher has already been reversed" });
     const originalEvidence = await evidence(tx, storeId, [source]);
     if (checkVoucherEvidence(source, originalEvidence.cash, originalEvidence.journals).length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Source evidence is inconsistent; reconcile before reversal" });
     // Do not reopen/alter the original period; reversal posts in today's open period.
-    return receipt(await post(tx, ctx, { partyKey: input.partyKey, partyName: party.name, idempotencyKey: input.idempotencyKey, requestHash: hash,
+    return receipt(await postPartyVoucher(tx, ctx, { partyKey: input.partyKey, partyName: party.name, idempotencyKey: input.idempotencyKey, requestHash: hash,
       direction: source.direction === "in" ? "out" : "in", currency: source.currency as "IQD" | "USD",
       amount: source.currency === "IQD" ? ledgerMinor(source.amount, "IQD").toString() : source.amount,
       effectiveDate: input.effectiveDate, description: input.reason, reversalOf: source.id }));
+    });
   })),
   status: read.input(z.object({ partyKey: voucherPartyKey, idempotencyKey: requestKey }).strict()).query(({ ctx, input }) => db.transaction(async (tx) => {
     const storeId = storeOf(ctx); await lockStoreFinance(storeId, tx); // wait for any in-flight write before answering not_found

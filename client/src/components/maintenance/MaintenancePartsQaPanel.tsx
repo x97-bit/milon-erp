@@ -1,3 +1,4 @@
+import { MaintenanceFinancialPanel } from "./MaintenanceFinancialPanel";
 import { Spinner } from "@/components/ui/spinner";
 import { useDisplayCopy } from "@/lib/displayCopy";
 import { useMemo, useState } from "react";
@@ -13,6 +14,11 @@ import { Textarea } from "@/components/ui/textarea";
 import type { BusinessSettings } from "@/hooks/useBusinessSettings";
 import { generateMaintenanceEstimateDocument, generateMaintenanceLifecycleDocument, generateMaintenanceQaDocument, generateWarrantyResolutionDocument } from "@/utils/maintenanceInvoiceTemplates";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
+import { useRef } from "react";
+import { usePermissions } from "@/hooks/usePermissions";
 
 type QaValue = "pass" | "fail" | "not_applicable";
 type QaChecklist = {
@@ -83,6 +89,28 @@ export function MaintenancePartsQaPanel({
   const [depositForm, setDepositForm] = useState({ amount: 0, paymentMethod: "cash" as "cash" | "electronic", reference: "" });
   const [refundRequestId, setRefundRequestId] = useState<string | null>(null);
   const [refundForm, setRefundForm] = useState({ paymentMethod: "cash" as "cash" | "electronic", reference: "" });
+  const bankEnabled = useV5BankEnabled();
+  const {permissions}=usePermissions();
+  const [depositBank,setDepositBank] = useState<BankDocumentSelection>();
+  const [refundBank,setRefundBank] = useState<BankDocumentSelection>();
+  const financialIntent=useRef({fingerprint:"",operationId:""});
+  const submitDeposit = (requestId:string,refund:boolean) => {
+    const form=refund?refundForm:depositForm, bank=refund?refundBank:depositBank;
+    if(bankEnabled) { const problem=bankSelectionProblem(form.paymentMethod,"IQD",form.paymentMethod === "electronic" ? bank : undefined,form.paymentMethod === "electronic"); if(problem) { toast.error(problem); return; } }
+    const payload={id:repairId,requestId,...form,...(bankEnabled && form.paymentMethod === "electronic" && bank ? {bank} : {})};
+    const fingerprint=JSON.stringify({refund,payload});
+    if(financialIntent.current.fingerprint!==fingerprint) financialIntent.current={fingerprint,operationId:crypto.randomUUID()};
+    if (refund) refundDeposit.mutate({
+      id: repairId, requestId, paymentMethod: refundForm.paymentMethod, reference: refundForm.reference || undefined,
+      ...(bankEnabled && refundForm.paymentMethod === "electronic" && refundBank ? {bank:refundBank} : {}),
+      operationId: financialIntent.current.operationId,
+    });
+    else recordDeposit.mutate({
+      id: repairId, requestId, amount: depositForm.amount, paymentMethod: depositForm.paymentMethod, reference: depositForm.reference || undefined,
+      ...(bankEnabled && depositForm.paymentMethod === "electronic" && depositBank ? {bank:depositBank} : {}),
+      operationId: financialIntent.current.operationId,
+    });
+  };
   const [qaChecklist, setQaChecklist] = useState<QaChecklist>(defaultChecklist);
   const [qaNotes, setQaNotes] = useState("");
   const [qaFailureReason, setQaFailureReason] = useState("");
@@ -100,7 +128,10 @@ export function MaintenancePartsQaPanel({
       utils.externalMaintenance.qaList.invalidate({ id: repairId }),
       utils.externalMaintenance.list.invalidate(),
       utils.externalMaintenance.partInventoryOptions.invalidate(),
+      utils.externalMaintenance.documentBundle.invalidate({id:repairId}),
+      ...(bankEnabled ? [utils.v2bank.invalidate()] : []),
     ]);
+    financialIntent.current={fingerprint:"",operationId:""}; setDepositBank(undefined); setRefundBank(undefined);
     onChanged();
   };
 
@@ -151,6 +182,7 @@ export function MaintenancePartsQaPanel({
         </DialogHeader>
 
         <div className="grid gap-6 p-4 sm:p-6 lg:grid-cols-[1.15fr_0.85fr]">
+          {target && <div className="lg:col-span-2"><MaintenanceFinancialPanel id={target.id} status={target.status} record={documentBundle.data?.record} onChanged={onChanged} /></div>}
           <div className="border border-[var(--counter-line)] bg-[var(--counter-bar)] p-4 lg:col-span-2">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div><h3 className="flex items-center gap-2 font-bold text-foreground"><FileCheck2 className="h-5 w-5 text-slate-700" />{uiCopy("مستندات دورة الصيانة")}</h3><p className="mt-1 text-sm text-muted-foreground">{uiCopy("تُنشأ من السجلات الفعلية للتشخيص والعرض والقطع وQA والضمان.")}</p></div>
@@ -191,8 +223,8 @@ export function MaintenancePartsQaPanel({
                       <div className="flex flex-wrap gap-2 sm:col-span-2">{request.status === "requested" && <Button size="sm" onClick={() => submitRequestState(request, "ordered")} disabled={busy}>{uiCopy("تأكيد الطلب من المورد")}</Button>}{request.status === "ordered" && <Button size="sm" onClick={() => submitRequestState(request, "received")} disabled={busy || !draft.inventoryId}>{uiCopy("تسجيل الاستلام والحجز")}</Button>}<Button size="sm" variant="outline" className="text-red-600" onClick={() => submitRequestState(request, "cancelled")} disabled={busy || !draft.reason}>{uiCopy("إلغاء الطلب")}</Button></div>
                     </div>}
 
-                    {canFinancial && request.requestType === "special_order" && ["requested", "ordered", "received"].includes(request.status) && depositAmount === 0 && <div className="mt-3">{depositRequestId !== request.id ? <Button size="sm" variant="outline" onClick={() => setDepositRequestId(request.id)}><WalletCards className="ml-2 h-4 w-4" />{uiCopy("تسجيل وديعة")}</Button> : <div className="grid gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 sm:grid-cols-2"><Input aria-label={uiCopy("قيمة الوديعة")} type="number" min={1} value={depositForm.amount || ""} onChange={(event) => setDepositForm((current) => ({ ...current, amount: Number(event.target.value) || 0 }))} placeholder={uiCopy("قيمة الوديعة")} /><Select value={depositForm.paymentMethod} onValueChange={(value: "cash" | "electronic") => setDepositForm((current) => ({ ...current, paymentMethod: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">{uiCopy("نقدي")}</SelectItem><SelectItem value="electronic">{uiCopy("إلكتروني")}</SelectItem></SelectContent></Select><Input aria-label={uiCopy("مرجع الوديعة")} className="sm:col-span-2" value={depositForm.reference} onChange={(event) => setDepositForm((current) => ({ ...current, reference: event.target.value }))} placeholder={depositForm.paymentMethod === "electronic" ? uiCopy("المرجع الإلكتروني مطلوب") : uiCopy("مرجع اختياري")} /><div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={() => recordDeposit.mutate({ id: repairId, requestId: request.id, amount: depositForm.amount, paymentMethod: depositForm.paymentMethod, reference: depositForm.reference || undefined })} disabled={busy || depositForm.amount < 1 || (depositForm.paymentMethod === "electronic" && depositForm.reference.length < 3)}>{uiCopy("تأكيد الوديعة")}</Button><Button size="sm" variant="ghost" onClick={() => setDepositRequestId(null)}>{uiCopy("رجوع")}</Button></div></div>}</div>}
-                    {canFinancial && request.requestType === "special_order" && ["requested", "ordered", "received", "cancelled"].includes(request.status) && netDeposit > 0 && <div className="mt-3">{refundRequestId !== request.id ? <Button size="sm" variant="outline" className="border-red-200 text-red-700 hover:bg-red-50" onClick={() => setRefundRequestId(request.id)}>{uiCopy("رد الوديعة كاملة")}</Button> : <div className="grid gap-2 rounded-xl border border-red-200 bg-red-50/60 p-3 sm:grid-cols-2"><div className="rounded-lg bg-white/70 px-3 py-2 text-sm font-semibold text-red-800">{uiCopy("سيُرد ")}{netDeposit.toLocaleString("en-US")}{uiCopy(" د.ع بالكامل")}</div><Select value={refundForm.paymentMethod} onValueChange={(value: "cash" | "electronic") => setRefundForm((current) => ({ ...current, paymentMethod: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">{uiCopy("رد نقدي")}</SelectItem><SelectItem value="electronic">{uiCopy("رد إلكتروني")}</SelectItem></SelectContent></Select><Input aria-label={uiCopy("مرجع رد الوديعة")} className="sm:col-span-2" value={refundForm.reference} onChange={(event) => setRefundForm((current) => ({ ...current, reference: event.target.value }))} placeholder={refundForm.paymentMethod === "electronic" ? uiCopy("مرجع الاسترداد الإلكتروني مطلوب") : uiCopy("مرجع اختياري")} /><div className="flex gap-2 sm:col-span-2"><Button size="sm" variant="destructive" onClick={() => refundDeposit.mutate({ id: repairId, requestId: request.id, paymentMethod: refundForm.paymentMethod, reference: refundForm.reference || undefined })} disabled={busy || (refundForm.paymentMethod === "electronic" && refundForm.reference.length < 3)}>{refundDeposit.isPending ? <Spinner className="ml-2 h-4 w-4" /> : null}{uiCopy("تأكيد رد الوديعة")}</Button><Button size="sm" variant="ghost" onClick={() => setRefundRequestId(null)} disabled={busy}>{uiCopy("رجوع")}</Button></div></div>}</div>}
+                    {canFinancial && request.requestType === "special_order" && ["requested", "ordered", "received"].includes(request.status) && depositAmount === 0 && <div className="mt-3">{depositRequestId !== request.id ? <Button size="sm" variant="outline" onClick={() => setDepositRequestId(request.id)}><WalletCards className="ml-2 h-4 w-4" />{uiCopy("تسجيل وديعة")}</Button> : <div className="grid gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 sm:grid-cols-2"><Input aria-label={uiCopy("قيمة الوديعة")} type="number" min={1} value={depositForm.amount || ""} onChange={(event) => setDepositForm((current) => ({ ...current, amount: Number(event.target.value) || 0 }))} placeholder={uiCopy("قيمة الوديعة")} /><Select value={depositForm.paymentMethod} onValueChange={(value: "cash" | "electronic") => setDepositForm((current) => ({ ...current, paymentMethod: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">{uiCopy("نقدي")}</SelectItem><SelectItem value="electronic">{uiCopy("إلكتروني")}</SelectItem></SelectContent></Select><Input aria-label={uiCopy("مرجع الوديعة")} className="sm:col-span-2" value={depositForm.reference} onChange={(event) => setDepositForm((current) => ({ ...current, reference: event.target.value }))} placeholder={depositForm.paymentMethod === "electronic" ? uiCopy("المرجع الإلكتروني مطلوب") : uiCopy("مرجع اختياري")} />{bankEnabled && depositForm.paymentMethod === "electronic" && <BankDocumentControl enabled={canFinancial && permissions.accountingManage} disabled={busy} currency="IQD" paymentMethod="electronic" value={depositBank} onChange={setDepositBank} required />}<div className="flex gap-2 sm:col-span-2"><Button size="sm" onClick={() => submitDeposit(request.id,false)} disabled={busy || depositForm.amount < 1 || (depositForm.paymentMethod === "electronic" && depositForm.reference.length < 3)}>{uiCopy("تأكيد الوديعة")}</Button><Button size="sm" variant="ghost" onClick={() => setDepositRequestId(null)}>{uiCopy("رجوع")}</Button></div></div>}</div>}
+                    {canFinancial && request.requestType === "special_order" && ["requested", "ordered", "received", "issued", "returned", "cancelled"].includes(request.status) && netDeposit > 0 && <div className="mt-3">{refundRequestId !== request.id ? <Button size="sm" variant="outline" className="border-red-200 text-red-700 hover:bg-red-50" onClick={() => setRefundRequestId(request.id)}>{uiCopy("رد الوديعة كاملة")}</Button> : <div className="grid gap-2 rounded-xl border border-red-200 bg-red-50/60 p-3 sm:grid-cols-2"><div className="rounded-lg bg-white/70 px-3 py-2 text-sm font-semibold text-red-800">{uiCopy("سيُرد ")}{netDeposit.toLocaleString("en-US")}{uiCopy(" د.ع بالكامل")}</div><Select value={refundForm.paymentMethod} onValueChange={(value: "cash" | "electronic") => setRefundForm((current) => ({ ...current, paymentMethod: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">{uiCopy("رد نقدي")}</SelectItem><SelectItem value="electronic">{uiCopy("رد إلكتروني")}</SelectItem></SelectContent></Select><Input aria-label={uiCopy("مرجع رد الوديعة")} className="sm:col-span-2" value={refundForm.reference} onChange={(event) => setRefundForm((current) => ({ ...current, reference: event.target.value }))} placeholder={refundForm.paymentMethod === "electronic" ? uiCopy("مرجع الاسترداد الإلكتروني مطلوب") : uiCopy("مرجع اختياري")} />{bankEnabled && refundForm.paymentMethod === "electronic" && <div><p>رد الوديعة يعيد حساب القبض الأصلي فقط؛ الأصل غير الموثق يحتاج مراجعة.</p><BankDocumentControl enabled={canFinancial && permissions.accountingManage} disabled={busy} currency="IQD" paymentMethod="electronic" value={refundBank} onChange={setRefundBank} required /></div>}<div className="flex gap-2 sm:col-span-2"><Button size="sm" variant="destructive" onClick={() => submitDeposit(request.id,true)} disabled={busy || (refundForm.paymentMethod === "electronic" && refundForm.reference.length < 3)}>{refundDeposit.isPending ? <Spinner className="ml-2 h-4 w-4" /> : null}{uiCopy("تأكيد رد الوديعة")}</Button><Button size="sm" variant="ghost" onClick={() => setRefundRequestId(null)} disabled={busy}>{uiCopy("رجوع")}</Button></div></div>}</div>}
                   </div>;
                 })}
               </div>

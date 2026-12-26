@@ -26,7 +26,7 @@ vi.mock("./customerSaleIdentity", () => ({
 }));
 vi.mock("./debtAccountLedger", () => ({ decimalStringToMinor: vi.fn(), minorToDecimal: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: h.period }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: async (params: any) => {
     if (h.failCash) throw new Error("Synthetic closed till");
     params.executor.receipts.cash.push(params);

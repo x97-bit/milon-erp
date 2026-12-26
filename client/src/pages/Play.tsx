@@ -751,6 +751,7 @@ function PlayContent({ token, capability }: { token: string; capability?: string
     },
   });
   const spinMutation = trpc.game.spin.useMutation({
+    retry: false,
     onSuccess: data => {
       setSpinResult({ name: data.prize.name, type: data.prize.type });
       if (!reducedMotion && data.prize.type !== "nothing") {
@@ -772,10 +773,22 @@ function PlayContent({ token, capability }: { token: string; capability?: string
         )
       );
     },
-    onError: err => {
-      spinLock.current = false;
+    onError: async err => {
       setError(err.message);
-      setIsSpinning(false);
+      setSpinResult(null);
+      setShowConfetti(false);
+      try {
+        // Refresh reads only; keep the mutation lock until both have settled.
+        await Promise.all([
+          remainingSpinsQuery.refetch({ throwOnError: true }),
+          prizesQuery.refetch({ throwOnError: true }),
+        ]);
+      } catch {
+        setError(`${err.message} ${text("تعذر تحديث المحاولات أو الجوائز. أعد القراءة قبل المحاولة.", "Could not refresh attempts or prizes. Read again before trying.")}`);
+      } finally {
+        spinLock.current = false;
+        setIsSpinning(false);
+      }
     },
   });
   const remainingSpins = remainingSpinsQuery.data?.remaining;

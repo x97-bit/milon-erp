@@ -1,3 +1,6 @@
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
 import "@/styles/pearl-08-debts.css";
 import { formatDate } from "@/lib/formatDate";
 /**
@@ -90,6 +93,8 @@ export default function Installments({ targetId, startPayment = false, onSettled
   const workflowUnready = !!workflow && (workflow.isLoading || workflow.isError || !workflow.data);
   const openedTarget = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [listOffset, setListOffset] = useState(0);
+  const pageSize = 50;
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showPaymentDialog, setShowPaymentDialog] = useState(false);
@@ -118,6 +123,8 @@ export default function Installments({ targetId, startPayment = false, onSettled
   });
 
   // Payment form state
+  const bankEnabled=useV5BankEnabled();
+  const [paymentBank,setPaymentBank]=useState<BankDocumentSelection>();
   const [paymentData, setPaymentData] = useState<{
     amount: string;
     paymentDate: string;
@@ -131,9 +138,10 @@ export default function Installments({ targetId, startPayment = false, onSettled
   });
 
   // Queries
-  const { data: listData, isLoading, isError: listError, refetch } = trpc.installments.list.useQuery({
+  const { data: listData, isLoading, isError: listError, isFetching: listFetching, refetch } = trpc.installments.list.useQuery({
     status: statusFilter === "all" ? "all" : statusFilter as any,
-    search: searchQuery || undefined,
+    search: searchQuery.trim() || undefined,
+    ...(listOffset ? { offset: listOffset, limit: pageSize } : {}),
   }, { enabled: canReadInstallments && !targetId });
   const { data: stats, isLoading: statsLoading, isError: statsError, isFetching: statsFetching, refetch: refetchStats } = trpc.installments.stats.useQuery(undefined, { enabled: canReadInstallments && !targetId });
   const { data: detailsData, isLoading: detailsLoading, isError: detailsError, isFetching: detailsFetching, refetch: refetchDetails } = trpc.installments.getById.useQuery(
@@ -253,7 +261,9 @@ export default function Installments({ targetId, startPayment = false, onSettled
       toast.error(text("يرجى إدخال مبلغ صحيح", "Enter a valid amount"));
       return;
     }
+    if(bankEnabled) { const problem=bankSelectionProblem(paymentData.paymentMethod,detailsData?.installment?.currency === "USD" ? "USD" : "IQD",paymentBank,paymentData.paymentMethod!=="cash"); if(problem) { toast.error(problem); return; } }
     const payment = {
+      ...(bankEnabled && paymentData.paymentMethod!=="cash" && paymentBank ? {bank:paymentBank} : {}),
       installmentId: selectedInstallmentId,
       ...(detailsData?.customerProfileId ? { customerProfileId: detailsData.customerProfileId } : {}),
       amount: parseFloat(paymentData.amount),
@@ -331,6 +341,11 @@ export default function Installments({ targetId, startPayment = false, onSettled
     return 0;
   }, [formData.totalPrice, formData.downPayment, formData.numberOfMonths, formData.currency]);
 
+  useEffect(() => {
+    if (!targetId && listData && !listFetching && !listError && listOffset > 0 && listOffset >= listData.total) {
+      setListOffset(Math.floor(Math.max(0, listData.total - 1) / pageSize) * pageSize);
+    }
+  }, [listData, listFetching, listError, listOffset, targetId]);
   const installments = targetId ? (detailsData?.installment?.id === targetId ? [detailsData.installment] : []) : listData?.items || [];
   const hasFilters = Boolean(searchQuery) || statusFilter !== "all";
 
@@ -392,7 +407,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
                     aria-label={text("بحث في السجل", "Search the register")}
               placeholder={text("بحث بالاسم أو المنتج أو الهاتف...", "Search by name, item or phone…")}
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setListOffset(0); setSearchQuery(e.target.value); }}
               className="h-11 bg-[var(--counter-panel)] ps-10 text-base"
             />
           </div>
@@ -406,7 +421,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
             ].map((s) => (
               <button
                 key={s.value}
-                onClick={() => setStatusFilter(s.value)}
+                onClick={() => { setListOffset(0); setStatusFilter(s.value); }}
                 aria-pressed={statusFilter === s.value}
                 className={`min-h-11 border px-3 text-sm font-bold transition-colors ${
                   statusFilter === s.value
@@ -423,7 +438,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
         {/* Installments List */}
         <CounterPanel
           title={text("سجل عقود الأقساط", "Installment contract register")}
-          actions={<span role="status" className="counter-num text-sm font-bold text-[var(--counter-muted)]">{listError ? text("تعذر تحميل السجل", "Register unavailable") : isLoading ? text("جارٍ تحميل السجل…", "Loading register…") : `${installments.length} ${text("عقد", "contracts")}`}</span>}
+          actions={<span role="status" className="counter-num text-sm font-bold text-[var(--counter-muted)]">{listError ? text("تعذر تحميل السجل", "Register unavailable") : isLoading ? text("جارٍ تحميل السجل…", "Loading register…") : `${installments.length}${!targetId && listData && listData.total > installments.length ? ` ${text("من", "of")} ${listData.total}` : ""} ${text("عقد", "contracts")}`}</span>}
           className="milon-v8-panel [&_.counter-panel-body]:p-0"
         >
         {listError ? (
@@ -444,7 +459,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
             <CreditCard className="mx-auto mb-3 h-12 w-12 text-[var(--milon-muted)]" aria-hidden="true" />
             <p className="text-base font-semibold text-[var(--counter-muted)]">{hasFilters ? text("لا توجد نتائج مطابقة للبحث أو الحالة المحددة.", "No contracts match the search or selected status.") : text("لا توجد عقود أقساط", "No installment contracts")}</p>
             {hasFilters ? (
-              <Button variant="outline" className="counter-action-secondary mt-4 h-11" onClick={() => { setSearchQuery(""); setStatusFilter("all"); }}>{text("مسح الفلاتر", "Clear filters")}</Button>
+              <Button variant="outline" className="counter-action-secondary mt-4 h-11" onClick={() => { setListOffset(0); setSearchQuery(""); setStatusFilter("all"); }}>{text("مسح الفلاتر", "Clear filters")}</Button>
             ) : canManageInstallments && (
               <Button onClick={openCreateDialog} variant="outline" className="counter-action-secondary mt-4 h-11">
                 <Plus className="w-4 h-4 ms-1" />
@@ -586,6 +601,13 @@ export default function Installments({ targetId, startPayment = false, onSettled
               })}
             </div>
           </div>
+        )}
+        {!targetId && (listOffset > 0 || (listData?.total ?? 0) > pageSize) && (
+          <nav className="flex flex-wrap items-center justify-center gap-3 p-3" aria-label={text("سجل عقود الأقساط", "Installment contract register")}>
+            <Button type="button" variant="outline" disabled={listFetching || !listOffset} onClick={() => setListOffset(v => Math.max(0, v - pageSize))}>{text("السابق", "Previous")}</Button>
+            <bdi dir="ltr">{1 + listOffset / pageSize}{listData && !listError ? ` / ${Math.ceil(listData.total / pageSize)}` : ""}</bdi>
+            <Button type="button" variant="outline" disabled={listFetching || listError || listOffset + pageSize >= (listData?.total ?? 0)} onClick={() => setListOffset(v => v + pageSize)}>{text("التالي", "Next")}</Button>
+          </nav>
         )}
         </CounterPanel>
 
@@ -791,6 +813,7 @@ export default function Installments({ targetId, startPayment = false, onSettled
               </div>
               <div>
                 <label htmlFor="installment-payment-method" className="mb-1 block text-sm font-bold text-[var(--milon-muted)]">{text("طريقة الدفع", "Payment method")}</label>
+                {bankEnabled && <BankDocumentControl enabled disabled={addPaymentMutation.isPending} currency={detailsData?.installment?.currency === "USD" ? "USD" : "IQD"} paymentMethod={paymentData.paymentMethod} value={paymentBank} onChange={setPaymentBank} required />}
                 <Select value={paymentData.paymentMethod} onValueChange={(v) => {
                   if (v === "cash" || v === "card" || v === "transfer") {
                     setPaymentData(prev => ({ ...prev, paymentMethod: v }));

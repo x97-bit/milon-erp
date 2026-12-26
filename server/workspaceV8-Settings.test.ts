@@ -299,6 +299,9 @@ describe("Settings v8 focused UI contracts", () => {
       subscriptionExpiring: true,
       supportReply: true,
       dailySummary: true,
+      lowStockThreshold: 5,
+      installmentOverdueDays: 1,
+      debtOverdueDays: 7,
     });
     expect(state.success).not.toHaveBeenCalled();
     state.notificationPending = true;
@@ -317,6 +320,38 @@ describe("Settings v8 focused UI contracts", () => {
       "بقيت مسودتك"
     );
     expect(state.success).not.toHaveBeenCalled();
+  });
+  it("rejects incomplete or fractional thresholds and saves all valid thresholds without losing the toggle draft", async () => {
+    state.prefs = { lowStockThreshold: 9, installmentOverdueDays: 3, debtOverdueDays: 12 };
+    await render(createElement(NotificationPreferences));
+    expect(container.querySelector<HTMLInputElement>("#notification-lowStockThreshold")?.value).toBe("9");
+    const first = container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => first.click());
+    for (const invalid of ["", "-1", "1.5"]) {
+      await type("notification-lowStockThreshold", invalid);
+      await click("حفظ تفضيلات الإشعارات");
+      expect(state.notificationSave).not.toHaveBeenCalled();
+      expect(state.success).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("أعداداً صحيحة غير سالبة");
+    }
+    await type("notification-lowStockThreshold", "0");
+    await type("notification-installmentOverdueDays", "4");
+    await type("notification-debtOverdueDays", "14");
+    await click("حفظ تفضيلات الإشعارات");
+    expect(state.notificationSave).toHaveBeenCalledOnce();
+    expect(state.notificationSave).toHaveBeenCalledWith({ installmentOverdue: false, lowStock: true, warrantyExpiring: true, maintenanceReady: true, debtOverdue: true, subscriptionExpiring: true, supportReply: true, dailySummary: true, lowStockThreshold: 0, installmentOverdueDays: 4, debtOverdueDays: 14 });
+    await act(async () => state.notificationOptions.onError());
+    state.prefs = { lowStockThreshold: 99, installmentOverdueDays: 99, debtOverdueDays: 99 };
+    await render(createElement(NotificationPreferences));
+    for (const [key, value] of [["lowStockThreshold", "0"], ["installmentOverdueDays", "4"], ["debtOverdueDays", "14"]]) {
+      expect(container.querySelector<HTMLInputElement>(`#notification-${key}`)?.value).toBe(value);
+    }
+    expect(first.getAttribute("aria-checked")).toBe("false");
+    expect(state.success).not.toHaveBeenCalled();
+    await click("حفظ تفضيلات الإشعارات");
+    await act(async () => state.notificationOptions.onSuccess());
+    expect(state.notificationSave).toHaveBeenCalledTimes(2);
+    expect(state.success).toHaveBeenCalledOnce();
   });
   it("does not show failed notification fetch as saved defaults and exposes local retry", async () => {
     state.queryError = true;

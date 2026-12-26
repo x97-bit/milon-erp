@@ -275,11 +275,11 @@ describe("identity review synthetic customer panel", () => {
 
   it("reviews updates with the editing id and never offers existing-profile selection", async () => {
     state.update.mockRejectedValueOnce(guard()).mockResolvedValue(profile);
-    await edit(); await click(confirm());
-    expect(state.review.mock.calls).toEqual([[{ name: "Ali", phone: "", scope: "sale", id: "editing" }, fetchOptions]]);
+    await edit(); await change("name", "Ali changed"); await click(confirm());
+    expect(state.review.mock.calls).toEqual([[{ name: "Ali changed", phone: "", scope: "sale", id: "editing" }, fetchOptions]]);
     expect(choose()).toBeNull(); expect(confirm().disabled).toBe(true);
     await click(reviewCheck()); await click(confirm());
-    expect(state.update.mock.calls[1][0]).toEqual({ name: "Ali", phone: "", note: undefined, id: "editing", version: "edit-v1", identityReviewVersion: "review-v1" });
+    expect(state.update.mock.calls[1][0]).toEqual({ name: "Ali changed", phone: "", note: undefined, id: "editing", version: "edit-v1", identityReviewVersion: "review-v1" });
     expect(state.search).not.toHaveBeenCalled(); expect(state.create).not.toHaveBeenCalled(); expect(state.selected).toHaveBeenCalledWith(profile);
   });
 

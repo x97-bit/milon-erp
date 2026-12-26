@@ -7,6 +7,8 @@ import { auditLog, stores, users } from "../drizzle/schema";
 import { addBusinessDays, businessDate, businessDayEndUtcExclusive, businessDayStartUtc } from "../shared/businessDate";
 import { classifySeverity, parseDetailsObject, parseUserAgent, type Severity } from "../shared/securityEventInsight";
 import { rescanRecordedRequest } from "./middleware/security";
+import type { DatabaseExecutor } from "./financePostingExecutor";
+import { selectOnlySnapshot } from "./v4infraReadSnapshot";
 
 export const AUDIT_B4_CATEGORIES = ["all", "security", "threats", "attacks", "user_rejected", "false_positives", "signin_failures", "security_admin"] as const;
 export type AuditB4Category = typeof AUDIT_B4_CATEGORIES[number];
@@ -41,7 +43,7 @@ export function auditB4Period(input: AuditB4Input, now = new Date()) {
 /** One snapshot/one classification feeds facets, count and page. Chunked reads bound memory;
  * classification requires recorded payloads and cannot safely be inferred from event names in SQL.
  * No sample is presented as a total. No historical audit record is changed. */
-export async function readAuditB4(input: AuditB4Input, database = db, now = new Date()) {
+export async function readAuditB4(input: AuditB4Input, database: DatabaseExecutor = db, now = new Date()) {
   const period = auditB4Period(input, now);
   const page = input?.page ?? 1, limit = input?.limit ?? 50;
   const category = input?.category ?? "all";
@@ -54,13 +56,16 @@ export async function readAuditB4(input: AuditB4Input, database = db, now = new 
     const ip = input.ip.toLowerCase().startsWith("::ffff:") ? input.ip.slice(7) : input.ip;
     base.push(inArray(auditLog.ipAddress, [ip, `::ffff:${ip}`]));
   }
-  if (input?.user) {
-    const prefix = `${input.user.replace(/[\\%_]/g, c => `\\${c}`)}%`;
-    // Subquery, not a first-50-account sample. Identity derives from saved user ids only.
-    base.push(inArray(auditLog.userId, database.select({ id: users.openId }).from(users)
-      .where(or(like(users.username, prefix), like(users.displayName, prefix), like(users.name, prefix)))));
-  }
   return database.transaction(async tx => {
+    // TiDB rejects START TRANSACTION READ ONLY. Match debtRouter's BEGIN +
+    // repeatable-read snapshot and expose only SELECT to this reader.
+    const reader = selectOnlySnapshot(tx);
+    if (input?.user) {
+      const prefix = `${input.user.replace(/[\\%_]/g, c => `\\${c}`)}%`;
+      // Subquery, not a first-50-account sample. Identity derives from saved user ids only.
+      base.push(inArray(auditLog.userId, reader.select({ id: users.openId }).from(users)
+        .where(or(like(users.username, prefix), like(users.displayName, prefix), like(users.name, prefix)))));
+    }
     const summary = { startDate: period.startDate, endDate: period.endDate, defaultedStart: period.defaultedStart,
       attacks: 0, userRejected: 0, falsePositives: 0, signinFailures: 0, signinSuccesses: 0, adminActions: 0, rescanPartial: false };
     let total = 0;
@@ -70,7 +75,7 @@ export async function readAuditB4(input: AuditB4Input, database = db, now = new 
     const chunkSize = 500;
     for (;;) {
       const where = cursor ? and(...base, or(lt(auditLog.createdAt, cursor.createdAt), and(eq(auditLog.createdAt, cursor.createdAt), lt(auditLog.id, cursor.id)))) : and(...base);
-      const chunk = await tx.select().from(auditLog).where(where).orderBy(desc(auditLog.createdAt), desc(auditLog.id)).limit(chunkSize);
+      const chunk = await reader.select().from(auditLog).where(where).orderBy(desc(auditLog.createdAt), desc(auditLog.id)).limit(chunkSize);
       for (const log of chunk) {
         const details = parseDetailsObject(log.details);
         const rescan = log.action === "security_blocked" ? rescanRecordedRequest(details) : undefined;
@@ -90,8 +95,8 @@ export async function readAuditB4(input: AuditB4Input, database = db, now = new 
     }
     const userIds = [...new Set(selected.flatMap(row => row.userId ? [row.userId] : []))];
     const storeIds = [...new Set(selected.flatMap(row => row.storeId ? [row.storeId] : []))];
-    const userRows = userIds.length ? await tx.select({ openId: users.openId, displayName: users.displayName, username: users.username, name: users.name, role: users.role }).from(users).where(inArray(users.openId, userIds)) : [];
-    const storeRows = storeIds.length ? await tx.select({ id: stores.id, name: stores.name }).from(stores).where(inArray(stores.id, storeIds)) : [];
+    const userRows = userIds.length ? await reader.select({ openId: users.openId, displayName: users.displayName, username: users.username, name: users.name, role: users.role }).from(users).where(inArray(users.openId, userIds)) : [];
+    const storeRows = storeIds.length ? await reader.select({ id: stores.id, name: stores.name }).from(stores).where(inArray(stores.id, storeIds)) : [];
     const userMap = new Map(userRows.map(row => [row.openId, row])); const storeMap = new Map(storeRows.map(row => [row.id, row.name]));
     return { logs: selected.map(log => { const user = log.userId ? userMap.get(log.userId) : undefined;
       return { ...log, userName: user ? user.displayName || user.username || user.name || null : null,
@@ -99,6 +104,6 @@ export async function readAuditB4(input: AuditB4Input, database = db, now = new 
       total, page, limit, actions: [...actions].sort(), summary,
       filterScope: { category, startDate: period.startDate, endDate: period.endDate },
       stateScope: "consistent database snapshot; current request-filter rules" };
-  }, { isolationLevel: "repeatable read", accessMode: "read only" });
+  }, { isolationLevel: "repeatable read" });
 }
 export const auditB4Procedures = { getAuditLog: superAdminProcedure.input(auditB4Input).query(({ input }) => readAuditB4(input)) };

@@ -3,7 +3,7 @@ import { useDisplayCopy } from "@/lib/displayCopy";
  * Supplier Selection Combobox with Search
  * Searchable dropdown with supplier names, currency badges, and add new option
  */
-import { useState } from "react";
+import { useState, type ButtonHTMLAttributes } from "react";
 import { Check, ChevronsUpDown, UserPlus, Truck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ interface SupplierOption {
   [key: string]: any;
 }
 
-interface SupplierComboboxProps {
+interface SupplierComboboxProps extends Pick<ButtonHTMLAttributes<HTMLButtonElement>, "id" | "aria-labelledby" | "aria-required"> {
   suppliers: SupplierOption[];
   value: string;
   onValueChange: (value: string) => void;
@@ -48,6 +48,9 @@ export function SupplierCombobox({
   placeholder = "ابحث واختر المورد...",
   disabled = false,
   className,
+  id,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-required": ariaRequired,
 }: SupplierComboboxProps) {
   const uiCopy = useDisplayCopy();
   const [open, setOpen] = useState(false);
@@ -60,6 +63,10 @@ export function SupplierCombobox({
         <Button
           variant="outline"
           role="combobox"
+          id={id}
+          aria-labelledby={ariaLabelledBy}
+          aria-required={ariaRequired}
+          type="button"
           aria-expanded={open}
           disabled={disabled}
           className={cn(

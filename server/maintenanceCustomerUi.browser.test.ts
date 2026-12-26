@@ -137,6 +137,13 @@ vi.mock("@/lib/trpc", () => ({
       },
     }),
     externalMaintenance: {
+      financialHistory: { useQuery: () => ({ data: undefined, isLoading: false }) },
+      customerPaymentHistory: { useQuery: () => ({ data: undefined, isLoading: false }) },
+      servicePayment: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      recordTechnicianObligation: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      settleTechnician: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      reverseTechnicianPayment: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      returnUnrepairedDevice: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
       getById: {
         useQuery: (_input: any, options: any) => {
           expect(options.enabled).toBe(false);
@@ -160,6 +167,7 @@ vi.mock("@/lib/trpc", () => ({
           refetch: vi.fn(),
         }),
       },
+      cancellationParts: { useQuery: () => ({ data: [], isSuccess: true, isFetching: false }) },
       simpleReceive: {
         useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
       },

@@ -29,7 +29,7 @@ export interface DailyProfitData {
     warrantyReplacements?: number;
     total: number;
   };
-  profit: { gross: number; net: number; margin: string | number };
+  profit: { gross: number | null; net: number | null; margin: string | number | null; knownGross?: number; knownNet?: number };
   counts: { phoneSales: number; accessories: number; externalMaintenance: number; returns: number };
 }
 
@@ -55,7 +55,7 @@ export function dailyProfitStatement(report: DailyProfitData): StatementLine[] {
   const sales = extras.reduce((sum, row) => sum + row.revenue, 0) + n(revenue.phoneSales) + n(revenue.accessories) + n(revenue.externalMaintenance);
   const cogs = extras.reduce((sum, row) => sum + row.cost, 0) + n(costs.phonePurchase) + n(costs.accessories) + n(costs.externalMaintenance);
   const warranty = n(costs.warrantyRefunds) + n(costs.warrantyReplacements);
-  const other = n(profit.gross) - n(profit.net) - n(costs.expenses) - n(costs.payroll) - warranty;
+  const other = n(profit.gross ?? profit.knownGross) - n(profit.net ?? profit.knownNet) - n(costs.expenses) - n(costs.payroll) - warranty;
 
   const lines: StatementLine[] = [
     { key: "phones", label: "مبيعات الهواتف", amount: n(revenue.phoneSales), kind: "add", hint: `${counts.phoneSales} عملية` },
@@ -79,12 +79,12 @@ export function dailyProfitStatement(report: DailyProfitData): StatementLine[] {
   if (n(costs.accessories)) lines.push({ key: "cogs-accessories", label: "تكلفة الإكسسوارات", amount: n(costs.accessories), kind: "less" });
   for (const row of extras) if (row.cost) lines.push({key: `cogs-${row.key}`, label: `كلفة ${row.ar}`, amount: row.cost, kind: "less"});
   if (n(costs.externalMaintenance)) lines.push({ key: "cogs-maintenance", label: "تكلفة الصيانة (قطع وأجور)", amount: n(costs.externalMaintenance), kind: "less" });
-  lines.push({ key: "gross", label: "مجمل الربح", amount: n(profit.gross), kind: "subtotal", hint: cogs || sales ? undefined : "لا توجد مبيعات" });
+  if (profit.gross != null) lines.push({ key: "gross", label: "مجمل الربح", amount: n(profit.gross), kind: "subtotal", hint: cogs || sales ? undefined : "لا توجد مبيعات" });
   if (n(costs.expenses)) lines.push({ key: "expenses", label: "المصروفات", amount: n(costs.expenses), kind: "less" });
   if (n(costs.payroll)) lines.push({ key: "payroll", label: "الرواتب المصروفة", amount: n(costs.payroll), kind: "less" });
   if (warranty) lines.push({ key: "warranty", label: "تكاليف الضمان (استرداد واستبدال)", amount: warranty, kind: "less" });
   if (Math.abs(other) >= 1) lines.push({ key: "other", label: "تكاليف تشغيل أخرى", amount: other, kind: "less" });
-  lines.push({ key: "net", label: "صافي الربح", amount: n(profit.net), kind: "total" });
+  if (profit.net != null) lines.push({ key: "net", label: "صافي الربح", amount: n(profit.net), kind: "total" });
   return lines.filter((line) => line.kind !== "add" || line.amount !== 0 || line.key === "phones");
 }
 
@@ -145,7 +145,7 @@ export function DailyProfitSummary({
           <h3 id="dm-profit-title" className="text-base font-bold leading-6 text-foreground">{uiCopy("الإيراد والربح ليوم ")}<bdi dir="ltr">{formatBusinessDay(date)}</bdi></h3>
           <p className="mt-0.5 max-w-3xl text-sm leading-6 text-muted-foreground [text-wrap:pretty]">{uiCopy("محاسبي حسب تاريخ الفاتورة، لذا يختلف عن حركة الأموال: البيع الآجل يُحسب إيراداً اليوم ويُحصَّل لاحقاً.")}</p>
         </div>
-        {report ? <Pill tone={margin < 0 ? "danger" : "primary"}>{uiCopy("هامش صافي ")}<bdi dir="ltr">{Number.isFinite(margin) ? margin.toFixed(1) : "0.0"}%</bdi></Pill> : null}
+        {report && report.profit.margin != null ? <Pill tone={margin < 0 ? "danger" : "primary"}>{uiCopy("هامش صافي ")}<bdi dir="ltr">{Number.isFinite(margin) ? margin.toFixed(1) : "0.0"}%</bdi></Pill> : null}
       </header>
       {isError ? (
         <div className="p-4 sm:p-5">
@@ -157,6 +157,7 @@ export function DailyProfitSummary({
         </div>
       ) : (
         <>
+          {report.profit.net == null && <p role="status" className="p-4">{uiCopy("التكلفة غير مكتملة؛ الربح والهامش غير معتمدين.")}</p>}
           <dl className="py-1" data-daily-profit-statement>
             {dailyProfitStatement(report).map((line) => <StatementRow key={line.key} line={line} />)}
           </dl>

@@ -20,7 +20,7 @@ vi.mock("html2canvas", () => ({ default: async () => {
   if (mock.failRender) throw new Error("synthetic render failure");
   return { width: 794, height: 1123, toDataURL: () => "data:image/jpeg;base64,page" };
 } }));
-vi.mock("jspdf", () => ({ default: vi.fn(() => ({ output: mock.pdfBlob })) }));
+vi.mock("jspdf", () => ({ default: vi.fn(() => ({ output: mock.pdfBlob, getNumberOfPages: () => 1, setPage: vi.fn(), setTextColor: vi.fn(), setFontSize: vi.fn(), text: vi.fn() })) }));
 vi.mock("@/utils/cairoFont", () => ({ CAIRO_FONT_BASE64: "" }));
 vi.mock("@/utils/pdfA4Pages", () => ({ addCanvasAsA4Pages: vi.fn(), measurePageBreakpoints: () => [] }));
 import { downloadReportExcel, downloadReportPdf } from "@/utils/reportsHubExports";

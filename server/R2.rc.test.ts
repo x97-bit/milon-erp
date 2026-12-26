@@ -16,7 +16,7 @@ vi.mock("./db", async () => ({
 }));
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: state.lock }));
 vi.mock("./auth", () => ({ logAuditEvent: vi.fn(async () => undefined) }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn(),
   assertSalesTillOpen: vi.fn(), describeSalesTill: vi.fn(), getLiveTillBalance: vi.fn(),
 }));
@@ -30,6 +30,7 @@ const { returnsRouter, exchangesRouter } = await import("./returnsRouter");
 const { accountingRouter } = await import("./accountingRouter");
 const { reportsRouter } = await import("./reportsRouter");
 const { assertSaleHistoryWritable } = await import("./accountingHistoryGuard");
+const schema = await import("../drizzle/schema");
 const dialect = new MySqlDialect();
 const context = { req: {} as any, res: {} as any, user: { userId: "owner-a", storeId: "store-a", role: "store_admin" as const, name: "Owner" } };
 const sale = { id: "sale-a", storeId: "store-a", saleDate: "2026-09-10", status: "posted", saleType: "cash", customerName: "Synthetic customer" };
@@ -136,7 +137,30 @@ describe("R2 closed historical projections", () => {
     state.queue.push([sale], []);
     await expect(salesRouter.createCaller(context).update({ id: sale.id, sellerName: "Authorized corrected seller" })).resolves.toEqual({ success: true });
     expect(state.set).toHaveBeenCalledWith(expect.objectContaining({ sellerName: "Authorized corrected seller" }));
+    // Metadata edits may append their mandatory audit event, but no financial,
+    // inventory or invoice record may be inserted as a side effect.
+    expect(state.insert.mock.calls.map(([table]) => table)).toEqual([schema.auditLog]);
+    expect(state.values).toHaveBeenCalledTimes(1);
+    const audit = state.values.mock.calls[0][0];
+    expect(audit).toMatchObject({ storeId: "store-a", userId: "owner-a", action: "sales.update", resource: "sales", resourceId: sale.id });
+    expect(JSON.parse(audit.details)).toEqual({ source: "sales.update", before: { sellerName: null }, after: { sellerName: "Authorized corrected seller" }, reason: null, reasonProvided: false, actorRole: "store_admin" });
+    expect(state.queue).toHaveLength(0);
+  });
+  it("does not claim success when the required metadata audit insert fails", async () => {
+    state.queue.push([sale], []);
+    state.values.mockRejectedValueOnce(new Error("Synthetic mandatory audit failure"));
+    await expect(salesRouter.createCaller(context).update({ id: sale.id, sellerName: "Authorized corrected seller" })).rejects.toThrow("Synthetic mandatory audit failure");
+    expect(state.insert.mock.calls.map(([table]) => table)).toEqual([schema.auditLog]);
+    expect(state.values).toHaveBeenCalledTimes(1);
+    expect(state.update.mock.calls.map(([table]) => table)).toEqual([schema.sales]);
+    expect(state.queue).toHaveLength(0);
+  });
+  it("keeps an unchanged metadata save free of financial inserts and duplicate audit events", async () => {
+    state.queue.push([sale], []);
+    await expect(salesRouter.createCaller(context).update({ id: sale.id, customerName: sale.customerName })).resolves.toEqual({ success: true });
+    expect(state.set).toHaveBeenCalledWith(expect.objectContaining({ customerName: sale.customerName }));
     expect(state.insert).not.toHaveBeenCalled();
+    expect(state.queue).toHaveLength(0);
   });
   it("reopening appends actor, timestamp and reason without erasing the earlier close", async () => {
     state.queue.push([{ ...closed, closingNotes: "First closing reconciliation" }]);
@@ -156,7 +180,8 @@ describe("R2 closed historical projections", () => {
   });
   it("supplier payments remain original events with each reversal negative on its effective date", async () => {
     await reportsRouter.createCaller(context).purchases({ startDate: "2026-09-01", endDate: "2026-09-30" });
-    expect(state.executed).toHaveLength(5);
+    expect(state.executed.slice(0, 5)).toHaveLength(5);
+    expect(state.executed).toHaveLength(7);
     for (const query of [state.executed[2], state.executed[3]]) {
       expect(query.sql).toContain("UNION ALL");
       expect(query.sql).toContain("fr.reversal_date >= ?");
@@ -167,6 +192,14 @@ describe("R2 closed historical projections", () => {
       expect(query.params.filter((v: unknown) => v === "store-a").length).toBeGreaterThanOrEqual(2);
     }
     expect(state.executed[4].sql).toContain("fr.reversal_date <= ?");
+    for (const query of state.executed.slice(5)) {
+      expect(query.sql).toContain("supplier_purchase_financial_correction");
+      expect(query.sql).toContain("p.store_id = a.store_id");
+      expect(query.sql).toContain("'$.version') = 2");
+      expect(query.sql).toContain("ce.effectiveDate >= ?");
+      expect(query.sql).toContain("ce.effectiveDate <= ?");
+      expect(query.params).toEqual(expect.arrayContaining(["store-a", "2026-09-01", "2026-09-30"]));
+    }
   });
   it("historical product SQL retains net discount and exact refund, cost, and independent USD reversals", async () => {
     await salesRouter.createCaller(context).productTurnover({ dateFrom: "2026-09-01", dateTo: "2026-09-30", productType: "phone" });

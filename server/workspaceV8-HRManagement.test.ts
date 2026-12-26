@@ -146,7 +146,18 @@ const source = resolve(import.meta.dirname, "..");
 const paths = ["client/src/pages/HRManagement.tsx", "client/src/components/hr/workspace/HRPeopleWorkspace.tsx", "client/src/components/hr/workspace/HRPayrollWorkspace.tsx", "client/src/components/hr/ShiftDeductionRules.tsx", "client/src/components/hr/HRShifts.tsx", "client/src/components/hr/WeeklyShiftEditor.tsx"];
 function serverCallDigest(path: string) {
   const calls = reviewedHRServerCalls(path, readFileSync(resolve(source, path), "utf8"));
-  return createHash("sha256").update(JSON.stringify(calls)).digest("hex");
+  const extra = calls.filter(call => call.startsWith("trpc.hr.payroll.update?.useMutation?.(") || call.startsWith("updateSalaryMutation.mutate("));
+  if (path === paths[2]) {
+      // Pin both new fields exactly, then verify the complete historical payload and callbacks.
+      const extension = '    requestId: paymentRequest.current,\n    ...(bankEnabled && paymentMethod === "bank_transfer" && paymentBank ? { bank: paymentBank } : {}),\n';
+      const pay = calls.filter(call => call.startsWith('markPaidMutation.mutate('));
+      expect(pay).toHaveLength(1);
+      expect(pay[0].startsWith('markPaidMutation.mutate({\n' + extension)).toBe(true);
+      calls[calls.indexOf(pay[0])] = pay[0].replace(extension, '');
+    expect(extra).toHaveLength(2);
+    expect(createHash("sha256").update(JSON.stringify(extra)).digest("hex")).toBe("de62be5b6eb47ce06020628f9668e58689af0c9289503c7391b570b21ac2f41d");
+  } else expect(extra).toEqual([]);
+  return createHash("sha256").update(JSON.stringify(calls.filter(call => !extra.includes(call)))).digest("hex");
 }
 describe("HR v8 source-only checks", () => {
   it("parses only the six changed TSX files", () => {

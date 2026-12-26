@@ -1,0 +1,24 @@
+/* @vitest-environment jsdom */
+import * as React from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const m=vi.hoisted(()=>({rows:[] as any[],accounting:true,approve:vi.fn(),disburse:vi.fn(),opening:vi.fn(),reverse:vi.fn(),invalidate:vi.fn()}));
+vi.mock("@/lib/trpc",()=>({trpc:{useUtils:()=>({hr:{advances:{invalidate:m.invalidate},employees:{stats:{invalidate:m.invalidate}},payroll:{invalidate:m.invalidate},installments:{invalidate:m.invalidate}}}),hr:{advances:{list:{useQuery:()=>({data:m.rows,isLoading:false})},create:{useMutation:()=>({mutate:vi.fn()})},approve:{useMutation:()=>({mutate:m.approve})},reject:{useMutation:()=>({mutate:vi.fn()})},disburse:{useMutation:()=>({mutate:m.disburse,isPending:false})},documentOpening:{useMutation:()=>({mutate:m.opening,isPending:false})},voidDisbursement:{useMutation:()=>({mutate:m.reverse,isPending:false})}},employees:{list:{useQuery:()=>({data:[{id:"employee",name:"موظف اختبار"}]})}},installments:{markPaid:{useMutation:()=>({mutate:vi.fn()})}}}}}));
+vi.mock("@/hooks/usePermissions",()=>({usePermissions:()=>({canManage:(scope:string)=>scope!=="accounting"||m.accounting})}));
+vi.mock("sonner",()=>({toast:{success:vi.fn(),error:vi.fn()}}));
+import { HRAdvances } from "@/components/hr/HRAdvances";
+let root:Root,host:HTMLDivElement;
+const find=(text:string)=>[...document.body.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text);
+async function render(){await act(async()=>root.render(createElement(HRAdvances)))}
+async function type(selector:string,value:string){await act(async()=>{const el=document.body.querySelector<HTMLTextAreaElement|HTMLInputElement>(selector)!;const proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,"value")!.set!.call(el,value);el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}))})}
+async function select(value:string){await act(async()=>{const el=document.body.querySelector<HTMLSelectElement>("#hr-funding-kind")!;el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}))})}
+beforeEach(()=>{vi.stubGlobal("React",React);(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;host=document.createElement("div");document.body.append(host);root=createRoot(host);m.rows=[{id:"advance",employeeId:"employee",status:"approved",amount:100000,currency:"IQD",requestDate:"2026-10-24",numberOfInstallments:1,totalPaid:0}];m.accounting=true;vi.clearAllMocks()});
+afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals()});
+describe("payroll advance funding workflow",()=>{
+ it("approval is separate from disbursement",async()=>{m.rows[0].status="pending";await render();await act(async()=>document.body.querySelector<HTMLButtonElement>('[aria-label="قبول السلفة"]')!.click());expect(m.approve).toHaveBeenCalledWith({id:"advance"});expect(m.disburse).not.toHaveBeenCalled();expect(find("توثيق الصرف")).toBeUndefined()});
+ it.each(["cash","bank_transfer"])("sends documented %s payment without opening fallback",async method=>{await render();await act(async()=>find("توثيق الصرف")!.click());await select(method);expect(find("تأكيد التوثيق")?.disabled).toBe(true);await type("#hr-funding-reference","VOUCHER-123");await act(async()=>find("تأكيد التوثيق")!.click());expect(m.disburse).toHaveBeenCalledWith({id:"advance",paymentMethod:method,reference:"VOUCHER-123"});expect(m.opening).not.toHaveBeenCalled()});
+ it("documents an opening delivery without calling new disbursement",async()=>{await render();await act(async()=>find("توثيق الصرف")!.click());await select("opening");await type("#hr-funding-reference","LEGACY-VOUCHER-123");await type("#hr-funding-date","2026-09-24");await act(async()=>find("تأكيد التوثيق")!.click());expect(m.opening).toHaveBeenCalledWith({id:"advance",reference:"LEGACY-VOUCHER-123",effectiveDate:"2026-09-24"});expect(m.disburse).not.toHaveBeenCalled()});
+ it("reverses once with reason and hides new funding on an already funded advance",async()=>{m.rows[0].funding={kind:"cash",reversedAt:null};await render();expect(find("توثيق الصرف")).toBeUndefined();await act(async()=>find("عكس الصرف")!.click());await type("#hr-funding-reversal-reason","إعادة مبلغ غير مستلم");await act(async()=>find("تأكيد العكس")!.click());expect(m.reverse).toHaveBeenCalledWith({id:"advance",reason:"إعادة مبلغ غير مستلم"})});
+ it("hides funding without accounting permission and reversal after recovery",async()=>{m.accounting=false;await render();expect(find("توثيق الصرف")).toBeUndefined();m.accounting=true;m.rows[0].funding={kind:"cash",reversedAt:null};m.rows[0].totalPaid=50000;await render();expect(find("عكس الصرف")).toBeUndefined()});
+});

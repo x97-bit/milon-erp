@@ -134,7 +134,7 @@ describe("Workspace v10 freestanding 3D icons, grouped workspace presentation", 
     expect(containsCode(launcher, 'disabled={isLoading || availableSections.length === 0}')).toBe(true);
     expect(launcher).toContain('className="launcher-result-count sr-only" aria-live="polite"');
     expect(containsCode(launcher, 'isLoading || category === "all" || availableSections.some')).toBe(true);
-    expect(containsCode(launcher, 'setCategory(effectiveCategory); setActiveSuggestion(-1)')).toBe(true);
+    expect(containsCode(launcher, 'setCategory(effectiveCategory); setActiveSuggestionHref(null)')).toBe(true);
   });
 
   it("uses three phone, four tablet and seven desktop tracks with a constrained logical toolbar while retaining shared planner defaults", () => {

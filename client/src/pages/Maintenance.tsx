@@ -1,29 +1,19 @@
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import { useV6GMaintenanceWorkflow } from "./v6GMaintenanceWorkflow";
+import { V6GMaintenanceAdvanced } from "./v6GMaintenanceAdvanced";
+import React, { lazy, Suspense } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Boxes, Smartphone, Wrench } from "lucide-react";
 import {
   CounterPage,
   CounterPageHeader,
-  CounterPanel,
   CounterToolbar,
 } from "@/components/counter/CounterPage";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import "@/styles/pearl-06-maintenance.css";
-import { useSearch } from "wouter";
 import ExternalMaintenanceTab from "./ExternalMaintenanceTab";
-import { MaintenanceLocalLeaveProvider, useMaintenanceLocalLeave } from "@/components/maintenance/MaintenanceLocalLeaveGuard";
+import { MaintenanceLocalLeaveProvider } from "@/components/maintenance/MaintenanceLocalLeaveGuard";
 
 const InternalMaintenanceTab = lazy(() => import("./InternalMaintenanceTab"));
-const MaintenanceAnalyticsPanel = lazy(() =>
-  import("@/components/maintenance/MaintenanceAnalyticsPanel").then(module => ({
-    default: module.MaintenanceAnalyticsPanel,
-  }))
-);
-const MaintenanceEnterprisePanel = lazy(() =>
-  import("@/components/maintenance/MaintenanceEnterprisePanel").then(
-    module => ({ default: module.MaintenanceEnterprisePanel })
-  )
-);
 const workspaces = [
   {
     value: "external",
@@ -38,40 +28,19 @@ const workspaces = [
     icon: Boxes,
   },
 ] as const;
-type Workspace = (typeof workspaces)[number]["value"];
 
 export default function Maintenance() {
   return <MaintenanceLocalLeaveProvider><MaintenanceWorkspace /></MaintenanceLocalLeaveProvider>;
 }
 
 function MaintenanceWorkspace() {
-  const localLeave = useMaintenanceLocalLeave();
   const { text } = useWorkspaceLanguage();
-  const query = useSearch();
-  const repairParams = new URLSearchParams(query);
-  const repairId = repairParams.get("id");
-  const fromClaim = repairParams.get("from") === "warranty-claim";
-  const claimId = repairParams.get("claim");
+  const { repairId, fromClaim, claimId, workspace, advanced, setAdvanced, toggleAdvanced, selectWorkspace } = useV6GMaintenanceWorkflow();
   const loading = (
     <p className="pearl-maintenance-loading milon-v8-state" role="status">
       {text("جاري تحميل القسم…", "Loading workspace…")}
     </p>
   );
-  const [workspace, setWorkspace] = useState<Workspace>(() => {
-    if (repairId !== null) return "external";
-    if (typeof window === "undefined") return "external";
-    return window.localStorage.getItem("milon-maintenance-workspace") ===
-      "internal"
-      ? "internal"
-      : "external";
-  });
-  const [advanced, setAdvanced] = useState<"analytics" | "enterprise" | null>(
-    null
-  );
-  useEffect(() => { if (repairId !== null) setWorkspace("external"); }, [repairId]);
-  useEffect(() => {
-    window.localStorage.setItem("milon-maintenance-workspace", workspace);
-  }, [workspace]);
   return (
     <div data-milon-page="Maintenance" className="milon-v8-page min-w-0">
       <CounterPage page="maintenance" className="pearl-maintenance pb-8">
@@ -124,9 +93,7 @@ function MaintenanceWorkspace() {
         <Tabs
           activationMode="manual"
           value={repairId !== null ? "external" : workspace}
-          onValueChange={value => {
-            if (repairId === null && value !== workspace && localLeave?.confirm()) setWorkspace(value as Workspace);
-          }}
+          onValueChange={selectWorkspace}
         >
           <CounterToolbar
             label={text(
@@ -164,66 +131,7 @@ function MaintenanceWorkspace() {
             </Suspense>
           </TabsContent>
         </Tabs>
-        <CounterPanel
-          title={text(
-            "التقارير والخدمات المتقدمة",
-            "Reports & advanced services"
-          )}
-          className="pearl-maintenance-advanced milon-v8-panel"
-        >
-          <details
-            className="group"
-            onToggle={event => {
-              if (!event.currentTarget.open) setAdvanced(null);
-            }}
-          >
-            <summary className="min-h-11 cursor-pointer py-2 font-semibold text-[var(--milon-ink)]">
-              {text(
-                "فتح أدوات التقارير والمؤسسات الاختيارية",
-                "Open optional reporting & enterprise tools"
-              )}
-            </summary>
-            <p className="mt-3 text-muted-foreground">
-              {text(
-                "تشمل هذه الأدوات التقارير والطابور الحالي والمواعيد والعقود؛ وهي اختيارية للاستلام والتسليم اليومي.",
-                "These tools include reports, the current queue, appointments and contracts; they are optional for daily reception and delivery."
-              )}
-            </p>
-            <div className="xm-torino-control-group mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  ["analytics", "تقرير الصيانة", "Maintenance report"],
-                  [
-                    "enterprise",
-                    "خدمة المؤسسات والعقود",
-                    "Enterprise services & contracts",
-                  ],
-                ] as const
-              ).map(([value, label, english]) => (
-                <button
-                  type="button"
-                  key={value}
-                  aria-pressed={advanced === value}
-                  className={`min-h-11 px-4 font-semibold ${advanced === value ? "counter-action-primary" : "counter-action-secondary"}`}
-                  onClick={() => setAdvanced(advanced === value ? null : value)}
-                >
-                  {text(label, english)}
-                </button>
-              ))}
-            </div>
-            <Suspense fallback={loading}>
-              {advanced === "analytics" ? (
-                <div className="mt-4">
-                  <MaintenanceAnalyticsPanel />
-                </div>
-              ) : advanced === "enterprise" ? (
-                <div className="mt-4">
-                  <MaintenanceEnterprisePanel />
-                </div>
-              ) : null}
-            </Suspense>
-          </details>
-        </CounterPanel>
+        <V6GMaintenanceAdvanced {...{ text, loading, advanced, toggleAdvanced }} closeAdvanced={() => setAdvanced(null)} />
       </CounterPage>
     </div>
   );

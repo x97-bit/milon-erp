@@ -21,7 +21,7 @@ vi.mock("./db", async () => ({
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.period }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal }));
 
 const { debtReliefProcedure } = await import("./debtRelief");
 const { router } = await import("./trpc");

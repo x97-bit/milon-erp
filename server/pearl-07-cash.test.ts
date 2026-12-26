@@ -270,18 +270,31 @@ describe("Pearl cash presentation preserves operational contracts", () => {
     expect(container.textContent).toContain("من صلاحية المسؤول فقط");
   });
 
-  it("keeps denomination IDs, whole-quantity input sanitation and accessible keyboard mode navigation", async () => {
+  it("keeps denomination IDs, rejects invalid quantities without stripping them, and supports valid counts and keyboard modes", async () => {
     const onChange = vi.fn();
-    await render(createElement(CashCountFields, { count: emptyCashCount(), idPrefix: "contract", onChange }));
+    function CountHarness() {
+      const [count, setCount] = React.useState(emptyCashCount());
+      return createElement(CashCountFields, { count, idPrefix: "contract", onChange: next => { onChange(next); setCount(next); } });
+    }
+    await render(createElement(CountHarness));
     expect(IQD_DENOMINATIONS.map(value => Boolean(container.querySelector(`#contract-note-${value}`)))).toEqual(
       IQD_DENOMINATIONS.map(() => true)
     );
     await type("contract-note-25000", "3x.5");
-    expect(onChange).toHaveBeenLastCalledWith({ ...emptyCashCount(), notes: { "25000": "35" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...emptyCashCount(), notes: { "25000": "3x.5" } });
+    expect(container.querySelector<HTMLInputElement>("#contract-note-25000")!.value).toBe("3x.5");
+    expect(container.querySelector("#contract-count-error")?.textContent).toContain("25,000");
+    expect(container.querySelector("#contract-note-25000")?.getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector(".pearl-cash-count-total")?.textContent).not.toContain("875,000");
+    await type("contract-note-25000", "٣");
+    expect(onChange).toHaveBeenLastCalledWith({ ...emptyCashCount(), notes: { "25000": "3" } });
+    expect(container.querySelector("#contract-count-error")).toBeNull();
+    expect(container.querySelector("#contract-note-25000")?.getAttribute("aria-invalid")).toBe("false");
+    expect(container.querySelector(".pearl-cash-count-total")?.textContent).toContain("75,000 IQD");
     const selected = container.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')!;
     expect(selected.tabIndex).toBe(0);
     await act(async () => selected.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
-    expect(onChange).toHaveBeenLastCalledWith({ ...emptyCashCount(), mode: "total" });
+    expect(onChange).toHaveBeenLastCalledWith({ ...emptyCashCount(), notes: { "25000": "3" }, mode: "total" });
     expect(document.activeElement?.getAttribute("data-count-mode")).toBe("total");
   });
 
@@ -302,8 +315,8 @@ describe("Pearl cash presentation preserves operational contracts", () => {
   it("never passes expected balance or session context into the counting component", () => {
     const source = readFileSync(path.resolve("client/src/components/cash/CashCountFields.tsx"), "utf8");
     expect(source).not.toMatch(/expectedIQD|expectedUSD|differenceIQD|differenceUSD|activeSession|openingGap/);
-    const page = readFileSync(path.resolve("client/src/pages/CashRegister.tsx"), "utf8");
-    const closeForm = page.slice(page.indexOf("open={showClose}"), page.indexOf("open={Boolean(closeResult)}"));
+    const closeForm = readFileSync(path.resolve("client/src/components/cash/CashCloseDialog.tsx"), "utf8");
+    expect(closeForm).toContain("open={showClose}");
     expect(closeForm).not.toMatch(/session\.expected|session\.openingBalance|differenceTone|openingGap/);
   });
 });

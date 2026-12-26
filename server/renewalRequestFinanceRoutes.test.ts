@@ -9,7 +9,7 @@ vi.mock("./auth", () => ({ verifyToken: () => mocks.token ? { userId: "agent-a",
   checkLoginRateLimit: vi.fn(), resetLoginRateLimit: vi.fn(), logAuditEvent: vi.fn(), getRealClientIp: vi.fn(), revokePrincipalSessions: vi.fn() }));
 vi.mock("./trpc", async () => {
   const { initTRPC } = await import("@trpc/server"); const t = initTRPC.context<any>().create();
-  return { router: t.router, middleware: t.middleware, publicProcedure: t.procedure, superAdminProcedure: t.procedure, clearPrincipalCache: vi.fn() };
+  return { router: t.router, middleware: t.middleware, publicProcedure: t.procedure, protectedProcedure: t.procedure, superAdminProcedure: t.procedure, clearPrincipalCache: vi.fn() };
 });
 vi.mock("./renewalRequestsService", () => ({ listForOperator: mocks.list, detailForOperator: mocks.detail, decideForOperator: mocks.decide }));
 vi.mock("./renewalRequestFinanceLegacyAgent", () => ({ renewUnmanagedAgentStore: mocks.legacy }));

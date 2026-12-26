@@ -14,6 +14,45 @@ import { SaleVoidDialog } from "@/components/SaleVoidDialog";
 import { VoidedSalesArchive } from "@/components/VoidedSalesArchive";
 import { WorkspaceLocaleProvider } from "@/contexts/WorkspaceLocale";
 import type { SalesEntry, SaleItem } from "@/types/sales";
+import { ReturnExchangeModal } from "@/components/ReturnExchangeModal";
+import { toast } from "sonner";
+
+const operations = vi.hoisted(() => ({
+  quote: undefined as any,
+  returnOptions: {} as any,
+  exchangeOptions: {} as any,
+  createReturn: vi.fn(),
+  createExchange: vi.fn(),
+  invalidate: vi.fn(),
+}));
+vi.mock("@/lib/trpc", () => ({ trpc: {
+  useUtils: () => ({
+    sales: { list: { invalidate: operations.invalidate } },
+    returns: { list: { invalidate: operations.invalidate } },
+    exchanges: { list: { invalidate: operations.invalidate } },
+    inventory: { list: { invalidate: operations.invalidate }, listReplacements: { invalidate: operations.invalidate } },
+  }),
+  returns: {
+    refundQuote: { useQuery: () => ({ data: operations.quote, isFetching: false, isError: false }) },
+    create: { useMutation: (options: any) => { operations.returnOptions = options; return { mutate: operations.createReturn, isPending: false }; } },
+  },
+  exchanges: { create: { useMutation: (options: any) => { operations.exchangeOptions = options; return { mutate: operations.createExchange, isPending: false }; } } },
+  inventory: { listReplacements: { useQuery: () => ({ data: { items: [{ id: "replacement-1", name: "Replacement" }], pagination: { totalPages: 1, hasNext: false, hasPrev: false } }, isFetching: false, isError: false }) } },
+} }));
+// Only the layout-dependent Select transport is replaced, not eligibility or mutations.
+vi.mock("@/components/ui/select", () => {
+  const Context = React.createContext<any>({});
+  return {
+    Select: ({ value, onValueChange, children }: any) => createElement(Context.Provider, { value: { value, onValueChange } }, children),
+    SelectContent: ({ children }: any) => createElement("div", null, children),
+    SelectTrigger: ({ children, id }: any) => createElement("div", { id }, children),
+    SelectValue: () => null,
+    SelectItem: ({ value, children }: any) => {
+      const context = React.useContext(Context);
+      return createElement("button", { type: "button", role: "option", "data-value": value, "aria-selected": context.value === value, onClick: () => context.onValueChange(value) }, children);
+    },
+  };
+});
 
 vi.mock("@/hooks/usePermissions", () => ({
   usePermissions: () => ({ permissions: { salesEdit: true } }),
@@ -87,6 +126,7 @@ beforeEach(() => {
   Element.prototype.hasPointerCapture ??= () => false;
   Element.prototype.setPointerCapture ??= () => undefined;
   Element.prototype.releasePointerCapture ??= () => undefined;
+  HTMLElement.prototype.scrollIntoView ??= () => undefined;
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -365,6 +405,67 @@ describe("Home v8 scoped UI contracts — DOM unit tests, not browser acceptance
     expect(amounts).toContain("20 USD");
     expect(container!.querySelector('[class*="line-clamp"]')).toBeNull();
   });
+  it.each(["return", "exchange"] as const)("%s requires a verified quote, preserves the complete payload and reuses the operation key after an error", async mode => {
+    operations.quote = undefined;
+    const close = vi.fn();
+    const success = vi.fn();
+    const modal = createElement(ReturnExchangeModal, { isOpen: true, onClose: close, sale: entry, item, itemIndex: 0, onSuccess: success });
+    await render(modal);
+    const button = (label: string) => {
+      const result = [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label);
+      expect(result, label).toBeDefined();
+      return result!;
+    };
+    const type = async (id: string, value: string) => {
+      const node = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement;
+      expect(node).not.toBeNull();
+      await act(async () => {
+        const proto = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(node, value);
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    if (mode === "exchange") {
+      await click(button("Exchange"));
+      await click(document.querySelector('button[role="option"][data-value="replacement-1"]')!);
+    }
+    await type("sale-return-reason", "Verified reason");
+    await type("sale-return-date", "2026-11-21");
+    const label = mode === "return" ? "Confirm return" : "Confirm exchange";
+    expect(button(label).disabled).toBe(true);
+    await click(button(label));
+    expect(operations.createReturn).not.toHaveBeenCalled();
+    expect(operations.createExchange).not.toHaveBeenCalled();
+    operations.quote = { maximumRefund: 120000, maximumPayout: 120000 };
+    await act(async () => root!.render(createElement(WorkspaceLocaleProvider, null, modal)));
+    expect(button(label).disabled).toBe(false);
+    const mutate = mode === "return" ? operations.createReturn : operations.createExchange;
+    await click(button(label));
+    expect(mutate).toHaveBeenCalledOnce();
+    const payload = mutate.mock.calls[0][0];
+    const requestId = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(payload).toEqual(mode === "return"
+      ? { requestId, saleId: entry.id, saleItemId: item.id, returnDate: "2026-11-21", reason: "Verified reason", refundAmountDinar: 0, refundAmountUSD: 0, quantity: 1, notes: "", status: "completed" }
+      : { requestId, saleId: entry.id, originalItemId: item.id, newInventoryId: "replacement-1", exchangeDate: "2026-11-21", reason: "Verified reason", priceDifferenceDinar: 0, priceDifferenceUSD: 0, notes: "", status: "completed" });
+    await click(button(label));
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+    const options = mode === "return" ? operations.returnOptions : operations.exchangeOptions;
+    await act(async () => options.onError(new Error("Synthetic rejection")));
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect((document.getElementById("sale-return-reason") as HTMLTextAreaElement).value).toBe("Verified reason");
+    await click(button(label));
+    expect(mutate).toHaveBeenCalledTimes(2);
+    expect(mutate.mock.calls[1][0]).toEqual(payload);
+    await act(async () => options.onSuccess());
+    expect(success).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledOnce();
+  });
   it("preserves return/exchange mutation fields and never announces deleteItem success before its unavailable result", () => {
     const source = readFileSync(
       resolve(process.cwd(), "client/src/components/ReturnExchangeModal.tsx"),
@@ -394,6 +495,7 @@ describe("Home v8 scoped UI contracts — DOM unit tests, not browser acceptance
     };
     visit(file);
     expect(payloads.createReturn).toEqual([
+      "requestId:operationRef.current.requestId",
       "saleId:sale.id",
       "saleItemId:saleItemId",
       "returnDate:date",
@@ -403,8 +505,12 @@ describe("Home v8 scoped UI contracts — DOM unit tests, not browser acceptance
       "quantity:returnQuantity",
       "notes",
       'status:"completed"',
+      // The optional bank selection is part of the live return contract;
+      // retain its capability gate rather than ignoring additional fields.
+      "...(bankEnabled&&refundBank?{bank:refundBank}:{})",
     ]);
     expect(payloads.createExchange).toEqual([
+      "requestId:operationRef.current.requestId",
       "saleId:sale.id",
       "originalItemId:saleItemId",
       "newInventoryId:selectedInventoryId",

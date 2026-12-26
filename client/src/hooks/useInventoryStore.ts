@@ -221,6 +221,7 @@ export function useInventoryStore(options?: {
     spareParts: 0,
     other: 0,
     totalCostDinar: 0,
+    purchaseValueDinar: 0,
     totalSaleValueDinar: 0,
   };
 

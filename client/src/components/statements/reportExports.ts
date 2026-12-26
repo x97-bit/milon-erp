@@ -1,6 +1,7 @@
 import type { Workbook } from "exceljs";
-import { formatReportMoney, reportDetailValue, reportDirection, reportLabels, reportScope, selectReport } from "./reportModel";
+import { formatReportMoney, reportDetailValue, reportDirection, reportLabels, reportScope, reportSummaryScope, selectReport } from "./reportModel";
 import type { ReportData, ReportLanguage, ReportOptions } from "./reportModel";
+import { englishStatementDate } from "./words";
 export type { ReportData, ReportLanguage, ReportOptions, ReportMode, Money } from "./reportModel";
 
 export function escapeReportHtml(value: unknown): string {
@@ -14,16 +15,16 @@ export function safeReportCsvCell(value: string | number | null): string {
 }
 function metadata(data: ReportData, lang: ReportLanguage, options: ReportOptions): (string | number | null)[][] {
   const l = reportLabels(lang), s = selectReport(data, options);
-  const cells: (string | number | null)[][] = [[data.title], [l.identity, data.identity], [l.period, data.period], [l.status, l[data.status]], [l.scope, reportScope(data, lang, options)], [l.summaryScope], [l.unchanged], ...data.warnings.map(w => [l.warnings, w]), ...s.summary.map(item => [l.summary, item.label, item.value]), ...(data.notes ?? []).map(n => [l.notes, n])];
+  const cells: (string | number | null)[][] = [[data.title], [l.identity, data.identity], [l.period, englishStatementDate(data.period)], [l.status, l[data.status]], [l.scope, reportScope(data, lang, options)], [reportSummaryScope(data, lang)], [l.unchanged], ...data.warnings.map(w => [l.warnings, w]), ...s.summary.map(item => [l.summary, item.label, item.value]), ...(data.notes ?? []).map(n => [l.notes, n])];
   // Comparison warnings remain visible even when comparison display is disabled.
   if (data.comparison) cells.push([l.comparisonScope], ...data.comparison.warnings.map(w => [l.warnings, data.comparison!.period, w]));
-  if (s.comparison) cells.push([l.comparison, s.comparison.period], [l.status, l[s.comparison.status]], ...s.comparisonSummary.map(item => [l.comparison, item.label, item.value]));
+  if (s.comparison) cells.push([l.comparison, englishStatementDate(s.comparison.period)], [l.status, l[s.comparison.status]], ...s.comparisonSummary.map(item => [l.comparison, item.label, item.value]));
   return cells;
 }
 function documentCells(data: ReportData, lang: ReportLanguage, options: ReportOptions, formatted = false) {
   const l = reportLabels(lang), s = selectReport(data, options);
   const finite = (value: number | null) => value === null || !Number.isFinite(value) ? l.unknown : value;
-  return s.documents.map(d => [d.id, l[d.kind], d.date, d.reference, d.description, formatted ? formatReportMoney(d.iqd, "IQD", lang) : finite(d.iqd), formatted ? formatReportMoney(d.usd, "USD", lang) : finite(d.usd)]);
+  return s.documents.map(d => [d.id, l[d.kind], englishStatementDate(d.date), d.reference, d.description, formatted ? formatReportMoney(d.iqd, "IQD", lang) : finite(d.iqd), formatted ? formatReportMoney(d.usd, "USD", lang) : finite(d.usd)]);
 }
 export function buildReportCsv(data: ReportData, lang: ReportLanguage, options: ReportOptions = {}): string {
   const l = reportLabels(lang), s = selectReport(data, options), cells = metadata(data, lang, options);
@@ -40,9 +41,9 @@ export function buildReportHtml(data: ReportData, lang: ReportLanguage, options:
   const summary = s.showSummary ? `<section><h2>${e(l.summary)}</h2>${table([l.label, l.value], s.summary.map(v => [v.label, v.value]))}</section>` : "";
   const transactions = s.showTransactions ? `<section><h2>${e(l.transactions)}</h2>${table(s.detailFields.map(field => l[field]), s.rows.map(row => s.detailFields.map(field => reportDetailValue(row, field, lang))))}</section>` : "";
   const documents = s.showDocuments ? `<section><h2>${e(l.documents)}</h2><p>${e(l.documentsScope)}</p>${s.documents.length ? table([l.id, l.type, l.date, l.reference, l.description, "IQD", "USD"], documentCells(data, lang, options, true)) : `<p>${e(l.noDocuments)}</p>`}</section>` : "";
-  const comparison = s.comparison ? `<section><h2>${e(l.comparison)}</h2><p>${e(s.comparison.period)}</p><p>${e(l.status)}: ${e(l[s.comparison.status])}</p><p>${e(l.comparisonScope)}</p>${s.showSummary ? table([l.label, l.value], s.comparisonSummary.map(v => [v.label, v.value])) : ""}</section>` : "";
+  const comparison = s.comparison ? `<section><h2>${e(l.comparison)}</h2><p>${e(englishStatementDate(s.comparison.period))}</p><p>${e(l.status)}: ${e(l[s.comparison.status])}</p><p>${e(l.comparisonScope)}</p>${s.showSummary ? table([l.label, l.value], s.comparisonSummary.map(v => [v.label, v.value])) : ""}</section>` : "";
   const comparisonWarnings = data.comparison ? list(`${l.comparison} · ${data.comparison.period} · ${l.warnings}`, data.comparison.warnings) : "";
-  return `<!doctype html><html lang="${lang}" dir="${reportDirection(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${e(data.title)}</title><style>@page{size:A4 landscape;margin:14mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#17243a;margin:24px;line-height:1.6}h1{font-size:26px;margin:0}h2{font-size:16px;margin:22px 0 8px}p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.identity{font-size:16px;color:#455569}.scope{padding:12px;border:1px solid #cad4df;background:#f5f7fa}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d4dce5;padding:8px;text-align:start;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}th{background:#eef2f7}thead{display:table-header-group}tr{break-inside:avoid}li{white-space:pre-wrap;overflow-wrap:anywhere}section{margin-top:16px}@media print{body{margin:0}h2{break-after:avoid}}</style></head><body><header><h1>${e(data.title)}</h1><p class="identity">${e(l.identity)}: ${e(data.identity)}</p><p><strong>${e(l.period)}:</strong> ${e(data.period)}</p><p><strong>${e(l.status)}:</strong> ${e(l[data.status])}</p></header><section class="scope"><p><strong>${e(l.scope)}:</strong> ${e(reportScope(data, lang, options))}</p><p>${e(l.summaryScope)}</p><p>${e(l.unchanged)}</p></section>${list(l.warnings, data.warnings)}${comparisonWarnings}${summary}${comparison}${transactions}${documents}${list(l.notes, data.notes ?? [])}</body></html>`;
+  return `<!doctype html><html lang="${lang}" dir="${reportDirection(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${e(data.title)}</title><style>@page{size:A4 landscape;margin:14mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#000;background:#fff;margin:24px;line-height:1.6}h1{font-size:26px;margin:0}h2{font-size:16px;margin:22px 0 8px}p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.identity{font-size:16px;color:#000}.scope{padding:12px;border:1px solid #cad4df;background:#f5f7fa}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #d4dce5;padding:8px;text-align:start;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap;font-variant-numeric:tabular-nums}th{background:#eef2f7}thead{display:table-header-group}tr{break-inside:avoid}li{white-space:pre-wrap;overflow-wrap:anywhere}section{margin-top:16px}@media print{body{margin:0}h2{break-after:avoid}}</style></head><body><header><h1>${e(data.title)}</h1><p class="identity">${e(l.identity)}: ${e(data.identity)}</p><p><strong>${e(l.period)}:</strong> ${e(englishStatementDate(data.period))}</p><p><strong>${e(l.status)}:</strong> ${e(l[data.status])}</p></header><section class="scope"><p><strong>${e(l.scope)}:</strong> ${e(reportScope(data, lang, options))}</p><p>${e(reportSummaryScope(data, lang))}</p><p>${e(l.unchanged)}</p></section>${list(l.warnings, data.warnings)}${comparisonWarnings}${summary}${comparison}${transactions}${documents}${list(l.notes, data.notes ?? [])}</body></html>`;
 }
 
 /** Returns a real ExcelJS workbook with literal values only, never formulas. */
@@ -81,9 +82,10 @@ export async function buildReportWorkbook(data: ReportData, lang: ReportLanguage
     sheet.columns.forEach((column, i) => { column.width = i === 2 || i === 4 ? 34 : 24; });
     sheet.eachRow((row, index) => {
       row.alignment = { vertical: "top", wrapText: true, readingOrder: lang === "en" ? "ltr" : "rtl" };
+      row.font = { color: { argb: "FF000000" } };
       if (index === (documents ? 2 : 1)) {
-        row.font = { bold: true, color: { argb: "FFFFFFFF" } };
-        row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF20344D" } };
+        row.font = { bold: true, color: { argb: "FF000000" } };
+        row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2F7" } };
       }
     });
   });

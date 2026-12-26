@@ -26,7 +26,7 @@ vi.mock("@/components/sales/pos/CustomerCard", () => ({ CustomerCard: (props: an
 
 const loadStatement = vi.fn((_input: { id: string }): unknown => undefined);
 function queryResult(path: string, input?: unknown) {
-  const data = path === "debts.searchPage" ? debtSearchFixturePage1218(debtRows, input) : path === "debts.stats" ? stats : path === "debts.getPayments" ? [] : undefined;
+  const data = path === "debts.searchPage" ? debtSearchFixturePage1218(debtRows, input) : path === "debts.stats" ? stats : path === "debts.getPayments" ? [] : path === "customerDirectory.workflowAvailability" ? { enabled: false, required: false } : undefined;
   return { data, error: null, isLoading: false, isFetching: false, refetch: vi.fn().mockResolvedValue({ data }) };
 }
 function createTrpcNode(path = ""): any {

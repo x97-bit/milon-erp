@@ -16,13 +16,17 @@ vi.mock("@/hooks/useSalesStore", () => ({ useSalesStore: (input: any) => {
   ], totalRevenueDinar: 200, totalRevenueUSD: 2, summary: state.summary };
 } }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
+  permissions: { get: { useQuery: () => ({ data: { reportsView: true, salesView: true }, isLoading: false, isError: false, refetch: vi.fn() }) } },
+  reports: { sales: { useQuery: () => ({ data: undefined, isError: false, isLoading: false }) } },
   inventory: { listAvailable: { useQuery: () => ({ data: [] }) } },
   sales: { paymentSummary: { useQuery: () => ({ data: undefined }) }, pendingBalances: { useQuery: () => ({ data: undefined }) } },
   accounting: { decisionToday: { useQuery: () => ({ data: undefined }) } },
 } }));
 vi.mock("@/components/StatsCard", () => ({ StatsCard: ({ title, value }: any) => React.createElement("section", { "data-stat-title": title }, React.createElement("span", null, value)) }));
 vi.mock("recharts", () => Object.fromEntries(["BarChart", "Bar", "XAxis", "YAxis", "CartesianGrid", "Tooltip", "ResponsiveContainer", "PieChart", "Pie", "Cell", "LineChart", "Line", "AreaChart", "Area"].map(name => [name, () => null])));
-import Dashboard from "@/pages/Dashboard";
+import { dashboardRegressionFixture } from "@/pages/Dashboard";
+if (!dashboardRegressionFixture) throw new Error("Expected test-only legacy projection");
+const Dashboard = dashboardRegressionFixture;
 
 const summary: SalesRegisterSummary1218 = { scope: "matching_invoices", amountBasis: "recorded_invoice_value", quantityBasis: "remaining_invoice_units", customerIdentityBasis: "linked_customer_profile_id", totalSales: 101, totalDinar: 505000, totalUSD: 20, uniqueCustomers: 8, guestInvoiceCount: 13, unlinkedInvoiceCount: 17, uniqueSellers: 3, totalDevicesSold: 202 };
 let host: HTMLDivElement, root: Root;

@@ -26,6 +26,10 @@ vi.mock("./customerProfileGate", () => ({ customerDirectoryEnabled: () => h.enab
 vi.mock("./customerWorkflow", () => ({ customerWorkflowEnabled: () => h.workflow }));
 vi.mock("./partyAccess", () => ({ requireParty: h.requireParty }));
 vi.mock("./db", async () => ({ schema: await import("../drizzle/schema"), db: {
+  transaction(run: (tx: unknown) => Promise<unknown>, options: unknown) {
+    expect(options).toEqual({ isolationLevel: "repeatable read" });
+    return run(this);
+  },
   execute: async (query: any) => {
     const { MySqlDialect } = await import("drizzle-orm/mysql-core");
     const rendered = new MySqlDialect().sqlToQuery(query); h.executed.push(rendered);
@@ -205,5 +209,38 @@ describe("partyBrowse caller authorization and shape", () => {
     expect(compile(none).sql).toContain("NULL AS iqd");
     h.requireParty.mockRejectedValue(new Error("schema unavailable"));
     await expect(caller().related({ key: "party:a" })).rejects.toThrow("schema unavailable");
+  });
+});
+
+describe('combined account directory', () => {
+  it('opts in only on the directory and saved lists, leaving source filters strict', () => {
+    for (const filter of ['all','favorites','recent']) {
+      const data = partyBrowseInput.parse({ ...input, filter, includeUnlinked:true, keys:['debt:X'] });
+      expect(compile(full,data).sql).not.toContain('b.review=0');
+      if (filter !== 'all') expect(compile(full,data).params).toContain('debt:X');
+    }
+    for (const filter of ['review','debt','archived','supplier'])
+      expect(partyBrowseInput.safeParse({...input,filter,includeUnlinked:true}).success).toBe(false);
+  });
+  it('counts the same combined rows and never selects balances by matching a single movement', () => {
+    const data={...input,includeUnlinked:true,q:'ZZDESC9'};
+    const page=compile(full,data), summary=compile(full,data,true);
+    expect(page.params.slice(0,-2)).toEqual(summary.params);
+    expect(summary.sql).toContain('COUNT(DISTINCT CASE WHEN b.review=1 THEN BINARY b.`key` END)');
+    for(const query of [page,summary]) {
+      expect(query.sql).toContain('IN (SELECT owner_key FROM debt_hits)');
+      expect(query.sql).toContain('`debts`.`description`');
+      expect(query.sql).toContain('dl.customer_id=dp.id');
+      expect(query.sql).not.toMatch(/JOIN debt_hits/);
+      expect(query.params).toContain('%zzdesc9%');
+    }
+  });
+  it.each(['debt','all'])('gates description, historical name and normalized phone on %s',filter=>{
+    const data={filter,q:'٠٧٧٠-۱۲۳'};
+    expect(compile(none,data).sql).not.toContain('`debts`');
+    const limited=compile({...none,debt:true},data);
+    expect(limited.sql).toContain('`debts`.`description`');
+    expect(limited.sql).not.toContain('customer_phone');
+    expect(compile(full,data).params).toContain('%0770123%');
   });
 });

@@ -11,6 +11,7 @@ import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 
 interface PurchaseRowActionsProps {
   name: string;
+  documentActions?: readonly { kind: string; label: string; onSelect: () => void }[];
   onActionOpen?: (opener: HTMLButtonElement) => void;
   canManage?: boolean;
   canSendToMaintenance: boolean;
@@ -28,6 +29,7 @@ interface PurchaseRowActionsProps {
 
 export function PurchaseRowActions({
   name,
+  documentActions = [],
   onActionOpen,
   canManage = false,
   canSendToMaintenance,
@@ -40,6 +42,7 @@ export function PurchaseRowActions({
   isCustomerPurchase = false,
 }: PurchaseRowActionsProps) {
   const { text, isRtl } = useWorkspaceLanguage();
+  const sourceActions = isCustomerPurchase ? [] : documentActions;
   const canDelete = canManage && canDeleteInput && !isCustomerPurchase;
   canSendToMaintenance = canManage && canSendToMaintenance;
   onVoid = canManage ? onVoid : undefined;
@@ -59,7 +62,7 @@ export function PurchaseRowActions({
         <Edit className="h-4 w-4" aria-hidden="true" />{" "}
         {text("تعديل السعر", "Edit price")}
       </Button>}
-      {(canSendToMaintenance || canDelete || onPrintReceipt || onVoid) && (
+      {(canSendToMaintenance || canDelete || onPrintReceipt || onVoid || sourceActions.length > 0) && (
         <DropdownMenu dir={isRtl ? "rtl" : "ltr"}>
           <DropdownMenuTrigger asChild>
             <Button
@@ -87,6 +90,11 @@ export function PurchaseRowActions({
                 {text("إرسال للصيانة", "Send to maintenance")}
               </DropdownMenuItem>
             )}
+            {sourceActions.map(action => (
+              <DropdownMenuItem key={action.kind} className="min-h-11 gap-2 rounded-lg" onSelect={action.onSelect}>
+                {action.label}
+              </DropdownMenuItem>
+            ))}
             {onPrintReceipt && (
               <DropdownMenuItem
                 onSelect={onPrintReceipt}

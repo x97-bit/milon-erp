@@ -21,9 +21,15 @@ describe("cash count (open/close the till)", () => {
     expect(cashCountTotals({ ...emptyCashCount("total"), totalIQD: "0" })).toMatchObject({ iqd: 0, touched: true, error: null });
   });
 
-  it("rejects fractional banknote counts, comma totals and bad dollar amounts", () => {
+  it("rejects fractional counts, malformed grouping and bad dollars without changing valid counts", () => {
     expect(cashCountTotals({ ...emptyCashCount(), notes: { "5000": "1.5" } }).error).toContain("5,000");
-    expect(cashCountTotals({ ...emptyCashCount("total"), totalIQD: "10,000" }).error).toContain("رقماً صحيحاً");
+    for (const totalIQD of ["10,00", "1,00,000", "10,000.5", "-10000", "10x000"]) {
+      expect(cashCountTotals({ ...emptyCashCount("total"), totalIQD }).error).toContain("رقماً صحيحاً");
+    }
+    for (const totalIQD of ["10000", "10,000", "١٠٬٠٠٠"]) {
+      expect(cashCountTotals({ ...emptyCashCount("total"), totalIQD })).toMatchObject({ iqd: 10_000, usd: 0, error: null, touched: true, breakdown: "" });
+    }
+    expect(cashCountTotals({ ...emptyCashCount(), notes: { "5000": "2" } })).toMatchObject({ iqd: 10_000, error: null, breakdown: "5,000×2" });
     expect(cashCountTotals({ ...emptyCashCount("total"), totalIQD: "1000", usd: "1.234" }).error).toContain("بالدولار");
     expect(cashCountTotals({ ...emptyCashCount("total"), totalIQD: "1000", usd: "12.5" })).toMatchObject({ iqd: 1000, usd: 12.5, error: null });
   });

@@ -39,7 +39,7 @@ vi.mock("./permissionMiddleware", async () => {
   };
 });
 
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: vi.fn(), addJournalEntry: vi.fn() }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 
 const { debtRouter } = await import("./debtRouter");

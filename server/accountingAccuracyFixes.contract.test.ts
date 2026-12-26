@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { cumulativeInvoiceShare, allocatedInvoiceRevenueSqlText } from "./invoiceRevenueMath";
 import { discountFactorFor } from "./discountFactor";
 import { loadHistoricalProducts, loadHistoricalProductTotals } from "./historicalProductReport";
+import { operatingCostsOutsideExpenses } from "./accountingFragments";
 
 const state = vi.hoisted(() => ({ execute: vi.fn() }));
 // Keep the real report builders and accounting fragments; only the I/O boundary
@@ -22,6 +24,7 @@ const salesRouter = read("server/salesRouter.ts");
 const returnsRouter = read("server/returnsRouter.ts");
 const cashRegister = read("server/cashRegisterRouter.ts");
 const fragments = read("server/accountingFragments.ts");
+const posting = read("server/financePostingService.ts");
 
 async function historicalQueries() {
   const input = { storeId: "synthetic-store", dateFrom: "2026-09-01", dateTo: "2026-09-30", productType: "phone", limit: 20 };
@@ -35,7 +38,7 @@ async function historicalQueries() {
 // Evaluate only the scalar arithmetic emitted by the real query builder, not
 // a hand-written twin of its discount formula. No database is loaded or used.
 function generatedLineRevenue(query: string, sale: { subtotalDinar: number | null; totalPriceDinar: number; discountAmount: number }, item: { price_dinar: number; quantity: number }) {
-  const match = query.match(/(si\.price_dinar \* [\s\S]*? \* si\.quantity) AS revenueDinar/);
+  const match = query.match(/(COALESCE\(si\.price_dinar, 0\) \* [\s\S]*? \* GREATEST\(COALESCE\(si\.quantity, 0\), 0\)) AS legacyRevenueDinar/);
   expect(match, "report must allocate invoice discounts to line revenue").not.toBeNull();
   const expression = match![1]
     .replace(/\bCASE WHEN\b/g, "")
@@ -45,7 +48,7 @@ function generatedLineRevenue(query: string, sale: { subtotalDinar: number | nul
     .replace(/\bEND\b/g, "");
   const coalesce = (...values: Array<number | null | undefined>) => values.find(value => value != null) ?? null;
   const nullif = (value: number | null, other: number) => value === other ? null : value;
-  return new Function("s", "si", "COALESCE", "NULLIF", `"use strict"; return ${expression};`)(sale, item, coalesce, nullif) as number;
+  return new Function("s", "si", "COALESCE", "NULLIF", "GREATEST", `"use strict"; return ${expression};`)(sale, item, coalesce, nullif, Math.max) as number;
 }
 
 /**
@@ -60,7 +63,9 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
     expect(fragments).toMatch(/exchanges\.status\} = 'completed'/);
     // Four aggregate reports share the item loader; saleProfit remains a direct query.
     const itemQuery = read("server/accountingItemCategoryQuery.ts");
-    expect(itemQuery).toMatch(/\.from\(sales\)\.leftJoin\(saleItems, and\([\s\S]*?eq\(saleItems\.saleId, sales\.id\), eq\(saleItems\.storeId, sales\.storeId\), saleItemNotExchangedOut\(\),[\s\S]*?\)\)\.where\(conditions\.invoices\)/);
+    expect(itemQuery).toContain('itemId: sql<string | null>`CASE WHEN ${saleItemNotExchangedOut()} THEN ${saleItems.id} ELSE NULL END`');
+    expect(itemQuery).toMatch(/\.from\(sales\)\.leftJoin\(saleItems, and\(\s*eq\(saleItems\.saleId, sales\.id\), eq\(saleItems\.storeId, sales\.storeId\),\s*\)\)\.where\(conditions\.invoices\)/);
+    expect(read("server/accountingItemCategories.ts")).toContain("rows.filter(row => row.itemId)");
     for (const [start, end] of [
       ["daily: protectedProcedure", "period: protectedProcedure"],
       ["period: protectedProcedure", "topItems:"],
@@ -83,9 +88,10 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
     expect(turnover).toContain('loadHistoricalProducts(reportInput, "profit")');
     expect(turnover).toContain("loadHistoricalProductTotals(reportInput)");
     for (const query of await historicalQueries()) {
-      expect(query.sql).toContain("s.id = si.sale_id AND s.store_id = si.store_id");
-      expect(query.sql).toContain("s.status = 'posted' AND NOT EXISTS (SELECT 1 FROM exchanges ex WHERE ex.originalItemId = si.id AND ex.store_id = si.store_id AND ex.status = 'completed')");
-      expect(query.params).toEqual(["synthetic-store", "phone", "2026-09-01", "2026-09-30", "synthetic-store", "phone", "2026-09-01", "2026-09-30", ...(query.sql.includes(" LIMIT ") ? [20] : [])]);
+      expect(query.sql).toContain("si.sale_id = s.id AND si.store_id = s.store_id");
+      expect(query.sql).toContain("si.store_id = ? AND NOT EXISTS (SELECT 1 FROM exchanges ex WHERE ex.originalItemId = si.id AND ex.store_id = si.store_id AND ex.status = 'completed')");
+      expect(query.sql).toContain("s.store_id = ? AND s.status = 'posted' AND s.saleDate >= ? AND s.saleDate <= ?");
+      expect(query.params).toEqual(["synthetic-store", "synthetic-store", "2026-09-01", "2026-09-30", "phone", "synthetic-store", "phone", "2026-09-01", "2026-09-30", ...(query.sql.includes(" LIMIT ") ? [20] : [])]);
       // Completed dated return facts reverse costs once, on their own date.
       expect(query.sql).toContain("UNION ALL");
       expect(query.sql).toContain("-si.purchase_cost_dinar * r.quantity AS costDinar");
@@ -105,7 +111,10 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
   });
 
   it("2. cash postings are refused when the register is closed", () => {
-    expect(cashRegister).toContain("export async function requireCashTransaction(");
+    expect(cashRegister).toMatch(/export \{[^}]*requireCashTransaction[^}]*\} from "\.\/financePostingService"/);
+    expect(posting).toContain("export async function requireCashTransaction(");
+    expect(posting).toContain("return addCashTransaction(params);");
+    expect(posting).toMatch(/if \(!session\) \{\s*throw new TRPCError\(\{ code: "PRECONDITION_FAILED", message: params.closedMessage \|\| CASH_REGISTER_CLOSED_MESSAGE \}\)/);
     for (const [file, source] of [
       ["accountingRouter", accounting],
       ["salesRouter", salesRouter],
@@ -145,7 +154,7 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
 
   it("6. the invoice discount is allocated to item revenue and profit", async () => {
     expect(fragments).toContain("export function saleDiscountFactor()");
-    expect(count(accounting, "saleDiscountFactor()") + count(accounting, "discountFactorFor(")).toBeGreaterThanOrEqual(1);
+    expect(accounting).toContain("cumulativeInvoiceShare(position + gross(item), total, base) - cumulativeInvoiceShare(position, total, base)");
     const cases = [
       { subtotalDinar: 100000, totalPriceDinar: 90000, discountAmount: 10000, revenue: 90000, profit: 20000 },
       { subtotalDinar: 0, totalPriceDinar: 90000, discountAmount: 10000, revenue: 90000, profit: 20000 },
@@ -159,11 +168,16 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
     ];
     for (const query of await historicalQueries()) {
       expect(query.sql).toContain("ROUND(SUM(e.revenueDinar - e.costDinar))");
-      expect(query.sql).toContain("si.purchase_cost_dinar * si.quantity AS costDinar");
+      expect(query.sql).toContain("COALESCE(si.purchase_cost_dinar, 0) * GREATEST(COALESCE(si.quantity, 0), 0) AS costDinar");
       expect(query.sql).toContain("-r.refundAmountDinar AS revenueDinar");
       expect(query.sql).toContain("-r.refundAmountUSD AS revenueUSD");
       for (const sale of cases) {
+        expect(query.sql).toContain(allocatedInvoiceRevenueSqlText() + " AS allocatedRevenueDinar");
+        expect(query.sql).toContain("a.allocatedRevenueDinar AS revenueDinar");
+        expect(query.sql).toContain("ORDER BY BINARY itemId ROWS UNBOUNDED PRECEDING");
         const revenues = items.map(item => generatedLineRevenue(query.sql, sale, item));
+        const first = cumulativeInvoiceShare(60000, sale.totalPriceDinar, 100000);
+        expect([first, sale.totalPriceDinar - first]).toEqual(revenues);
         // The emitted SQL and accounting's pure JS helper must agree per line,
         // and both must reconcile to the known net invoice revenue/profit.
         for (const [index, item] of items.entries()) {
@@ -187,20 +201,55 @@ describe("accounting accuracy fixes 1-9 (source contracts)", () => {
     expect(accounting).toContain("const periodEndExclusive = businessDayEndUtcExclusive(dateTo);");
   });
 
-  it("8. HR payroll and warranty refunds/replacements reduce net profit in all four reports", () => {
+  it("8. HR payroll and warranty refunds/replacements reduce net profit in all four reports", async () => {
     expect(count(accounting, "await operatingCostsOutsideExpenses(")).toBe(4);
-    expect(fragments).toContain('eq(hrPayroll.status, "paid")');
+    expect(fragments).toContain(".from(payrollCostSource(storeId, from, to))");
     expect(fragments).toContain('inArray(warrantyClaims.resolution, ["refunded", "replaced"])');
+    const queries: any[] = [];
+    const results = [
+      [{ currency: "IQD", total: "90000", count: "1" }, { currency: "USD", total: "12.35", count: "1" }],
+      [{ resolution: "refunded", refunds: "5000", cost: "0", count: "1" }, { resolution: "replaced", refunds: "0", cost: "7000", count: "2" }],
+    ];
+    const executor = { select: vi.fn(() => {
+      const query: any = {};
+      const rows = results.shift()!;
+      const chain: any = {
+        from: (source: any) => { query.source = source; return chain; },
+        where: (where: any) => { query.where = where; return chain; },
+        groupBy: () => Promise.resolve(rows),
+      };
+      queries.push(query);
+      return chain;
+    }) };
+    const costs = await operatingCostsOutsideExpenses("synthetic-store", "2026-09-01", "2026-09-30", executor as any);
+    expect(executor.select).toHaveBeenCalledTimes(2);
+    expect(costs).toEqual({ payrollIQD: 90000, payrollUSD: 12.35, payrollCount: 2, warrantyRefunds: 5000, warrantyReplacementCost: 7000, warrantyCount: 3, totalIQD: 102000 });
+    const payroll = new MySqlDialect().sqlToQuery(queries[0].source);
+    // New dated costs and reversals coexist with a read-only PAID legacy fallback;
+    // the fallback must exclude payroll already represented by a payment event.
+    expect(payroll.sql).toContain("UNION ALL");
+    expect(payroll.sql).toContain("`hr_payroll`.`status` = 'paid'");
+    expect(payroll.sql).toContain("NOT EXISTS");
+    expect(payroll.sql).toContain("'payment'");
+    expect(payroll.sql).toContain("ELSE -1 END AS event_count");
+    expect(payroll.params).toContain("synthetic-store");
+    expect(payroll.params).toContain("2026-09-01");
+    expect(payroll.params).toContain("2026-09-30");
+    const warranty = new MySqlDialect().sqlToQuery(queries[1].where);
+    expect(warranty.params).toEqual(["synthetic-store", "resolved", "closed", "refunded", "replaced", "2026-09-01", "2026-09-30"]);
     // Closing a claim keeps the resolution date the cost was recognised on.
-    expect(read("server/warrantyRouter.ts")).toContain('if (input.status === "closed" && !existing.resolvedDate) updates.resolvedDate = businessDate();');
+    const warrantyRouter = read("server/warrantyRouter.ts");
+    expect(warrantyRouter).toMatch(/const nextStatus = nextDecision === "rejected" \? "closed" : input\.status;/);
+    expect(warrantyRouter).toMatch(/if \(nextStatus === "closed" && !existing\.resolvedDate\) \{\s*updates\.resolvedDate = businessDate\(\);/);
   });
 
   it("9. journal numbers come from a row-locked per-store counter with a unique guard", () => {
     const schemaSource = read("drizzle/schema.ts");
     expect(schemaSource).toContain('uniqueIndex("journal_store_seq_unique").on(table.storeId, table.sequenceNumber)');
     expect(schemaSource).toContain('export const journalSequences = mysqlTable("journal_sequences", {');
-    expect(cashRegister).toContain("ON DUPLICATE KEY UPDATE last_sequence = last_sequence + 1");
-    expect(cashRegister).not.toMatch(/MAX\(\$\{schema\.journalEntries\.sequenceNumber\}\), 0\)` \}\)[\s\S]{0,80}sequenceNumber: /);
+    expect(cashRegister).toMatch(/export \{[^}]*reserveJournalSequence[^}]*\} from "\.\/financePostingService"/);
+    expect(posting).toContain("ON DUPLICATE KEY UPDATE last_sequence = last_sequence + 1");
+    expect(posting).not.toMatch(/MAX\(\$\{schema\.journalEntries\.sequenceNumber\}\), 0\)` \}\)[\s\S]{0,80}sequenceNumber: /);
 
     const migration = read("drizzle/migrations/0061_fantastic_wind_dancer.sql");
     const create = migration.indexOf("CREATE TABLE IF NOT EXISTS `journal_sequences`");

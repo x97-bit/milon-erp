@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { getTableColumns } from "drizzle-orm";
 import { PARTY_BACKUP_TABLES } from "./backupPartyDirectory";
 
+
+
 const mockUsersTable = {
   id: { name: "id" },
   openId: { name: "openId" },
@@ -39,6 +41,7 @@ vi.mock("./db", () => ({
 }));
 vi.mock("drizzle-orm/mysql2", () => ({ drizzle: mockDrizzle }));
 
+const { fullCatalogFixture, fixturePhysicalColumns } = await import("./backupFullCatalogFixture");
 const { BACKUP_USER_EXPORT_COLUMNS, redactBackupUserCredentials } = await import("./backupRouter");
 const { RESTORE_DRILL_MAX_AGE_MS, TABLES_TO_BACKUP, assessRestoreDrillHealth, collectConsistentBackupSnapshot } = await import("./scheduledBackup");
 
@@ -70,20 +73,7 @@ describe("backup operations remediation", () => {
   it("collects every scheduled table from one read-only consistent snapshot", async () => {
     mockConnection.query.mockReset().mockImplementation(async (statement: string) =>
       statement.includes("information_schema.tables") ? [Object.keys(TABLES_TO_BACKUP).map(name => ({name})), []] :
-      statement.includes("information_schema.columns") ? [[
-        { tableName: "store_customers", columnName: "id" },
-        { tableName: "sales", columnName: "customer_profile_id" },
-        { tableName: "debts", columnName: "customer_profile_id" },
-        { tableName: "loyalty_customers", columnName: "customer_profile_id" },
-        { tableName: "points_transactions", columnName: "customer_profile_id" },
-        { tableName: "customer_guest_sales", columnName: "store_id" },
-        { tableName: "customer_guest_sales", columnName: "sale_id" },
-        { tableName: "customer_contract_links", columnName: "store_id" },
-        { tableName: "customer_contract_links", columnName: "installment_id" },
-        { tableName: "customer_contract_links", columnName: "customer_profile_id" },
-        ...Object.entries(PARTY_BACKUP_TABLES).flatMap(([tableName, table]) =>
-          Object.values(getTableColumns(table)).map(column => ({ tableName, columnName: column.name }))),
-      ], []] : [[], []]);
+      statement.includes("information_schema.columns") ? [fixturePhysicalColumns(Object.fromEntries(Object.keys(TABLES_TO_BACKUP).map(name => [name, { rows: [] }]))).concat(["sales", "debts", "loyalty_customers", "points_transactions"].map(tableName => ({ tableName, columnName: "customer_profile_id", nullable: "YES" }))), []] : [[], []]);
     mockConnection.commit.mockReset().mockResolvedValue(undefined);
     mockConnection.rollback.mockReset().mockResolvedValue(undefined);
     mockConnection.release.mockReset();
@@ -103,6 +93,8 @@ describe("backup operations remediation", () => {
       [TABLES_TO_BACKUP.loyalty_customers, [{ id: 1, ...owned }]],
       [TABLES_TO_BACKUP.points_transactions, [{ id: 1, invoiceId: "sale-snapshot", ...owned }]],
     ]);
+    const complete = fullCatalogFixture(Object.fromEntries([...fixtures].map(([table, rows]) => [Object.keys(TABLES_TO_BACKUP).find(name => TABLES_TO_BACKUP[name] === table)!, { rows: rows as any[] }])));
+    for (const [name, table] of Object.entries(complete) as any[]) fixtures.set(TABLES_TO_BACKUP[name], table.rows);
     mockSnapshotFrom.mockReset().mockImplementation(async (table: unknown) => fixtures.get(table) ?? []);
     mockDrizzle.mockReset().mockReturnValue({ select: () => ({ from: mockSnapshotFrom }) });
 

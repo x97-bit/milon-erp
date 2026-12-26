@@ -1,3 +1,5 @@
+import { CurrentSupplierAdvance, SupplierAdvanceScope } from "@/components/purchases/CurrentSupplierAdvance";
+import { Link, useSearch } from "wouter";
 import { useDisplayLocale } from "@/lib/displayCopy";
 /* Supplier directory — Pearl Precision. Existing store and form contracts preserved. */
 import { useState, useMemo, useRef } from "react";
@@ -67,7 +69,8 @@ export default function Suppliers() {
   const [submitting, setSubmitting] = useState(false);
   const busy = Boolean(isSaving || submitting);
   const formOpenerRef = useRef<HTMLButtonElement | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
+  const routeSearch = useSearch();
+  const [searchQuery, setSearchQuery] = useState(() => new URLSearchParams(routeSearch).get("search") || "");
   const [showForm, setShowForm] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -77,19 +80,20 @@ export default function Suppliers() {
     email: "",
     address: "",
     notes: "",
+    preferredCurrency: "USD",
   });
 
   const initialForm = editingSupplier ? {
     name: editingSupplier.name, phone: editingSupplier.phone || "", email: editingSupplier.email || "",
-    address: editingSupplier.address || "", notes: editingSupplier.notes || "",
-  } : { name: "", phone: "", email: "", address: "", notes: "" };
+    address: editingSupplier.address || "", notes: editingSupplier.notes || "", preferredCurrency: editingSupplier.preferredCurrency || "USD",
+  } : { name: "", phone: "", email: "", address: "", notes: "", preferredCurrency: "USD" };
   const formDirty = showForm && Object.entries(initialForm).some(([key, value]) => (formData[key as keyof NewSupplier] || "") !== value);
   const leaveMessage = text("تجاهل بيانات المورد غير المحفوظة؟", "Discard unsaved supplier details?");
   useWorkspaceLeaveGuard(formDirty, leaveMessage);
 
   const filteredSuppliers = useMemo(() => {
     if (!searchQuery.trim()) return suppliers;
-    const query = searchQuery.toLowerCase();
+    const query = searchQuery.trim().toLowerCase();
     return suppliers.filter(
       s =>
         s.name.toLowerCase().includes(query) ||
@@ -101,7 +105,7 @@ export default function Suppliers() {
 
   const supplierToDelete = suppliers.find(supplier => supplier.id === deleteId);
   const resetForm = () => {
-    setFormData({ name: "", phone: "", email: "", address: "", notes: "" });
+    setFormData({ name: "", phone: "", email: "", address: "", notes: "", preferredCurrency: "USD" });
     setEditingSupplier(null);
     setShowForm(false);
   };
@@ -113,7 +117,7 @@ export default function Suppliers() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supplierGrantRef.current || !canShowSuppliers || busy || supplierSaveRef.current) return;
-    if (!formData.name.trim() || !(formData.phone || "").trim()) {
+    if (!formData.name.trim()) {
       toast.error(
         text("يرجى ملء الحقول المطلوبة", "Please complete the required fields")
       );
@@ -136,10 +140,11 @@ export default function Suppliers() {
     if (!supplierGrantRef.current || !canShowSuppliers) return;
     setFormData({
       name: supplier.name,
-      phone: supplier.phone,
+      phone: supplier.phone || "",
       email: supplier.email || "",
       address: supplier.address || "",
       notes: supplier.notes || "",
+      preferredCurrency: supplier.preferredCurrency || "USD",
     });
     setEditingSupplier(supplier);
     setShowForm(true);
@@ -161,8 +166,14 @@ export default function Suppliers() {
         });
     }
   };
-  const supplierActions = (supplier: Supplier) => canManageSuppliers && (
+  const supplierActions = (supplier: Supplier) => (
     <div className="pearl05-directory-actions shrink-0">
+      {permissions.purchasesView === true && <>
+        <Link href={`/purchases/account-statement?supplierId=${encodeURIComponent(supplier.id)}&returnSearch=${encodeURIComponent(searchQuery)}`} className="counter-action-secondary">{text("كشف الحساب", "Statement")}</Link>
+        <Link href={`/purchases?supplierId=${encodeURIComponent(supplier.id)}&returnSearch=${encodeURIComponent(searchQuery)}`} className="counter-action-secondary">{text("مشتريات المورد", "Supplier purchases")}</Link>
+      </>}
+      {canManageSuppliers && <>
+
       <Button
         variant="ghost"
         size="icon"
@@ -192,6 +203,7 @@ export default function Suppliers() {
       >
         <Trash2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
       </Button>
+      </>}
     </div>
   );
   const supplierContact = (supplier: Supplier) => (
@@ -212,7 +224,7 @@ export default function Suppliers() {
   );
 
   return (
-    <>
+    <SupplierAdvanceScope>
       <div
         data-milon-page="Suppliers"
         data-launcher-page-pending={(isLoading || isFetching) || undefined}
@@ -360,6 +372,7 @@ export default function Suppliers() {
                         {supplierActions(supplier)}
                       </div>
                       {supplierContact(supplier)}
+                      <CurrentSupplierAdvance supplierId={supplier.id} />
                       {supplier.address && (
                         <p className="pearl05-contact-address">
                           <MapPin
@@ -409,6 +422,7 @@ export default function Suppliers() {
                             <strong className="break-words">
                               <bdi dir="auto">{supplier.name}</bdi>
                             </strong>
+                            <CurrentSupplierAdvance supplierId={supplier.id} />
                           </td>
                           <td>{supplierContact(supplier)}</td>
                           <td>
@@ -508,9 +522,14 @@ export default function Suppliers() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="pearl05-supplier-currency">{text("عملة التعامل", "Preferred currency")}</Label>
+                <select id="pearl05-supplier-currency" value={formData.preferredCurrency || "USD"} onChange={event => setFormData({ ...formData, preferredCurrency: event.target.value as "USD" | "IQD" })}>
+                  <option value="USD">USD</option><option value="IQD">IQD</option>
+                </select>
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="pearl05-supplier-phone">
-                  {text("رقم الهاتف", "Phone number")}{" "}
-                  <span className="pearl05-danger">*</span>
+                  {text("رقم الهاتف (اختياري)", "Phone number (optional)")}
                 </Label>
                 <Input
                   id="pearl05-supplier-phone"
@@ -523,7 +542,6 @@ export default function Suppliers() {
                   }
                   placeholder={text("أدخل رقم الهاتف", "Enter phone number")}
                   dir="ltr"
-                  required
                 />
               </div>
               <div className="space-y-2">
@@ -642,6 +660,6 @@ export default function Suppliers() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </SupplierAdvanceScope>
   );
 }

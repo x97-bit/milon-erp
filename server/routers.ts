@@ -1,8 +1,19 @@
+import { v2ledgerRouter } from "./v2ledgerRouter";
+import { v2bankRouter } from "./v2bankRouter";
+import { v2preturnRouter } from "./v2preturnRouter";
+import { v2freightRouter } from "./v2freightRouter";
+import { v2advancesRouter } from "./v2advancesRouter";
+import { v2partyRouter } from "./v2partyRouter";
+import { v2stockRouter } from "./v2stockRouter";
+import { v2Enabled, v2Features } from "./v2Gate";
+import { requirePermission } from "./permissionMiddleware";
+import { operationRouter } from "./operationRouter";
+import { unifiedRouter } from "./unifiedRouter";
 import { partyDirectoryRouter } from "./partyDirectory";
 import { partyBrowseRouter } from "./partyBrowse";
 import { directStatementsRouter } from "./directStatements";
 import { partyVouchersRouter } from "./partyVouchers";
-import { router, publicProcedure } from "./trpc";
+import { router, publicProcedure, protectedProcedure } from "./trpc";
 import { z } from "zod";
 
 // ============ EXTRACTED DOMAIN ROUTERS ============
@@ -45,9 +56,20 @@ import { maintenanceAnalyticsRouter } from "./maintenanceAnalyticsRouter";
 import { maintenanceEnterpriseRouter } from "./maintenanceEnterpriseRouter";
 import { renewalRequestsRouter } from "./renewalRequestsRouter";
 import { platformDelegationRouter } from "./platformDelegationRouter";
+import { businessFreshnessRouter } from "./businessFreshnessRouter";
 
 // ============ APP ROUTER (Aggregator) ============
 export const appRouter = router({
+  v2Capabilities: protectedProcedure.use(requirePermission('accountingView')).query(({ctx}) =>
+    v2Features.filter(name=>v2Enabled(ctx.user.storeId,name))),
+  v2ledger: v2ledgerRouter,
+  v2bank: v2bankRouter,
+  v2preturn: v2preturnRouter,
+  v2freight: v2freightRouter,
+  v2advances: v2advancesRouter,
+  v2party: v2partyRouter,
+  v2stock: v2stockRouter,
+
   // System health check - must remain public for deployment healthcheck probes
   // Returns minimal info only (no version, no timestamp, no internal details)
   system: router({
@@ -56,6 +78,8 @@ export const appRouter = router({
     }),
   }),
 
+  operations: operationRouter,
+  freshness: businessFreshnessRouter,
   // Core business
   sales: salesRouter,
   customerDirectory: customerDirectoryRouter,
@@ -97,6 +121,7 @@ export const appRouter = router({
   accessories: accessoriesRouter,
   accounting: accountingRouter,
   statementDirectory: statementDirectoryRouter,
+  unified: unifiedRouter,
   partyDirectory: partyDirectoryRouter,
   partyBrowse: partyBrowseRouter,
   directStatements: directStatementsRouter,

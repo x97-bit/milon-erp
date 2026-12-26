@@ -11,13 +11,13 @@ import * as dialog from "@radix-ui/react-dialog";
 const state = vi.hoisted(() => ({
   locale: "en", search: "", grants: new Set<string>(), navigate: vi.fn(), mutate: vi.fn(),
   inputs: [] as Array<{ input: any; options: any }>, data: {} as any,
-  error: false, fetching: false,
+  error: false, fetching: false, unified: false,
   settings: { stars: [] as string[], recent: [] as string[], list: false },
 }));
 const trpc = {
   useUtils: () => ({ partyDirectory: { preferences: { setData: vi.fn() } }, partyBrowse: { invalidate: vi.fn() } }),
   partyDirectory: {
-    preferences: { useQuery: () => ({ data: { version: 0, settings: state.settings }, refetch: vi.fn(), isError: false }) },
+    preferences: { useQuery: () => ({ data: { version: 0, settings: state.settings, unified: {enabled:state.unified,write:false} }, refetch: vi.fn(), isError: false }) },
     savePreferences: { useMutation: () => ({ mutateAsync: state.mutate }) },
   },
   partyBrowse: { list: { useQuery: (input: any, options: any) => {
@@ -30,9 +30,13 @@ const trpc = {
 const modules: Record<string, unknown> = {
   react: React, "lucide-react": icons, "@radix-ui/react-dialog": dialog,
   "@/contexts/WorkspaceLocale": { useWorkspaceLanguage: () => ({ locale: state.locale }) },
-  "@/hooks/usePermissions": { usePermissions: () => ({ canView: (key: string) => state.grants.has(key) }) },
+  "@/hooks/usePermissions": { usePermissions: () => ({ permissions:{accountingManage:state.grants.has("accountingManage")}, canView: (key: string) => state.grants.has(key) }) },
   wouter: { useSearch: () => state.search, useLocation: () => ["/account-statements", state.navigate] },
-  "./PartyPanel": { PartyPanel: () => null }, "./PartyEditor": { NewParty: () => null },
+  "./GlobalPartySelector": { GlobalPartySelector: () => null, partyUrl: (id: string) => `/account-statements?unified=${id}` },
+  "./UnifiedReview": { UnifiedReview: () => null },
+  "./UnifiedEditor": { UnifiedEditor: () => null },
+  "./UnifiedReportView": { UnifiedReportView: () => null },
+  "./PartyPanel": { PartyPanel: ({ onOpenStatement }: any) => createElement("button", { "data-account-statement": "", onClick: onOpenStatement }, "Comprehensive account statement") }, "./PartyEditor": { NewParty: () => null },
   "./DirectStatement": { DirectStatement: () => null }, "./hub.css": {}, "./party.css": {},
   "./words": { words: (lang: string) => (ar: string, en: string, ckb: string) => lang === "ckb" ? ckb : lang === "en" ? en : ar },
   "@/lib/trpc": { trpc },
@@ -51,16 +55,20 @@ let container: HTMLDivElement;
 const render = () => act(async () => root.render(createElement(Hub)));
 const filter = (name: string) => container.querySelector<HTMLButtonElement>(`button[data-filter="${name}"]`)!;
 async function click(name: string) {
+  const details = container.querySelector<HTMLDetailsElement>("details.sh-filters")!;
+  await act(async () => details.querySelector("summary")!.click());
+  expect(details.open).toBe(true);
   await act(async () => filter(name).click());
+  expect(details.open).toBe(false);
   await render();
 }
 const query = () => state.inputs.at(-1)!;
 
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  state.locale = "en"; state.search = ""; state.error = false; state.fetching = false;
+  state.locale = "en"; state.search = ""; state.error = false; state.fetching = false; state.unified=false;
   state.grants = new Set(["debts", "installments", "maintenance"]); state.inputs = [];
-  state.data = { items: [], total: 2, more: false, unlinkedCount: 5 };
+  state.data = { items: [], total: 7, more: false, unlinkedCount: 5 };
   state.settings = { stars: [], recent: [], list: false };
   state.navigate.mockReset().mockImplementation((path: string) => { state.search = path.split("?")[1] ?? ""; });
   state.mutate.mockReset(); localStorage.clear(); sessionStorage.clear();
@@ -69,11 +77,11 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
 describe("auditmod3 Hub review and count units", () => {
-  it("labels All as active non-review cards and adds a separate count to the existing Review control", async () => {
+  it("includes unlinked cards in All and labels the subset on a single Review control", async () => {
     await render();
-    expect(query().input).toEqual({ filter: "all", q: "", offset: 0, keys: undefined });
-    expect(container.querySelector(".sh-search b")?.textContent).toBe("2");
-    expect(container.textContent).toContain("Active cards excluding review records");
+    expect(query().input).toEqual({ filter: "all", q: "", offset: 0, keys: undefined, includeUnlinked:true });
+    expect(container.querySelector(".sh-search b")?.textContent).toBe("7");
+    expect(container.textContent).toContain("Cards including unlinked records");
     expect(container.textContent).toContain("Distinct unlinked cards: 5");
     expect(filter("review").textContent).toBe("Review · 5");
     expect(container.querySelectorAll('[data-filter="review"]')).toHaveLength(1);
@@ -152,13 +160,86 @@ describe("auditmod3 Hub review and count units", () => {
   });
 
   it.each([
-    ["ar", "بطاقات نشطة دون سجلات المراجعة", "بطاقات غير مرتبطة مميزة: 5", "rtl"],
-    ["ckb", "کارتە چالاکەکان بەبێ تۆمارەکانی پێداچوونەوە", "کارتە جیاوازە نەبەستراوەکان: 5", "rtl"],
-    ["en", "Active cards excluding review records", "Distinct unlinked cards: 5", "ltr"],
+    ["ar", "بطاقات تشمل غير المرتبط", "بطاقات غير مرتبطة مميزة: 5", "rtl"],
+    ["ckb", "کارتەکان لەگەڵ تۆمارە نەبەستراوەکان", "کارتە جیاوازە نەبەستراوەکان: 5", "rtl"],
+    ["en", "Cards including unlinked records", "Distinct unlinked cards: 5", "ltr"],
   ])("preserves %s copy and direction", async (locale, description, count, direction) => {
     state.locale = locale; await render();
     expect(container.querySelector(".sh-root")?.getAttribute("dir")).toBe(direction);
     expect(container.textContent).toContain(description);
     expect(container.textContent).toContain(count);
+  });
+});
+
+describe('Cross-view decision states', () => {
+  it('does not announce a stale empty result when a refresh is outstanding', async () => {
+    state.data = {items:[],total:0,unlinkedCount:0}; state.fetching=true; await render();
+    expect(container.querySelector('.sh-search b')?.textContent).toBe('…');
+    expect(container.querySelector('.sh-blank')).toBeNull();
+    state.fetching=false; await render();
+    expect(container.querySelector('.sh-search b')?.textContent).toBe('0');
+    expect(container.querySelector('.sh-blank')).not.toBeNull();
+  });
+  it('provides an action for review-only matches and does not mislabel them as missing', async () => {
+    state.data={items:[],total:0,more:false,unlinkedCount:3}; await render();
+    const search=container.querySelector('input')!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'Case-A');search.dispatchEvent(new Event('input',{bubbles:true}));});
+    await act(async()=>{await new Promise(r=>setTimeout(r,250));});
+    expect(container.textContent).not.toContain('No matching accounts');
+    const btn=container.querySelector<HTMLButtonElement>('[data-open-review]')!;
+    expect(btn).toBeTruthy(); await act(async()=>btn.click()); await render();
+    expect(query().input).toMatchObject({filter:'review',q:'Case-A',offset:0});
+    expect(state.mutate).not.toHaveBeenCalled();
+  });
+  it('never invents a supplier balance or passes a long internal key off as a public code', async () => {
+    const code='ABCD9876ZXCV12345';
+    state.data={items:[{key:`supplier:${code}`,kind:'supplier',code,name:'Lab',iqd:null,usd:null,metric:'none'}, {key:'delivery:B',kind:'delivery',code:'B',name:'Paid',iqd:0,usd:0,metric:'pending'}],total:2,unlinkedCount:0};await render();
+    const c=container.querySelector('[data-kind="supplier"]')!;
+    expect(c.querySelector('.sh-identity')?.textContent).not.toContain(code);
+    expect(c.querySelector('.sh-amount')?.textContent).toContain('Balance not shown here');
+    expect(container.querySelector('[data-kind="delivery"] .sh-amount')?.textContent).toContain('0 IQD');
+  });
+  it('clears a scoped review without changing the search or promotions',async()=>{
+    state.search='tab=review&reviewKind=debt'; await render();
+    const btn=container.querySelector<HTMLButtonElement>('[data-review-all]')!;expect(btn).toBeTruthy();
+    await act(async()=>btn.click());await render();expect(query().input.filter).toBe('review'); expect(query().input).not.toHaveProperty('reviewKind'); expect(state.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe('one account directory',()=>{
+  it('renders an unlinked USD zero once without sending the user elsewhere and clears stale entries',async()=>{
+    state.data={items:[{key:'debt:Z',kind:'debt',code:'Z',name:'USD example',review:true,iqd:0,usd:0,debtCurrency:'USD',metric:'payable'}],total:1,unlinkedCount:1};
+    await render();
+    expect(container.querySelector('details.sh-filters')?.hasAttribute('open')).toBe(false);
+    expect(container.querySelectorAll('.sh-card')).toHaveLength(1);
+    expect(container.querySelector('.pc-unlinked')?.textContent).toContain('Not linked');
+    expect(container.querySelector('.sh-amount')?.textContent).toBe('Payable0.00 USD');
+    expect(container.querySelector('[data-open-review]')).toBeNull();
+    expect(container.querySelector('[data-filter="all"]')).toBeNull();
+    state.fetching=true;await render();expect(container.querySelector('.sh-card')).toBeNull();
+    expect(state.mutate).not.toHaveBeenCalled();
+  });
+  it('keeps the role, page, text, and selected key, never a phone or name in the URL',async()=>{
+    state.unified=true;state.search='tab=suppliers';state.grants=new Set(['suppliers','purchases','sales','accountingManage']);
+    state.data={items:[{key:'party:Alpha',kind:'party',code:'A-1',name:'Alpha',roles:['customer','supplier','delivery'],iqd:null,usd:null,metric:'none'}],total:49,more:true};
+    state.mutate.mockImplementation(async ({settings})=>({settings,version:1}));
+    await render();const input=container.querySelector('input')!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'07700000000');input.dispatchEvent(new Event('input',{bubbles:true}));});
+    await act(async()=>{await new Promise(r=>setTimeout(r,250));});
+    const next=[...container.querySelectorAll('button')].find(b=>b.textContent==='Next')!;
+    await act(async()=>next.click());expect(query().input.offset).toBe(48);
+    expect(container.querySelector('.sh-id')?.textContent).toBe('Customer · Supplier · Delivery');
+    await act(async()=>container.querySelector<HTMLButtonElement>('.sh-pick')!.click());await render();
+    expect(state.search).toBe('tab=suppliers');expect(query().options.enabled).toBe(true);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Person or company profile');
+    await act(async()=>document.querySelector<HTMLButtonElement>('[data-account-statement]')!.click());await render();
+    expect(state.search).toBe('tab=suppliers&unified=Alpha');expect(query().options.enabled).toBe(false);
+    expect(container.querySelector('[data-manage-account]')).not.toBeNull();
+    expect(container.querySelector('[data-directory-back]')?.textContent).toBe('Back to profile');
+    await act(async()=>container.querySelector<HTMLButtonElement>('[data-directory-back]')!.click());await render();
+    expect(query().input).toMatchObject({filter:'supplier',offset:48,q:'07700000000'});
+    expect(state.search).toBe('tab=suppliers');expect(container.querySelector('.sh-card')?.getAttribute('data-active')).toBe('true');
+    expect(state.mutate).toHaveBeenCalledTimes(1);
+    expect(state.mutate.mock.calls[0][0].settings.recent).toEqual(['party:Alpha']);
   });
 });

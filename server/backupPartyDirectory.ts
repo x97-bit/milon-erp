@@ -1,7 +1,9 @@
+import { validateV2PartySnapshot } from "./v2partySnapshot";
 import { getTableColumns, sql } from "drizzle-orm";
 import { xmParties, xmPartyLinks, xmPartyEvents, xmPartyPrefs, xmPartyDocs } from "../drizzle/partyDirectory";
 import { partyVouchers } from "../drizzle/partyVouchers";
 import { cashRegisterSessions, cashRegisterTransactions, journalEntries, journalSequences } from "../drizzle/schema";
+import { partyRoles } from "../shared/unified";
 
 export const PARTY_DIRECTORY_BACKUP_TABLES = {
   xm_parties: xmParties,
@@ -19,6 +21,18 @@ type Column = { tableName: string; columnName: string };
 type Row = Record<string, unknown>;
 type Data = Record<string, { rows: unknown[] }>;
 const objectRow = (value: unknown): value is Row => !!value && typeof value === "object" && !Array.isArray(value);
+const contactColumns = { email: { name: "email", dataType: "string", length: 254, notNull: false },
+  secondaryPhone: { name: "secondary_phone", dataType: "string", length: 32, notNull: false } };
+/** The backup collector must use physical metadata, never the runtime feature flag. */
+export function partyBackupColumns(table: unknown, columns: readonly Column[]) {
+  if (table !== xmParties || !columns.some(c => c.tableName === "xm_parties" && c.columnName === "email")) return undefined;
+  return { ...getTableColumns(xmParties), email: sql<string | null>`email`.as("email"),
+    secondaryPhone: sql<string | null>`secondary_phone`.as("secondaryPhone") };
+}
+/** Mapping for raw restore planners; does not mutate the legacy Drizzle model. */
+export function partyRestoreColumns(table: unknown) {
+  return table === xmParties ? { ...getTableColumns(xmParties), ...contactColumns } : undefined;
+}
 const identifier = (value: unknown, max = 64): value is string => typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value && !/[\s\u0000-\u001f\u007f]/u.test(value);
 const scoped = (...values: unknown[]) => JSON.stringify(values);
 const minor = (value: unknown, currency: unknown): bigint => {
@@ -42,6 +56,10 @@ export function assessPartyBackupShape(tableNames: readonly string[], columns: r
   };
   const directory = assess(PARTY_DIRECTORY_BACKUP_TABLES, directoryEnabled);
   const vouchers = assess(PARTY_VOUCHER_BACKUP_TABLES, vouchersEnabled);
+  const contacts = columns.filter(c => c.tableName === "xm_parties" && ["email", "secondary_phone"].includes(c.columnName));
+  if (contacts.length && !["email", "secondary_phone"].every(name => contacts.some(c => c.columnName === name))) {
+    throw new Error("Party contact schema is incomplete; refusing partial evidence");
+  }
   if (vouchers && !directory) throw new Error("Party voucher schema requires complete party directory evidence");
   return { directory, vouchers };
 }
@@ -60,7 +78,8 @@ export async function readPartyBackupShape(executor: { execute: (query: any) => 
 }
 
 function completeRow(row: unknown, table: any): Row {
-  const columns = getTableColumns(table) as Record<string, any>;
+  const hasContacts = table === xmParties && objectRow(row) && Object.keys(contactColumns).some(key => Object.hasOwn(row, key));
+  const columns = { ...getTableColumns(table), ...(hasContacts ? contactColumns : {}) } as Record<string, any>;
   if (!objectRow(row) || Object.keys(row).length !== Object.keys(columns).length || Object.keys(columns).some(key => !Object.hasOwn(row, key))) {
     throw new Error("Party snapshot must preserve every evidence column");
   }
@@ -145,17 +164,18 @@ export function validatePartySnapshot(data: Data): void {
         claim(`${name}:id`, [row.id]);
       }
       if (name === "xm_parties") {
-        if (!identifier(row.code, 40) || !identifier(row.kind, 16) || !/^[a-f0-9]{64}$/.test(String(row.requestHash)) || !/^[a-f0-9]{64}$/.test(String(row.payloadHash))) {
+        if (!identifier(row.code, 40) || !["person", "company"].includes(String(row.kind)) || !/^[a-f0-9]{64}$/.test(String(row.requestHash)) || !/^[a-f0-9]{64}$/.test(String(row.payloadHash))) {
           throw new Error("Invalid party identity or idempotency evidence in backup");
         }
         claim(`${name}:code`, [row.storeId, row.code]); claim(`${name}:request`, [row.storeId, row.requestHash]);
       }
       if (name === "xm_party_links") {
-        if (!identifier(row.partyId) || sources.party.get(row.partyId)?.storeId !== row.storeId || !identifier(row.role, 20)) {
+        if (!identifier(row.partyId) || sources.party.get(row.partyId)?.storeId !== row.storeId || !partyRoles.some(role => role === row.role)) {
           throw new Error("Invalid or cross-store party link owner in backup");
         }
         resolve(row.sourceKey, row.storeId, false);
         if (typeof row.sourceKey !== "string" || row.sourceKey.split(":")[0] !== row.role) throw new Error("Party link role/source mismatch in backup");
+        if (row.role === "delivery" && sources.party.get(row.partyId)?.kind !== "company") throw new Error("Party delivery link requires a company in backup");
         claim(`${name}:source`, [row.storeId, row.sourceKey]); claim(`${name}:role`, [row.storeId, row.partyId, row.role]);
       }
       if (Object.hasOwn(row, "partyKey")) resolve(row.partyKey, row.storeId);
@@ -166,13 +186,18 @@ export function validatePartySnapshot(data: Data): void {
       }
     }
   }
+  validateV2PartySnapshot(data);
   if (!vouchers) return;
   const financeTables = { cash_register_sessions: cashRegisterSessions, cash_register_transactions: cashRegisterTransactions, journal_entries: journalEntries, journal_sequences: journalSequences };
   if (!Object.keys(financeTables).every(name => Object.hasOwn(data, name))) throw new Error("Party vouchers require complete cash and journal companion evidence");
   const sessions = owners("cash_register_sessions"), cash = owners("cash_register_transactions"), journals = owners("journal_entries"), voucherRows = owners("xm_party_vouchers");
+  const advanceRows = Object.hasOwn(data, 'xm_v2_party_vouchers') ? owners('xm_v2_party_vouchers') : new Map<string,Row>();
+  for (const [id, v] of advanceRows) {
+    if (voucherRows.has(id) || !actorInStore(v.userId,v.storeId) || sessions.get(String(v.sessionId))?.storeId !== v.storeId) throw new Error('Invalid or ambiguous advance voucher ownership');
+  }
   for (const raw of financeRefs) {
     const row = raw as Row;
-    if (!identifier(row.referenceId) || voucherRows.get(row.referenceId)?.storeId !== row.storeId) throw new Error("Missing or cross-store party voucher referenced by cash/journal evidence");
+    if (!identifier(row.referenceId) || (voucherRows.get(row.referenceId) ?? advanceRows.get(row.referenceId))?.storeId !== row.storeId) throw new Error("Missing or cross-store party voucher referenced by cash/journal evidence");
   }
   const sequences = new Map<unknown, Row>();
   for (const raw of data.journal_sequences.rows) {
@@ -191,6 +216,12 @@ export function validatePartySnapshot(data: Data): void {
     return index;
   }
   const cashIndex = evidenceIndex(cash), journalIndex = evidenceIndex(journals);
+  for (const [id,v] of advanceRows) {
+    const ref = JSON.stringify([v.storeId,id,'party_voucher']);
+    const reversal = JSON.stringify([v.storeId,id,'party_voucher_reversal']);
+    if (cashIndex.has(reversal) || journalIndex.has(reversal)) throw new Error('Unexpected advance voucher reversal');
+    if (cashIndex.get(ref)!==1 || journalIndex.get(ref)!==1 || cash.get(String(v.cashTransactionId))?.userId!==v.userId || journals.get(String(v.journalEntryId))?.userId!==v.userId || !sequences.has(v.storeId) || Number(sequences.get(v.storeId)?.lastSequence)<Number(v.journalSequence)) throw new Error('Invalid advance voucher companion evidence');
+  }
   for (const raw of data.xm_party_vouchers.rows) {
     const row = raw as Row;
     for (const key of ["sessionId", "cashTransactionId", "journalEntryId"]) if (!identifier(row[key])) throw new Error("Invalid party voucher finance reference in backup");
@@ -234,6 +265,11 @@ export function validatePartyRestoreTarget(data: Data, columns: readonly Column[
   const shape = assessPartyBackupShape(columns.map(column => column.tableName), columns);
   if (Object.keys(PARTY_DIRECTORY_BACKUP_TABLES).some(name => shape.directory !== Object.hasOwn(data, name)) || shape.vouchers !== Object.hasOwn(data, "xm_party_vouchers")) {
     throw new Error("Restore target and snapshot must match the party schema; refusing omitted evidence or mixed generations");
+  }
+  const contactsInstalled = columns.some(c => c.tableName === "xm_parties" && c.columnName === "email");
+  if ((data.xm_parties?.rows || []).some(row => !objectRow(row) ||
+      Object.keys(contactColumns).some(key => Object.hasOwn(row, key) !== contactsInstalled))) {
+    throw new Error("Restore target and snapshot must match the party contact schema");
   }
   validatePartySnapshot(data);
 }

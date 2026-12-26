@@ -46,7 +46,7 @@ vi.mock("./customerSaleIdentity", () => ({ assertCustomerProfileWritable: vi.fn(
 vi.mock("./storeFinanceLock", () => ({ lockStoreFinance: h.finance }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn() }));
 vi.mock("./operationalAttribution", () => ({ resolveOperationalAttribution: async () => ({ userId: "owner", employeeId: null }) }));
-vi.mock("./cashRegisterRouter", () => ({ requireCashTransaction: h.cash, addJournalEntry: h.journal }));
+vi.mock("./financePostingService", () => ({ requireCashTransaction: h.cash, addJournalEntry: h.journal }));
 vi.mock("./maintenanceWorkflow", () => ({ appendMaintenanceEvent: vi.fn(), assertMaintenanceTransition: vi.fn() }));
 vi.mock("./debtAccountLedger", () => ({
   createReceivableDebtAccountWithIncrease: h.create, appendDebtIncrease: h.increase,

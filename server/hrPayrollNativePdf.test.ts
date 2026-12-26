@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import { buildHRPayrollAttendancePdfDocument } from "../client/src/utils/hrPayrollAttendanceReportExports";
 
 // Issued after the complete 1–31 October synthetic reporting period.
@@ -123,6 +124,17 @@ describe("native HR payroll PDF", () => {
     // A legacy one-entry-per-evidence layout would have created 31 extra appendix pages.
     expect(document.getNumberOfPages()).toBe(5);
     expect(document.internal.getCurrentPageInfo().pageNumber).toBe(document.getNumberOfPages());
+  });
+  it("exports compensation before recovery, recovered advance and net in searchable PDF text", async () => {
+    const report = reportWithDays(1);
+    Object.assign(report.employees[0].payroll, { base: 300000, deductions: 0, advances: 100000, net: 200000 });
+    report.totalsByCurrency[0].net = 200000;
+    const document = await buildHRPayrollAttendancePdfDocument(report, null);
+    const text = spawnSync("pdftotext", ["-f", "1", "-l", "1", "-layout", "-", "-"], { input: Buffer.from(document.output("arraybuffer")), encoding: "utf8" });
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain("300,000");
+    expect(text.stdout).toContain("100,000");
+    expect(text.stdout).toContain("200,000");
   });
 
   it.each(["policyVersion", "historical", "review"])("rejects an explanation missing the required %s semantics", async (field) => {

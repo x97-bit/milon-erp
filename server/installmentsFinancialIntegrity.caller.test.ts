@@ -73,7 +73,7 @@ vi.mock("drizzle-orm", () => ({
   or: vi.fn(),
   count: vi.fn(),
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: mocks.cash,
   addJournalEntry: mocks.journal,
   requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; },

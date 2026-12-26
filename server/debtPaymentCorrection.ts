@@ -9,7 +9,7 @@ import { sanitizeInput } from "./schemas";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { assertDebtProfileSelection } from "./customerSaleIdentity";
-import { addCashTransaction, addJournalEntry } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry } from "./financePostingService";
 import { businessDate } from "../shared/businessDate";
 import { isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
 import { debtPaymentMoneyType } from "../shared/debtDirection";

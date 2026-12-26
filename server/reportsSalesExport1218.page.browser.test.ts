@@ -66,7 +66,7 @@ describe("sales export 1218 actual page buttons", () => {
     await render();
     expect(state.requests).toHaveLength(0);
     expect(state.screenInputs.at(-1)).toEqual({ startDate: "2026-12-01", endDate: "2026-12-18" });
-    expect(container?.querySelectorAll(".reports-hub-table tbody tr").length).toBe(200);
+    expect(container?.querySelectorAll('table[aria-label="الفواتير"] tbody tr').length).toBe(200);
     await click(format);
     expect(state.downloads).toHaveLength(1);
     const { doc, filename } = state.downloads[0];
@@ -77,7 +77,7 @@ describe("sales export 1218 actual page buttons", () => {
     expect(state.requests.every((r) => r.startDate === "2026-12-01" && r.endDate === "2026-12-18")).toBe(true);
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
-    expect(container?.querySelectorAll(".reports-hub-table tbody tr").length).toBe(200);
+    expect(container?.querySelectorAll('table[aria-label="الفواتير"] tbody tr').length).toBe(200);
   });
   it.each(["page", "verify", "render", "after-render"])("%s failure saves no partial file, announces no success and releases the lock", async (failure) => {
     state.failure = failure;

@@ -8,7 +8,7 @@ describe("maintenance technician queue UI contract", () => {
   const internalPage = readFileSync(resolve(process.cwd(), "client/src/pages/InternalMaintenanceTab.tsx"), "utf8");
   const purchasesPage = readFileSync(resolve(process.cwd(), "client/src/pages/SupplierPurchases.tsx"), "utf8");
   const router = readFileSync(resolve(process.cwd(), "server/maintenanceRouter.ts"), "utf8");
-  const shell = readFileSync(resolve(process.cwd(), "client/src/pages/Maintenance.tsx"), "utf8");
+  const shell = readFileSync(resolve(process.cwd(), "client/src/pages/Maintenance.tsx"), "utf8") + readFileSync(resolve(process.cwd(), "client/src/hooks/v4containerMaintenanceScope.ts"), "utf8");
   const workspaceUi = readFileSync(resolve(process.cwd(), "client/src/components/maintenance/MaintenanceWorkspaceUi.tsx"), "utf8");
 
   it("uses active HR technicians and queue priorities instead of a free technician-name input", () => {

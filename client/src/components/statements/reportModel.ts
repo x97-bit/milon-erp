@@ -1,3 +1,5 @@
+import { englishStatementDate } from "./words";
+
 export type Money = "IQD" | "USD";
 export type ReportLanguage = "ar" | "en" | "ckb";
 export interface ReportData {
@@ -9,6 +11,7 @@ export interface ReportData {
   summary: { label: string; value: string }[];
   rows: { date: string; type: string; description: string; reference: string; currency: Money; amount: number; balance: number | null }[];
   documents?: { id: string; kind: "sale" | "return" | "maintenance"; date: string; reference: string; description: string; iqd: number | null; usd: number | null }[];
+  balanceScope?: "period-and-current";
   notes?: string[];
   comparison?: { period: string; status: ReportData["status"]; warnings: string[]; summary: ReportData["summary"] };
 }
@@ -29,6 +32,8 @@ const en = {
   currency: "Currency", type: "Type", all: "All", allTypes: "All types", filtered: "Filtered rows",
   unfiltered: "All supplied rows", summaryScope: "Summary covers the supplied period; filters do not recalculate it.",
   unchanged: "Balances are supplied values, not recalculated. Positive amounts increase; negative amounts decrease.",
+  periodClosing: "Period closing", currentBalance: "Current balance",
+  balanceScope: "Period closing is the supplied balance at the end of the selected period. Current balance covers all dates, including movements after that period. Filters do not recalculate either balance; currencies remain separate.",
   documentsScope: "Reference documents are unfiltered, read-only and excluded from all totals.",
   preview: "Preview only · last 3 rows at most. Open the full report to view or export all rows.",
   warnings: "Warnings", notes: "Notes", transactions: "Transactions", documents: "Reference documents",
@@ -54,6 +59,8 @@ const ar: Labels = {
   currency: "العملة", type: "النوع", all: "الكل", allTypes: "كل الأنواع", filtered: "صفوف مفلترة",
   unfiltered: "كل الصفوف الموردة", summaryScope: "الملخص يغطي الفترة الموردة؛ الفلاتر لا تعيد حسابه.",
   unchanged: "الأرصدة قيم موردة ولا يعاد حسابها. المبالغ الموجبة زيادة والسالبة نقصان.",
+  periodClosing: "إقفال الفترة", currentBalance: "الرصيد الحالي",
+  balanceScope: "إقفال الفترة هو الرصيد المورّد عند نهاية الفترة المحددة. الرصيد الحالي يشمل كل التواريخ، بما فيها الحركات اللاحقة للفترة. المرشحات لا تعيد حساب أي منهما؛ العملات تبقى منفصلة.",
   documentsScope: "المستندات المرجعية غير مفلترة، للقراءة فقط ولا تدخل في أي إجمالي.",
   preview: "معاينة فقط · آخر ٣ صفوف كحد أقصى. افتح التقرير الكامل لعرض أو تصدير كل الصفوف.",
   warnings: "تحذيرات", notes: "ملاحظات", transactions: "الحركات", documents: "المستندات المرجعية",
@@ -78,6 +85,8 @@ const ckb: Labels = {
   currency: "دراو", type: "جۆر", all: "هەموو", allTypes: "هەموو جۆرەکان", filtered: "ڕیزە پاڵاوتراوەکان",
   unfiltered: "هەموو ڕیزە دابینکراوەکان", summaryScope: "پوختە بۆ ماوەی دابینکراوە؛ پاڵاوتن دووبارە حیسابی ناکات.",
   unchanged: "باڵانسەکان بەهای دابینکراون و دووبارە حیساب ناکرێن. بڕی ئەرێنی زیادکردنە و نەرێنی کەمکردنە.",
+  periodClosing: "داخستنی ماوە", currentBalance: "باڵانسی ئێستا",
+  balanceScope: "داخستنی ماوە باڵانسی دابینکراوی کۆتایی ماوەی دیاریکراوە. باڵانسی ئێستا هەموو بەروارەکان دەگرێتەوە، تەنانەت جووڵەکانی دوای ماوەکە. پاڵاوتن دووبارە حیسابیان ناکات؛ دراوەکان جیاوازن.",
   documentsScope: "بەڵگە سەرچاوەکان نەپالێوتراون، تەنها بۆ خوێندنەوەن و ناچنە هیچ کۆیەکەوە.",
   preview: "تەنها پێشبینین · زۆرترین ٣ ڕیزی کۆتایی. بۆ بینین یان هەناردەی هەموو ڕیزەکان ڕاپۆرتی تەواو بکەرەوە.",
   warnings: "ئاگادارکردنەوەکان", notes: "تێبینیەکان", transactions: "مامەڵەکان", documents: "بەڵگە سەرچاوەکان",
@@ -100,9 +109,13 @@ export function reportLabels(lang: ReportLanguage): Labels { return { en, ar, ck
 export function reportDirection(lang: ReportLanguage): "rtl" | "ltr" { return lang === "en" ? "ltr" : "rtl"; }
 export function formatReportMoney(value: number | null, currency: Money, lang: ReportLanguage, signed = false): string {
   if (value === null || !Number.isFinite(value)) return reportLabels(lang).unknown;
-  const locale = lang === "ar" ? "ar-IQ" : lang === "ckb" ? "ckb-IQ" : "en-US";
+  const locale = "en-US";
   const number = new Intl.NumberFormat(locale, { minimumFractionDigits: currency === "USD" ? 2 : 0, maximumFractionDigits: currency === "USD" ? 2 : 0, signDisplay: signed ? "exceptZero" : "auto" }).format(value);
   return `${number} ${currency}`;
+}
+export function reportSummaryScope(data: ReportData, lang: ReportLanguage): string {
+  const l = reportLabels(lang);
+  return data.balanceScope === "period-and-current" ? l.balanceScope : l.summaryScope;
 }
 /** Preserves source order and supplied balances. Never aggregates or mutates input. */
 export function selectReport(data: ReportData, options: ReportOptions = {}) {
@@ -128,6 +141,7 @@ export function reportScope(data: ReportData, lang: ReportLanguage, options: Rep
 
 export function reportDocumentKey(doc: { kind: ReportDocumentKind; id: string }): string { return `${doc.kind}:${doc.id}`; }
 export function reportDetailValue(row: ReportData["rows"][number], field: ReportDetailField, lang: ReportLanguage, formatted = true): string | number {
+  if (field === "date") return englishStatementDate(row.date);
   if (field !== "amount" && field !== "balance") return row[field];
   const value = row[field];
   return formatted ? formatReportMoney(value, row.currency, lang, field === "amount") : value === null || !Number.isFinite(value) ? reportLabels(lang).unknown : value;

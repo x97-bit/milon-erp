@@ -1,4 +1,5 @@
-import { checkedJson, historicBytes, releaseUi } from './fixtures/rc2/releaseProof';
+import { workspaceV8Rc2Input as rc2Input, workspaceV8ReleaseUi as releaseUi, workspaceV8Sources, workspaceV8Edits, assertWorkspaceV8Source } from './fixtures/rc2/workspaceV8Proof';
+import { checkedJson, historicBytes } from './fixtures/rc2/releaseProof';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -51,9 +52,97 @@ function replaceExact(rows: Call[], actual: Call, expected: Call[]) {
 }
 const STAFF_ACCOUNTS_FILE = 'client/src/components/hr/workspace/HRStaffAccountsPanel.tsx';
 const STAFF_ACCOUNTS_ACCESS_FILE = 'client/src/components/hr/workspace/hrStaffAccountsAccess.tsx';
+// Retain exact multiset checks across the extraction. These moved sources are
+// also digest-bound by the reversible V4 proof; no path discovered at runtime.
+function includeV4Calls(filename: string, calls: Call[]) {
+  const moved:Record<string,string[]> = {
+    'client/src/components/SalesForm.tsx':['hooks/v4containerPosDraft.ts','hooks/v4containerSaleForm.ts','hooks/v4containerSaleSubmission.ts'],
+    'client/src/pages/Inventory.tsx':['hooks/v4containerInventorySubmission.ts','hooks/v4containerInventoryImport.ts','components/v4containerInventoryMaintenance.tsx'],
+    'client/src/pages/SupplierPurchases.tsx':['hooks/v5containerPurchaseSubmission.ts'],
+    'client/src/pages/Maintenance.tsx':['hooks/v4containerMaintenanceScope.ts'],
+    'client/src/pages/Accounting.tsx':['hooks/v4containerAccountingScope.ts','pages/v6GAccountingWorkflow.ts'],
+  };
+  for (const part of moved[filename] || []) {
+    const path = 'client/src/'+part;
+    calls.push(...protectedCalls(readFileSync(resolve(process.cwd(),path),'utf8'),path));
+  }
+  // V5: project only exact, reviewed bank field additions on the verified live sources.
+  // Neither a changed condition nor an extra protected call can be discarded.
+  function peel(expression:string, fields:string[], count:number) {
+    const matches = calls.filter(c=>c.expression===expression);
+    expect(matches).toHaveLength(count);
+    for(const call of matches) {
+      const parsed=ts.createSourceFile('bank.tsx',`const value=${call.argument}`,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+      const arg=(parsed.statements[0] as ts.VariableStatement).declarationList.declarations[0].initializer as ts.ObjectLiteralExpression;
+      expect(ts.isObjectLiteralExpression(arg)).toBe(true);
+      const original=arg.properties.map(p=>p.getText(parsed));
+      for (const field of fields) {
+        const idx=original.findIndex(v=>structure(`{${v}}`)===structure(`{${field}}`));
+        expect(idx,expression+': '+field).toBeGreaterThanOrEqual(0);original.splice(idx,1);
+      }
+      call.argument=`{${original.join(',')}}`;
+    }
+  }
+  // V6: consume only the exact reviewed fields. Multiplicity and all remaining
+  // arguments must still match the unmodified RC2 and v7 contracts below.
+  if (filename.endsWith('/ReturnExchangeModal.tsx')) peel('createReturn.mutate', [
+    '...(bankEnabled && refundBank ? {bank:refundBank} : {})',
+    '...(splitEnabled && parts.length ? {refundAllocations:allocationPayload(parts)} : {})',
+  ], 1);
+  if (filename.endsWith('/ExternalMaintenanceTab.tsx')) peel('deliver.mutateAsync', ['...(bankEnabled ? {requestId:deliveryAllocationRequestId,...(paymentMethod === "card" && deliveryBank ? {bank:deliveryBank} : {})} : {})'], 1);
+  if (filename.endsWith('/LegacyExternalMaintenanceTab.tsx')) {
+    peel('deliverMutation.mutate',['...selection'],1);
+    peel('deliverAllMutation.mutate',['...selection'],1);
+  }
+  if (filename.endsWith('/MaintenancePartsQaPanel.tsx')) {
+    const live = readFileSync(resolve(process.cwd(),filename),'utf8');
+    for (const refund of [true,false]) {
+      const expression = refund ? 'refundDeposit.mutate' : 'recordDeposit.mutate';
+      const kind = refund ? 'refund' : 'deposit';
+      const form = kind+'Form', bank = kind+'Bank';
+      expect(live.split(`submitDeposit(request.id,${refund})`)).toHaveLength(2);
+      peel(expression,[`...(bankEnabled && ${form}.paymentMethod === "electronic" && ${bank} ? {bank:${bank}} : {})`,'operationId:financialIntent.current.operationId'],1);
+      const fields = `${refund ? '' : 'amount: depositForm.amount,'} paymentMethod: ${form}.paymentMethod, reference: ${form}.reference || undefined`;
+      replaceExact(calls,{expression,argument:`{id:repairId,requestId,${fields}}`},[{expression,argument:`{id:repairId,requestId:request.id,${fields}}`}]);
+    }
+  }
+  if(filename.endsWith('/Debts.tsx'))peel('recordPaymentMutation.mutate',['requestId: paymentRequest.current','...(bankEnabled && paymentData.paymentMethod!=="cash" && paymentBank ? {bank:paymentBank} : {})'],1);
+  if(filename.endsWith('/Delivery.tsx'))peel('recordSettlement.mutateAsync',['...bankPayment'],3);
+  if(filename.endsWith('/SupplierPurchases.tsx'))peel('createPayment.mutate',['...(bankEnabled && paymentFormData.paymentMethod === "bank_transfer" && supplierPaymentBank ? {bank:supplierPaymentBank} : {})'],1);
+  if(filename.endsWith('/HRPayrollWorkspace.tsx'))peel('markPaidMutation.mutate',['requestId: paymentRequest.current','...(bankEnabled && paymentMethod === "bank_transfer" && paymentBank ? { bank: paymentBank } : {})'],1);
+  const page = (expression:string, subject:string) => {
+    const prior = `{ ${subject}, dateFrom: dateFrom || undefined, dateTo: dateTo || undefined }`;
+    replaceExact(calls,{expression,argument:`{ ${subject}, dateFrom: dateFrom || undefined, dateTo: dateTo || undefined, page: movementPages.page }`},[{expression,argument:prior}]);
+  };
+  if(filename.endsWith('/AccountStatements.tsx')) {
+    page('trpc.accounting.statements.customer.useQuery','...(selected?.customerProfileId ? { customerProfileId: selected.customerProfileId } : { customerName: selected?.customerName ?? selected?.name ?? "" })');
+    page('trpc.accounting.statements.supplier.useQuery','supplierId: selectedId || ""');
+  }
+  if(filename.endsWith('/SupplierAccountStatement.tsx')) page('trpc.supplierPayments.accountStatement.useQuery','supplierId: selectedSupplierId');
+}
 function currentProtectedCalls(filename: string): Call[] {
   if (filename !== 'client/src/pages/Admin.tsx') {
-    return protectedCalls(readFileSync(resolve(process.cwd(), filename), 'utf8'), filename);
+    const raw = readFileSync(resolve(process.cwd(),filename));
+    // Inspect every pinned moved handler, query and dialog, not just its old page.
+    const calls = workspaceV8Sources(filename).flatMap(source =>
+      protectedCalls(readFileSync(resolve(process.cwd(), source), 'utf8'), source));
+    includeV4Calls(filename, calls);
+    // V3 physical-return proof is checked structurally and byte-exactly by
+    // workspaceV8Sources. Consume only these exact two payload extensions;
+    // extra/changed protected calls remain in the original independent multiset.
+    if (filename === 'client/src/pages/ExternalMaintenanceTab.tsx') replaceExact(calls,
+      { expression: 'cancel.mutateAsync', argument: '{ ...payload, requestId: cancellationKey.current.requestId }' },
+      [{ expression: 'cancel.mutateAsync', argument: '{ id: target.record.id, reason: reason.trim() }' }]);
+    if (filename === 'client/src/pages/LegacyExternalMaintenanceTab.tsx') replaceExact(calls,
+      { expression: 'deleteMutation.mutate', argument: '{ ...payload, requestId: cancellationKey.current.requestId }' },
+      [{ expression: 'deleteMutation.mutate', argument: '{ id: deleteId, reason: cancellationReason.trim() }' }]);
+    const delta = afterRc2[filename];
+    if (!delta) return calls;
+    const restored = reverseEdits(filename,calls,delta);
+    expect(keysOf(restored),`${filename}: live to pinned RC2`).toEqual(
+      keysOf(protectedCalls(rc2Input(filename, raw).toString('utf8'),filename))
+    );
+    return restored;
   }
   // HR consolidation (2026-12-08): keep Admin's frozen fixture, but inspect the
   // real moved implementation. A retained compatibility module may ONLY re-export it.
@@ -111,11 +200,14 @@ const APPROVED_WORKFLOW_SALES_CREATE_PAYLOAD = APPROVED_PARTIAL_SALES_CREATE_PAY
   .replace('{ sellerName:', '{ guest: data.guest, requestId: data.requestId, customerBalanceVersion: data.customerBalanceVersion, sellerName:')
   .replace('customerPhone: data.customerPhone,', 'customerPhone: data.customerPhone, customerProfileId: data.customerProfileId,')
   .replace('existingDebtId: data.saleType === "credit" || data.saleType === "partial" ?', 'existingDebtId: !data.customerProfileId && (data.saleType === "credit" || data.saleType === "partial") ?')
+  .replace('paymentReference: data.paymentReference,', 'paymentReference: data.paymentReference, ...(data.bank ? {bank:data.bank} : {}),')
   .replace('quantity: item.quantity || 1,', 'quantity: item.quantity || 1, ...(data.requestId && item.expectedCatalogPriceDinar != null ? { expectedCatalogPriceDinar: item.expectedCatalogPriceDinar } : {}),');
 function salesCreateDeclaration() {
   const filename = 'client/src/hooks/useSalesStore.ts';
   const source = readFileSync(resolve(process.cwd(), filename), 'utf8');
-  const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  expect(source).toContain('from "./v5containerSalesModel"');
+  expect(source.match(/buildSalesCreatePayload\(withSalesRequestIdentity\(data\)\)/g)).toHaveLength(2);
+  const file = ts.createSourceFile('model.ts', readFileSync(resolve(process.cwd(), 'client/src/hooks/v5containerSalesModel.ts'),'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'buildSalesCreatePayload') as ts.FunctionDeclaration;
   expect(declaration?.body).toBeDefined();
   return { source, file, declaration };
@@ -287,6 +379,32 @@ function verifyRetired(filename: string, original: Call[]) {
 // an endpoint: it consumes the exact number of exact ASTs in its row. Only
 // the four reviewed RC transitions may differ from the Git-verified release.
 type Edits = {added: Call[]; removed: Call[]};
+// Pin the reviewed AST deltas since RC2, including paged posted-invoice search.
+// Every input file is also verified byte for byte before the original proof runs.
+const readContext = ['"currentStoreId"','"authOpenId"'].map(argument=>({expression:'sessionStorage.getItem',argument}));
+const afterRc2: Record<string, Edits> = {
+  'client/src/pages/Warranties.tsx': {
+    added:[{expression:'trpc.sales.list.useQuery',argument:'{search:saleQuery.search,page:saleQuery.page,limit:10,status:"posted"}'}],
+    removed:[{expression:'trpc.sales.list.useQuery',argument:''}],
+  },
+  // A redundant pair of empty-state shortcuts was removed, not made unconditional.
+  'client/src/pages/Accounting.tsx': {added:[],removed:[{expression:'canView',argument:'"newSale"'},{expression:'canView',argument:'"inventory"'}]},
+  // Read the store/user at request and again before accepting a late result.
+  // Two more checks guard customer selection and the dialog identity boundary.
+  'client/src/pages/Debts.tsx': {added:[...readContext,...readContext,...readContext,...readContext],removed:[]},
+  // Mark only the selected ticket after its detail id matches the loaded record.
+  'client/src/pages/Support.tsx': {
+    added:[{expression:'markReadMutation.mutate',argument:'{ticketId:selectedTicketId}'}],
+    removed:[{expression:'markReadMutation.mutate',argument:'{ticketId:ticket.id}'}],
+  },
+  'client/src/pages/Installments.tsx': {
+    added:[{expression:'trpc.installments.list.useQuery',argument:'{status:statusFilter === "all" ? "all" : statusFilter as any, search:searchQuery.trim() || undefined, ...(listOffset ? {offset:listOffset,limit:pageSize} : {})}'}],
+    removed:[{expression:'trpc.installments.list.useQuery',argument:'{status:statusFilter === "all" ? "all" : statusFilter as any, search:searchQuery || undefined}'}],
+  },
+  // Full-source SHA256 pins and exact AST multisets for later reviewed changes.
+  // These extend the old adapters; they do not replace the independent release proof.
+  ...workspaceV8Edits,
+};
 type Transition = {bridge: string | null; history: Edits; release: Edits};
 const evidence = checkedJson<Record<string,Transition>>('calls.json', '1e5ae1b50de0aca616e199c8311ff67ba733e16e98878494d6a755322a95fd2b');
 const keysOf = (input: Call[]) => input.map(key).sort();
@@ -309,7 +427,7 @@ function frozenCalls(filename: string, input: Call[]): Call[] {
   if (plan.bridge) {
     // Debt creation, audit action state and server-confirmed identity replaced
     // three earlier adapters. Re-run those adapters on their actual predecessor.
-    const before = historicBytes(filename, undefined, plan.bridge).toString('utf8');
+    const before = historicBytes(filename, rc2Input(filename), plan.bridge).toString('utf8');
     const predecessor = reverseEdits(filename, projected, plan.history);
     expect(keysOf(predecessor), `${filename}: pre-adapter revision`).toEqual(keysOf(protectedCalls(before, filename)));
     return presentationAdapters(filename, predecessor);
@@ -349,6 +467,47 @@ describe('Workspace v8 protected contracts', () => {
     for (const f of ['components/statements/Hub.tsx','contexts/WorkspaceLocale.tsx','lib/workspaceHistory.ts','hooks/useSalesStore.ts']) {
       expect(releaseUi(`client/src/${f}`).length).toBeGreaterThan(0);
     }
+  });
+  it.each(Object.keys(workspaceV8Edits))('rejects live-call drift before post-RC2 adapters, including moved handlers: %s', filename => {
+    const sources = workspaceV8Sources(filename);
+    const actual = sources.flatMap(source => protectedCalls(readFileSync(resolve(process.cwd(), source), 'utf8'), source));
+    includeV4Calls(filename, actual);
+    // These exact reviewed extensions still originate from live source. Do not
+    // regenerate workspaceV8Edits or relax its missing/duplicate/drift assertions.
+    if (filename === 'client/src/pages/ExternalMaintenanceTab.tsx') replaceExact(actual,
+      { expression: 'cancel.mutateAsync', argument: '{ ...payload, requestId: cancellationKey.current.requestId }' },
+      [{ expression: 'cancel.mutateAsync', argument: '{ id: target.record.id, reason: reason.trim() }' }]);
+    if (filename === 'client/src/pages/LegacyExternalMaintenanceTab.tsx') replaceExact(actual,
+      { expression: 'deleteMutation.mutate', argument: '{ ...payload, requestId: cancellationKey.current.requestId }' },
+      [{ expression: 'deleteMutation.mutate', argument: '{ id: deleteId, reason: cancellationReason.trim() }' }]);
+    const expected = keysOf(protectedCalls(rc2Input(filename).toString('utf8'), filename));
+    const project = (rows: Call[]) => keysOf(reverseEdits(filename, rows, workspaceV8Edits[filename]));
+    const rejects = (rows: Call[]) => {
+      let projected: string[];
+      try { projected = project(rows); }
+      catch (error) { expect(String(error)).toContain('missing or altered'); return; }
+      expect(projected).not.toEqual(expected);
+    };
+    expect(project(actual)).toEqual(expected);
+    expect(actual.length).toBeGreaterThan(0);
+    rejects([...actual, { expression: 'canView', argument: '"unreviewed"' }]);
+    rejects([...actual, { expression: 'sessionStorage.getItem', argument: '"authRole"' }]);
+    rejects([...actual, { expression: 'payment.mutate', argument: '{amount:1}' }]);
+    const sample = workspaceV8Edits[filename].added[0] ?? actual[0];
+    const index = actual.findIndex(row => key(row) === key(sample));
+    expect(index).toBeGreaterThanOrEqual(0);
+    rejects([...actual, sample]);
+    rejects(actual.filter((_, i) => i !== index));
+    rejects(actual.map((row, i) => i === index ? { ...row, argument: '{amount:0,customerProfileId:null}' } : row));
+    for (const source of sources) {
+      const raw = readFileSync(resolve(process.cwd(), source));
+      expect(() => assertWorkspaceV8Source(source, raw)).not.toThrow();
+      // Even non-protected arguments or comment-only changes must fail the full-byte pin.
+      expect(() => assertWorkspaceV8Source(source, Buffer.concat([raw, Buffer.from('\n// altered source\n')]))).toThrow(/Unreviewed workspaceV8 source/);
+      expect(() => assertWorkspaceV8Source(source, raw.subarray(0, raw.length - 1))).toThrow(/Unreviewed workspaceV8 source/);
+    }
+    const raw = readFileSync(resolve(process.cwd(), filename));
+    expect(() => rc2Input(filename, Buffer.concat([raw, Buffer.from('\n')]))).toThrow(/Unreviewed workspaceV8 source/);
   });
   it.each(Object.keys(evidence))('rejects missing, duplicate, changed or unscoped protected calls: %s', filename => {
     const actual = currentProtectedCalls(filename);
@@ -457,8 +616,9 @@ describe('Workspace v8 protected contracts', () => {
     const calls = protectedCalls(source, filename);
     expect(calls.filter(row => row.expression === 'createMutation.mutate')).toEqual([{expression:'createMutation.mutate', argument:'saleData'}]);
     expect(calls.filter(row => row.expression === 'createMutation.mutateAsync')).toEqual([{expression:'createMutation.mutateAsync', argument:'saleData'}]);
-    expect(source).toContain('paidNowDinar: sale.paidNowDinar ?? undefined');
-    expect(source).toContain('remainingDinar: sale.remainingDinar ?? undefined');
+    expect(source).toContain('return projectSalesEntries(salesData,');
+    expect(file.text).toContain('paidNowDinar: sale.paidNowDinar ?? undefined');
+    expect(file.text).toContain('remainingDinar: sale.remainingDinar ?? undefined');
     expect(structure(APPROVED_PARTIAL_SALES_CREATE_PAYLOAD.replace('data.saleType === "partial" ? data.paidNow', 'true ? data.paidNow'))).not.toBe(structure(APPROVED_PARTIAL_SALES_CREATE_PAYLOAD));
   });
   it.each([
@@ -577,4 +737,21 @@ describe('Workspace v8 protected contracts', () => {
     expect(app + layout).not.toMatch(/milon-preview-palette|PreviewColourModeBridge|preview-dark-distinct|LaboratoryColourBridge/);
     expect(app).toContain('<ThemeProvider defaultTheme="light" switchable={true}>');
   });
+});
+
+// The optional distribution is not a blanket exemption from the frozen payload audit.
+it('rejects a changed refund distribution guard, encoder, or duplicate submission', () => {
+  const name = 'client/src/components/ReturnExchangeModal.tsx';
+  const text = readFileSync(resolve(process.cwd(), name), 'utf8');
+  const submit = text.indexOf('createReturn.mutate(');
+  expect(submit).toBeGreaterThanOrEqual(0);
+  for (const [before, after] of [['splitEnabled && parts.length', 'parts.length'], ['allocationPayload(parts)', 'parts']]) {
+    const changed = text.slice(0, submit) + text.slice(submit).replace(before, after);
+    expect(changed).not.toBe(text);
+    expect(() => includeV4Calls(name, protectedCalls(changed, name))).toThrow();
+  }
+  const calls = protectedCalls(text, name);
+  const refund = calls.find(c => c.expression === 'createReturn.mutate');
+  expect(refund).toBeDefined();
+  expect(() => includeV4Calls(name, [...calls, { ...refund! }])).toThrow();
 });

@@ -1,21 +1,21 @@
 .sh-root,
 .sh-panel {
-  --sh-paper: #fff;
-  --sh-ink: #161617;
+  --sh-paper: var(--xm-torino-control-surface, #f2f0ec);
+  --sh-ink: var(--xm-torino-control-ink, #363638);
   --sh-muted: #64646c;
-  --sh-rule: #e3e3e6;
-  --sh-wash: #f6f6f7;
+  --sh-rule: var(--xm-torino-control-line, #d8d4cd);
+  --sh-wash: var(--xm-torino-control-hover, #e8e5df);
   color: var(--sh-ink);
   min-width: 0;
   font-size: 14px;
   line-height: 1.6;
 }
 .dark :is(.sh-root, .sh-panel) {
-  --sh-paper: #1c1c1e;
-  --sh-ink: #f6f6f7;
+  --sh-paper: var(--xm-torino-control-surface, #292a2d);
+  --sh-ink: var(--xm-torino-control-ink, #d8d4cd);
   --sh-muted: #b1b1b9;
-  --sh-rule: #38383c;
-  --sh-wash: #242427;
+  --sh-rule: var(--xm-torino-control-line, #444449);
+  --sh-wash: var(--xm-torino-control-hover, #343539);
   color-scheme: dark;
 }
 .sh-root {
@@ -67,7 +67,7 @@
     color 0.17s,
     border-color 0.17s;
   border-radius: 10px;
-  min-height: 38px;
+  min-height: 44px;
 }
 .sh-root .sh-directory svg,
 .sh-panel :is(.sh-cap, .sh-open) svg {
@@ -96,8 +96,8 @@
   color: var(--sh-muted);
 }
 .sh-root .sh-search:focus-within {
-  border-color: #cc3443;
-  box-shadow: 0 0 0 3px #e12e4012;
+  border-color: var(--xm-torino-control-edge, #c56b36);
+  box-shadow: 0 0 0 3px #c56b3612;
 }
 .sh-page .sh-root .sh-search input[type="search"] {
   flex: 1 1 0;
@@ -126,7 +126,7 @@
   border-radius: 12px;
 }
 .sh-page .sh-root .sh-view button {
-  width: 40px;
+  width: 44px;
 }
 .sh-root .sh-tabs {
   flex-wrap: wrap;
@@ -409,15 +409,27 @@
   text-align: center;
 }
 .sh-note {
-  background: #fff5df;
-  color: #8c470d;
+  background: var(--sh-wash);
+  color: var(--sh-muted);
+  font-size: 13px;
+}
+.sh-blank small {
+  display: block;
+  margin-block-start: 8px;
+  max-width: 60ch;
+  margin-inline: auto;
+}
+.sh-root .sh-review-note {
+  color: var(--sh-muted);
+  border-inline-start: 2px solid var(--sh-rule);
+  padding: 6px 12px;
   font-size: 13px;
 }
 .sh-more {
   justify-self: center;
 }
 :is(.sh-root, .sh-panel) button:focus-visible {
-  outline: 3px solid #da374a;
+  outline: 3px solid var(--xm-torino-control-edge, #c56b36);
   outline-offset: 2px;
 }
 @container (min-width:520px) {
@@ -470,7 +482,7 @@
     padding-inline-start: 8px;
   }
   .sh-page .sh-root .sh-view button {
-    width: 34px;
+    width: 44px;
   }
   .sh-root .sh-tabs {
     flex-wrap: nowrap;
@@ -576,4 +588,115 @@
   .sh-panel.sh-dialog .xm-report__filters select {
     font-size: 16px !important;
   }
+}
+
+/* Directory decisions: the scope is informational, not a permanent warning. */
+.sh-root .sh-scope,
+.sh-root .sh-audiences {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px;
+  color: var(--sh-muted);
+}
+.sh-root .sh-audiences {
+  border-inline-start: 1px solid var(--sh-rule);
+  padding-inline-start: 8px;
+}
+.sh-root .sh-scope {
+  justify-content: space-between;
+  font-size: 13px;
+  margin-block: -5px;
+}
+.sh-root .sh-scope summary { cursor: pointer; padding-block: 8px; }
+.sh-root .sh-scope details { max-width: 100%; overflow-wrap: anywhere; }
+.sh-page .sh-root .sh-directory .sh-scope button {
+  padding: 7px 12px;
+  border: 1px solid var(--sh-rule);
+  background: var(--sh-paper);
+  color: var(--sh-ink);
+  font-weight: 650;
+}
+.sh-root .sh-scope button bdi {
+  padding: 1px 7px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  background: var(--sh-wash);
+}
+.sh-page .sh-root .sh-grid[data-list="false"] .sh-card button.sh-pick {
+  gap: 8px;
+  padding: 12px 14px;
+}
+@container (max-width: 620px) {
+  .sh-root .sh-audiences { padding: 0; border: 0; width: 100%; }
+  .sh-root .sh-audiences button { flex: 1 1 115px; }
+  .sh-root .sh-scope { gap: 2px; }
+  .sh-root .sh-scope button { width: 100%; }
+}
+.sh-root .sh-filters { min-width: 0; }
+.sh-root .sh-filters > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: var(--sh-paper);
+  border: 1px solid var(--sh-rule);
+  border-radius: 11px;
+  color: var(--sh-ink);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+}
+.sh-root .sh-filters > summary b { font-size: 13px; color: var(--sh-muted); }
+.sh-root .sh-filters[open] > summary { border-color: var(--sh-ink); }
+.sh-root .sh-filters .sh-tabs { margin-block-start: 10px; flex-wrap: wrap; overflow: visible; }
+.sh-root .sh-filters summary:focus-visible { outline: 2px solid var(--xm-torino-control-edge, #c56b36); outline-offset: 3px; }
+.sh-root .pc-head:has(.pc-actions:empty):not(:has(button)) { display: none; }
+.sh-page .sh-root .sh-directory :is(.pc-head, .pc-actions, .sh-tabs) button {
+  min-height: 44px;
+}
+
+/* The profile is the primary screen; linked source files remain reachable. */
+.sh-panel .pc-profile-actions {
+  align-items: stretch;
+  margin-block: 10px 14px;
+}
+.sh-panel .pc-profile-actions button {
+  min-height: 44px;
+  flex: 1 1 180px;
+}
+.sh-panel .pc-profile-actions button.pc-profile-statement {
+  background: var(--sh-ink);
+  color: var(--sh-paper);
+  border-color: var(--sh-ink);
+  font-weight: 750;
+}
+.sh-panel .pc-profile-links {
+  min-width: 0;
+  padding-block: 6px;
+  border-block: 1px solid var(--sh-rule);
+  overflow-wrap: anywhere;
+}
+.sh-panel .pc-profile-links > summary {
+  min-height: 44px;
+  padding: 10px 4px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--sh-ink);
+}
+.sh-panel .pc-profile-links > summary:focus-visible {
+  outline: 3px solid var(--xm-torino-control-edge, #c56b36);
+  outline-offset: 2px;
+}
+.sh-panel .pc-link-help {
+  margin: 0;
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--sh-rule);
+  background: var(--sh-wash);
+  color: var(--sh-muted);
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
 }

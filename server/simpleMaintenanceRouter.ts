@@ -1,3 +1,4 @@
+import { postStockWriterMovement } from "./v4stockWriter";
 import { normalizeDebtCustomerName, normalizeDebtCustomerPhone } from "../shared/debtAccountIdentity";
 import { assertCustomerProfileWritable, assertProfileSnapshotUnchanged } from "./customerSaleIdentity";
 import { lockRepairIdentity } from "./maintenanceProfile";
@@ -19,6 +20,11 @@ import { resolveOperationalAttribution } from "./operationalAttribution";
 import { appendMaintenanceEvent } from "./maintenanceWorkflow";
 import { protectedProcedure, router } from "./trpc";
 import { sanitizeInput } from "./schemas";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
+import { lockStoreFinance } from "./storeFinanceLock";
+import { assertNoServiceDeposit, loadServicePaymentEvents, serviceDepositTotal } from "./maintenanceFinancialEvents";
+import { assertPartDepositsSettled, assertRepairHasNoSettlement, returnedMaintenanceParts, restoreConfirmedMaintenanceParts } from "./maintenanceUnrepairedReturn";
 
 const dateOnly = z
   .string()
@@ -142,6 +148,11 @@ function pricingScalarCosts(pricing: SimpleMaintenancePricing): {
     laborCost: pricing.actualLaborCost,
     chargeAmount: pricing.chargeAmount,
   };
+}
+
+function operationRecord(record: any, requestId?: string) {
+  const result = canonical(record);
+  return requestId ? JSON.parse(JSON.stringify(result)) : result;
 }
 
 function canonical(record: any) {
@@ -555,12 +566,16 @@ export const simpleMaintenanceProcedures = {
         Boolean(nextPricing)
       );
       return db.transaction(async tx => {
+        await lockStoreFinance(ctx.user.storeId, tx);
         const record = await lockSimpleRecord(tx, ctx.user.storeId, input.id);
         if (!["received", "in_progress"].includes(record.status))
           throw new TRPCError({
             code: "CONFLICT",
             message: "لا يمكن تعديل الصيانة بعد الإكمال أو الإلغاء",
           });
+        const serviceDeposits = serviceDepositTotal(await loadServicePaymentEvents(tx, ctx.user.storeId, input.id));
+        if (nextPricing && nextPricing.chargeAmount < serviceDeposits) throw new TRPCError({ code: "CONFLICT", message: "السعر الجديد أقل من العربون؛ رد الفرق أولاً" });
+        if (serviceDeposits > 0 && ((input.customerProfileId && input.customerProfileId !== record.customerProfileId) || input.customerName !== record.customerName || (input.customerPhone || null) !== (record.customerPhone || null))) throw new TRPCError({ code: "CONFLICT", message: "لا يمكن تغيير هوية عميل له عربون موثق" });
         const assigning = !record.customerProfileId && !!input.customerProfileId;
         if (assigning && (record.linkedDebtId || record.cashTransactionId || record.journalEntryId)) {
           throw new TRPCError({ code: "CONFLICT", message: "لا يمكن تغيير هوية صيانة لها أثر مالي" });
@@ -712,9 +727,10 @@ export const simpleMaintenanceProcedures = {
 
   simpleComplete: protectedProcedure
     .use(requirePermission("maintenanceComplete"))
-    .input(z.object({ id: z.string().min(1).max(64) }).strict())
+    .input(z.object({ requestId: operationRequestId.optional(), id: z.string().min(1).max(64) }).strict())
     .mutation(async ({ input, ctx }) => {
-      return db.transaction(async tx => {
+      return db.transaction(async tx => withOperation(tx, ctx.user, "externalMaintenance.simpleComplete", input, async () => {
+        await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
         const record = await lockSimpleRecord(tx, ctx.user.storeId, input.id);
         let snapshot = readSimpleMaintenanceSnapshot(
           record.workflowTemplateSnapshot
@@ -728,7 +744,7 @@ export const simpleMaintenanceProcedures = {
           snapshot.pricing.partSource === "inventory"
         );
         if (record.status === "completed")
-          return { alreadyCompleted: true as const, record: canonical(record) };
+          return { alreadyCompleted: true as const, record: operationRecord(record, input.requestId) };
         if (record.status !== "in_progress")
           throw new TRPCError({
             code: "CONFLICT",
@@ -805,9 +821,7 @@ export const simpleMaintenanceProcedures = {
                 eq(schema.inventory.storeId, ctx.user.storeId)
               )
             );
-          await tx
-            .insert(schema.inventoryMovements)
-            .values({
+          await postStockWriterMovement(tx, { actor: ctx.user, item: inventory, quantityBefore: Number(inventory.quantity), quantityAfter: remaining, movement: {
               id: nanoid(),
               storeId: ctx.user.storeId,
               inventoryItemId: inventory.id,
@@ -825,7 +839,7 @@ export const simpleMaintenanceProcedures = {
               performedByEmployeeId: actor.employeeId,
               notes: `قطعة مستخدمة في صيانة مبسطة: ${record.deviceModel}`,
               movementDate: businessDate(),
-            });
+            } });
         }
         const completedAt = new Date();
         const laborMinutes = record.startedAt
@@ -874,7 +888,7 @@ export const simpleMaintenanceProcedures = {
         });
         return {
           alreadyCompleted: false as const,
-          record: canonical({
+          record: operationRecord({
             ...record,
             status: "completed",
             completedDate: businessDate(),
@@ -883,9 +897,9 @@ export const simpleMaintenanceProcedures = {
             laborCost: snapshot.pricing.actualLaborCost,
             chargeAmount: snapshot.pricing.chargeAmount,
             laborMinutes,
-          }),
+          }, input.requestId),
         };
-      });
+      }));
     }),
 
   simpleCancel: protectedProcedure
@@ -893,21 +907,30 @@ export const simpleMaintenanceProcedures = {
     .input(
       z
         .object({
+          requestId: operationRequestId.optional(),
           id: z.string().min(1).max(64),
           reason: z.string().trim().min(3).max(500).transform(sanitizeInput),
+          returnedParts: returnedMaintenanceParts,
         })
         .strict()
     )
     .mutation(async ({ input, ctx }) =>
-      db.transaction(async tx => {
+      db.transaction(async tx => withOperation(tx, ctx.user, "externalMaintenance.simpleCancel", input, async () => {
+        await lockStoreFinance(ctx.user.storeId, tx);
         const record = await lockSimpleRecord(tx, ctx.user.storeId, input.id);
         if (record.status === "cancelled")
-          return { alreadyCancelled: true as const, record: canonical(record) };
+          return { alreadyCancelled: true as const, record: operationRecord(record, input.requestId) };
         if (record.status === "delivered")
           throw new TRPCError({
             code: "CONFLICT",
             message: "لا يمكن إلغاء صيانة تم تسليمها",
           });
+        await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
+        if (record.completedDate) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: record.completedDate, executor: tx });
+        await assertNoServiceDeposit(tx, ctx.user.storeId, input.id);
+        await assertRepairHasNoSettlement(tx, ctx.user.storeId, record);
+        const requests = await tx.select().from(schema.maintenancePartRequests).where(and(eq(schema.maintenancePartRequests.storeId, ctx.user.storeId), eq(schema.maintenancePartRequests.externalMaintenanceId, record.id)));
+        assertPartDepositsSettled(requests);
         const snapshot = readSimpleMaintenanceSnapshot(
           record.workflowTemplateSnapshot
         )!;
@@ -916,84 +939,13 @@ export const simpleMaintenanceProcedures = {
           userId: ctx.user.userId,
           executor: tx,
         });
-        if (
-          record.status === "completed" &&
-          snapshot.pricing.partSource === "inventory"
-        ) {
-          const [part] = await tx
-            .select()
-            .from(schema.externalMaintenanceParts)
-            .where(
-              and(
-                eq(
-                  schema.externalMaintenanceParts.externalMaintenanceId,
-                  record.id
-                ),
-                eq(
-                  schema.externalMaintenanceParts.inventoryId,
-                  snapshot.pricing.inventoryId!
-                )
-              )
-            )
-            .limit(1)
-            .for("update");
-          if (part) {
-            const [inventory] = await tx
-              .select()
-              .from(schema.inventory)
-              .where(
-                and(
-                  eq(schema.inventory.id, part.inventoryId),
-                  eq(schema.inventory.storeId, ctx.user.storeId)
-                )
-              )
-              .limit(1)
-              .for("update");
-            if (!inventory)
-              throw new TRPCError({
-                code: "CONFLICT",
-                message: "قطعة الاستعادة لم تعد في مخزون المتجر",
-              });
-            await tx
-              .update(schema.inventory)
-              .set({
-                quantity:
-                  Number(inventory.quantity || 0) + Number(part.quantity || 0),
-                status: "in_stock",
-              })
-              .where(
-                and(
-                  eq(schema.inventory.id, inventory.id),
-                  eq(schema.inventory.storeId, ctx.user.storeId)
-                )
-              );
-            await tx
-              .insert(schema.inventoryMovements)
-              .values({
-                id: nanoid(),
-                storeId: ctx.user.storeId,
-                inventoryItemId: inventory.id,
-                movementType: "in",
-                quantity: Number(part.quantity || 0),
-                productName: part.partName,
-                productType: inventory.productType,
-                imei: inventory.imei || null,
-                source: "external_maintenance",
-                destination: "inventory",
-                referenceType: "external_maintenance",
-                referenceId: record.id,
-                performedBy: ctx.user.name || ctx.user.userId,
-                performedByUserId: actor.userId,
-                performedByEmployeeId: actor.employeeId,
-                notes: `استعادة قطعة بعد إلغاء صيانة مبسطة: ${record.deviceModel}`,
-                movementDate: businessDate(),
-              });
-            // Mark the consumed row inaccessible to a second cancellation rollback.
-            await tx
-              .delete(schema.externalMaintenanceParts)
-              .where(eq(schema.externalMaintenanceParts.id, part.id));
-          }
+        const parts = await tx.select().from(schema.externalMaintenanceParts).where(eq(schema.externalMaintenanceParts.externalMaintenanceId, record.id)).for("update");
+        await requireConditionalPermission(ctx, "maintenanceParts", parts.length > 0);
+        if (record.status === "completed" && snapshot.pricing.partSource === "inventory" &&
+          (parts.length !== 1 || parts[0].inventoryId !== snapshot.pricing.inventoryId || parts[0].quantity !== snapshot.pricing.quantity)) {
+          throw new TRPCError({ code: "CONFLICT", message: "تاريخ استهلاك القطعة لا يطابق الصيانة؛ لم يُلغَ الطلب" });
         }
+        const returnedParts = await restoreConfirmedMaintenanceParts(tx, ctx, record, actor, parts, input.returnedParts);
         await tx
           .update(schema.externalMaintenance)
           .set({
@@ -1017,18 +969,19 @@ export const simpleMaintenanceProcedures = {
           fromStatus: record.status,
           toStatus: "cancelled",
           reason: input.reason,
+          metadata: { returnedParts, repairRevenueIqd: 0, diagnosticFeeIqd: 0 },
           performedByUserId: actor.userId,
           performedByEmployeeId: actor.employeeId,
         });
         return {
           alreadyCancelled: false as const,
-          record: canonical({
+          record: operationRecord({
             ...record,
             status: "cancelled",
             cancellationReason: input.reason,
-          }),
+          }, input.requestId),
         };
-      })
+      }))
     ),
 };
 

@@ -1,4 +1,5 @@
 import { statementOrder } from "./statementOrder";
+import type { PurchaseCorrection } from "./purchaseCorrection";
 /**
  * Pure supplier account-statement helpers (Phase E Batch 4: CSH-06, PUR-01,
  * PUR-02). No database access. Principal and payments are always expressed in
@@ -11,7 +12,7 @@ export type SupplierLedgerEntry = {
   id: string;
   date: string;
   currency: SupplierCurrency;
-  type: "purchase" | "payment" | "payment_reversal";
+  type: "purchase" | "payment" | "payment_reversal" | "purchase_correction";
   description: string;
   debit: number;
   credit: number;
@@ -31,7 +32,7 @@ const mul = (currency: SupplierCurrency, unit: number, quantity: number) =>
     ? Math.round(unit * quantity * 100) / 100
     : unit * quantity;
 
-const entryOrder = { purchase: 0, payment: 1, payment_reversal: 2 };
+const entryOrder = { purchase: 0, payment: 1, payment_reversal: 2, purchase_correction: 3 };
 
 /** Original-currency principal of a purchase line (unit price x quantity). */
 export function purchasePrincipal(purchase: any): {
@@ -64,6 +65,7 @@ export function buildSupplierLedgerEntries(input: {
   purchases: any[];
   payments: any[];
   reversals: Array<{ reversal: any; payment: any }>;
+  corrections?: readonly PurchaseCorrection[];
 }): SupplierLedgerEntry[] {
   const entries: SupplierLedgerEntry[] = [];
   const order = statementOrder<SupplierLedgerEntry>();
@@ -114,20 +116,31 @@ export function buildSupplierLedgerEntries(input: {
       referenceId: payment.id,
     }, reversal.createdAt));
   }
+  const purchaseIds = new Set(input.purchases.map(row => row.id));
+  for (const correction of input.corrections || []) {
+    if (!purchaseIds.has(correction.purchaseId)) continue;
+    entries.push(order.record({ id: `correction-${correction.id}`, date: correction.effectiveDate,
+      currency: correction.currency, type: "purchase_correction", description: `تصحيح شراء — ${correction.reason}`,
+      debit: Math.max(0, correction.delta), credit: Math.max(0, -correction.delta), quantity: 0,
+      referenceId: correction.purchaseId }, correction.createdAt));
+  }
   // Earlier advances remain first; purchase precedes payment only on ties.
   order.sort(entries, row => entryOrder[row.type]);
   return entries;
 }
 
 export function buildSupplierStatement(input: {
+  opening?: {IQD:number;USD:number;proofId:string};
   purchases: any[];
   payments: any[];
   reversals: Array<{ reversal: any; payment: any }>;
+  corrections?: readonly PurchaseCorrection[];
   dateFrom?: string;
   dateTo?: string;
 }) {
   const entries = buildSupplierLedgerEntries(input);
-  const running: Record<SupplierCurrency, number> = { IQD: 0, USD: 0 };
+  const initial = { IQD: input.opening?.IQD ?? 0, USD: input.opening?.USD ?? 0 };
+  const running = { ...initial };
   const ledger = entries.map(entry => ({
     ...entry,
     runningBalance: (running[entry.currency] = add(
@@ -149,9 +162,9 @@ export function buildSupplierStatement(input: {
       ? through.filter(entry => entry.date < input.dateFrom!)
       : [];
     totalsByCurrency[currency] = {
-      opening: before.length ? before[before.length - 1].runningBalance : 0,
-      closing: through.length ? through[through.length - 1].runningBalance : 0,
-      current: own.length ? own[own.length - 1].runningBalance : 0,
+      opening: before.length ? before[before.length - 1].runningBalance : initial[currency],
+      closing: through.length ? through[through.length - 1].runningBalance : initial[currency],
+      current: own.length ? own[own.length - 1].runningBalance : initial[currency],
     };
   }
   const visibleEntries = ledger.filter(
@@ -164,6 +177,7 @@ export function buildSupplierStatement(input: {
     .reduce((sum, entry) => sum + (entry.valuationIQD ?? 0), 0);
   return {
     entries: visibleEntries,
+    openingProofId: input.opening?.proofId ?? null,
     totalsByCurrency,
     // Informational only: recorded IQD value of USD purchases at purchase
     // time. It is NOT payable and never feeds a balance.

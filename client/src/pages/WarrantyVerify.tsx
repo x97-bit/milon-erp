@@ -105,6 +105,13 @@ function WarrantyVerifyContent() {
   const serverError = result?.error === "تعذر التحقق من رقم الضمان"
     ? text("تعذر التحقق من رقم الضمان", "Unable to verify this warranty number")
     : result?.error;
+  const inactiveLabel = result?.warranty?.status === "voided"
+    ? text("الضمان ملغى", "Warranty voided")
+    : result?.warranty?.status === "claimed"
+      ? (locale === "ckb" ? "گەرەنتی بەکارهاتووە" : text("الضمان مستخدم", "Warranty claimed"))
+      : result?.warranty?.status === "expired"
+        ? text("الضمان منتهٍ", "Warranty expired")
+        : (locale === "ckb" ? "گەرەنتی چالاک نییە" : text("الضمان غير ساري", "Warranty inactive"));
 
   return (
     <div data-milon-page="WarrantyVerify" lang={locale} dir={isRtl ? "rtl" : "ltr"} className="milon-v8-page min-h-dvh bg-[var(--milon-ground)] text-[var(--milon-ink)]">
@@ -209,7 +216,7 @@ function WarrantyVerifyContent() {
                         <>
                           <XCircle className="mx-auto mb-2 size-11 text-[var(--milon-danger)]" aria-hidden="true" />
                           <h2 className="milon-v8-section-title text-xl font-extrabold text-[var(--milon-danger)]">
-                            {result.warranty.status === "voided" ? text("الضمان ملغى", "Warranty voided") : text("الضمان منتهٍ", "Warranty expired")}
+                            {inactiveLabel}
                           </h2>
                         </>
                       )}

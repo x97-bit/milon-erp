@@ -5,7 +5,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareSchema, expectedSchema, isComplete, type PhysicalSchema } from "./schemaCompleteness";
 // @ts-expect-error plain ESM script without type declarations
-import { COMPLETION_OBJECTS, COMPLETION_STAGE } from "../scripts/bootstrap-empty-database.mjs";
+import { COMPATIBILITY_MANIFEST, COMPLETION_OBJECTS, COMPLETION_STAGE } from "../scripts/bootstrap-empty-database.mjs";
+import { selectCompletionManifest } from "../scripts/v4schema-manifest.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const createdBy = (sql: string) =>
@@ -64,10 +65,25 @@ describe("schema completeness contract (DBP-01/02, BRN-01)", () => {
 
   it("pins every completion-stage file to its reviewed SHA-256 and covers every standalone file", () => {
     const files = readdirSync(path.join(root, "deploy/compatibility")).filter((f) => f.endsWith(".sql")).sort();
-    expect((COMPLETION_STAGE as Array<{ file: string }>).map((s) => s.file).sort()).toEqual(files);
-    for (const { file, sha256 } of COMPLETION_STAGE as Array<{ file: string; sha256: string }>) {
+    expect(COMPATIBILITY_MANIFEST.map((s: { file: string }) => s.file).sort()).toEqual(files);
+    expect(new Set(COMPATIBILITY_MANIFEST.map((s: { file: string }) => s.file)).size).toBe(files.length);
+    expect(COMPLETION_STAGE).toHaveLength(16);
+    expect(COMPATIBILITY_MANIFEST).toHaveLength(31);
+    expect(COMPATIBILITY_MANIFEST.filter((s: { requirement: string }) => s.requirement === "development")).toHaveLength(8);
+    expect(selectCompletionManifest({}, { all: true }).map(s => s.file)).toEqual(COMPLETION_STAGE.map((s: { file: string }) => s.file));
+    for (const { file, sha256 } of COMPATIBILITY_MANIFEST as Array<{ file: string; sha256: string }>) {
       const bytes = readFileSync(path.join(root, "deploy/compatibility", file));
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha256);
+    }
+  });
+
+  it("catalogues every extension table without turning manual-review assets into automatic DDL", () => {
+    const catalog = new Set(expectedSchema({ includeExtensions: true }).map(table => table.name));
+    for (const entry of COMPATIBILITY_MANIFEST as Array<{ file: string; tables: string[]; application: string }>) {
+      const created = createdBy(readFileSync(path.join(root, "deploy/compatibility", entry.file), "utf8").replace(/CREATE TABLE (?:IF NOT EXISTS )?([a-z0-9_]+)\s*\(/gi, "CREATE TABLE `$1` ("));
+      expect(new Set(created), entry.file).toEqual(new Set(entry.tables));
+      for (const table of entry.tables) expect(catalog.has(table), `${entry.file}:${table}`).toBe(true);
+      if (entry.application !== "completion") expect(COMPLETION_STAGE.some((stage: { file: string }) => stage.file === entry.file)).toBe(false);
     }
   });
 

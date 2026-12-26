@@ -1,0 +1,87 @@
+.ue-editor {
+  --ue-paper: var(--sh-paper, #fff);
+  --ue-ink: var(--sh-ink, #161617);
+  --ue-muted: var(--sh-muted, #64646c);
+  --ue-rule: var(--sh-rule, #e3e3e6);
+  --ue-wash: var(--sh-wash, #f6f6f7);
+  color: var(--ue-ink);
+  background: var(--ue-paper);
+  border: 1px solid var(--ue-rule);
+  border-radius: 16px;
+  padding: clamp(12px, 3vw, 22px);
+  min-width: 0;
+  max-width: 780px;
+  margin-inline: auto;
+  font: inherit;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.dark .ue-editor {
+  --ue-paper: var(--sh-paper, #1c1c1e);
+  --ue-ink: var(--sh-ink, #f6f6f7);
+  --ue-muted: var(--sh-muted, #b1b1b9);
+  --ue-rule: var(--sh-rule, #38383c);
+  --ue-wash: var(--sh-wash, #242427);
+  color-scheme: dark;
+}
+.ue-editor .ue-form,
+.ue-editor fieldset,
+.ue-editor label,
+.ue-editor .ue-list,
+.ue-editor .ue-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-inline-size: 0;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.ue-editor fieldset { gap: 14px; }
+.ue-editor legend { padding: 0 0 10px; font-weight: 700; }
+.ue-editor h3 { font-size: 18px; line-height: 1.6; margin: 0; }
+.ue-editor p { margin: 0; }
+.ue-editor label { gap: 5px; font-weight: 650; }
+.ue-editor .ue-list { list-style: none; }
+.ue-editor :is(input, select, textarea, button) {
+  font: inherit;
+  font-size: 16px;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--ue-rule);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-height: 44px;
+}
+.ue-editor :is(input, select, textarea) { width: 100%; background: var(--ue-wash); }
+.ue-editor textarea { resize: vertical; }
+.ue-editor button {
+  background: var(--ue-paper);
+  font-weight: 650;
+  cursor: pointer;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ue-editor button.ue-primary { background: #bc172e; border-color: #bc172e; color: #fff; }
+.ue-editor :is(input, select, textarea, button):focus-visible { outline: 3px solid #ca293e; outline-offset: 3px; }
+.ue-editor :disabled { opacity: .58; cursor: not-allowed; }
+.ue-editor .ue-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.ue-editor .ue-row > * { min-width: 0; max-width: 100%; }
+.ue-editor .ue-result { padding: 12px; background: var(--ue-wash); border: 1px solid var(--ue-rule); border-radius: 12px; }
+.ue-editor .ue-result button { justify-self: start; }
+.ue-editor .ue-help,
+.ue-editor small { color: var(--ue-muted); font-size: 13px; }
+.ue-editor .ue-notice { display: grid; gap: 12px; padding: 14px; background: var(--ue-wash); border-inline-start: 3px solid #b97512; border-radius: 10px; }
+.ue-editor .ue-check { display: flex; align-items: flex-start; gap: 10px; }
+.ue-editor input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; flex: 0 0 20px; margin-block-start: 4px; accent-color: #bc172e; }
+@media (max-width: 480px) {
+  .ue-editor .ue-row { align-items: stretch; }
+  .ue-editor .ue-row button { flex: 1 1 auto; }
+}
+@media (forced-colors: active) {
+  .ue-editor .ue-notice { border: 1px solid CanvasText; }
+  .ue-editor button.ue-primary { border-color: ButtonText; }
+}

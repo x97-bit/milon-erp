@@ -6,10 +6,91 @@
 const { app, BrowserWindow, Menu, shell, ipcMain, dialog, Notification, globalShortcut, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const contract = require('./contract.cjs');
+
+// Explicit acceptance is a separate, disposable loopback profile, never a
+// production URL override. Invalid isolation aborts before local paths are used.
+const nativeAcceptance = process.env.XM_V4_DESKTOP_ACCEPTANCE === undefined ? null :
+  require('./v4desktop-isolation.cjs').configure(app, process.env);
+
+const nativeAutomation = process.env.XM_V5_DESKTOP_AUTOMATION === undefined ? null :
+  require('./v5desktop-native.cjs').configure(nativeAcceptance, app, process.env);
+
+// The installed desktop package is the only local version source. This does
+// not identify the hosted web release or establish that updates are available.
+function getRunningVersion() {
+  try {
+    const version = app.getVersion();
+    if (typeof version !== 'string') return null;
+    const trimmed = version.trim();
+    // Package versions are semver; reject malformed metadata before embedding
+    // it into the loading/offline HTML, rather than substituting a fake version.
+    return trimmed.length <= 128 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(trimmed)
+      ? trimmed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function getVersionCopy() {
+  let locale = 'ar';
+  try {
+    locale = String(app.getLocale()).toLowerCase().split(/[-_]/)[0];
+  } catch {
+    // Keep the desktop's existing Arabic default if locale is unavailable.
+  }
+  const copy = {
+    ar: {
+      version: 'إصدار تطبيق سطح المكتب المثبت',
+      unavailable: 'غير متاح',
+      updates: 'التحديثات',
+      updateUnavailable: 'التحقق من التحديثات غير متاح',
+      updateExplanation: 'هذه النسخة لا تتحقق من توفر تحديثات. الإصدار المثبت لا يؤكد أنك تستخدم أحدث إصدار، ولا يحدد إصدار الموقع.',
+      ok: 'موافق',
+    },
+    en: {
+      version: 'Installed desktop version',
+      unavailable: 'Unavailable',
+      updates: 'Updates',
+      updateUnavailable: 'Update checking is unavailable',
+      updateExplanation: 'This build does not check for updates. The installed version does not confirm that you have the latest release or identify the website version.',
+      ok: 'OK',
+    },
+    ku: {
+      version: 'وەشانی دامەزراوی ئەپی دەسکتۆپ',
+      unavailable: 'بەردەست نییە',
+      updates: 'نوێکردنەوەکان',
+      updateUnavailable: 'پشکنینی نوێکردنەوە بەردەست نییە',
+      updateExplanation: 'ئەم وەشانە پشکنینی نوێکردنەوە ناکات. وەشانی دامەزراو پشتڕاست ناکاتەوە کە نوێترین وەشانت هەیە و وەشانی ماڵپەڕ دیاری ناکات.',
+      ok: 'باشە',
+    },
+  };
+  return copy[locale === 'ckb' ? 'ku' : locale] || copy.ar;
+}
+
+function getVersionLabel() {
+  const copy = getVersionCopy();
+  return `${copy.version}: ${getRunningVersion() ?? copy.unavailable}`;
+}
 
 // Keep global references
 let mainWindow = null;
-let isOnline = true;
+let isOnline = false;
+let connectionState = 'loading';
+let intendedAppURL = null;
+let offlinePageURL = null;
+let rendererBridge = null;
+let backupSequence = 0;
+let rendererBridgeEpoch = 0;
+const printWindows = new Set();
+const pendingPrints = new Map();
+const PRINT_REQUEST_TTL_MS = 120 * 1000;
+let desktopDocumentGeneration = 0;
+const BRIDGE_PROTOCOL_VERSION = 1;
+const BRIDGE_CAPABILITIES = Object.freeze([
+  ...contract.requiredCapabilities, 'portable-backup-v1', 'independent-restore-v1',
+]);
 
 // Determine if we're in development or production
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -18,6 +99,7 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 const SERVER_PORT = 3000;
 const DEV_URL = `http://localhost:${SERVER_PORT}`;
 const PROD_URL = 'https://mustafa.manus.space';
+const APP_URL = nativeAcceptance?.origin ?? (isDev ? DEV_URL : PROD_URL);
 
 // Paths for local data
 const USER_DATA_PATH = app.getPath('userData');
@@ -27,6 +109,8 @@ const OFFLINE_DB_PATH = path.join(USER_DATA_PATH, 'offline-data.json');
 const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 const BACKUP_REQUEST_TTL_MS = 60 * 1000;
 const pendingBackupExports = new Map();
+const pendingRestores = new Map();
+const RESTORE_REQUEST_TTL_MS = 5 * 60 * 1000;
 
 // Ensure directories exist
 function ensureDirectories() {
@@ -268,7 +352,7 @@ function getLoadingHTML() {
     </div>
   </div>
   
-  <div class="version">الإصدار 1.1.0</div>
+  <div class="version">${getVersionLabel()}</div>
 </body>
 </html>`;
 }
@@ -435,10 +519,10 @@ function getOfflineHTML() {
     
     <h1>غير متصل بالإنترنت</h1>
     <p class="message">
-      لا يمكن الاتصال بالخادم. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.
+      لا يمكن الاتصال بالخادم. يعمل التطبيق متصلًا فقط؛ لا تُرحّل معاملات مالية دون اتصال. تأكد من الاتصال وحاول مرة أخرى. راجع حالة أي عملية غير مؤكدة قبل تكرارها.
     </p>
     
-    <button class="btn" onclick="location.reload()">
+    <button class="btn" onclick="window.electronAPI?.retryConnection()">
       <svg viewBox="0 0 24 24">
         <path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
       </svg>
@@ -456,7 +540,7 @@ function getOfflineHTML() {
     </div>
   </div>
   
-  <div class="version">Milon Sales Tracker v1.1.0</div>
+  <div class="version">Milon Sales Tracker — ${getVersionLabel()}</div>
 </body>
 </html>`;
 }
@@ -475,11 +559,13 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       preload: path.join(__dirname, 'preload.cjs'),
     },
     show: false,
     backgroundColor: '#0a0a0f',
   });
+  const window = mainWindow;
 
   // Create application menu with shortcuts
   const menuTemplate = [
@@ -489,12 +575,23 @@ function createWindow() {
         {
           label: 'بيع جديد',
           accelerator: 'CmdOrCtrl+N',
-          click: () => mainWindow.webContents.send('shortcut', 'new-sale'),
+          click: () => navigateTo('new-sale'),
         },
         {
           label: 'طباعة',
           accelerator: 'CmdOrCtrl+P',
-          click: () => handlePrint(),
+          click: async () => {
+            const sender = mainWindow?.webContents;
+            const lease = rendererBridge;
+            const generation = desktopDocumentGeneration;
+            const result = await handlePrint();
+            if (sender && !sender.isDestroyed?.() && sender === mainWindow?.webContents &&
+                generation === desktopDocumentGeneration && lease === rendererBridge) {
+              nativeAutomation?.observeResult({ operation: 'print', ...result });
+              sender.send('desktop-operation-result', { operation: 'print', ...result });
+            }
+            return result;
+          },
         },
         {
           label: 'نسخ احتياطي',
@@ -505,7 +602,7 @@ function createWindow() {
         {
           label: 'تحديث',
           accelerator: 'F5',
-          click: () => mainWindow.reload(),
+          click: () => connectionState === 'offline' ? loadApp() : mainWindow.reload(),
         },
         { type: 'separator' },
         {
@@ -518,13 +615,13 @@ function createWindow() {
     {
       label: 'تنقل',
       submenu: [
-        { label: 'لوحة التحكم', accelerator: 'CmdOrCtrl+1', click: () => navigateTo('/') },
-        { label: 'المشتريات', accelerator: 'CmdOrCtrl+2', click: () => navigateTo('/purchases') },
-        { label: 'إدارة المخزون', accelerator: 'CmdOrCtrl+3', click: () => navigateTo('/inventory') },
-        { label: 'الصيانة', accelerator: 'CmdOrCtrl+4', click: () => navigateTo('/maintenance') },
-        { label: 'المرتجعات', accelerator: 'CmdOrCtrl+5', click: () => navigateTo('/returns') },
-        { label: 'الإحصائيات والأرباح', accelerator: 'CmdOrCtrl+6', click: () => navigateTo('/stats') },
-        { label: 'الإعدادات', accelerator: 'CmdOrCtrl+7', click: () => navigateTo('/settings') },
+        { label: 'لوحة التحكم', accelerator: 'CmdOrCtrl+1', click: () => navigateTo('dashboard') },
+        { label: 'المشتريات', accelerator: 'CmdOrCtrl+2', click: () => navigateTo('purchases') },
+        { label: 'إدارة المخزون', accelerator: 'CmdOrCtrl+3', click: () => navigateTo('inventory') },
+        { label: 'الصيانة', accelerator: 'CmdOrCtrl+4', click: () => navigateTo('maintenance') },
+        { label: 'المرتجعات', accelerator: 'CmdOrCtrl+5', click: () => navigateTo('returns') },
+        { label: 'الإحصائيات والأرباح', accelerator: 'CmdOrCtrl+6', click: () => navigateTo('reports') },
+        { label: 'الإعدادات', accelerator: 'CmdOrCtrl+7', click: () => navigateTo('settings') },
       ],
     },
     {
@@ -606,7 +703,7 @@ function createWindow() {
               type: 'info',
               title: 'حول Milon Sales Tracker',
               message: 'Milon Sales Tracker',
-              detail: `الإصدار: 1.1.0\nنظام إدارة المبيعات والمخزون\n\n© 2026 Milon Store\n\nالميزات:\n• اختصارات لوحة المفاتيح\n• إشعارات سطح المكتب\n• نسخ احتياطي محلي\n• طباعة مباشرة`,
+              detail: `${getVersionLabel()}\nنظام إدارة المبيعات والمخزون\n\n© 2026 Milon Store\n\nالميزات:\n• اختصارات لوحة المفاتيح\n• إشعارات سطح المكتب\n• تصدير محمول جزئي عند توفر المستهلك والصلاحية\n• طباعة داخلية\n• متصل فقط؛ لا بيع أو استعادة مالية محلية`,
               buttons: ['موافق'],
             });
           },
@@ -627,51 +724,180 @@ function createWindow() {
     mainWindow.focus();
   });
 
-  // Handle external links
+  installConnectionLifecycle(mainWindow);
+
+  // Never navigate the privileged window to a different origin.
+  const protectNavigation = (event, url) => {
+    if (window !== mainWindow) { event.preventDefault(); return; }
+    if (isAppURL(url)) return;
+    event.preventDefault();
+    openExternalLink(url);
+  };
+  mainWindow.webContents.on?.('will-navigate', protectNavigation);
+  mainWindow.webContents.on?.('will-redirect', protectNavigation);
+
+  // Only blank report documents opened by the hosted application stay inside.
+  // Their opener can write the existing AR/EN/CKB report without a privileged bridge.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (window !== mainWindow) return { action: 'deny' };
+    if ((url === 'about:blank' || url === '') && isAppURL(window.webContents.getURL()) && printWindows.size < 3) {
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        parent: mainWindow, width: 1000, height: 900, autoHideMenuBar: true,
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: '' },
+      } };
+    }
+    openExternalLink(url);
     return { action: 'deny' };
+  });
+  mainWindow.webContents.on?.('did-create-window', (child, details) => {
+    if (window !== mainWindow || !isAppURL(window.webContents.getURL()) ||
+        (details.url !== 'about:blank' && details.url !== '') || printWindows.size >= 3) { child.close(); return; }
+    printWindows.add(child);
+    child.on('closed', () => {
+      printWindows.delete(child);
+      pendingPrints.get(child.webContents)?.finish({ status: 'unconfirmed', success: false, error: 'أُغلقت نافذة التقرير قبل تأكيد الطباعة' });
+    });
+    child.webContents.on?.('render-process-gone', () => {
+      pendingPrints.get(child.webContents)?.finish({ status: 'unconfirmed', success: false, error: 'تعطل مستند التقرير؛ تحقق من نظام الطباعة قبل تكرارها' });
+      printWindows.delete(child);
+      if (!child.isDestroyed?.()) child.close();
+    });
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const blockNavigation = (event, url) => {
+      if (url !== 'about:blank') event.preventDefault();
+    };
+    child.webContents.on('will-navigate', blockNavigation);
+    child.webContents.on('will-redirect', blockNavigation);
   });
 
   // Handle window close
   mainWindow.on('closed', () => {
+    if (window !== mainWindow) return;
+    cancelPendingBackup('تم إغلاق نافذة التطبيق');
+    cancelPendingRestore('تم إغلاق التطبيق؛ تحقق من إيصال الاستعادة قبل أي محاولة جديدة');
+    cancelPendingPrints('أُغلق التطبيق؛ نتيجة الطباعة غير مؤكدة، تحقق من نظام الطباعة قبل تكرارها');
+    closeReportWindows();
+    rendererBridgeEpoch++;
+    rendererBridge = null;
+    isOnline = false;
+    connectionState = 'loading';
+    offlinePageURL = null;
     mainWindow = null;
   });
 
   // Load the actual app after showing loading screen
   setTimeout(() => {
-    loadApp();
+    if (window === mainWindow && !window.isDestroyed?.()) loadApp();
   }, 1500);
 }
 
 /**
  * Navigate to a specific route
  */
-function navigateTo(route) {
-  const baseUrl = isDev ? DEV_URL : PROD_URL;
-  mainWindow.loadURL(`${baseUrl}${route}`);
+function navigateTo(action) {
+  if (!mainWindow || !rendererBridge?.capabilities.includes('navigation-v1') || connectionState !== 'app') {
+    dialog.showMessageBox(mainWindow, { type: 'info', title: 'أوامر سطح المكتب',
+      message: 'الأمر غير متاح قبل اتصال جسر الواجهة. افتح التطبيق أو حدّث الغلاف والواجهة.', buttons: ['موافق'] });
+    return { status: 'unsupported' };
+  }
+  mainWindow.webContents.send('desktop-command', { action });
+  return { status: 'started' };
 }
 
-/**
- * Load the application URL
- */
-async function loadApp() {
-  const url = isDev ? DEV_URL : PROD_URL;
-  
-  // Set up load failure handler
-  mainWindow.webContents.once('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
-    console.error(`Failed to load: ${errorCode} - ${errorDescription}`);
+function isAppURL(url) {
+  try { const parsed = new URL(url); return !parsed.username && !parsed.password && parsed.origin === APP_URL; }
+  catch { return false; }
+}
+
+function openExternalLink(url) {
+  if (nativeAcceptance) return; // No OS-mediated network escape from acceptance.
+  try {
+    if (!['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) return;
+    Promise.resolve(shell.openExternal(url)).catch(error => console.error('External link failed:', error.message));
+  } catch { /* Not an external URL (e.g. about:blank); never pass it to the OS. */ }
+}
+
+function installConnectionLifecycle(window) {
+  const contents = window.webContents;
+  let bridgeBeforeNavigation = null;
+  let bridgeEpochBeforeNavigation = -1;
+  contents.on?.('did-start-navigation', (event, url, inPlace, isMainFrame) => {
+    if (window !== mainWindow || isMainFrame === false || inPlace || !isAppURL(url)) return;
+    bridgeBeforeNavigation = connectionState === 'app' ? rendererBridge : null;
+    bridgeEpochBeforeNavigation = rendererBridgeEpoch;
+    desktopDocumentGeneration++;
+    cancelPendingPrints('تغير مستند التطبيق قبل تأكيد الطباعة؛ تحقق من نظام الطباعة قبل تكرارها');
+    closeReportWindows();
+    cancelPendingBackup('تم تغيير مستند التطبيق؛ أعد طلب النسخة');
+    cancelPendingRestore('تم تغيير المستند؛ تحقق من إيصال الاستعادة قبل تكرار الطلب');
+    rendererBridge = null;
+    intendedAppURL = url;
+    connectionState = 'loading';
     isOnline = false;
-    mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(getOfflineHTML())}`);
   });
-  
-  // Set up successful load handler
-  mainWindow.webContents.once('did-finish-load', () => {
+  contents.on?.('did-navigate-in-page', (event, url, isMainFrame) => {
+    if (window === mainWindow && isMainFrame !== false && isAppURL(url)) intendedAppURL = url;
+  });
+  contents.on?.('did-fail-load', (event, code, description, url, isMainFrame) => {
+    if (window !== mainWindow || isMainFrame === false || !isAppURL(url) || connectionState === 'offline') return;
+    if (code === -3) return; // A superseded navigation is not a connection failure.
+    // An obsolete navigation must not replace a later intended application page.
+    if (url && intendedAppURL && url !== intendedAppURL) return;
+    showOffline(window);
+  });
+  contents.on?.('did-finish-load', () => {
+    if (window !== mainWindow || !isAppURL(contents.getURL()) || connectionState === 'offline') return;
+    const recovered = !isOnline;
+    intendedAppURL = contents.getURL();
+    connectionState = 'app';
     isOnline = true;
-    showNotification('مرحباً بك', 'تم تشغيل Milon Sales Tracker بنجاح');
+    if (recovered) showNotification('مرحباً بك', 'تم تحميل تطبيق Milon المتصل؛ تخضع العمليات للتحقق من الخادم');
   });
-  
-  mainWindow.loadURL(url);
+  contents.on?.('will-prevent-unload', () => {
+    // Do not call preventDefault: Electron's default honors the page's veto.
+    // No replacement document, retry or re-send is allowed over a dirty draft.
+    if (window !== mainWindow || !isAppURL(contents.getURL())) return;
+    intendedAppURL = contents.getURL();
+    connectionState = 'app';
+    isOnline = true;
+    // A veto keeps the document, not a disposed/replaced account's lease.
+    if (rendererBridgeEpoch === bridgeEpochBeforeNavigation) rendererBridge = bridgeBeforeNavigation ?? rendererBridge;
+    bridgeBeforeNavigation = null;
+  });
+  contents.on?.('render-process-gone', () => {
+    if (window !== mainWindow) return;
+    desktopDocumentGeneration++;
+    showOffline(window);
+  });
+}
+
+function showOffline(window) {
+  if (window !== mainWindow) return;
+  isOnline = false;
+  connectionState = 'offline';
+  rendererBridge = null;
+  rendererBridgeEpoch++;
+  cancelPendingPrints('انقطع التطبيق قبل تأكيد الطباعة؛ لا تكرر الطلب قبل فحص نظام الطباعة');
+  closeReportWindows();
+  cancelPendingBackup('انقطع تحميل التطبيق؛ لم تكتمل النسخة');
+  cancelPendingRestore('انقطع الاتصال؛ نتيجة الاستعادة غير مؤكدة، لا تكررها قبل التحقق المستقل');
+  offlinePageURL = `data:text/html;charset=utf-8,${encodeURIComponent(getOfflineHTML())}`;
+  Promise.resolve(window.loadURL(offlinePageURL)).catch(error => console.error('Offline document failed:', error.message));
+}
+
+/** Retry only the intended hosted GET, never a financial mutation or an outbox. */
+async function loadApp() {
+  if (!mainWindow) return { status: 'failed' };
+  const window = mainWindow;
+  const url = isAppURL(intendedAppURL) ? intendedAppURL : APP_URL;
+  intendedAppURL = url;
+  connectionState = 'loading';
+  isOnline = false;
+  try { await window.loadURL(url); }
+  catch {
+    if (window === mainWindow && intendedAppURL === url && connectionState === 'loading') showOffline(window);
+  }
+  return { status: 'started' };
 }
 
 /**
@@ -698,25 +924,58 @@ function showNotification(title, body, onClick) {
  * Handle printing
  */
 async function handlePrint() {
-  const options = {
-    silent: false,
-    printBackground: true,
-    color: true,
-    margins: { marginType: 'default' },
-    landscape: false,
-    scaleFactor: 100,
-  };
+  if (!mainWindow || !isAppURL(mainWindow.webContents.getURL())) return { status: 'unavailable', success: false };
+  const focused = BrowserWindow.getFocusedWindow?.();
+  const target = focused && printWindows.has(focused) ? focused : mainWindow;
+  const contents = target.webContents;
+  if (target.isDestroyed?.() || contents.isDestroyed?.()) return { status: 'unavailable', success: false };
+  if (pendingPrints.has(contents)) return { status: 'busy', success: false };
+  const options = { silent: false, printBackground: true, color: true,
+    margins: { marginType: 'default' }, landscape: false, scaleFactor: 100 };
+  return new Promise(resolve => {
+    let settled = false;
+    const request = { timer: null, finish(result) {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(request.timer);
+      pendingPrints.delete(contents);
+      resolve(result);
+      return true;
+    } };
+    pendingPrints.set(contents, request);
+    request.timer = setTimeout(() => request.finish({ status: 'unconfirmed', success: false,
+      error: 'انتهت مهلة تأكيد الطباعة؛ تحقق من نظام الطباعة قبل أي إعادة طلب' }), PRINT_REQUEST_TTL_MS);
+    try {
+      contents.print(options, (success, failureReason) => {
+        if (settled) return;
+        if (success) {
+          // The spooler accepted the request; this cannot prove paper delivery.
+          request.finish({ status: 'submitted', success: true });
+          showNotification('طباعة', 'تم قبول طلب الطباعة بواسطة النظام');
+        } else if (/cancel/i.test(String(failureReason))) {
+          request.finish({ status: 'cancelled', success: false });
+        } else {
+          const error = String(failureReason || 'فشل طلب الطباعة');
+          request.finish({ status: 'failed', success: false, error });
+          dialog.showErrorBox('خطأ في الطباعة', error);
+        }
+      });
+    } catch (error) {
+      if (!request.finish({ status: 'failed', success: false, error: error.message })) return;
+      dialog.showErrorBox('خطأ', 'فشل في الطباعة: ' + error.message);
+    }
+  });
+}
 
-  try {
-    mainWindow.webContents.print(options, (success, failureReason) => {
-      if (success) {
-        showNotification('طباعة', 'تمت الطباعة بنجاح');
-      } else if (failureReason !== 'cancelled') {
-        dialog.showErrorBox('خطأ في الطباعة', failureReason);
-      }
-    });
-  } catch (error) {
-    dialog.showErrorBox('خطأ', 'فشل في الطباعة: ' + error.message);
+function cancelPendingPrints(error) {
+  for (const request of pendingPrints.values()) request.finish({ status: 'unconfirmed', success: false, error });
+}
+
+function closeReportWindows() {
+  for (const child of [...printWindows]) {
+    printWindows.delete(child);
+    try { if (!child.isDestroyed?.()) child.close(); }
+    catch (error) { console.error('Report close failed:', error.message); }
   }
 }
 
@@ -727,12 +986,9 @@ async function handlePrint() {
 function isTrustedRenderer(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents) return false;
 
+  if (event.senderFrame && event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame) return false;
   const senderUrl = event.senderFrame?.url || event.sender.getURL();
-  try {
-    return new URL(senderUrl).origin === (isDev ? DEV_URL : PROD_URL);
-  } catch {
-    return false;
-  }
+  return isAppURL(senderUrl) && isAppURL(event.sender.getURL());
 }
 
 function isJsonFile(filePath) {
@@ -751,87 +1007,150 @@ function serializeBackupData(data) {
  * Handle a user-initiated backup. The selected path remains only in main
  * process memory and is consumed once when the renderer supplies its data.
  */
-async function handleBackup(sender = mainWindow?.webContents) {
-  if (!sender) return { success: false, error: 'نافذة التطبيق غير متاحة' };
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const defaultPath = path.join(BACKUP_PATH, `milon-backup-${timestamp}.json`);
-  const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
-    title: 'حفظ نسخة احتياطية',
-    defaultPath,
-    filters: [{ name: 'JSON Files', extensions: ['json'] }],
-  });
-
-  if (canceled || !filePath) return { success: false, canceled: true };
-  if (!isJsonFile(filePath)) return { success: false, error: 'يجب حفظ النسخة بامتداد JSON' };
-
-  const request = { filePath, expiresAt: Date.now() + BACKUP_REQUEST_TTL_MS };
-  pendingBackupExports.set(sender.id, request);
-  setTimeout(() => {
-    if (pendingBackupExports.get(sender.id) === request) {
-      pendingBackupExports.delete(sender.id);
-    }
-  }, BACKUP_REQUEST_TTL_MS);
-
-  sender.send('request-backup-data');
-  showNotification('نسخ احتياطي', 'جاري إنشاء النسخة الاحتياطية...');
-  return { success: true };
-}
-
-/**
- * Handle restore through a main-process dialog. The renderer does not receive
- * arbitrary read access; only a user-selected, bounded JSON backup is read.
- */
-async function handleRestore() {
-  const { filePaths, canceled } = await dialog.showOpenDialog(mainWindow, {
-    title: 'استعادة نسخة احتياطية',
-    defaultPath: BACKUP_PATH,
-    filters: [{ name: 'JSON Files', extensions: ['json'] }],
-    properties: ['openFile'],
-  });
-
-  if (canceled || filePaths.length === 0) return;
-  const filePath = filePaths[0];
-  if (!isJsonFile(filePath)) {
-    dialog.showErrorBox('خطأ', 'يجب اختيار ملف JSON للنسخة الاحتياطية');
-    return;
-  }
-
+function backupResult(sender, request, result) {
+  if (pendingBackupExports.get(sender.id) !== request) return;
+  pendingBackupExports.delete(sender.id);
+  clearTimeout(request.timer);
+  if (sender.isDestroyed?.()) return;
   try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile() || stat.size > MAX_BACKUP_BYTES) {
-      throw new Error('حجم ملف النسخة الاحتياطية غير مسموح');
-    }
-    const backupData = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-    const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'warning',
-      title: 'تأكيد الاستعادة',
-      message: 'هل أنت متأكد من استعادة هذه النسخة الاحتياطية؟',
-      detail: 'سيتم استبدال البيانات الحالية بالبيانات المحفوظة.',
-      buttons: ['إلغاء', 'استعادة'],
-      defaultId: 0,
-      cancelId: 0,
-    });
-
-    if (response === 1) {
-      mainWindow.webContents.send('restore-backup-data', backupData);
-      showNotification('استعادة', 'تمت استعادة النسخة الاحتياطية بنجاح');
-    }
+    nativeAutomation?.observeResult({ operation: 'portable-backup', requestId: request.requestId, ...result });
+    sender.send('desktop-operation-result', { operation: 'portable-backup', requestId: request.requestId, ...result });
   } catch (error) {
-    dialog.showErrorBox('خطأ', 'فشل في استعادة النسخة الاحتياطية: ' + error.message);
+    console.error('Backup result delivery failed:', error.message);
   }
 }
 
+function cancelPendingBackup(error) {
+  if (!mainWindow) return;
+  const sender = mainWindow.webContents;
+  const pending = pendingBackupExports.get(sender.id);
+  if (pending) backupResult(sender, pending, { status: 'failed', error });
+}
+
+async function handleBackup(sender = mainWindow?.webContents) {
+  if (!sender || connectionState !== 'app' || !isAppURL(sender.getURL()) || !rendererBridge?.capabilities.includes('portable-backup-v1')) {
+    const error = 'التصدير المحمول غير موصول في هذه الواجهة. ليس نسخة ERP كاملة؛ استخدم خدمة النسخ الكاملة المعتمدة.';
+    dialog.showMessageBox(mainWindow, { type: 'info', title: 'حدود النسخ الاحتياطي', message: error, buttons: ['موافق'] });
+    return { success: false, status: 'unsupported', error };
+  }
+  if (pendingBackupExports.has(sender.id)) return { success: false, status: 'busy' };
+  const request = { requestId: `${Date.now()}-${++backupSequence}`, filePath: null,
+    bridgeId: rendererBridge.bridgeId, expiresAt: Date.now() + BACKUP_REQUEST_TTL_MS, timer: null };
+  pendingBackupExports.set(sender.id, request);
+  try {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
+      title: 'تصدير محمول جزئي — ليس نسخة استعادة ERP كاملة',
+      defaultPath: path.join(BACKUP_PATH, `milon-portable-export-${timestamp}.json`),
+      filters: [{ name: 'JSON Files', extensions: ['json'] }],
+    });
+    if (pendingBackupExports.get(sender.id) !== request) return { success: false, status: 'cancelled' };
+    if (canceled || !filePath) {
+      backupResult(sender, request, { status: 'cancelled' });
+      return { success: false, status: 'cancelled', canceled: true };
+    }
+    if (!isJsonFile(filePath)) throw new Error('يجب حفظ النسخة بامتداد JSON');
+    request.filePath = filePath;
+    request.expiresAt = Date.now() + BACKUP_REQUEST_TTL_MS;
+    request.timer = setTimeout(() => {
+      if (pendingBackupExports.get(sender.id) !== request) return;
+      backupResult(sender, request, { status: 'failed', error: 'انتهت مهلة التصدير دون تأكيد؛ لم يكتمل حفظ النسخة' });
+      dialog.showErrorBox('فشل النسخ الاحتياطي', 'انتهت المهلة دون استلام بيانات صالحة من الواجهة');
+    }, BACKUP_REQUEST_TTL_MS);
+    sender.send('request-backup-data', { requestId: request.requestId, format: 'portable-operational-export', protocolVersion: 1 });
+    return { success: false, status: 'started', requestId: request.requestId };
+  } catch (error) {
+    backupResult(sender, request, { status: 'failed', error: error.message });
+    dialog.showErrorBox('فشل النسخ الاحتياطي', error.message);
+    return { success: false, status: 'failed', error: error.message };
+  }
+}
+
+/** Only an independently reconciled recovery adapter may enable this command. */
+async function handleRestore() {
+  const sender = mainWindow?.webContents;
+  if (!sender || connectionState !== 'app' || !isAppURL(sender.getURL()) || !rendererBridge?.capabilities.includes('independent-restore-v1')) {
+    const error = 'الاستعادة الكاملة غير موصولة بخدمة استعادة مستقلة ومصالحة معتمدة. التصدير المحمول جزئي؛ لم تتغير البيانات.';
+    await dialog.showMessageBox(mainWindow, { type: 'warning', title: 'الاستعادة غير متاحة', message: error, buttons: ['موافق'] });
+    return { success: false, status: 'unsupported', error };
+  }
+  if (pendingRestores.has(sender.id)) return { success: false, status: 'busy' };
+  const request = { requestId: `restore-${Date.now()}-${++backupSequence}`, bridgeId: rendererBridge.bridgeId,
+    archive: null, timer: null, dispatched: false };
+  pendingRestores.set(sender.id, request);
+  try {
+    const selected = await dialog.showOpenDialog(mainWindow, { title: 'استعادة مستقلة إلى وجهة فارغة — مصالحة إلزامية',
+      properties: ['openFile'], filters: [{ name: 'Recovery JSON', extensions: ['json'] }] });
+    if (pendingRestores.get(sender.id) !== request) return { success: false, status: 'cancelled' };
+    if (selected.canceled || selected.filePaths?.length !== 1) {
+      restoreResult(sender, request, { status: 'cancelled', success: false });
+      return { success: false, status: 'cancelled' };
+    }
+    const file = selected.filePaths[0];
+    if (!isJsonFile(file)) throw new Error('امتداد الاستعادة غير صالح');
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > MAX_BACKUP_BYTES) throw new Error('ملف الاستعادة غير صالح أو يتجاوز الحجم المسموح');
+    const text = fs.readFileSync(file, 'utf8');
+    if (Buffer.byteLength(text, 'utf8') > MAX_BACKUP_BYTES) throw new Error('حجم الاستعادة غير مسموح');
+    request.archive = JSON.parse(text);
+    if (!contract.validRecoveryArchive(request.archive)) throw new Error('ليست نسخة استعادة مستقلة كاملة ذات بيان مخطط؛ لا يمكن استعادة التصدير الجزئي');
+    const confirmation = await dialog.showMessageBox(mainWindow, { type: 'warning', title: 'تأكيد الاستعادة المستقلة',
+      message: 'سترسل النسخة إلى خدمة مخولة لإنشاء استعادة في قاعدة مستقلة فارغة فقط. لا تُعلن النتيجة قبل مصالحة مالية ومخزنية مستقلة.',
+      buttons: ['إلغاء', 'استعادة مستقلة'], defaultId: 0, cancelId: 0 });
+    if (pendingRestores.get(sender.id) !== request) return { success: false, status: 'cancelled' };
+    if (confirmation.response !== 1) {
+      restoreResult(sender, request, { status: 'cancelled', success: false });
+      return { success: false, status: 'cancelled' };
+    }
+    request.dispatched = true;
+    request.timer = setTimeout(() => restoreResult(sender, request, { status: 'unconfirmed', success: false,
+      error: 'انتهت المهلة دون مصالحة؛ تحقق من إيصال الخادم ولا تكرر الطلب تلقائياً' }), RESTORE_REQUEST_TTL_MS);
+    sender.send('restore-backup-data', { requestId: request.requestId, protocolVersion: 1, format: 'xm-independent-recovery', archive: request.archive });
+    return { success: false, status: 'started', requestId: request.requestId };
+  } catch (error) {
+    const status = request.dispatched ? 'unconfirmed' : 'failed';
+    restoreResult(sender, request, { success: false, status, error: error.message });
+    dialog.showErrorBox('فشل الاستعادة المستقلة', error.message);
+    return { success: false, status, error: error.message };
+  }
+}
+
+function restoreResult(sender, request, result) {
+  if (pendingRestores.get(sender.id) !== request) return;
+  pendingRestores.delete(sender.id);
+  clearTimeout(request.timer);
+  if (!sender.isDestroyed?.()) {
+    nativeAutomation?.observeResult({ operation: 'independent-restore', requestId: request.requestId, ...result });
+    try { sender.send('desktop-operation-result', { operation: 'independent-restore', requestId: request.requestId, ...result }); }
+    catch (error) { console.error('Restore result delivery failed:', error.message); }
+  }
+}
+function cancelPendingRestore(error) {
+  const sender = mainWindow?.webContents;
+  const request = sender && pendingRestores.get(sender.id);
+  if (request) restoreResult(sender, request, { success: false, status: request.dispatched ? 'unconfirmed' : 'cancelled', error });
+}
+
+function getBridgeInfo() {
+  return { shellVersion: getRunningVersion(), protocolVersion: BRIDGE_PROTOCOL_VERSION,
+    capabilities: [...BRIDGE_CAPABILITIES], webBuildId: rendererBridge?.webBuildId ?? null,
+    minimumShellVersion: contract.minimumShellVersion,
+    negotiatedCapabilities: [...(rendererBridge?.capabilities ?? [])],
+    onlineOnly: true, offlinePosting: false, fullRestore: false,
+    update: { mode: 'manual', providerConfigured: false, verifiedLatest: false } };
+}
+
 /**
- * Check for updates
+ * No update provider is configured; do not pretend a successful remote check.
  */
 function checkForUpdates() {
+  const copy = getVersionCopy();
   dialog.showMessageBox(mainWindow, {
     type: 'info',
-    title: 'التحديثات',
-    message: 'لا توجد تحديثات متاحة',
-    detail: 'أنت تستخدم أحدث إصدار من التطبيق (1.1.0)',
-    buttons: ['موافق'],
+    title: copy.updates,
+    message: copy.updateUnavailable,
+    detail: `${getVersionLabel()}\n${copy.updateExplanation}`,
+    buttons: [copy.ok],
   });
 }
 
@@ -855,7 +1174,7 @@ function showShortcutsHelp() {
   Ctrl+2    المشتريات
   Ctrl+3    إدارة المخزون
   Ctrl+4    الصيانة
-  Ctrl+5    المرتجعات
+  Ctrl+5    المرتجعات من سجل المبيعات — اختر الفاتورة
   Ctrl+6    الإحصائيات والأرباح
   Ctrl+7    الإعدادات
 
@@ -901,7 +1220,13 @@ function loadOfflineData() {
 ensureDirectories();
 
 // App lifecycle events
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  if (nativeAcceptance) nativeAcceptance.installNetworkIsolation(session.defaultSession);
+  nativeAutomation?.prepareSession(session.defaultSession);
+  createWindow();
+  nativeAutomation?.attach({ getWindow: () => mainWindow, isAppURL, getBridgeInfo, Menu,
+    getConnectionState: () => connectionState, session: session.defaultSession, retryConnection: loadApp });
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
@@ -917,7 +1242,7 @@ app.on('activate', () => {
 
 // IPC handlers for renderer communication
 ipcMain.handle('get-app-version', () => {
-  return app.getVersion();
+  return getRunningVersion();
 });
 
 ipcMain.handle('show-notification', (event, { title, body }) => {
@@ -928,8 +1253,7 @@ ipcMain.handle('show-notification', (event, { title, body }) => {
 
 ipcMain.handle('print-page', (event) => {
   if (!isTrustedRenderer(event)) return false;
-  handlePrint();
-  return true;
+  return handlePrint();
 });
 
 ipcMain.handle('create-backup', (event) => {
@@ -937,7 +1261,60 @@ ipcMain.handle('create-backup', (event) => {
   return handleBackup(event.sender);
 });
 
+ipcMain.handle('restore-backup', event => isTrustedRenderer(event) ? handleRestore() : { success: false, status: 'denied' });
+
 ipcMain.handle('is-online', () => isOnline);
+ipcMain.handle('get-desktop-bridge-info', event => isTrustedRenderer(event) ? getBridgeInfo() : null);
+ipcMain.handle('desktop-bridge-ready', (event, info) => {
+  if (!isTrustedRenderer(event)) return false;
+  rendererBridgeEpoch++;
+  if (info?.protocolVersion !== BRIDGE_PROTOCOL_VERSION || !Array.isArray(info.capabilities) ||
+      !contract.metadata(info.bridgeId) || !contract.metadata(info.webBuildId) ||
+      !contract.versionAtLeast(getRunningVersion(), contract.minimumShellVersion) ||
+      !contract.versionAtLeast(getRunningVersion(), info.minimumShellVersion) ||
+      !contract.requiredCapabilities.every(cap => info.capabilities.includes(cap))) {
+    rendererBridge = null;
+    cancelPendingBackup('تفاوض الجسر غير مدعوم؛ لم تكتمل النسخة');
+    cancelPendingRestore('تفاوض الجسر غير مدعوم؛ تحقق من إيصال الاستعادة قبل أي تكرار');
+    cancelPendingPrints('تفاوض الجسر غير مدعوم؛ نتيجة الطباعة السابقة غير مؤكدة');
+    closeReportWindows();
+    return false;
+  }
+  cancelPendingBackup('تم تغيير جلسة المستهلك');
+  cancelPendingRestore('تم تغيير الجلسة؛ تحقق من إيصال الاستعادة قبل تكرار الطلب');
+  cancelPendingPrints('تم تغيير الجلسة؛ نتيجة الطباعة السابقة غير مؤكدة');
+  closeReportWindows();
+  rendererBridge = {
+    bridgeId: info.bridgeId,
+    webBuildId: typeof info.webBuildId === 'string' && /^[a-zA-Z0-9._+-]{1,128}$/.test(info.webBuildId) ? info.webBuildId : null,
+    capabilities: info.capabilities.filter(item => BRIDGE_CAPABILITIES.includes(item)),
+  };
+  if (nativeAcceptance) nativeAcceptance.recordStartup(getBridgeInfo());
+  return true;
+});
+ipcMain.handle('desktop-bridge-dispose', (event, bridgeId) => {
+  if (!isTrustedRenderer(event)) return false;
+  if (bridgeId !== rendererBridge?.bridgeId) {
+    // Navigation temporarily hides the lease. A disposal still revokes its
+    // beforeunload snapshot, but an old dispose never revokes a new active lease.
+    if (!rendererBridge && contract.metadata(bridgeId)) rendererBridgeEpoch++;
+    return false;
+  }
+  rendererBridgeEpoch++;
+  rendererBridge = null;
+  cancelPendingBackup('تم فصل مستهلك النسخ الاحتياطي');
+  cancelPendingRestore('تم فصل المستهلك؛ تحقق من إيصال الاستعادة قبل تكرار الطلب');
+  cancelPendingPrints('تم فصل المستهلك؛ نتيجة الطباعة السابقة غير مؤكدة');
+  closeReportWindows();
+  return true;
+});
+ipcMain.handle('retry-app-connection', event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || connectionState !== 'offline' ||
+      (event.senderFrame && event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame) ||
+      (event.senderFrame?.url || event.sender.getURL()) !== offlinePageURL) return { status: 'denied' };
+  return loadApp();
+});
+ipcMain.handle('get-desktop-connection-state', () => ({ state: connectionState, hostedDocumentLoaded: isOnline, onlineOnly: true }));
 
 ipcMain.handle('save-offline-data', (event, data) => {
   return isTrustedRenderer(event) && saveOfflineData(data);
@@ -949,17 +1326,40 @@ ipcMain.handle('load-offline-data', (event) => {
 
 // This event is accepted only once, after the same trusted renderer chose a
 // destination through the main-process native save dialog.
-ipcMain.on('backup-data-ready', (event, data) => {
+ipcMain.on('backup-data-ready', (event, response) => {
   if (!isTrustedRenderer(event)) return;
-
   const pending = pendingBackupExports.get(event.sender.id);
-  pendingBackupExports.delete(event.sender.id);
-  if (!pending || pending.expiresAt < Date.now()) return;
-
+  if (!pending || !pending.filePath || pending.bridgeId !== rendererBridge?.bridgeId || pending.requestId !== response?.requestId || pending.expiresAt < Date.now()) return;
+  if (response.error) {
+    backupResult(event.sender, pending, { status: 'failed', error: String(response.error).slice(0, 500) });
+    dialog.showErrorBox('فشل النسخ الاحتياطي', String(response.error).slice(0, 500));
+    return;
+  }
   try {
-    fs.writeFileSync(pending.filePath, serializeBackupData(data), { encoding: 'utf8', flag: 'w' });
-    showNotification('نسخ احتياطي', 'تم حفظ النسخة الاحتياطية بنجاح');
+    const data = response.data;
+    if (!data || typeof data !== 'object' || typeof data.version !== 'string' || !data.data ||
+        typeof data.data !== 'object' || Array.isArray(data.data) || typeof data.exportDate !== 'string') {
+      throw new Error('بيانات تصدير محمول غير صالحة؛ لم يُحفظ الملف');
+    }
+    const serialized = serializeBackupData(data);
+    fs.writeFileSync(pending.filePath, serialized, { encoding: 'utf8', flag: 'w' });
+    if (fs.readFileSync(pending.filePath, 'utf8') !== serialized) throw new Error('فشل التحقق من الملف المحفوظ');
+    backupResult(event.sender, pending, { status: 'completed', verified: 'file-readback', format: 'portable-operational-export' });
+    showNotification('تصدير محمول', 'تم حفظ الملف والتحقق من قراءته. هذا تصدير جزئي وليس نسخة استعادة ERP كاملة.');
   } catch (error) {
+    backupResult(event.sender, pending, { status: 'failed', error: error.message });
     dialog.showErrorBox('خطأ', 'فشل في حفظ النسخة الاحتياطية: ' + error.message);
   }
+});
+
+ipcMain.on('restore-data-ready', (event, response) => {
+  if (!isTrustedRenderer(event)) return;
+  const pending = pendingRestores.get(event.sender.id);
+  if (!pending || !pending.dispatched || pending.bridgeId !== rendererBridge?.bridgeId || pending.requestId !== response?.requestId) return;
+  if (!contract.validRecoveryReceipt(response.receipt, pending.requestId, pending.archive) || !contract.validReconciliation(response.reconciliation, response.receipt)) {
+    restoreResult(event.sender, pending, { success: false, status: 'unconfirmed', error: 'لم تكتمل الاستعادة والمصالحة المستقلة؛ تحقق من إيصال الخادم قبل أي تكرار' });
+    return;
+  }
+  restoreResult(event.sender, pending, { success: true, status: 'completed', verified: 'independent-reconciliation' });
+  showNotification('استعادة مستقلة', 'اكتملت الاستعادة في الوجهة المستقلة ومصالحة البيانات؛ لم تُستبدل قاعدة المتجر الحالية.');
 });

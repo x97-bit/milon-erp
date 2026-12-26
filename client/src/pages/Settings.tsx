@@ -908,8 +908,8 @@ export default function Settings() {
             </DialogTitle>
             <DialogDescription>
               {text(
-                "سيُحفظ اسم المتجر والشعار الافتراضيان وتُمسح معلومات الاتصال ورقم المحل، بدلاً من بيانات الفاتورة الحالية ومسودتها. لا تتغير كلمة المرور أو الإشعارات أو صلاحيات الموظفين.",
-                "The default store names and logo will be saved, and contact details and store number cleared, replacing the current invoice details and draft. Password, notifications and staff permissions are not changed."
+                "سيُمسح اسم المتجر باللغتين والشعار ومعلومات الاتصال ورقم المحل من إعدادات الفاتورة، وستُستبدل المسودة الحالية. لا تتغير كلمة المرور أو الإشعارات أو صلاحيات الموظفين.",
+                "Both store names, the logo, contact details and store number will be cleared from invoice settings. The current draft will be replaced. Password, notifications and staff permissions will not change."
               )}
             </DialogDescription>
           </DialogHeader>

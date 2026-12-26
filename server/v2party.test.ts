@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+const h=vi.hoisted(()=>({queries:[] as any[],write:true,mutations:[] as any[],fail:false,refresh:vi.fn(async()=>({})),advance:vi.fn(),allocate:vi.fn(),setoff:vi.fn(),obligation:vi.fn(),reverse:vi.fn(),refund:vi.fn()}));
+vi.mock('@/lib/trpc',()=>({trpc:{v2party:{
+  capabilities:{useQuery:(input:any)=>{h.queries.push(['capabilities',input]);return {data:{enabled:true,canWrite:h.write}};}},
+  balances:{useQuery:(input:any,options:any)=>{h.queries.push(['balances',input,options]);return {data:{advances:[{id:'advance-a',direction:'in',currency:'IQD',remaining:'100'}],settlements:[],currencyBalances:[]},refetch:h.refresh};}},
+  claims:{useQuery:(input:any,options:any)=>{h.queries.push(['claims',input,options]);return {data:{items:[{sourceType:'debt',sourceId:'debt-a',currency:'IQD',side:'receivable',remaining:'100'},{sourceType:'supplier',sourceId:'supplier-a',currency:'IQD',side:'payable',remaining:'100'}]},refetch:h.refresh};}},
+  createAdvance:{useMutation:()=>({mutateAsync:h.advance})},createObligation:{useMutation:()=>({mutateAsync:h.obligation})},allocateAdvance:{useMutation:()=>({mutateAsync:h.allocate})},setoff:{useMutation:()=>({mutateAsync:h.setoff})},reverseAllocation:{useMutation:()=>({mutateAsync:h.reverse})},refundAdvance:{useMutation:()=>({mutateAsync:h.refund})},
+}}}));
+vi.mock('./db',async()=>({schema:await import('../drizzle/schema'),db:{},queryCache:{},CACHE_TTL:{},metricsCollector:{}}));
+import Panel from '../client/src/components/v2/party';
+import { requireV2 } from './v2Gate';
+import { technicianBalance } from './maintenanceFinancialRules';
+import { planAllocation } from './v2partyService';
+import { v2PartyTarget, v2partyRouter } from './v2partyRouter';
+let root:Root,node:HTMLDivElement;
+const input=async(selector:string,value:string)=>{const e=node.querySelector(selector) as HTMLInputElement;await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(e,value);e.dispatchEvent(new Event('input',{bubbles:true}));});};
+const select=async(selector:string,value:string)=>{const e=node.querySelector(selector) as HTMLSelectElement;await act(async()=>{e.value=value;e.dispatchEvent(new Event('change',{bubbles:true}));});};
+const click=async(e:Element|null)=>{expect(e).toBeTruthy();await act(async()=>{(e as HTMLElement).click();});};
+const button=(text:string)=>[...node.querySelectorAll('button')].find(x=>x.textContent===text)!;
+async function open(){await click(node.querySelector('input[type=checkbox]'));await input('input[maxlength="64"]','party-a');await click(button('فتح الطرف'));}
+async function approval(){await input('input[maxlength="500"]','موافقة صريحة بعد مراجعة المصدر');await click(node.querySelectorAll('input[type=checkbox]')[1]);}
+beforeEach(()=>{(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;h.queries=[];h.mutations=[];h.write=true;h.fail=false;vi.clearAllMocks();h.refresh.mockResolvedValue({});for(const fn of [h.advance,h.allocate,h.setoff,h.obligation,h.reverse,h.refund])fn.mockImplementation(async(input:any)=>{h.mutations.push(input);if(h.fail)throw Error('unknown outcome');return {id:'committed-id'};});node=document.createElement('div');document.body.appendChild(node);root=createRoot(node);});
+afterEach(async()=>{await act(async()=>root.unmount());node.remove();vi.unstubAllEnvs();});
+describe('v2 Party exact allocation and financial gates',()=>{
+  const c=(overrides:any={})=>({sourceType:'debt',sourceId:'d1',currency:'IQD',side:'receivable',remaining:100n,paid:0n,total:100n,row:{},...overrides});
+  it('keeps feature OFF by default and production always OFF',()=>{vi.stubEnv('XM_V2_DEVELOPMENT_GRANTS','{}');expect(()=>requireV2('store-a','party')).toThrow();vi.stubEnv('XM_V2_DEVELOPMENT_GRANTS','{"store-a":["party"]}');expect(()=>requireV2('store-a','party')).not.toThrow();expect(()=>requireV2('store-b','party')).toThrow();vi.stubEnv('NODE_ENV','production');expect(()=>requireV2('store-a','party')).toThrow();});
+  it('rejects OFF endpoint before touching database',async()=>{vi.stubEnv('XM_V2_DEVELOPMENT_GRANTS','{}');await expect(v2partyRouter.createCaller({user:{role:'admin',storeId:'store-a',userId:'owner'},req:{},res:{}} as any).balances({partyId:'party-a',optedIn:true})).rejects.toBeTruthy();});
+  it('plans exact full and partial amounts without floating point',()=>{expect(planAllocation({direction:'in',currency:'USD',remaining:30n},[{claim:c({currency:'USD',remaining:30n}),amount:10n},{claim:c({sourceId:'d2',currency:'USD',remaining:30n}),amount:20n}])).toBe(30n);});
+  it.each(['duplicate','currency','direction','overclaim','overadvance','supplier'])('rejects %s financial conflict',kind=>{const a:any={direction:'in',currency:'IQD',remaining:100n};let items:any=[{claim:c(),amount:50n}];if(kind==='duplicate')items.push({claim:c(),amount:50n});if(kind==='currency')items[0].claim.currency='USD';if(kind==='direction')items[0].claim.side='payable';if(kind==='overclaim')items[0].amount=101n;if(kind==='overadvance')a.remaining=40n;if(kind==='supplier')items[0].claim.sourceType='supplier';expect(()=>planAllocation(a,items)).toThrow();});
+  it('source enum rejects purchase documents and ambiguous maintenance mirrors',()=>{expect(v2PartyTarget.safeParse({sourceType:'purchase',sourceId:'p1',currency:'IQD',amount:'1',expectedRemaining:'100'}).success).toBe(false);});
+  it('technician ledger accepts documented noncash event and reversal without a fake journal',()=>{const obligation={eventType:'technician_obligation',metadata:JSON.stringify({amountIqd:100,beneficiaryId:'party-a',sourceCostRecognized:true})};const payment={id:'payment-a',eventType:'technician_payment',metadata:JSON.stringify({version:2,paymentMethod:'party_allocation',amountIqd:40,settlementId:'settle-a',cashEffect:'0',cashTransactionId:null,journalEntryId:null})};expect(technicianBalance([obligation,payment]).outstandingIqd).toBe(60);expect(technicianBalance([obligation,payment,{eventType:'technician_payment_reversal',metadata:JSON.stringify({paymentEventId:'payment-a'})}]).outstandingIqd).toBe(100);expect(()=>technicianBalance([obligation,{...payment,metadata:JSON.stringify({version:2,paymentMethod:'party_allocation',amountIqd:40,cashEffect:'0'})}])).toThrow();});
+  it('DDL is additive only, with globally unique party names',()=>{const ddl=readFileSync('deploy/compatibility/rem25party.sql','utf8');expect(ddl.match(/CREATE TABLE IF NOT EXISTS `xm_v2_party_/g)).toHaveLength(4);expect(ddl).not.toMatch(/\bALTER\b|\bDROP\b|--|\/\*/);});
+});
+describe('v2 Party React opt-in and explicit approval',()=>{
+  it('OFF renders no financial queries and no financial controls',async()=>{await act(async()=>root.render(React.createElement(Panel)));expect(h.queries).toHaveLength(0);expect(node.textContent).not.toContain('تسجيل مقدم نقدي');});
+  it('opens only the explicitly selected Party and source queries use optedIn true',async()=>{await act(async()=>root.render(React.createElement(Panel)));await open();expect(h.queries.some(([name,i,options])=>name==='balances'&&i.partyId==='party-a'&&i.optedIn&&options.enabled)).toBe(true);expect(button('اعتماد التخصيص المحدد بلا نقد').disabled).toBe(true);});
+  it('allocation requires explicit approval and retains original request on unknown outcome',async()=>{await act(async()=>root.render(React.createElement(Panel)));await open();await select('select[aria-label="اختيار المقدم"]','advance-a');await input('input[aria-label="تخصيص debt-a"]','40');await approval();h.fail=true;await click(button('اعتماد التخصيص المحدد بلا نقد'));expect(h.allocate).toHaveBeenCalledTimes(1);const first=h.allocate.mock.calls[0][0];expect(first).toMatchObject({partyId:'party-a',optedIn:true,approved:true,targets:[{sourceType:'debt',sourceId:'debt-a',amount:'40',expectedRemaining:'100'}]});h.fail=false;await click(button('إعادة الطلب ذاته للتحقق من الإيصال'));expect(h.allocate.mock.calls[1][0]).toEqual(first);expect(node.textContent).toContain('تم اعتماد العملية: committed-id');});
+  it('read-only users cannot post',async()=>{h.write=false;await act(async()=>root.render(React.createElement(Panel)));await open();await approval();expect(button('تسجيل مقدم نقدي').disabled).toBe(true);expect(h.advance).not.toHaveBeenCalled();});
+  it('committed receipt is not relabeled failed when refresh fails',async()=>{await act(async()=>root.render(React.createElement(Panel)));await open();await input('input[aria-label="المبلغ"]','100');await approval();h.refresh.mockRejectedValue(Error('refresh failed'));await click(button('تسجيل مقدم نقدي'));expect(node.textContent).toContain('تم اعتماد committed-id');expect(node.textContent).not.toContain('لم تتأكد النتيجة');expect(h.advance).toHaveBeenCalledTimes(1);});
+});

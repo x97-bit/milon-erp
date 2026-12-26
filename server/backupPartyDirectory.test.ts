@@ -13,6 +13,7 @@ import { backupCatalogForInstalledSchema, collectConsistentBackupSnapshot, runFu
 import { encryptBackupPayload } from "./backupEncryption";
 import { cashRegisterSessions, cashRegisterTransactions, journalEntries, journalSequences, expenses } from "../drizzle/schema";
 import { hardDeleteStoreData } from "./storeHardDelete";
+import { fullCatalogFixture, fixtureRestoreQuery } from "./backupFullCatalogFixture";
 const date = "2026-12-17T00:00:00.000Z";
 const columns = (tables: Record<string, any>) => Object.entries(tables).flatMap(([tableName, table]) => Object.values(getTableColumns(table)).map(column => ({ tableName, columnName: column.name, nullable: column.notNull ? "NO" : "YES" })));
 const directoryColumns = columns(PARTY_DIRECTORY_BACKUP_TABLES), allColumns = columns(PARTY_BACKUP_TABLES);
@@ -39,7 +40,7 @@ function snapshot(vouchers = false): any {
     data.journal_sequences = { rows: [row(journalSequences, { storeId: "store-a", lastSequence: 1 })] };
     data.xm_party_vouchers = { rows: [row(PARTY_BACKUP_TABLES.xm_party_vouchers, { id: "voucher-a", storeId: "store-a", userId: "actor-a", partyKey: "party:party-a", idempotencyKey: "synthetic-request-a", requestHash: "c".repeat(64), kind: "receipt", reversalOf: null, direction: "in", currency: "USD", amount: "12.50", effectiveDate: "2026-12-17", sessionId: "session-a", cashTransactionId: "cash-a", journalEntryId: "journal-a", journalSequence: 1 })] };
   }
-  return data;
+  return fullCatalogFixture(data);
 }
 function payload(data: any) {
   for (const table of Object.values(data) as any[]) table.count = table.rows.length;
@@ -164,21 +165,14 @@ describe("party backup integrity and optional physical generations", () => {
   });
   it("restores complete party and finance evidence atomically into a mocked isolated target", async () => {
     const data = snapshot(true); process.env.BACKUP_RESTORE_DRILL_DATABASE_URL = "mysql://fixture@invalid.example/isolated_fixture";
-    const physical = [...allColumns, ...columns({ cash_register_sessions: cashRegisterSessions, cash_register_transactions: cashRegisterTransactions, journal_entries: journalEntries, journal_sequences: journalSequences, expenses }),
-      { tableName: "stores", columnName: "id", nullable: "NO" }, ...["users", "suppliers", "hr_employees", "delivery_companies"].flatMap(tableName => (tableName === "users" ? ["openId", "store_id", "role"] : ["id", "store_id"]).map(columnName => ({ tableName, columnName, nullable: "NO" })))];
-    h.query.mockImplementation(async (sql: string) => sql === "SELECT DATABASE() AS database_name" ? [[{ database_name: "isolated_fixture" }]] : sql.includes("information_schema.columns") ? [physical] : sql === "SHOW TABLES LIKE ?" ? [[{ exists: true }]] : [[]]);
+    h.query.mockImplementation(fixtureRestoreQuery(data, "isolated_fixture"));
     await expect(runFullRestoreDrill(payload(data))).resolves.toMatchObject({ status: "passed", tableCount: Object.keys(data).length });
     expect(h.beginTransaction).toHaveBeenCalledOnce(); expect(h.commit).toHaveBeenCalledOnce();
     for (const name of Object.keys(PARTY_BACKUP_TABLES)) expect(h.query.mock.calls.some(([sql]) => sql.startsWith(`INSERT INTO \`${name}\``))).toBe(true);
   });
   it("rolls back every prior clear and insert if a party evidence insert fails", async () => {
     const data = snapshot(); process.env.BACKUP_RESTORE_DRILL_DATABASE_URL = "mysql://fixture@invalid.example/isolated_fixture";
-    const physical = [...directoryColumns, ...columns({ expenses }), { tableName: "stores", columnName: "id", nullable: "NO" },
-      ...["users", "suppliers", "hr_employees", "delivery_companies"].flatMap(tableName => (tableName === "users" ? ["openId", "store_id", "role"] : ["id", "store_id"]).map(columnName => ({ tableName, columnName, nullable: "NO" })))];
-    h.query.mockImplementation(async (sql: string) => {
-      if (sql.startsWith("INSERT INTO `xm_party_events`")) throw new Error("synthetic party insert failure");
-      return sql === "SELECT DATABASE() AS database_name" ? [[{ database_name: "isolated_fixture" }]] : sql.includes("information_schema.columns") ? [physical] : sql === "SHOW TABLES LIKE ?" ? [[{ exists: true }]] : [[]];
-    });
+    h.query.mockImplementation(fixtureRestoreQuery(data, "isolated_fixture", "xm_party_events"));
     await expect(runFullRestoreDrill(payload(data))).rejects.toThrow("synthetic party insert failure");
     expect(h.beginTransaction).toHaveBeenCalledOnce(); expect(h.rollback).toHaveBeenCalledOnce(); expect(h.commit).not.toHaveBeenCalled();
     expect(h.query).toHaveBeenCalledWith("SET FOREIGN_KEY_CHECKS = 1"); expect(h.release).toHaveBeenCalledOnce();

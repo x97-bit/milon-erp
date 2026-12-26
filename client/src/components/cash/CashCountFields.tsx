@@ -3,7 +3,7 @@ import * as React from "react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
-import { IQD_DENOMINATIONS, cashCountTotals, formatIqd, formatUsd, type CashCount } from "@/lib/cashCount";
+import { IQD_DENOMINATIONS, normalizeCashInput, parseCashInput, cashCountTotals, formatIqd, formatUsd, type CashCount } from "@/lib/cashCount";
 
 type Props = {
   count: CashCount;
@@ -23,7 +23,7 @@ export function CashCountFields({ count, onChange, idPrefix, disabled }: Props) 
       ...count,
       notes: {
         ...count.notes,
-        [String(denomination)]: value.replace(/[^\d]/g, ""),
+        [String(denomination)]: normalizeCashInput(value),
       },
     });
   const modes = [
@@ -92,7 +92,7 @@ export function CashCountFields({ count, onChange, idPrefix, disabled }: Props) 
           <div>
             {IQD_DENOMINATIONS.map(denomination => {
               const raw = count.notes[String(denomination)] ?? "";
-              const pieces = /^\d+$/.test(raw) ? Number(raw) : 0;
+              const pieces = parseCashInput(raw, "IQD") ?? 0;
               const inputId = `${idPrefix}-note-${denomination}`;
               return (
                 <div key={denomination} className="pearl-cash-denomination-row">
@@ -138,7 +138,7 @@ export function CashCountFields({ count, onChange, idPrefix, disabled }: Props) 
             onChange={event =>
               onChange({
                 ...count,
-                totalIQD: event.target.value.replace(/[^\d]/g, ""),
+                totalIQD: normalizeCashInput(event.target.value),
               })
             }
             placeholder="0"
@@ -163,7 +163,7 @@ export function CashCountFields({ count, onChange, idPrefix, disabled }: Props) 
           onChange={event =>
             onChange({
               ...count,
-              usd: event.target.value.replace(/[^\d.]/g, ""),
+              usd: normalizeCashInput(event.target.value),
             })
           }
           placeholder="0"

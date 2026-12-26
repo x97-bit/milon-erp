@@ -139,6 +139,13 @@ vi.mock("@/components/ui/select", () => ({
 }));
 vi.mock("@/lib/trpc", () => ({
   trpc: {
+    unified: {
+      capabilities: { useQuery: () => ({ data: { enabled: false, write: false, visible: [] }, isError: false }) },
+      search: { useQuery: (_input: unknown, options: { enabled: boolean }) => {
+        if (options.enabled) throw new Error('Unexpected unified search with feature disabled');
+        return { data: undefined, isFetching: false };
+      } },
+    },
     useUtils: () => ({
       customerDirectory: { invalidate: state.invalidate },
       externalMaintenance: { invalidate: state.invalidate },
@@ -188,6 +195,13 @@ vi.mock("@/lib/trpc", () => ({
       update: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     },
     externalMaintenance: {
+      financialHistory: { useQuery: () => ({ data: undefined, isLoading: false }) },
+      customerPaymentHistory: { useQuery: () => ({ data: undefined, isLoading: false }) },
+      servicePayment: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      recordTechnicianObligation: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      settleTechnician: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      reverseTechnicianPayment: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
+      returnUnrepairedDevice: { useMutation: () => ({ isPending: false, mutateAsync: async () => { throw Error("Unexpected payment in read fixture") } }) },
       getById: {
         useQuery: () => ({ data: undefined, isLoading: false, isError: false }),
       },
@@ -210,6 +224,7 @@ vi.mock("@/lib/trpc", () => ({
           refetch: vi.fn(),
         }),
       },
+      cancellationParts: { useQuery: () => ({ data: [], isSuccess: true, isFetching: false }) },
       simpleReceive: {
         useMutation: () => ({ mutateAsync: state.receive, isPending: false }),
       },

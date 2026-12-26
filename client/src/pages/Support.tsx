@@ -190,7 +190,7 @@ export default function Support() {
     isFetching: fetchingDetail,
   } = trpc.support.getById.useQuery(
     { id: selectedTicketId || "" },
-    { enabled: !!selectedTicketId && view === "detail" }
+    { enabled: !!selectedTicketId && view === "detail", refetchOnMount: "always" }
   );
   useEffect(() => {
     const page = document.querySelector<HTMLElement>('[data-milon-page="Support"]');
@@ -209,6 +209,18 @@ export default function Support() {
   const markReadMutation = trpc.support.markRead.useMutation({
     onSuccess: () => utils.support.unreadCount.invalidate(),
   });
+  const lastReadTicket = useRef<string | null>(null);
+  useEffect(() => {
+    if (view !== "detail") {
+      lastReadTicket.current = null;
+      return;
+    }
+    // A URL (or a list row) is only a request, never proof of ticket access.
+    // Both notification deep links and list navigation mark only loaded details.
+    if (!selectedTicketId || loadingDetail || fetchingDetail || detailError || ticketDetail?.id !== selectedTicketId || lastReadTicket.current === selectedTicketId) return;
+    lastReadTicket.current = selectedTicketId;
+    markReadMutation.mutate({ ticketId: selectedTicketId });
+  }, [view, selectedTicketId, loadingDetail, fetchingDetail, detailError, ticketDetail, markReadMutation.mutate]);
   const createMutation = trpc.support.create.useMutation({
     onSuccess: () => {
       toast.success(text("تم إنشاء التذكرة بنجاح", "Support ticket created"));
@@ -606,7 +618,7 @@ export default function Support() {
 
   if (view === "detail") {
     const ticket = ticketDetail?.id === selectedTicketId ? ticketDetail : null;
-    if (loadingDetail)
+    if (selectedTicketId && (loadingDetail || fetchingDetail))
       return (
         <SupportPage className="mx-auto max-w-5xl">
           <Button variant="outline" className="counter-action-secondary min-h-11" onClick={() => setView("list")}>{text("العودة إلى التذاكر", "Back to tickets")}</Button>
@@ -1126,7 +1138,6 @@ export default function Support() {
                   onClick={() => {
                     returnTarget.current = ticket.id;
                     navigate(`/support?ticket=${encodeURIComponent(ticket.id)}`);
-                    markReadMutation.mutate({ ticketId: ticket.id });
                   }}
                   className="group flex w-full flex-col items-start justify-between gap-3 bg-[var(--milon-surface)] p-4 text-start transition-colors hover:bg-[var(--milon-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--milon-focus)] sm:flex-row sm:items-center sm:gap-4"
                 >

@@ -1,3 +1,12 @@
+import { bankDocumentSelection } from "../shared/v4bankSelection";
+import { prepareV5BankDocument, postV5BankDocument, reverseV5BankDocument, withV5BankOperation } from "./v5bankDocument";
+import { assessProfit } from './profitEvidence';
+import { supplierStatementPageInput, readSupplierStatementPage, readSupplierStatementPeriod } from "./supplierStatementPerformance";
+import { customerStatementPage, readCustomerStatementPage, readCustomerStatementPeriod } from "./customerStatementPerformance";
+import { withOperation, operationRequestId } from "./operationReceipt";
+import { operationSettlementDates } from "./operationSettlement";
+import { limits, withinMoney } from "../shared/operationMoney";
+import { reverseExpense } from "./expenseReversal";
 import { z } from "zod";
 import { router, protectedProcedure, type TRPCContext } from "./trpc";
 import { requirePermission } from "./permissionMiddleware";
@@ -16,8 +25,6 @@ import {
 import {
   supplierPayments,
   supplierPurchases,
-  debtPayments,
-  installmentPayments,
   deliveryTransactions,
   debts,
   installments,
@@ -25,14 +32,15 @@ import {
 import { eq, and, gte, lte, lt, desc, sql, between, sum, count, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { nanoid } from "nanoid";
-import { addCashTransaction, addJournalEntry, getLiveTillBalance, describeSalesTill, requireCashTransaction } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry, getLiveTillBalance, describeSalesTill, requireCashTransaction } from "./financePostingService";
 import { assertAccountingPeriodOpen, parseCanonicalBusinessDate } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
-import { buildCustomerStatement } from "./customerStatement";
+import { statementUsesTiDB } from "./statementEngine";
 import { isCanonicalFinancialDate } from "../shared/financialStatementCalculations";
 import { customerDirectoryEnabled } from "./customerProfileGate";
 import type { StatementIdentity } from "./customerStatementDirectory";
-import { buildSupplierStatement } from "./supplierStatement";
+import { buildSupplierPeriodReadModel } from "./supplierReadModel";
+import { supplierOpening } from "./supplierOpening";
 import { loadDailyMoneyReport } from "./dailyMoneyReport";
 import { assertAccountingPeriodOwner } from "./accountingPeriodAuthorization";
 import { loadHistoricalProducts } from "./historicalProductReport";
@@ -133,7 +141,7 @@ export const accountingRouter = router({
         ]);
 
         return {
-          items,
+          items: items.map(item=>({...item,postingState:"posted" as const})),
           total: totalResult[0]?.count || 0,
         };
       }),
@@ -141,22 +149,26 @@ export const accountingRouter = router({
     create: protectedProcedure.use(requirePermission("accountingManage"))
       .input(
         z.object({
+          requestId: operationRequestId.optional(),
+          bank: bankDocumentSelection.optional(),
           category: z.string(),
           description: z.string().optional(),
-          amountDinar: z.number().min(0),
-          amountUSD: z.number().optional(),
+          amountDinar: z.number().int().min(0).max(Number(limits.int)),
+          amountUSD: z.number().refine(v=>withinMoney(v,"USD",limits.expenseUSD),"مبلغ الدولار غير صالح أو يتجاوز السعة").optional(),
           expenseDate: accountingDate,
           paymentMethod: z.enum(["cash", "transfer", "card"]).optional(),
           reference: z.string().optional(),
           isRecurring: z.boolean().optional(),
           recurringPeriod: z.string().optional(),
           notes: z.string().optional(),
-        })
+        }).refine(v=>v.amountDinar>0||(v.amountUSD??0)>0,"أدخل مبلغ مصروف موجباً")
       )
-      .mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+      .mutation(async ({ input, ctx }) => db.transaction(async (tx) => withV5BankOperation(tx,ctx.user,"accounting.expenses.create",input,async()=>{
         await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: input.expenseDate, executor: tx });
         const id = nanoid();
         const paymentMethod = input.paymentMethod || "cash";
+        const currency = input.amountDinar > 0 ? "IQD" : "USD";
+        await prepareV5BankDocument(tx,ctx.user,{...input,paymentMethod,currency});
         await tx.insert(expenses).values({
           id,
           storeId: ctx.user.storeId,
@@ -201,8 +213,12 @@ export const accountingRouter = router({
           entryDate: input.expenseDate,
           executor: tx,
         });
-        return { id, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
-      })),
+        const bankPosting = await postV5BankDocument(tx,ctx.user,{...input,paymentMethod,currency,journalEntryId:journalEntry.id,reason:"مصروف تشغيلي: "+(input.description || input.category)});
+        const dates = await operationSettlementDates(tx, ctx.user.storeId, input.expenseDate, cashTransaction);
+        return { id, bankPosting, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id, ...dates };
+      }))),
+
+    reverse: reverseExpense,
 
     update: protectedProcedure.use(requirePermission("accountingManage"))
       .input(
@@ -308,7 +324,8 @@ export const accountingRouter = router({
         const extMaintenanceResult = await db
           .select({
             totalRevenue: sum(externalMaintenance.chargeAmount),
-            totalCost: sql<number>`SUM(${externalMaintenance.partsCost} + ${externalMaintenance.laborCost})`,
+            totalCost: sql<number>`SUM(COALESCE(${externalMaintenance.partsCost}, 0) + COALESCE(${externalMaintenance.laborCost}, 0))`,
+            missingCosts: sql<number>`SUM(CASE WHEN ${externalMaintenance.partsCost} IS NULL OR ${externalMaintenance.laborCost} IS NULL THEN 1 ELSE 0 END)`,
             count: count(),
           })
           .from(externalMaintenance)
@@ -346,9 +363,11 @@ export const accountingRouter = router({
         const operatingCosts = await operatingCostsOutsideExpenses(ctx.user.storeId, date, date);
         const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
+        const assessment = assessProfit(itemBreakdown.diagnostics, extMaintenanceResult[0]?.missingCosts, grossProfit, netProfit, totalRevenue);
         return {
           date,
           itemBreakdown,
+          diagnostics: assessment.diagnostics,
           revenue: {
             invoiceSales: itemBreakdown.totals.invoiceRevenue,
             spareParts: itemBreakdown.categories.spareParts.revenue,
@@ -379,11 +398,7 @@ export const accountingRouter = router({
             warrantyReplacements: operatingCosts.warrantyReplacementCost,
             total: totalCost + totalExpenses + operatingCosts.totalIQD,
           },
-          profit: {
-            gross: grossProfit,
-            net: netProfit,
-            margin: totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : "0",
-          },
+          profit: assessment.profit,
           counts: {
             invoices: itemBreakdown.totals.invoiceCount,
             spareParts: itemBreakdown.categories.spareParts.invoiceCount,
@@ -418,7 +433,8 @@ export const accountingRouter = router({
         const extMaintenanceResult = await db
           .select({
             totalRevenue: sum(externalMaintenance.chargeAmount),
-            totalCost: sql<number>`SUM(${externalMaintenance.partsCost} + ${externalMaintenance.laborCost})`,
+            totalCost: sql<number>`SUM(COALESCE(${externalMaintenance.partsCost}, 0) + COALESCE(${externalMaintenance.laborCost}, 0))`,
+            missingCosts: sql<number>`SUM(CASE WHEN ${externalMaintenance.partsCost} IS NULL OR ${externalMaintenance.laborCost} IS NULL THEN 1 ELSE 0 END)`,
             count: count(),
           })
           .from(externalMaintenance)
@@ -497,9 +513,11 @@ export const accountingRouter = router({
         const operatingCosts = await operatingCostsOutsideExpenses(ctx.user.storeId, startDate, endDate);
         const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
+        const assessment = assessProfit(itemBreakdown.diagnostics, extMaintenanceResult[0]?.missingCosts, grossProfit, netProfit, totalRevenue);
         return {
           period: { startDate, endDate },
           itemBreakdown,
+          diagnostics: assessment.diagnostics,
           revenue: {
             invoiceSales: itemBreakdown.totals.invoiceRevenue,
             spareParts: itemBreakdown.categories.spareParts.revenue,
@@ -530,11 +548,7 @@ export const accountingRouter = router({
             warrantyReplacements: operatingCosts.warrantyReplacementCost,
             total: totalCost + totalExpenses + operatingCosts.totalIQD,
           },
-          profit: {
-            gross: grossProfit,
-            net: netProfit,
-            margin: totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : "0",
-          },
+          profit: assessment.profit,
           counts: {
             invoices: itemBreakdown.totals.invoiceCount,
             spareParts: itemBreakdown.categories.spareParts.invoiceCount,
@@ -618,16 +632,34 @@ export const accountingRouter = router({
             saleItemNotExchangedOut(),
           ));
 
+        if (items.length === 0) return [];
+        const { cumulativeInvoiceShare, compareInvoiceItemIds } = await import("./invoiceRevenueMath");
+        const refundRows = await db.select({ itemId: returns.saleItemId, refund: returns.refundAmountDinar })
+          .from(returns).where(and(eq(returns.storeId, ctx.user.storeId), eq(returns.saleId, input.saleId), eq(returns.status, "completed"), returnOnPostedSale()));
+        const refunds = new Map<string, number>();
+        for (const row of refundRows) refunds.set(row.itemId, (refunds.get(row.itemId) || 0) + (Number(row.refund) || 0));
+        const ordered = [...items].sort((a, b) => compareInvoiceItemIds(a.id, b.id));
+        const gross = (item: typeof items[number]) => Math.max(0, item.sellingPrice || 0) * Math.max(0, item.quantity || 0);
+        const base = ordered.reduce((sum, item) => sum + gross(item), 0);
+        let position = 0;
+        const allocations = new Map<string, number>();
+        for (const item of ordered) {
+          const total = Number(item.totalPriceDinar) || 0;
+          allocations.set(item.id, cumulativeInvoiceShare(position + gross(item), total, base) - cumulativeInvoiceShare(position, total, base));
+          position += gross(item);
+        }
         return items.map(({ subtotalDinar, totalPriceDinar, discountAmount, ...item }) => {
           const remainingQuantity = Math.max(0, (item.quantity || 0) - (item.returnedQuantity || 0));
-          // The invoice discount is allocated to lines by list-price share so
-          // item profits add up to the invoice's real profit.
-          const netUnitPrice = (item.sellingPrice || 0) * discountFactorFor({ subtotalDinar, totalPriceDinar, discountAmount });
+          const allocatedRevenueDinar = allocations.get(item.id) || 0;
+          const refundDinar = refunds.get(item.id) || 0;
           return {
             ...item,
-            netSellingPrice: Math.round(netUnitPrice),
+            // Rounded per-unit price is display-only; financial totals use exact line shares.
+            netSellingPrice: item.quantity ? Math.round(allocatedRevenueDinar / item.quantity) : 0,
+            allocatedRevenueDinar,
+            refundDinar,
             remainingQuantity,
-            profit: Math.round((netUnitPrice - (item.purchaseCost || 0)) * remainingQuantity),
+            profit: allocatedRevenueDinar - refundDinar - (item.purchaseCost || 0) * remainingQuantity,
           };
         });
       }),
@@ -655,7 +687,8 @@ export const accountingRouter = router({
       const extResult = await db
         .select({
           totalRevenue: sum(externalMaintenance.chargeAmount),
-          totalCost: sql<number>`SUM(${externalMaintenance.partsCost} + ${externalMaintenance.laborCost})`,
+          totalCost: sql<number>`SUM(COALESCE(${externalMaintenance.partsCost}, 0) + COALESCE(${externalMaintenance.laborCost}, 0))`,
+          missingCosts: sql<number>`SUM(CASE WHEN ${externalMaintenance.partsCost} IS NULL OR ${externalMaintenance.laborCost} IS NULL THEN 1 ELSE 0 END)`,
           count: count(),
         })
         .from(externalMaintenance)
@@ -703,9 +736,11 @@ export const accountingRouter = router({
       const operatingCosts = await operatingCostsOutsideExpenses(ctx.user.storeId, startDate, endDate);
       const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
+      const assessment = assessProfit(itemBreakdown.diagnostics, extResult[0]?.missingCosts, grossProfit, netProfit, totalRevenue);
       return {
         period: { startDate, endDate, type: input.period },
         itemBreakdown,
+        diagnostics: assessment.diagnostics,
         revenue: {
           total: totalRevenue,
           invoiceSales: itemBreakdown.totals.invoiceRevenue,
@@ -733,11 +768,7 @@ export const accountingRouter = router({
           warrantyRefunds: operatingCosts.warrantyRefunds,
           warrantyReplacements: operatingCosts.warrantyReplacementCost,
         },
-        profit: {
-          gross: grossProfit,
-          net: netProfit,
-          margin: totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : "0",
-        },
+        profit: assessment.profit,
         returns: {
           totalDinar: totalRefundsDinar,
           totalUSD: totalRefundsUSD,
@@ -764,6 +795,11 @@ export const accountingRouter = router({
     const storeId = ctx.user.storeId;
     const dateFrom = input?.dateFrom || "2020-01-01";
     const dateTo = input?.dateTo || businessDate();
+    // Validate effective bounds too: a supplied start can exceed today's
+    // default end even though the optional-input refinement passed.
+    if (dateFrom > dateTo) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" });
+    }
 
     const itemBreakdown = await loadAccountingItemBreakdown({
       invoices: and(eq(sales.storeId, storeId), eq(sales.status, "posted"), gte(sales.saleDate, dateFrom), lte(sales.saleDate, dateTo)),
@@ -771,20 +807,13 @@ export const accountingRouter = router({
       legacy: and(eq(accessoriesSales.storeId, storeId), gte(accessoriesSales.saleDate, dateFrom), lte(accessoriesSales.saleDate, dateTo)),
     });
 
-    // Revenue: external maintenance (use completedDate for consistency)
+    // Read revenue and known costs from the same maintenance aggregate.
+    // A NULL component must not erase the other documented component.
     const [maintRev] = await db.select({
       total: sum(externalMaintenance.chargeAmount),
+      totalCost: sql<number>`SUM(COALESCE(${externalMaintenance.partsCost}, 0) + COALESCE(${externalMaintenance.laborCost}, 0))`,
+      missingCosts: sql<number>`SUM(CASE WHEN ${externalMaintenance.partsCost} IS NULL OR ${externalMaintenance.laborCost} IS NULL THEN 1 ELSE 0 END)`,
       count: count(),
-    }).from(externalMaintenance).where(and(
-      eq(externalMaintenance.storeId, storeId),
-      inArray(externalMaintenance.status, ["completed", "delivered"]),
-      gte(externalMaintenance.completedDate, dateFrom),
-      lte(externalMaintenance.completedDate, dateTo),
-    ));
-
-    // Cost: external maintenance
-    const [maintCost] = await db.select({
-      total: sql<number>`SUM(${externalMaintenance.partsCost} + ${externalMaintenance.laborCost})`,
     }).from(externalMaintenance).where(and(
       eq(externalMaintenance.storeId, storeId),
       inArray(externalMaintenance.status, ["completed", "delivered"]),
@@ -795,7 +824,7 @@ export const accountingRouter = router({
     // Expenses by category
     const expensesByCategory = await db.select({
       category: expenses.category,
-      total: sql<number>`COALESCE(SUM(amount_dinar), 0)`,
+      total: sql<number>`COALESCE(SUM(${expenses.amountDinar}), 0)`,
     }).from(expenses).where(and(eq(expenses.storeId, storeId), gte(expenses.expenseDate, dateFrom), lte(expenses.expenseDate, dateTo)))
       .groupBy(expenses.category);
 
@@ -806,7 +835,7 @@ export const accountingRouter = router({
     const returnsCount = itemBreakdown.totals.returnsCount;
     const phoneCost = itemBreakdown.categories.phones.netCost;
     const accCost = itemBreakdown.categories.accessories.netCost;
-    const maintCostVal = Number(maintCost?.total) || 0;
+    const maintCostVal = Number(maintRev?.totalCost) || 0;
     const totalExpenses = expensesByCategory.reduce((s, e) => s + (Number(e.total) || 0), 0);
 
     const totalRevenue = itemBreakdown.totals.netRevenue + maintRevenue;
@@ -815,8 +844,10 @@ export const accountingRouter = router({
     const operatingCosts = await operatingCostsOutsideExpenses(storeId, dateFrom, dateTo);
     const netProfit = grossProfit - totalExpenses - operatingCosts.totalIQD;
 
+    const assessment = assessProfit(itemBreakdown.diagnostics, maintRev?.missingCosts, grossProfit, netProfit, totalRevenue);
     return {
       itemBreakdown,
+      diagnostics: assessment.diagnostics,
       revenue: {
         invoiceSales: itemBreakdown.totals.invoiceRevenue,
         spareParts: itemBreakdown.categories.spareParts.revenue,
@@ -845,7 +876,8 @@ export const accountingRouter = router({
         maintenance: maintCostVal,
         total: totalCost,
       },
-      grossProfit,
+      grossProfit: assessment.profit.gross,
+      knownGrossProfit: grossProfit,
       expenses: { byCategory: expensesByCategory.map(e => ({ category: e.category, total: Number(e.total) || 0 })), total: totalExpenses },
       // Operating costs recorded outside the expenses table (HR payroll paid,
       // warranty refunds and replacement devices). USD payroll is reported
@@ -859,7 +891,8 @@ export const accountingRouter = router({
         warrantyCount: operatingCosts.warrantyCount,
         total: operatingCosts.totalIQD,
       },
-      netProfit,
+      netProfit: assessment.profit.net,
+      knownNetProfit: netProfit,
       period: { from: dateFrom, to: dateTo },
     };
   }),
@@ -992,6 +1025,15 @@ export const accountingRouter = router({
   }),
 
   statements: router({
+    supplierPage: protectedProcedure.use(requirePermission("accountingView")).input(supplierStatementPageInput).query(async ({ctx,input})=>{
+      const tidb = await statementUsesTiDB(db);
+      return db.transaction(async tx=>{
+        const storeId=ctx.user.storeId;
+        const [supplier]=await tx.select({id:schema.suppliers.id,name:schema.suppliers.name}).from(schema.suppliers).where(and(eq(schema.suppliers.storeId,storeId),eq(schema.suppliers.id,input.supplierId))).limit(1);
+        if(!supplier)throw new TRPCError({code:'NOT_FOUND',message:'المورد غير موجود في متجرك'});
+        return {supplier,...await readSupplierStatementPage(tx,storeId,input,await supplierOpening(tx,storeId,supplier.id))};
+      },tidb ? {isolationLevel:'repeatable read'} : {isolationLevel:'repeatable read',accessMode:'read only'});
+    }),
     /**
      * Customer directory for the statements page. Aggregated in SQL so it is
      * complete for any store size (the page previously fetched a capped list
@@ -1090,6 +1132,7 @@ export const accountingRouter = router({
     customer: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
       customerName: z.string().max(255).optional(),
       customerProfileId: z.string().trim().min(1).max(64).optional(),
+      page: customerStatementPage.optional(),
       dateFrom: z.string().optional().refine(value => value === undefined || isCanonicalFinancialDate(value), { message: "تاريخ البداية يجب أن يكون تاريخاً صحيحاً بصيغة YYYY-MM-DD" }),
       dateTo: z.string().optional().refine(value => value === undefined || isCanonicalFinancialDate(value), { message: "تاريخ النهاية يجب أن يكون تاريخاً صحيحاً بصيغة YYYY-MM-DD" }),
     }).refine(input => input.customerProfileId !== undefined || input.customerName !== undefined, {
@@ -1099,7 +1142,7 @@ export const accountingRouter = router({
         issue.addIssue({ code: z.ZodIssueCode.custom, path: ["dateTo"], message: "تاريخ النهاية يجب ألا يسبق تاريخ البداية" });
       }
     })).query(async ({ input, ctx }) => {
-      const readStatement = async (reader: Pick<typeof db, "select">) => {
+      const readStatement = async (reader: Pick<typeof db, "select" | "execute">) => {
         const storeId = ctx.user.storeId;
         const directoryEnabled = customerDirectoryEnabled();
         let identity: StatementIdentity | undefined;
@@ -1144,50 +1187,46 @@ export const accountingRouter = router({
           }).from(debts).where(debtScope),
           identityInstallments,
         ]);
-        const debtIds = customerDebts.map((debt) => debt.id);
-        const installmentIds = customerInstallments.map((installment) => installment.id);
-        const [debtHistory, debtCollections, installmentHistory, installmentCollections] = await Promise.all([
-          debtIds.length ? reader.select().from(schema.debtTransactions).where(sql`debt_id IN (${sql.join(debtIds.map((id) => sql`${id}`), sql`, `)})`) : Promise.resolve([]),
-          debtIds.length ? reader.select({ payment: debtPayments, debt: { id: debts.id, currency: debts.currency } }).from(debtPayments).innerJoin(debts, eq(debtPayments.debtId, debts.id)).where(and(debtScope, inArray(debts.id, debtIds))) : Promise.resolve([]),
-          installmentIds.length ? reader.select().from(schema.installmentTransactions).where(inArray(schema.installmentTransactions.installmentId, installmentIds)) : Promise.resolve([]),
-          installmentIds.length ? reader.select({ payment: installmentPayments, installment: installments }).from(installmentPayments).innerJoin(installments, eq(installmentPayments.installmentId, installments.id)).where(and(eq(installments.storeId, storeId), inArray(installments.id, installmentIds))) : Promise.resolve([]),
-        ]);
-        const statement = buildCustomerStatement({
-          debts: customerDebts, installments: customerInstallments,
-          debtHistory, debtCollections, installmentHistory, installmentCollections,
-          dateFrom: input.dateFrom, dateTo: input.dateTo,
-        });
+        const executor = { execute: reader.execute.bind(reader) };
+        const sources = { debts: customerDebts, installments: customerInstallments };
+        const statement = input.page === undefined
+          ? await readCustomerStatementPeriod(executor, storeId, sources, input)
+          : await readCustomerStatementPage(executor, storeId, sources, input);
         return { customerName, ...identity, ...statement };
       };
-      // Minimal synthetic DB doubles may expose only SELECT. Never silently
-      // bypass the snapshot in a real application execution.
-      if (typeof db.transaction !== "function" && process.env.NODE_ENV === "test") return readStatement(db);
-      return db.transaction(tx => readStatement(tx), {
-        isolationLevel: "repeatable read", accessMode: "read only",
-      });
+      // TiDB rejects START TRANSACTION READ ONLY. Retain the MySQL guard
+      // elsewhere and expose only SELECT on the same snapshot on both engines.
+      const tidb = await statementUsesTiDB(db);
+      return db.transaction(tx => readStatement(Object.freeze({ select: tx.select.bind(tx), execute: tx.execute.bind(tx) })),
+        tidb ? { isolationLevel: "repeatable read" }
+          : { isolationLevel: "repeatable read", accessMode: "read only" });
     }),
     supplier: protectedProcedure.use(requirePermission("accountingView")).input(z.object({
       supplierId: z.string(),
       dateFrom: accountingDate.optional(),
       dateTo: accountingDate.optional(),
+      page: customerStatementPage.optional(),
     }).refine(orderedFromTo, rangeOrderMessage)).query(async ({ input, ctx }) => {
       const storeId = ctx.user.storeId;
-      const [supplier] = await db.select({ id: schema.suppliers.id, name: schema.suppliers.name }).from(schema.suppliers)
-        .where(and(eq(schema.suppliers.id, input.supplierId), eq(schema.suppliers.storeId, storeId))).limit(1);
-      if (!supplier) throw new TRPCError({ code: "NOT_FOUND", message: "المورد غير موجود في متجرك" });
-      const [purchases, payments, reversals] = await Promise.all([
-        db.select().from(supplierPurchases).where(and(eq(supplierPurchases.storeId, storeId), eq(supplierPurchases.supplierId, input.supplierId))),
-        db.select().from(supplierPayments).where(and(eq(supplierPayments.storeId, storeId), eq(supplierPayments.supplierId, input.supplierId))),
-        // PUR-02 / CSH-07: payment reversals are appended events; the original payment stays visible.
-        db.select({ reversal: schema.financialReversals, payment: supplierPayments }).from(schema.financialReversals)
-          .innerJoin(supplierPayments, eq(schema.financialReversals.sourceId, supplierPayments.id))
-          .where(and(
-            eq(schema.financialReversals.storeId, storeId), eq(schema.financialReversals.sourceType, "supplier_payment"),
-            eq(supplierPayments.storeId, storeId), eq(supplierPayments.supplierId, input.supplierId),
-          )),
-      ]);
-      // CSH-06: original-currency principal and payments, independent IQD/USD balances, no implicit conversion.
-      return { supplier, ...buildSupplierStatement({ purchases, payments, reversals, dateFrom: input.dateFrom, dateTo: input.dateTo }) };
+      const tidb = await statementUsesTiDB(db);
+      return db.transaction(async tx => {
+          const [supplier] = await tx.select({ id: schema.suppliers.id, name: schema.suppliers.name, balanceIQD: schema.suppliers.balanceIQD, balanceUSD: schema.suppliers.balanceUSD }).from(schema.suppliers)
+            .where(and(eq(schema.suppliers.id, input.supplierId), eq(schema.suppliers.storeId, storeId))).limit(1);
+          if (!supplier) throw new TRPCError({ code: "NOT_FOUND", message: "المورد غير موجود في متجرك" });
+          const opening = await supplierOpening(tx, storeId, supplier.id);
+          const statement = input.page === undefined
+            ? await readSupplierStatementPeriod(tx, storeId, input, opening)
+            : await readSupplierStatementPage(tx, storeId, { ...input, page: input.page }, opening);
+          if (input.page === undefined) {
+            const paymentIds = statement.entries.filter(row => row.type === "payment").map(row => row.referenceId);
+            const [payments, reversals] = paymentIds.length ? await Promise.all([
+              tx.select().from(supplierPayments).where(and(eq(supplierPayments.storeId, storeId), eq(supplierPayments.supplierId, supplier.id), inArray(supplierPayments.id, paymentIds))),
+              tx.select().from(schema.financialReversals).where(and(eq(schema.financialReversals.storeId, storeId), eq(schema.financialReversals.sourceType, "supplier_payment"), inArray(schema.financialReversals.sourceId, paymentIds))),
+            ]) : [[], []];
+            return buildSupplierPeriodReadModel(supplier, statement, payments, reversals);
+          }
+          return { supplier, ...statement };
+        }, tidb ? { isolationLevel: "repeatable read" } : { isolationLevel: "repeatable read", accessMode: "read only" });
     }),
   }),
   periods: router({

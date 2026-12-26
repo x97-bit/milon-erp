@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { containsCode } from "./fixtures/sourceSyntaxContains";
+import { nodes, parse, ts } from "./fixtures/css/sourceBehavior";
 /* @vitest-environment jsdom */
 import * as React from "react";
 import { act, createElement } from "react";
@@ -25,6 +28,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/contexts/WorkspaceLocale", () => ({
   useWorkspaceLanguage: () => ({
     language: state.language,
+    locale: state.language,
     isRtl: state.language === "ar",
     text: (ar: string, en: string) => (state.language === "ar" ? ar : en),
     setLanguage: vi.fn(),
@@ -303,8 +307,10 @@ describe("Pearl 09 financial presentation", () => {
     );
     expect(container?.textContent).not.toContain("إضافة مصروف");
   });
-  it("keeps report date filters available in the empty state", async () => {
+  it("keeps report date filters and retry available when no report response was received, without inventing zero totals", async () => {
     state.language = "en";
+    const refetch = vi.fn();
+    state.queries["accounting.reports.period"] = query(undefined, { refetch });
     await render(createElement(Accounting));
     await click("Period report");
     expect(
@@ -313,9 +319,13 @@ describe("Pearl 09 financial presentation", () => {
     expect(
       document.querySelector('input[aria-label="Report end date"]')
     ).not.toBeNull();
-    expect(container?.textContent).toContain(
-      "No report for the selected period"
-    );
+    expect(container?.querySelector('[data-accounting-report-failure="accounting.reports.period"]')).not.toBeNull();
+    expect(container?.textContent).toContain("Report data could not be confirmed");
+    expect(container?.textContent).toContain("Data is unavailable, not zero");
+    expect(container?.textContent).not.toContain("0 IQD");
+    await click("Retry");
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(state.mutations).toEqual([]);
   });
   it("saves an IQD expense independently with unchanged fields and without period close", async () => {
     await render(createElement(Accounting));
@@ -471,7 +481,24 @@ describe("Pearl 09 financial presentation", () => {
     const project = path.resolve(__dirname, "..");
     const read = (file: string) =>
       readFileSync(path.join(project, file), "utf8");
-    const accounting = read("client/src/pages/Accounting.tsx");
+    const page = read("client/src/pages/Accounting.tsx");
+    const workflow = read("client/src/pages/v6GAccountingWorkflow.ts");
+    const original = execFileSync("git", ["show", "559a5349efe9136f6c028d8be1feea69fe5b33b9:client/src/pages/Accounting.tsx"], { encoding: "utf8" });
+    expect(original).toContain("const canManagePeriods = canManageExpenses && isAdmin;");
+    expect(containsCode(page, 'import { useV6GAccountingWorkflow } from "./v6GAccountingWorkflow"')).toBe(true);
+    const entries = nodes(parse(page), ts.isCallExpression).filter(node => node.expression.getText() === "useV6GAccountingWorkflow");
+    expect(entries).toHaveLength(1);
+    expect(entries[0].arguments.map(arg => arg.getText())).toEqual(["initialExportPeriod", "text"]);
+    expect(containsCode(workflow, 'canView, canManageExpenses, canManagePeriods, managementReason')).toBe(true);
+    expect(containsCode(page, 'canView, canManageExpenses, canManagePeriods, managementReason')).toBe(true);
+    const accounting = [
+      "client/src/pages/Accounting.tsx",
+      "client/src/pages/v6GAccountingWorkflow.ts",
+      "client/src/components/accounting/OverviewTab.tsx",
+      "client/src/components/accounting/ReportsTab.tsx",
+      "client/src/components/accounting/accountingOverviewModel.ts",
+      "client/src/components/accounting/useAccountingActions.ts",
+    ].map(read).join("\n");
     const journal = read("client/src/pages/Journal.tsx");
     const statement = read(
       "client/src/components/FinancialStatementDialog.tsx"
@@ -484,9 +511,10 @@ describe("Pearl 09 financial presentation", () => {
     expect(compact(accounting)).toContain(
       compact("const operatingExpenses = (overview.costs.expenses || 0) + payrollCost + warrantyCost;")
     );
-    expect(compact(accounting)).toMatch(
-      /constnetProfit=typeofoverview\.profit\.net==="number"\?overview\.profit\.net:\(?grossProfit-operatingExpenses\)?;/
-    );
+    expect(compact(accounting)).toContain('constnetProfit=overview.profit.net;');
+    expect(compact(accounting)).not.toContain('grossProfit-operatingExpenses');
+    expect(compact(accounting).match(/netProfit==null\?unavailableProfit:formatDinar\(netProfit\)/g)).toHaveLength(2);
+    expect(compact(accounting)).toContain('overview.profit.margin==null?"—"');
     expect(accounting).toContain(
       "downloadConsolidatedAccountingPdf(result.data, checkRange)"
     );

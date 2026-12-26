@@ -13,15 +13,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 function selectChain(): any {
+  let table: unknown;
   const result: any = {};
-  result.from = vi.fn(() => result);
+  result.from = vi.fn((value: unknown) => { table = value; return result; });
   result.where = vi.fn(() => result);
   result.limit = vi.fn(() => result);
   result.for = vi.fn(() => result);
   result.orderBy = vi.fn(() => result);
   result.groupBy = vi.fn(() => result);
   result.then = (resolve: any, reject: any) =>
-    Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+    Promise.resolve(table === schema.stores ? [{ id: "store-a" }] : table === schema.accountingPeriods ? [] : mocks.queue.shift() || []).then(resolve, reject);
   return result;
 }
 
@@ -36,7 +37,8 @@ vi.mock("./permissionMiddleware", async () => {
   return { requirePermission: () => middleware(({ next }) => next()) };
 });
 
-vi.mock("./db", () => ({
+vi.mock("./db", async () => ({
+  schema: await import("../drizzle/schema"),
   db: {
     select: mocks.select,
     insert: mocks.insert,
@@ -59,6 +61,7 @@ vi.mock("drizzle-orm", () => ({
   inArray: vi.fn(),
 }));
 
+const schema = await import("../drizzle/schema");
 const { loyaltyRouter } = await import("./loyaltyRouter");
 
 const context = {

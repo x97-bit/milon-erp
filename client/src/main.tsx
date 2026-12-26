@@ -1,3 +1,5 @@
+import "./lib/browserUuid";
+import { OperationalCustomerRecordHost } from "./composition/customerRecordViews";
 import "./styles/pure-system.css";
 import "./styles/pure-admin.css";
 import "./styles/pure-public.css";
@@ -13,6 +15,10 @@ import { isAccountSwitchLogin, isSuperAdminPath, notifyAdminSessionFailure, publ
 import { rememberStoreReturn } from "./lib/sessionReturn";
 import { scheduleBoosthisWeb } from "./lib/boosthis";
 import { installBusinessQueryFreshness } from "./lib/businessQueryFreshness";
+import { installBusinessActiveFreshness } from "./lib/businessActiveFreshness";
+import { installBusinessServerFreshness } from "./lib/businessServerFreshness";
+import { installRem24FinancialRefresh } from "./lib/rem24RefreshFinancial";
+import { businessSessionLink } from "./lib/businessSessionLink";
 import { installStaleChunkRecovery } from "./lib/chunkReload";
 import { normalizeTrpcResponse, shouldRetryQuery, trpcPathFromUrl } from "./lib/apiResponseGuard";
 import { installStoreAccessFetchGuard, isStoreAccessInterrupted, storeAccessLink, storeAccessTicket } from "./lib/storeAccessGate";
@@ -24,6 +30,8 @@ import {
   isSessionExpiredResponse,
 } from "@shared/sessionExpiry";
 import superjson from "superjson";
+import { operationLink } from "./lib/operationPending";
+import { OperationRecovery } from "./components/OperationRecovery";
 import App from "./App";
 import { installWorkspaceLeaveGuard, clearWorkspaceLeaveGuards } from "./lib/navigationLeaveGuard";
 import { installTorinoControlMotion } from "./lib/torinoControlMotion";
@@ -112,6 +120,8 @@ installStoreAccessFetchGuard();
 const trpcClient = trpc.createClient({
   links: [
     storeAccessLink,
+    operationLink,
+    businessSessionLink,
     httpLink({
       url: "/api/trpc",
       transformer: superjson,
@@ -120,7 +130,7 @@ const trpcClient = trpc.createClient({
         const stampAtRequest = sessionChangeStamp();
         const procedurePath = trpcPathFromUrl(String(url));
         const assertStoreAccess = storeAccessTicket(procedurePath);
-        const fresh = ["users.me", "users.checkSubscription", "permissions.get"].includes(procedurePath)
+        const fresh = procedurePath === "operations.status" || procedurePath === "freshness.changes" || ["users.me", "users.checkSubscription", "permissions.get"].includes(procedurePath)
           || procedurePath.startsWith("renewals.") || procedurePath.startsWith("agent.renewal");
         const requestOptions = fresh ? { ...options, cache: "no-store" as const } : options;
         const assertSameSession = () => {
@@ -243,7 +253,15 @@ queryClient.getMutationCache().subscribe((event) => {
 
 // After any successful business write, every cached business figure is
 // invalidated so summaries on other pages never show pre-write values.
-installBusinessQueryFreshness(queryClient);
+const disposeBusinessEffects = installBusinessQueryFreshness(queryClient);
+const disposeActiveFreshness = installBusinessActiveFreshness(queryClient);
+const disposeRem24Refresh = installRem24FinancialRefresh(queryClient);
+const disposeServerFreshness = installBusinessServerFreshness(queryClient, (cursor, signal) =>
+  trpcClient.freshness.changes.query({ cursor }, { signal }));
+if (import.meta.hot) import.meta.hot.dispose(disposeBusinessEffects);
+if (import.meta.hot) import.meta.hot.dispose(disposeActiveFreshness);
+if (import.meta.hot) import.meta.hot.dispose(disposeRem24Refresh);
+if (import.meta.hot) import.meta.hot.dispose(disposeServerFreshness);
 
 installStaleChunkRecovery();
 const disposeWorkspaceGuard = installWorkspaceLeaveGuard();
@@ -255,7 +273,8 @@ function renderApplication() {
   createRoot(document.getElementById("root")!).render(
     <trpc.Provider client={trpcClient} queryClient={queryClient}>
       <QueryClientProvider client={queryClient}>
-        <App />
+        <OperationalCustomerRecordHost><App /></OperationalCustomerRecordHost>
+        <OperationRecovery />
       </QueryClientProvider>
     </trpc.Provider>
   );

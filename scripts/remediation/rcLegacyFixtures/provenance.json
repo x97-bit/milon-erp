@@ -1,0 +1,32 @@
+[
+  {
+    "file": "server-superAdminRouter.ts.txt",
+    "originalPath": "server/superAdminRouter.ts",
+    "repository": "/home/ubuntu/xm-renewal-lab-20261209/source",
+    "revision": "6f27ed48618f17f540f3656b197210c3ecc0e48b",
+    "sha256": "f119653a794c72157473fa1255588c1d74a01c63355ba230c542a5a83aaf7812",
+    "origin": "immutable git blob"
+  },
+  {
+    "file": "server-middleware-performance.ts.txt",
+    "originalPath": "server/middleware/performance.ts",
+    "repository": "/home/ubuntu/xm-renewal-lab-20261209/source",
+    "revision": "6f27ed48618f17f540f3656b197210c3ecc0e48b",
+    "sha256": "7706e518c39e601ddd83eb5b06f6a957637671b6cf3d5babcbc815a8372d290b",
+    "origin": "immutable git blob"
+  },
+  {
+    "file": "server-clientAddress.ts.txt",
+    "originalPath": "server/clientAddress.ts",
+    "repository": "/home/ubuntu/xm-renewal-lab-20261209/source",
+    "revision": "6f27ed48618f17f540f3656b197210c3ecc0e48b",
+    "sha256": "12772625b9b874debc1ae84186cdd34b1329eded07c1b48d9619677831463b60",
+    "origin": "immutable git blob"
+  },
+  {
+    "file": "b5-browser.py.txt",
+    "originalPath": "/home/ubuntu/xm-renewal-lab-20261209/continuation/evidence/b5-browser.py",
+    "sha256": "56f80c0ead3b6958bad09d1c2cdca8d739246924d5efcef5c64de5b95e07d9bf",
+    "origin": "existing original historical browser fixture; not claimed as a Git commit"
+  }
+]

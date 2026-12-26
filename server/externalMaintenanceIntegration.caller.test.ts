@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { businessDate } from "../shared/businessDate";
 
 const mocks = vi.hoisted(() => ({
   selectQueue: [] as unknown[][],
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 function selectChain(): any {
   const chain: any = {};
   chain.from = vi.fn(() => chain);
+  chain.innerJoin = vi.fn(() => chain);
   chain.where = vi.fn(() => chain);
   chain.orderBy = vi.fn(() => chain);
   chain.offset = vi.fn(() => chain);
@@ -35,7 +37,7 @@ vi.mock("./db", () => ({
   schema: {
     externalMaintenance: { id: "id", storeId: "storeId", status: "status", customerPhone: "customerPhone", customerName: "customerName", chargeAmount: "chargeAmount" },
     externalMaintenanceParts: { id: "id", externalMaintenanceId: "externalMaintenanceId", inventoryId: "inventoryId" },
-    maintenanceEvents: { id: "event.id", storeId: "event.storeId", maintenanceType: "event.maintenanceType", maintenanceId: "event.maintenanceId", createdAt: "event.createdAt" },
+    maintenanceEvents: { id: "event.id", storeId: "event.storeId", maintenanceType: "event.maintenanceType", maintenanceId: "event.maintenanceId", eventType: "event.eventType", createdAt: "event.createdAt" },
     maintenanceDiagnoses: { id: "diagnosis.id", storeId: "diagnosis.storeId", externalMaintenanceId: "diagnosis.externalMaintenanceId", version: "diagnosis.version" },
     maintenanceEstimates: { id: "estimate.id", storeId: "estimate.storeId", externalMaintenanceId: "estimate.externalMaintenanceId", diagnosisId: "estimate.diagnosisId", version: "estimate.version", status: "estimate.status", validUntil: "estimate.validUntil" },
     maintenanceEstimateItems: { id: "estimateItem.id", storeId: "estimateItem.storeId", estimateId: "estimateItem.estimateId", itemType: "estimateItem.itemType", inventoryId: "estimateItem.inventoryId", quantity: "estimateItem.quantity" },
@@ -48,7 +50,7 @@ vi.mock("./db", () => ({
     warranties: { id: "warranty.id", storeId: "warranty.storeId" },
     suppliers: { id: "supplier.id", storeId: "supplier.storeId", name: "supplier.name" },
     debts: { id: "id", storeId: "storeId", customerPhone: "customerPhone", customerName: "customerName", status: "status", currency: "currency" },
-    debtTransactions: { id: "id" },
+    debtTransactions: { id: "id", debtId: "debtId", externalMaintenanceId: "externalMaintenanceId" },
     subscriptions: { storeId: "storeId" },
   },
 }));
@@ -63,7 +65,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: vi.fn(async () => undefined) }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: mocks.cash,
   addJournalEntry: mocks.journal,
   requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; },
@@ -238,6 +240,7 @@ describe("external maintenance operational traceability", () => {
       [{ id: "estimate-new", status: "sent", version: 3, totalAmount: 60_000, validUntil: "2099-09-30" }],
       [],
       [],
+      [],
     );
     const caller = externalMaintenanceRouter.createCaller(ownerContext);
     await expect(caller.decideEstimate({ id: "repair-a", estimateId: "estimate-new", decision: "approved", customerName: "أحمد علي", evidence: "رسالة واتساب محفوظة" })).resolves.toEqual({ success: true, status: "approved" });
@@ -252,8 +255,9 @@ describe("external maintenance operational traceability", () => {
       [{ id: "repair-a", status: "awaiting_approval" }],
       [{ id: "estimate-new", status: "sent", version: 1, totalAmount: 60_000, validUntil: "2099-09-30" }],
       [],
+      [],
       [{ id: "estimate-item-a", itemType: "part", inventoryId: "part-a", description: "شاشة", quantity: 1 }],
-      [{ id: "part-a", storeId: "store-a", productType: "spare_part", quantity: 3, reservedQuantity: 1 }],
+      [{ id: "part-a", storeId: "store-a", productType: "spare_part", status: "in_stock", quantity: 3, reservedQuantity: 1, totalCostDinar: 8_000 }],
     );
     const caller = externalMaintenanceRouter.createCaller(ownerContext);
     await expect(caller.decideEstimate({ id: "repair-a", estimateId: "estimate-new", decision: "approved", customerName: "أحمد علي", evidence: "موافقة خطية" })).resolves.toEqual({ success: true, status: "approved" });
@@ -265,6 +269,7 @@ describe("external maintenance operational traceability", () => {
     queue(
       [{ id: "repair-a", status: "awaiting_approval" }],
       [{ id: "estimate-new", status: "sent", version: 1, totalAmount: 60_000, validUntil: "2099-09-30" }],
+      [],
       [],
       [{ id: "estimate-item-a", itemType: "part", inventoryId: null, description: "قطعة طلب خارجي", quantity: 1 }],
     );
@@ -336,7 +341,7 @@ describe("external maintenance operational traceability", () => {
   it("refunds a part deposit once with auditable cash and journal outflows", async () => {
     queue(
       [{ id: "repair-a", customerName: "عميل", storeId: "store-a" }],
-      [{ id: "request-a", externalMaintenanceId: "repair-a", storeId: "store-a", requestType: "special_order", status: "ordered", depositAmount: 20_000, depositRefundAmount: 0 }],
+      [{ id: "request-a", externalMaintenanceId: "repair-a", storeId: "store-a", requestType: "special_order", status: "ordered", depositAmount: 20_000, depositRefundAmount: 0, depositPaymentMethod: "cash", depositCashTransactionId: "deposit-cash-a", depositJournalEntryId: "deposit-journal-a" }],
     );
     const caller = externalMaintenanceRouter.createCaller(ownerContext);
     await expect(caller.refundPartDeposit({ id: "repair-a", requestId: "request-a", paymentMethod: "cash" })).resolves.toMatchObject({ success: true, amount: 20_000, cashTransactionId: "cash-a", journalEntryId: "journal-a" });
@@ -346,9 +351,23 @@ describe("external maintenance operational traceability", () => {
 
     queue(
       [{ id: "repair-a", customerName: "عميل", storeId: "store-a" }],
-      [{ id: "request-a", externalMaintenanceId: "repair-a", storeId: "store-a", requestType: "special_order", status: "ordered", depositAmount: 20_000, depositRefundAmount: 20_000 }],
+      [{ id: "request-a", externalMaintenanceId: "repair-a", storeId: "store-a", requestType: "special_order", status: "ordered", depositAmount: 20_000, depositRefundAmount: 20_000, depositPaymentMethod: "cash", depositCashTransactionId: "deposit-cash-a", depositJournalEntryId: "deposit-journal-a" }],
     );
     await expect(caller.refundPartDeposit({ id: "repair-a", requestId: "request-a", paymentMethod: "cash" })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.cash).toHaveBeenCalledTimes(1);
+    expect(mocks.journal).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, "electronic"])("rejects a cash refund with absent or different original channel (%s) without posting", async (depositPaymentMethod) => {
+    queue(
+      [{ id: "repair-a", customerName: "عميل", storeId: "store-a" }],
+      [{ id: "request-a", externalMaintenanceId: "repair-a", storeId: "store-a", requestType: "special_order", status: "ordered", depositAmount: 20_000, depositRefundAmount: 0, depositPaymentMethod }],
+    );
+    await expect(externalMaintenanceRouter.createCaller(ownerContext).refundPartDeposit({ id: "repair-a", requestId: "request-a", paymentMethod: "cash" })).rejects.toMatchObject({ code: "CONFLICT", message: "رد وديعة القطعة يجب أن يحافظ على قناة القبض الأصلية" });
+    expect(mocks.cash).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
+    expect(mocks.set).not.toHaveBeenCalled();
+    expect(mocks.values).not.toHaveBeenCalled();
   });
 
   it("derives a passed QA result, records the immutable attempt, and marks a linked warranty resolved", async () => {
@@ -439,6 +458,7 @@ describe("external maintenance operational traceability", () => {
     queue(
       [{ id: "repair-a", storeId: "store-a", status: "completed", qaStatus: "passed", customerName: "عميل", customerPhone: "0770", deviceModel: "iPhone", issueDescription: "شاشة", chargeAmount: 20_000 }],
       [{ deposits: 5_000 }],
+      [], // No service-deposit events, in addition to the part deposit above.
       [{ id: "receivable-lock-a" }],
       [{ id: "debt-a", storeId: "store-a", customerName: "عميل", customerPhone: "0770", direction: "receivable", currency: "IQD", status: "active", totalAmount: "10", paidAmount: "0", legacyOpeningTotalAmount: null }],
       [],
@@ -462,18 +482,89 @@ describe("external maintenance operational traceability", () => {
   });
 
   it("cancels a completed undelivered repair with a reason, restores parts, and keeps the repair row", async () => {
+    const completedRepair = { id: "repair-a", storeId: "store-a", status: "completed", deviceModel: "iPhone", partsCost: 7_000, laborCost: 5_000, chargeAmount: 20_000 };
+    const consumedPart = { id: "used-part-a", externalMaintenanceId: "repair-a", inventoryId: "part-a", partName: "شاشة", quantity: 1, costDinar: 7_000 };
     queue(
-      [{ id: "repair-a", storeId: "store-a", status: "completed", deviceModel: "iPhone" }],
-      [],
-      [{ id: "used-part-a", externalMaintenanceId: "repair-a", inventoryId: "part-a", partName: "شاشة", quantity: 1 }],
-      [{ id: "part-a", storeId: "store-a", name: "شاشة", productType: "spare_part", quantity: 2, imei: null }],
+      [completedRepair],
+      [], // No service deposit may be stranded by cancellation.
+      [], // No persisted debt source.
+      [], // No delivery or technician settlement events.
+      [], // All part-request deposits are settled.
+      [], // No open reservations to release.
+      [consumedPart],
+      [{ id: "part-a", storeId: "store-a", name: "شاشة", productType: "spare_part", status: "in_stock", quantity: 2, imei: null }],
     );
     const caller = externalMaintenanceRouter.createCaller(ownerContext);
 
-    await expect(caller.delete({ id: "repair-a", reason: "الزبون طلب إيقاف الصيانة" })).resolves.toEqual({ success: true, status: "cancelled" });
+    await expect(caller.delete({ id: "repair-a", reason: "الزبون طلب إيقاف الصيانة", returnedParts: [{ partId: "used-part-a", quantity: 1, confirmationReference: "signed-part-return-a" }] })).resolves.toEqual({ success: true, status: "cancelled" });
     expect(mocks.set).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled", cancellationReason: "الزبون طلب إيقاف الصيانة" }));
-    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ referenceType: "external_maintenance_cancellation", referenceId: "repair-a" }));
+    expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ referenceType: "maintenance_part_return", referenceId: "repair-a" }));
     expect(mocks.values).toHaveBeenCalledWith(expect.objectContaining({ eventType: "cancelled", fromStatus: "completed", toStatus: "cancelled" }));
+    expect(mocks.values.mock.calls.map(([row]) => row).filter(row => row?.movementType)).toEqual([{
+      id: expect.any(String),
+      storeId: "store-a",
+      inventoryItemId: "part-a",
+      movementType: "in",
+      quantity: 1,
+      productName: "شاشة",
+      productType: "spare_part",
+      imei: null,
+      source: "external_maintenance",
+      destination: "inventory",
+      referenceType: "maintenance_part_return",
+      referenceId: "repair-a",
+      performedBy: "مالك المتجر",
+      performedByUserId: "owner-a",
+      performedByEmployeeId: "employee-qa",
+      notes: "استرجاع فعلي للقطعة used-part-a — signed-part-return-a",
+      movementDate: businessDate(),
+    }]);
+    const events = mocks.values.mock.calls.map(([row]) => row).filter(row => row?.eventType);
+    expect(events.filter(row=>row.sourceType==="maintenance_part_return")).toEqual([expect.objectContaining({eventType:"in",storeId:"store-a",sourceDocument:"repair-a"})]);
+    expect(events.filter(row=>row.sourceType!=="maintenance_part_return")).toEqual([{
+      id: expect.any(String),
+      storeId: "store-a",
+      maintenanceType: "external",
+      maintenanceId: "repair-a",
+      eventType: "cancelled",
+      fromStatus: "completed",
+      toStatus: "cancelled",
+      reason: "الزبون طلب إيقاف الصيانة",
+      metadata: expect.any(String),
+      performedByUserId: "owner-a",
+      performedByEmployeeId: "employee-qa",
+    }]);
+    expect(JSON.parse(events.find(row=>row.eventType==="cancelled").metadata)).toEqual({
+      restoredParts: 1,
+      returnedParts: [{ partId: "used-part-a", inventoryId: "part-a", quantity: 1, unitCostIqd: 7_000, confirmationReference: "signed-part-return-a" }],
+      releasedReservations: 0,
+      repairRevenueIqd: 0,
+      diagnosticFeeIqd: 0,
+    });
+    expect(mocks.values).toHaveBeenCalledTimes(3);
+    expect(mocks.values.mock.calls.filter(([row])=>!row.postingId)).toHaveLength(2);
+    expect(mocks.set.mock.calls).toEqual([
+      [{ quantity: 3, status: "in_stock" }],
+      [{ status: "returned", updatedAt: expect.any(Date) }],
+      [{ status: "cancelled", cancellationReason: "الزبون طلب إيقاف الصيانة", cancelledAt: expect.any(Date), cancelledByUserId: "owner-a", cancelledByEmployeeId: "employee-qa" }],
+    ]);
+    expect(completedRepair).toEqual({ id: "repair-a", storeId: "store-a", status: "completed", deviceModel: "iPhone", partsCost: 7_000, laborCost: 5_000, chargeAmount: 20_000 });
+    expect(consumedPart).toEqual({ id: "used-part-a", externalMaintenanceId: "repair-a", inventoryId: "part-a", partName: "شاشة", quantity: 1, costDinar: 7_000 });
+    expect(mocks.cash).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
+    expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it("rejects cancellation if the consumed inventory row is missing, before any effects", async () => {
+    queue(
+      [{ id: "repair-a", storeId: "store-a", status: "completed", deviceModel: "iPhone" }],
+      [], [], [], [], [],
+      [{ id: "used-part-a", externalMaintenanceId: "repair-a", inventoryId: "part-a", quantity: 1, costDinar: 7_000 }],
+      [],
+    );
+    await expect(externalMaintenanceRouter.createCaller(ownerContext).delete({ id: "repair-a", reason: "الزبون طلب إيقاف الصيانة", returnedParts: [{ partId: "used-part-a", quantity: 1, confirmationReference: "signed-part-return-a" }] })).rejects.toMatchObject({ code: "CONFLICT", message: "قطعة الاستعادة مفقودة من المتجر؛ لم يتغير الإلغاء" });
+    expect(mocks.set).not.toHaveBeenCalled();
+    expect(mocks.values).not.toHaveBeenCalled();
     expect(mocks.delete).not.toHaveBeenCalled();
   });
 

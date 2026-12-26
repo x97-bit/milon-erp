@@ -99,7 +99,7 @@ const ready = (data: any) => ({
   isLoading: false,
   isError: false,
   isFetching: false,
-  refetch: vi.fn(),
+  refetch: vi.fn(async () => ({ data, isError: false })),
 });
 beforeEach(() => {
   vi.stubGlobal("React", React);
@@ -241,7 +241,10 @@ describe("Workspace v8 Play — scoped public participation presentation", () =>
     );
     expect(container.textContent).not.toContain("مبروك!");
     expect(state.payloads.spin).toHaveLength(1);
-    expect(state.queries.remaining.refetch).not.toHaveBeenCalled();
+    // Re-read eligibility, never automatically mutate. This fixture still has
+    // attempts available after the server rejects the original spin.
+    expect(state.queries.remaining.refetch).toHaveBeenCalledTimes(1);
+    expect(state.queries.prizes.refetch).toHaveBeenCalledTimes(1);
     expect(button("دوّر العجلة").disabled).toBe(false);
   });
 

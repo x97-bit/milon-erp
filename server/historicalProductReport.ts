@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "./db";
-import { rawSaleItemNotExchangedOut } from "./accountingFragments";
+import { reportAllocatedSaleItems } from "./reportsRevenueAllocation";
 
 export type HistoricalProductRange = {
   storeId: string;
@@ -24,15 +24,17 @@ function eventRange(dateColumn: SQL, input: HistoricalProductRange): SQL {
  * must require documented reopening before they may change closed history.
  */
 export function historicalProductEvents(input: HistoricalProductRange): SQL {
-  const label = input.groupByModel ? sql.raw("si.model") : sql.raw("si.name");
+  const label = input.groupByModel ? sql.raw("COALESCE(NULLIF(TRIM(si.model), ''), si.name)") : sql.raw("si.name");
   const type = input.productType ? sql` AND si.product_type = ${input.productType}` : sql``;
-  const discountBase = sql.raw("COALESCE(NULLIF(s.subtotalDinar, 0), COALESCE(s.totalPriceDinar, 0) + COALESCE(s.discountAmount, 0))");
-  const discount = sql`(CASE WHEN COALESCE(s.discountAmount, 0) > 0 AND ${discountBase} > 0 THEN 1 - COALESCE(s.discountAmount, 0) / ${discountBase} ELSE 1 END)`;
-  return sql`SELECT ${label} AS productName, si.product_type AS productType, s.id AS saleId,
-      si.quantity AS quantity, si.price_dinar * ${discount} * si.quantity AS revenueDinar,
-      si.price_usd * si.quantity AS revenueUSD, si.purchase_cost_dinar * si.quantity AS costDinar
-    FROM sale_items si JOIN sales s ON s.id = si.sale_id AND s.store_id = si.store_id
-    WHERE s.store_id = ${input.storeId} AND s.status = 'posted' AND ${rawSaleItemNotExchangedOut()}${type}${eventRange(sql.raw("s.saleDate"), input)}
+  const soldLabel = input.groupByModel ? sql.raw("COALESCE(NULLIF(TRIM(a.model), ''), a.name)") : sql.raw("a.name");
+  // Allocate over ALL active lines first. Filtering phones before allocation would
+  // incorrectly assign the entire invoice to the selected type.
+  const allocated = reportAllocatedSaleItems(input.storeId, eventRange(sql.raw("s.saleDate"), input));
+  const soldType = input.productType ? sql` WHERE a.productType = ${input.productType}` : sql``;
+  return sql`SELECT ${soldLabel} AS productName, a.productType, a.invoiceId AS saleId,
+      a.quantity, a.allocatedRevenueDinar AS revenueDinar,
+      a.revenueUSD, a.costDinar
+    FROM (${allocated}) a${soldType}
     UNION ALL
     SELECT ${label} AS productName, si.product_type AS productType, s.id AS saleId,
       -r.quantity AS quantity, -r.refundAmountDinar AS revenueDinar,

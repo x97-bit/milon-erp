@@ -5,6 +5,7 @@ import {
   classifySeverity,
   parseUserAgent,
 } from "../shared/securityEventInsight";
+import * as snapshotCapability from "./v4infraReadSnapshot";
 
 /**
  * SEC-F2: the super-admin security log must tell a real attack apart from a
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   logAuditEvent: vi.fn(),
   revokePrincipalSessions: vi.fn(),
   clearPrincipalCache: vi.fn(),
+  forbiddenWrite: vi.fn(() => { throw new Error("Audit snapshot attempted a write or raw SQL"); }),
 }));
 vi.mock("./db", () => ({
   db: {
@@ -44,6 +46,8 @@ vi.mock("./agentSubscriptionPlans", () => ({
 const { superAdminRouter } = await import("./superAdminRouter");
 const { getBlockedIPs, unblockIP } = await import("./middleware/security");
 
+const actualSelectOnlySnapshot = snapshotCapability.selectOnlySnapshot;
+const readCapability = vi.spyOn(snapshotCapability, "selectOnlySnapshot");
 const dialect = new MySqlDialect();
 const ADMIN_IP = "203.0.113.9";
 const context = {
@@ -238,6 +242,14 @@ const row = (over: Partial<any>) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readCapability.mockImplementation(transaction => {
+    const reader = actualSelectOnlySnapshot(transaction);
+    expect(Object.keys(reader)).toEqual(["select"]);
+    expect(Object.isFrozen(reader)).toBe(true);
+    for (const key of ["insert", "update", "delete", "execute", "transaction", "rollback", "$client"])
+      expect(key in reader).toBe(false);
+    return reader;
+  });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-27T15:00:00Z"));
   recorded = [];
@@ -259,14 +271,18 @@ beforeEach(() => {
   );
   mocks.transaction.mockImplementation(
     async (run: (tx: any) => Promise<unknown>, options: unknown) => {
+      // TiDB-compatible BEGIN; READ ONLY SQL was replaced by a frozen,
+      // independently verified SELECT capability, not a writable tx cast.
       expect(options).toEqual({
         isolationLevel: "repeatable read",
-        accessMode: "read only",
       });
       const snapshot = auditRows.map((log) => ({ ...log }));
       return run({
         select: (fields?: Record<string, unknown>) =>
           builder(fields, false, snapshot, true),
+        insert: mocks.forbiddenWrite, update: mocks.forbiddenWrite,
+        delete: mocks.forbiddenWrite, execute: mocks.forbiddenWrite,
+        transaction: mocks.forbiddenWrite, rollback: mocks.forbiddenWrite,
       });
     },
   );
@@ -322,7 +338,14 @@ beforeEach(() => {
     }),
   ];
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  expect(mocks.forbiddenWrite).not.toHaveBeenCalled();
+  for (const [transaction] of readCapability.mock.calls) {
+    expect(transaction).toHaveProperty("select");
+    expect(transaction).toHaveProperty("execute", mocks.forbiddenWrite);
+  }
+  vi.useRealTimers();
+});
 
 describe("SEC-F2 security log insight", () => {
   it("labels each row: old-rule false positive, signed-in rejection, real attack, sign-in failure, normal", async () => {
@@ -361,6 +384,7 @@ describe("SEC-F2 security log insight", () => {
       },
     });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(readCapability).toHaveBeenCalledTimes(1);
     expect(
       recorded
         .filter((entry) => entry.executed)
@@ -670,6 +694,72 @@ describe("SEC-F2 security log insight", () => {
       kind: "bot",
       label: "curl 8",
     });
+  });
+});
+
+describe("v4infra audit snapshot regressions", () => {
+  it("does not let concurrent audit inserts change facets, totals or later chunks of the snapshot", async () => {
+    auditRows = Array.from({ length: 501 }, (_, index) => row({
+      id: `snapshot-${String(index).padStart(4, "0")}`, action: "login_success",
+    }));
+    const snapshot = auditRows.map(log => ({ ...log }));
+    let selects = 0;
+    mocks.transaction.mockImplementation(async run => run({
+      select: (fields?: Record<string, unknown>) => {
+        if (++selects === 2) {
+          auditRows[0].action = "scanner_blocked";
+          auditRows.push(row({ id: "concurrent-attack", action: "scanner_blocked" }));
+        }
+        return builder(fields, false, snapshot, true);
+      },
+      insert: mocks.forbiddenWrite, update: mocks.forbiddenWrite,
+      delete: mocks.forbiddenWrite, execute: mocks.forbiddenWrite,
+      transaction: mocks.forbiddenWrite, rollback: mocks.forbiddenWrite,
+    }));
+    const result = await caller().getAuditLog({ page: 11, limit: 50 });
+    expect(result.total).toBe(501);
+    expect(result.logs.map(log => log.id)).toEqual(["snapshot-0000"]);
+    expect(result.logs[0].action).toBe("login_success");
+    expect(result.summary).toMatchObject({ signinSuccesses: 501, attacks: 0 });
+    expect(auditRows).toHaveLength(502);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(readCapability).toHaveBeenCalledTimes(1);
+    expect(recorded.filter(entry => entry.executed).every(entry => entry.inTransaction)).toBe(true);
+  });
+
+  it.each([
+    ["2026-10-31", "2026-10-30", "2026-11-01"],
+    ["2026-12-31", "2026-12-30", "2027-01-01"],
+    ["2028-02-29", "2028-02-28", "2028-03-01"],
+  ])("keeps inclusive Baghdad audit day %s exact through month/year boundaries", async (day, previous, next) => {
+    vi.setSystemTime(new Date(`${next}T00:00:00.000Z`));
+    auditRows = [
+      row({ id: "before", action: "login_success", createdAt: new Date(`${previous}T20:59:59.999Z`) }),
+      row({ id: "start", action: "login_success", createdAt: new Date(`${previous}T21:00:00.000Z`) }),
+      row({ id: "end", action: "login_success", createdAt: new Date(`${day}T20:59:59.999Z`) }),
+      row({ id: "next-day", action: "login_success", createdAt: new Date(`${day}T21:00:00.000Z`) }),
+    ];
+    const result = await caller().getAuditLog({ startDate: day, endDate: day });
+    expect(result.logs.map(log => log.id)).toEqual(["end", "start"]);
+    expect(result.total).toBe(2);
+    expect(result.summary).toMatchObject({ startDate: day, endDate: day, signinSuccesses: 2 });
+    expect(whereSql(auditListQuery()).params.slice(0, 2)).toEqual([`${previous} 21:00:00.000`, `${day} 21:00:00.000`]);
+  });
+
+  it("propagates a snapshot read failure instead of exposing partial totals or falling back to autocommit", async () => {
+    const failure = new Error("synthetic audit snapshot read failure");
+    mocks.transaction.mockImplementation(async run => run({
+      select: () => { throw failure; },
+      insert: mocks.forbiddenWrite, update: mocks.forbiddenWrite,
+      delete: mocks.forbiddenWrite, execute: mocks.forbiddenWrite,
+      transaction: mocks.forbiddenWrite, rollback: mocks.forbiddenWrite,
+    }));
+    await expect(caller().getAuditLog()).rejects.toThrow(failure.message);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.select).not.toHaveBeenCalled();
+    expect(mocks.selectDistinct).not.toHaveBeenCalled();
+    expect(mocks.logAuditEvent).not.toHaveBeenCalled();
+    expect(readCapability).toHaveBeenCalledTimes(1);
   });
 });
 

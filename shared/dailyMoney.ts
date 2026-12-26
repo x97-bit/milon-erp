@@ -356,6 +356,8 @@ export const MONEY_TYPE_LABELS: Record<string, string> = {
   debt_repayment_reversal: "عكس سداد دين علينا",
   installment_collection: "تحصيل قسط",
   advance_repayment: "سداد قسط سلفة موظف",
+  advance_disbursement: "صرف سلفة موظف",
+  advance_disbursement_reversal: "عكس صرف سلفة موظف",
   delivery_settlement: "تسوية شركة توصيل",
   delivery_settlement_reversal: "عكس تسوية توصيل",
   maintenance: "تحصيل صيانة",
@@ -431,6 +433,7 @@ const MONEY_JOURNAL_TYPES = new Set([
   "debt_repayment",
   "installment_collection",
   "advance_repayment",
+  "advance_disbursement",
   "delivery_settlement",
   "maintenance",
   "maintenance_part_deposit",
@@ -880,7 +883,7 @@ export function buildDailyMoneyReport(input: DailyMoneyInput): DailyMoneyReport 
   }
   const advances = deferred.filter((row) => row.kind === "employee_advance");
   if (advances.length > 0) {
-    checks.push({ code: "employee_advance", severity: "info", title: "سلف موظفين معتمدة اليوم", detail: "اعتماد السلفة لا يسجل خروج نقد من القاصة. إذا سُلّمت نقداً من القاصة فسجّلها سحباً حتى يطابق العدّ.", count: advances.length, amountIQD: advances.reduce((sum, row) => sum + row.amountIQD, 0), amountUSD: 0 });
+    checks.push({ code: "employee_advance", severity: "info", title: "سلف موظفين معتمدة اليوم", detail: "اعتماد السلفة لا يسجل خروج نقد من القاصة. استخدم صرف السلفة المرتبط لتوثيق التسليم؛ إن سبق تسليمها بسحب يدوي فلا تصرفها ثانية، بل وثّق رصيدها السابق مع مرجع السحب.", count: advances.length, amountIQD: advances.reduce((sum, row) => sum + row.amountIQD, 0), amountUSD: 0 });
   }
   if (unknownMethod > 0) {
     checks.push({ code: "unknown_method", severity: "info", title: "طريقة دفع غير معروفة", detail: "تعذر قراءة طريقة الدفع من السجل الأصلي لبعض القيود؛ عُرضت كغير نقدية.", count: unknownMethod, amountIQD: 0, amountUSD: 0 });

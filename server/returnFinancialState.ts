@@ -1,3 +1,6 @@
+import type { RefundAllocations } from '../shared/refundAllocation';
+import { v2Enabled } from './v2Gate';
+import { loadV6CNetBankSource } from './v6CAccount';
 import { and, eq, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { nanoid } from "nanoid";
@@ -46,7 +49,10 @@ export async function validateReturnSettlement(executor: Executor, sale: any, st
       const entries = await executor.select().from(schema.journalEntries).where(and(eq(schema.journalEntries.storeId, storeId), eq(schema.journalEntries.referenceType, "sale"), eq(schema.journalEntries.referenceId, sale.id), inArray(schema.journalEntries.entryType, ["sale", "sale_down_payment", "sale_refund"]))).for("update");
       for (const entry of entries) {
         if (Number(entry.debitAmountUSD || 0) !== 0 || Number(entry.creditAmountUSD || 0) !== 0) conflict();
-        collected += iqd(entry.debitAmountIQD ?? 0) - iqd(entry.creditAmountIQD ?? 0);
+        const signed = iqd(entry.debitAmountIQD ?? 0) - iqd(entry.creditAmountIQD ?? 0);
+        // A bank recovery references financial_reversal rather than the sale.
+        collected += signed && v2Enabled(storeId,'bank')
+          ? Number((await loadV6CNetBankSource(executor,{storeId},entry.id,'IQD',BigInt(signed))).netSigned) : signed;
       }
     }
     // A missing receipt cannot fund a payout. Legacy returns sometimes have no
@@ -102,6 +108,8 @@ export async function validateReturnSettlement(executor: Executor, sale: any, st
  */
 export async function decreaseReturnPartialCharge(executor: Executor, params: {
   sale: any; storeId: string; userId: string; amount: number; state?: PartialSaleState;
+  allocations?: RefundAllocations; strictFunding?: boolean;
+  postRelease?: (kind:'debt', id:string, released:Awaited<ReturnType<typeof releasePaidExcess>>) => Promise<void>;
   event: { eventId: string; eventDate: string; description: string; notes: string };
 }) {
   const state = params.state ?? await loadPartialSaleState(executor, params);
@@ -111,8 +119,9 @@ export async function decreaseReturnPartialCharge(executor: Executor, params: {
   const upfrontRefund = amount - debtCut;
   const total = iqd(state.debt.totalAmount) - debtCut;
   const paid = Math.min(iqd(state.debt.paidAmount), total);
-  const released = await releasePaidExcess(executor, { kind: "debt", accountId: state.debt.id, oldPaid: state.debt.paidAmount, newPaid: paid, eventId: event.eventId, eventDate: event.eventDate, description: event.description });
-  await postReleasedNonCashRefunds(executor, { storeId, userId, kind: "debt", released, description: event.description, relatedParty: sale.customerName, entryDate: event.eventDate });
+  const released = await releasePaidExcess(executor, { allocations: params.allocations, strictFunding: params.strictFunding, kind: "debt", accountId: state.debt.id, oldPaid: state.debt.paidAmount, newPaid: paid, eventId: event.eventId, eventDate: event.eventDate, description: event.description });
+  if (params.postRelease) await params.postRelease("debt",state.debt.id,released);
+  else await postReleasedNonCashRefunds(executor, { storeId, userId, kind: "debt", released, description: event.description, relatedParty: sale.customerName, entryDate: event.eventDate });
   if (debtCut) {
     await executor.update(schema.debts).set({ totalAmount: String(total), paidAmount: String(paid), remainingAmount: String(total - paid), status: total === paid ? "paid" : "active", updatedAt: new Date() }).where(and(eq(schema.debts.id, state.debt.id), eq(schema.debts.storeId, storeId)));
     await executor.insert(schema.debtTransactions).values({ id: `dtx-${nanoid(10)}`, debtId: state.debt.id, type: "adjustment", amount: String(-debtCut), description: event.description, transactionDate: event.eventDate, saleId: sale.id, notes: event.notes });

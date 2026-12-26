@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { accountingPeriods, stores } from "../drizzle/schema";
+import { rem24InventoryLedger } from "../drizzle/rem24inventory";
 
 const mocks = vi.hoisted(() => ({
   queue: [] as unknown[][],
@@ -15,8 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 function selectChain(): any {
+  let table: any;
   const chain: any = {};
-  chain.from = vi.fn(() => chain);
+  chain.from = vi.fn(target => { table = target; return chain; });
   chain.where = vi.fn((condition) => {
     mocks.whereCalls.push(condition);
     return chain;
@@ -26,7 +29,7 @@ function selectChain(): any {
   chain.for = vi.fn(() => chain);
   chain.offset = vi.fn(() => Promise.resolve(mocks.queue.shift() || []));
   chain.then = (resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) =>
-    Promise.resolve(mocks.queue.shift() || []).then(resolve, reject);
+    Promise.resolve(table === stores ? [{ id: "store-a" }] : table === accountingPeriods ? [] : mocks.queue.shift() || []).then(resolve, reject);
   return chain;
 }
 
@@ -48,7 +51,7 @@ vi.mock("./db", () => ({
     inventory,
     maintenance: { storeId: "maintenance.storeId", purchaseId: "maintenance.purchaseId", status: "maintenance.status" },
     inventoryMovements: { id: "inventoryMovements.id" },
-    stores: { id: "stores.id" },
+    stores, accountingPeriods,
     supplierPurchases: { id: "supplierPurchases.id", storeId: "supplierPurchases.storeId", status: "supplierPurchases.status", imei: "supplierPurchases.imei" },
     saleItems: { id: "saleItems.id", inventoryId: "saleItems.inventoryId" },
     trash: { id: "trash.id" },
@@ -57,11 +60,12 @@ vi.mock("./db", () => ({
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
 }));
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async importOriginal => ({
+  ...await importOriginal<typeof import("drizzle-orm")>(),
   eq: mocks.eq,
   and: mocks.and,
   desc: vi.fn((value) => ({ type: "desc", value })),
-  sql: mocks.sql,
+  sql: Object.assign(mocks.sql, { raw: (await importOriginal<typeof import("drizzle-orm")>()).sql.raw }),
   like: vi.fn(),
   or: vi.fn(),
   inArray: vi.fn((column, values) => ({ type: "inArray", column, values })),
@@ -78,6 +82,7 @@ vi.mock("./operationalAttribution", () => ({
 }));
 
 const { inventoryRouter } = await import("./inventoryRouter");
+const { schema } = await import("./db");
 const context = {
   req: {} as any,
   res: {} as any,
@@ -112,7 +117,7 @@ describe("inventory truth endpoints", () => {
     mocks.queue.push([{
       totalItems: "51", inStockItems: "49", soldItems: "2", phones: "20",
       accessories: "61", spareParts: "13", other: "5", totalCostDinar: "1250000",
-      totalSaleValueDinar: "1900000",
+      purchaseValueDinar: "1100000", totalSaleValueDinar: "1900000",
     }]);
 
     await expect(inventoryRouter.createCaller(context).summary({
@@ -120,6 +125,7 @@ describe("inventory truth endpoints", () => {
     })).resolves.toEqual({
       totalItems: 51, inStockItems: 49, soldItems: 2, phones: 20, accessories: 61,
       spareParts: 13, other: 5, totalCostDinar: 1_250_000, totalSaleValueDinar: 1_900_000,
+      inventoryBookValueIQD: 1_250_000, purchaseValueDinar: 1_100_000,
     });
 
     const filter = mocks.whereCalls[0] as any;
@@ -152,15 +158,26 @@ describe("inventory truth endpoints", () => {
       .rejects.toMatchObject({ code: "CONFLICT" });
     expect(mocks.values).not.toHaveBeenCalled();
 
-    // store-lock read, then active-inventory read, then active-purchase read (PUR-03 guard)
-    mocks.queue.push([{ id: "store-a" }], [], []);
+    // Store and period reads have table-specific fixtures; these are the two IMEI availability reads.
+    mocks.queue.push([], []);
     await expect(caller.createBulk({ items: [inventoryInput({ imei: "imei-1" }), inventoryInput({ imei: "imei-2" })] }))
       .resolves.toMatchObject({ ids: expect.arrayContaining([expect.any(String)]) });
     expect(mocks.transaction).toHaveBeenCalledTimes(2);
-    expect(mocks.values).toHaveBeenCalledTimes(1);
+    expect(mocks.values).toHaveBeenCalledTimes(5);
     expect(mocks.values).toHaveBeenCalledWith(expect.arrayContaining([
       expect.objectContaining({ storeId: "store-a", imei: "imei-1", status: "in_stock" }),
       expect.objectContaining({ storeId: "store-a", imei: "imei-2", status: "in_stock" }),
     ]));
+    const rows = mocks.values.mock.calls[0][0];
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((row: any) => row.id)).size).toBe(2);
+    expect(mocks.insert.mock.calls.map(([table]) => table)).toEqual([schema.inventory, schema.inventoryMovements, rem24InventoryLedger, schema.inventoryMovements, rem24InventoryLedger]);
+    for (const [index, row] of rows.entries()) {
+      const movement = mocks.values.mock.calls[1 + index * 2][0];
+      const ledger = mocks.values.mock.calls[2 + index * 2][0];
+      expect(movement).toMatchObject({ inventoryItemId: row.id, storeId: "store-a", movementType: "in", quantity: 1, imei: row.imei, referenceType: "opening" });
+      expect(ledger).toMatchObject({ storeId: "store-a", postingId: movement.id, inventoryIdentity: `inventory:${row.id}`, trackingType: "serialized", signedDelta: 1, quantityBefore: 0, quantityAfter: 1, sourceType: "opening", sourceDocument: row.id, actorId: "owner-a" });
+    }
+    expect(mocks.queue).toEqual([]);
   });
 });

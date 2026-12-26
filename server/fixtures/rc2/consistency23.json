@@ -1,0 +1,369 @@
+{
+  "client/src/components/sales/pos/PosCustomerPicker.tsx": {
+    "sha256": "ea0088f321f0ae83e915e178193a874c0f366dabd58b63698d1894c898438704",
+    "previous": "87e925ac8790087c827188a145a235b118128ff9174537930438b91d45acef6a",
+    "edits": [
+      [
+        9,
+        1,
+        "import { customerDirectoryCreateSchema, customerCreatePrefill, customerPhoneKey, normalizeNewCustomerPhone, type CustomerDirectoryScope, type CustomerDirectoryDetail } from \"@shared/customerDirectory\";\n"
+      ],
+      [
+        52,
+        1,
+        ""
+      ],
+      [
+        63,
+        2,
+        "  const latest = useRef({ query: query.trim(), offset, disabled, selectedId: selected?.id });\n  latest.current = { query: query.trim(), offset, disabled, selectedId: selected?.id };\n"
+      ],
+      [
+        68,
+        1,
+        "    setOffset(0); setActive(-1);\n"
+      ],
+      [
+        71,
+        1,
+        "  }, [query]);\n"
+      ],
+      [
+        87,
+        1,
+        "  const result = customerDirectory.search.useQuery({ query: debounced, ...(offset ? { offset } : {}), scope }, {\n"
+      ],
+      [
+        91,
+        1,
+        "  const fresh = Boolean(query.trim() && query.trim() === debounced && !result.isLoading && !result.isFetching && !result.isError && !result.isPlaceholderData && result.data);\n"
+      ],
+      [
+        95,
+        7,
+        ""
+      ],
+      [
+        103,
+        1,
+        "    if (latest.current.disabled || inDialog || !fresh || !currentFresh.current || latest.current.query !== debounced || latest.current.offset !== offset || !items.some(row => row.id === profile.id)) return;\n"
+      ],
+      [
+        111,
+        1,
+        "      onChange={event => { setQuery(event.target.value); setOffset(0); setActive(-1); setOpen(true); }}\n"
+      ],
+      [
+        132,
+        1,
+        "            if (!currentFresh.current || latest.current.disabled || latest.current.query !== debounced || latest.current.offset !== offset) return;\n"
+      ],
+      [
+        140,
+        2,
+        "      {fresh && (offset > 0 || result.data!.hasMore) && <div className=\"xm-customer-pagination\">{offset > 0 && <button type=\"button\" disabled={disabled} onClick={() => { setOffset(0); setActive(-1); }}>{text(\"أول النتائج\", \"First results\")}</button>}{result.data!.hasMore && items.length > 0 && offset < 100000 && <button type=\"button\" disabled={disabled} onClick={() => { setOffset(value => Math.min(100000, value + items.length)); setActive(-1); }}>{text(\"نتائج إضافية\", \"More results\")}<ChevronRight size={14} /></button>}</div>}\n"
+      ],
+      [
+        170,
+        1,
+        "type IdentityReview = { version: string; items: Array<{ id: string; name: string; publicCode: string; last4: string | null }> };\n"
+      ],
+      [
+        204,
+        2,
+        ""
+      ],
+      [
+        212,
+        2,
+        "  const canSave = !blocked && nameValid && phoneValid && (historicalUnchanged || phoneKnown) && (reviewRequired ? Boolean(review && (!review.items.length || verifiedSeparate)) : !duplicateCount);\n"
+      ],
+      [
+        290,
+        1,
+        "      {duplicateCount > 0 && !reviewRequired && <div className=\"xm-customer-shared\"><strong>{text(\"الهاتف مستخدم في ملفات أخرى\", \"This phone is used by other profiles\")} · {duplicateCount}</strong><p>{text(\"اختر ملفاً موجوداً أو أكد حفظ ملف مستقل. لن نستبدل أي ملف.\", \"Select an existing profile or confirm a separate profile. Nothing will be overwritten.\")}</p>{!editing && !reviewRequired && duplicateItems.map(profile => <button type=\"button\" key={profile.id} className=\"xm-customer-result\" disabled={blocked} onClick={() => { if (phoneKnown) onSaved(profile); }}><Suggestion profile={profile} /><span>{text(\"اختيار الملف الموجود\", \"Select existing profile\")}</span></button>)}{!editing && exact.data?.hasMore && <button type=\"button\" disabled={blocked || phoneOffset >= 100000} onClick={() => setPhoneOffset(value => Math.min(100000, value + duplicateItems.length))}>{text(\"ملفات إضافية بهذا الهاتف\", \"More profiles with this phone\")}</button>}{!editing && !phoneOffset && !exact.data?.hasMore && duplicateItems.length === duplicateCount ? (\n"
+      ]
+    ]
+  },
+  "client/src/components/statements/GlobalPartySelector.tsx": {
+    "sha256": "cb607cee2f0581d4b862fe086a83f6cf20fd35ac03dd2f4133b09dc15b4bfac5",
+    "previous": "0c9d8e98dccc9716a2fde0053f6f76d544d21098579108c6f2e73f4fd67dd32b",
+    "edits": [
+      [
+        20,
+        1,
+        ""
+      ],
+      [
+        25,
+        1,
+        ""
+      ],
+      [
+        46,
+        1,
+        ""
+      ],
+      [
+        60,
+        1,
+        "  }, [q, page, kind, required, role, allowed, open, disabled]);\n"
+      ],
+      [
+        67,
+        2,
+        "      role: required,\n"
+      ],
+      [
+        89,
+        1,
+        "        { id: p.id },\n"
+      ],
+      [
+        98,
+        1,
+        ""
+      ],
+      [
+        226,
+        5,
+        ""
+      ]
+    ]
+  },
+  "client/src/components/statements/PartyEditor.tsx": {
+    "sha256": "b0674691ee9bf525ce716c9a59693f1c959ccdeeb4ea08f6039496a5f70b2c40",
+    "previous": "2c5472cf038f6019b245079537dd6eadb1413b79407263a66fc295a799c1dcdb",
+    "edits": [
+      [
+        4,
+        1,
+        "import { normalizeNewCustomerPhone } from \"@shared/customerDirectory\";\n"
+      ],
+      [
+        163,
+        3,
+        "        const found = await utils.partyDirectory.check.fetch(\n"
+      ],
+      [
+        168,
+        1,
+        "        );\n"
+      ]
+    ]
+  },
+  "client/src/components/statements/PartyVouchers.tsx": {
+    "sha256": "a433bc66569604f8244f31016d5a2f2a04756d491d33cd466f7ac7c230c2eca9",
+    "previous": "2fdc8989e974525ce68637632a2d26e661ff7c061be2cc73ee4731a1761d5c3c",
+    "edits": [
+      [
+        104,
+        1,
+        "    {!access.isLoading && !canWrite && !access.error && <p className=\"pv-notice\">{t(\"عرض فقط — يتطلب التسجيل صلاحية إدارة الحسابات.\", \"Read only — posting requires accounting management permission.\", \"تەنیا بینین — تۆمارکردن دەسەڵاتی بەڕێوەبردنی ژمێریاری دەوێت.\")}</p>}\n"
+      ]
+    ]
+  },
+  "client/src/pages/Delivery.tsx": {
+    "sha256": "c06f9560f8dbf6744cbe02d99172aecadf5d8d02091f85c9058c7d56848d43b3",
+    "previous": "92019f38c9c641a0198c5ccaf629f698764b4f7a5a58862dfa42973132766e83",
+    "edits": [
+      [
+        131,
+        4,
+        ""
+      ],
+      [
+        403,
+        1,
+        "              <GlobalPartySelector role=\"delivery\" disabled={recordSettlement.isPending || selectionPending} onSelect={(profileId) => { void selectUnifiedCompany(profileId, \"settlement\"); }} />\n"
+      ]
+    ]
+  },
+  "client/src/pages/SupplierPurchases.tsx": {
+    "sha256": "b6c7e0193f21191e0b86ba263ff927544d14909a2e0eb0e3ca3354dcf82be8d3",
+    "previous": "c1c3339c951faf5c47127ffc4fe2d469ca64545339d2e900b4baa56e11d86380",
+    "edits": [
+      [
+        24,
+        1,
+        ""
+      ],
+      [
+        233,
+        1,
+        ""
+      ],
+      [
+        410,
+        5,
+        "    onSuccess: newSupplier => {\n"
+      ],
+      [
+        419,
+        4,
+        "      resetSupplierForm();\n      if (newSupplier?.id) {\n        supplierSelectionVersion.current += 1;\n        setFormData(current => ({ ...current, supplierId: newSupplier.id }));\n        addFormUnsaved.markDirty();\n"
+      ],
+      [
+        424,
+        1,
+        ""
+      ],
+      [
+        620,
+        8,
+        "  const supplierSelectionState = useRef({ allowed: false });\n  supplierSelectionState.current.allowed = showForm && canManagePurchases &&\n"
+      ],
+      [
+        630,
+        1,
+        ""
+      ],
+      [
+        635,
+        1,
+        "  }, [showForm, showSupplierForm, canManagePurchases, purchaseBusy, bulkReviewRequired]);\n"
+      ],
+      [
+        639,
+        1,
+        ""
+      ],
+      [
+        707,
+        2,
+        ""
+      ],
+      [
+        739,
+        1,
+        ""
+      ],
+      [
+        747,
+        1,
+        ""
+      ],
+      [
+        963,
+        3,
+        "  // When supplier is selected, auto-set currency\n  const handleSupplierChange = (supplierId: string) => {\n    supplierSelectionVersion.current += 1;\n    const supplier = suppliers.find((s: any) => s.id === supplierId);\n"
+      ],
+      [
+        967,
+        8,
+        "    setFormData(current => ({\n      ...current,\n      supplierId,\n      purchaseCurrency: (supplier?.preferredCurrency || \"USD\") as \"USD\" | \"IQD\",\n    }));\n"
+      ],
+      [
+        981,
+        1,
+        "      supplierSelectionState.current.allowed && !bulkInFlight.current;\n"
+      ],
+      [
+        987,
+        1,
+        "      const supplier = result.isError ? undefined : result.data?.find(item => item.id === profileId);\n"
+      ],
+      [
+        992,
+        1,
+        "      addFormUnsaved.markDirty();\n      setFormData(current => ({\n        ...current,\n        supplierId: supplier.id,\n        purchaseCurrency: (supplier.preferredCurrency || \"USD\") as \"USD\" | \"IQD\",\n      }));\n"
+      ],
+      [
+        3119,
+        1,
+        ""
+      ],
+      [
+        3271,
+        1,
+        ""
+      ],
+      [
+        3273,
+        1,
+        "                            setFormData({ ...formData, purchaseCurrency: v });\n"
+      ]
+    ]
+  },
+  "client/src/pages/Warranties.tsx": {
+    "sha256": "7dd7e0b60f65f9522e53a0717653344284002a3cae9b0cc98f7e4564589254df",
+    "previous": "6c685d47887ff40f877a1e554002154b950192486c2f97876bbd42faf8fd6365",
+    "edits": [
+      [
+        1393,
+        1,
+        "  // Search recent sales to auto-fill\n"
+      ],
+      [
+        1396,
+        14,
+        "  const { data: salesListResponse } = trpc.sales.list.useQuery();\n  const salesList: any[] = useMemo(() => {\n    if (!salesListResponse) return [];\n    if ('items' in salesListResponse) return (salesListResponse as any).items;\n    return salesListResponse as any[];\n  }, [salesListResponse]);\n"
+      ],
+      [
+        1411,
+        15,
+        "  const filteredSales = useMemo(() => {\n    if (!saleSearch) return salesList.slice(0, 10);\n    const q = saleSearch.toLowerCase();\n    return salesList.filter((s: any) =>\n      s.customerName?.toLowerCase().includes(q) ||\n      s.invoiceNumber?.toLowerCase().includes(q) ||\n      s.items?.some((item: any) => item.imei?.includes(q) || item.name?.toLowerCase().includes(q))\n    ).slice(0, 10);\n  }, [salesList, saleSearch]);\n"
+      ],
+      [
+        1428,
+        1,
+        ""
+      ],
+      [
+        1430,
+        1,
+        ""
+      ],
+      [
+        1454,
+        4,
+        ""
+      ],
+      [
+        1463,
+        1,
+        "      saleId: saleId || `manual-${Date.now()}`,\n"
+      ],
+      [
+        1484,
+        1,
+        "        <label htmlFor=\"warranty-sale-search\" className=\"text-sm font-medium text-foreground mb-1.5 block\">{text(\"ربط بعملية بيع (اختياري)\", \"Link a sale (optional)\")}</label>\n"
+      ],
+      [
+        1487,
+        2,
+        "          onChange={(e) => setSaleSearch(e.target.value)}\n"
+      ],
+      [
+        1492,
+        10,
+        ""
+      ],
+      [
+        1520,
+        7,
+        ""
+      ],
+      [
+        1529,
+        3,
+        "      {saleId && <p className=\"milon-v8-muted\">{text(\"مرجع البيع المختار\", \"Selected sale reference\")}: <bdi>{salesList.find((sale: any) => sale.id === saleId)?.invoiceNumber || saleId}</bdi></p>}\n"
+      ],
+      [
+        1537,
+        1,
+        "          <Input id=\"warranty-customer-name\" aria-invalid={submitted && !customerName.trim()} aria-describedby={submitted && !customerName.trim() ? \"warranty-required-error\" : undefined} value={customerName} onChange={(e) => setCustomerName(e.target.value)} className=\"h-12 rounded-xl\" required />\n"
+      ],
+      [
+        1541,
+        1,
+        "          <Input id=\"warranty-customer-phone\" dir=\"ltr\" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className=\"h-12 rounded-xl\" />\n"
+      ],
+      [
+        1612,
+        1,
+        "      <Button type=\"submit\" disabled={isLoading || !(warrantyType in WARRANTY_TYPE_LABELS) || !Number.isInteger(durationDays) || durationDays < 1} className=\"counter-action-primary min-h-12 w-full\">\n"
+      ]
+    ]
+  }
+}

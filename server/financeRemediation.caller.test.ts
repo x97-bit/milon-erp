@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queuedStatementTransport } from "./statementSqlTransport.mock";
 
 const mocks = vi.hoisted(() => ({
   selectQueue: [] as unknown[][],
@@ -20,9 +21,11 @@ const mocks = vi.hoisted(() => ({
   lt: vi.fn((left, right) => ({ operator: "lt", left, right })),
 }));
 
+let transport: ReturnType<typeof queuedStatementTransport>;
 function selectChain(): any {
   const chain: any = {};
-  chain.from = vi.fn(() => chain);
+  let table = "";
+  chain.from = vi.fn((value: any) => { table = value?.__name ?? (value?.id === "supplierId" ? "suppliers" : "other"); return chain; });
   chain.innerJoin = vi.fn((...args) => {
     mocks.innerJoin(...args);
     return chain;
@@ -35,10 +38,15 @@ function selectChain(): any {
   chain.orderBy = vi.fn(() => chain);
   chain.limit = vi.fn(() => chain);
   chain.for = vi.fn(() => Promise.resolve(mocks.selectQueue.shift() || []));
-  chain.then = (resolve: any, reject: any) => Promise.resolve(mocks.selectQueue.shift() || []).then(resolve, reject);
+  chain.then = (resolve: any, reject: any) => Promise.resolve().then(() => {
+    const rows = transport.select(table) ?? mocks.selectQueue.shift() ?? [];
+    transport.selected(table, rows);
+    return rows;
+  }).then(resolve, reject);
   return chain;
 }
 
+vi.mock("../drizzle/rem24opening", () => ({ supplierOpeningProofs: { __name: "xm_supplier_opening_proofs", storeId: "openingStoreId", supplierId: "openingSupplierId" } }));
 vi.mock("./db", () => ({
   db: {
     select: mocks.select,
@@ -54,6 +62,7 @@ vi.mock("./db", () => ({
     cashRegisterTransactions: { storeId: "cashStoreId", direction: "cashDirection", createdAt: "cashCreatedAt", transactionType: "cashTransactionType", amountIQD: "cashAmountIQD" },
     suppliers: { id: "supplierId", storeId: "supplierStoreId", name: "supplierName" },
     financialReversals: { storeId: "reversalStoreId", sourceType: "reversalSourceType", sourceId: "reversalSourceId" },
+    auditLog: { id: "auditId", storeId: "auditStoreId", resource: "auditResource", action: "auditAction", resourceId: "auditResourceId" },
   },
   queryCache: { get: vi.fn(async () => undefined), set: vi.fn(async () => undefined) },
   CACHE_TTL: { SUBSCRIPTION: 60_000 },
@@ -71,12 +80,12 @@ vi.mock("drizzle-orm", () => ({
   count: vi.fn(() => "count"),
   inArray: vi.fn(),
   sql: Object.assign(
-    vi.fn((parts: TemplateStringsArray | string) => typeof parts === "string" ? parts : parts.join("?")),
-    { join: vi.fn(() => "joined") },
+    vi.fn((strings: TemplateStringsArray, ...values: any[]) => ({ strings: Array.from(strings), values })),
+    { join: (values: any[]) => values, raw: (text: string) => ({ strings: [text], values: [] }) },
   ),
 }));
 vi.mock("./accountingPeriodGuard", () => ({ assertAccountingPeriodOpen: mocks.periodGuard }));
-vi.mock("./cashRegisterRouter", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
+vi.mock("./financePostingService", () => ({ addCashTransaction: mocks.cash, addJournalEntry: mocks.journal, requireCashTransaction: async ({ closedMessage, ...params }: any) => { const result = await (mocks.cash as any)(params); if (!result) { const { TRPCError } = await import("@trpc/server"); throw new TRPCError({ code: "PRECONDITION_FAILED", message: closedMessage || "القاصة مغلقة" }); } return result; } }));
 
 const { debtRouter } = await import("./debtRouter");
 const { accountingRouter } = await import("./accountingRouter");
@@ -101,12 +110,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.selectQueue.length = 0;
   mocks.whereConditions.length = 0;
+  transport = queuedStatementTransport(mocks.selectQueue);
   mocks.select.mockImplementation(selectChain);
   mocks.values.mockResolvedValue({});
   mocks.insert.mockImplementation(() => ({ values: mocks.values }));
   mocks.set.mockReturnValue({ where: vi.fn().mockResolvedValue({}) });
   mocks.update.mockImplementation(() => ({ set: mocks.set }));
-  mocks.execute.mockResolvedValue([]);
+  mocks.execute.mockImplementation(transport.execute);
   mocks.transaction.mockImplementation(async (callback: any) => callback(tx));
   mocks.periodGuard.mockResolvedValue(undefined);
   mocks.cash.mockResolvedValue({ id: "cash-1" });
@@ -179,6 +189,9 @@ describe("finance audit remediations", () => {
         { id: "purchase-after", purchaseDate: "2026-10-01", name: "هاتف", priceIQD: 200_000, quantity: 1, imei: null },
       ],
       [{ id: "payment-in-range", paymentDate: "2026-09-15", paymentCurrency: "IQD", amountOriginal: "25000", exchangeRateAtPayment: "0", reference: "REC-1" }],
+      [], // No payment reversals.
+      [], // No dated purchase corrections.
+      [], // No approved opening carry.
     );
 
     await expect(accountingRouter.createCaller(context).statements.supplier({
@@ -190,5 +203,31 @@ describe("finance audit remediations", () => {
       closingBalance: 75_000,
       currentBalance: 275_000,
     });
+  });
+
+  it("dates purchase corrections independently of the original principal and excludes later corrections from closing", async () => {
+    const original = Object.freeze({ id: "purchase-a", storeId: "store-a", supplierId: "supplier-a", purchaseDate: "2026-08-20",
+      purchaseCurrency: "IQD", priceOriginal: "100000", priceIQD: 100_000, quantity: 1, name: "هاتف", imei: null });
+    const corrections = [
+      ["correction-before", "2026-08-31", 1, 10_000, 100_000, 110_000],
+      ["correction-in-range", "2026-09-15", 2, 20_000, 110_000, 130_000],
+      ["correction-after", "2026-10-01", 3, 30_000, 130_000, 160_000],
+    ].map(([id, effectiveDate, sequence, delta, before, after]) => ({ id, storeId: "store-a", resourceId: "purchase-a",
+      details: JSON.stringify({ version: 2, storeId: "store-a", purchaseId: "purchase-a", supplierId: "supplier-a",
+        effectiveDate, reason: "تصحيح فاتورة المورد", sequence, currency: "IQD", delta,
+        before: { ...original, priceOriginal: String(before), priceIQD: before },
+        after: { ...original, priceOriginal: String(after), priceIQD: after },
+        inventoryPolicy: "remaining_stock_only", historicalSaleCostRecalculated: false }) }));
+    queue([{ id: "supplier-a", name: "مورد" }], [original], [], [], corrections, []);
+
+    const result = await accountingRouter.createCaller(context).statements.supplier({ supplierId: "supplier-a", dateFrom: "2026-09-01", dateTo: "2026-09-30" });
+    expect(result).toMatchObject({ openingBalance: 110_000, closingBalance: 130_000, currentBalance: 160_000 });
+    expect(result.entries).toEqual([expect.objectContaining({ type: "purchase_correction", date: "2026-09-15", debit: 20_000, credit: 0, runningBalance: 130_000 })]);
+    expect(original).toMatchObject({ priceOriginal: "100000", priceIQD: 100_000, purchaseDate: "2026-08-20" });
+    expect(mocks.selectQueue).toHaveLength(0);
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.cash).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
   });
 });

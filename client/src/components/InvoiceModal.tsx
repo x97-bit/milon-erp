@@ -28,6 +28,8 @@ import { generateInvoiceQR } from "@/utils/invoiceQRHelper";
 import { EXPORT_DOCUMENT_CSP, escapeHtml, hardenExportFrame, safeBase64, safeImageSrc } from "@/utils/htmlSafety";
 import { formatInvoiceNumber } from "@/lib/invoiceNumber";
 import { canReturnSaleItem } from "@/lib/saleReturnQuantity";
+import { salePaymentDisplay1221, SalePaymentTags1221, SalePaymentTotals1221 } from "@/components/sales/SalePaymentDisplay1221";
+import { saleCustomerDisplayName } from "@/hooks/useSalesStore";
 // The embedded Cairo font (~120KB) and html2canvas are needed only when an invoice
 // is printed, shared or saved, so they load on that action, not with the sales page.
 const loadCairoFont = () => import("@/utils/cairoFont").then(m => m.CAIRO_FONT_BASE64);
@@ -101,7 +103,7 @@ function formatWarrantyEndDate(saleDate: string, period: WarrantyPeriod | undefi
 }
 
 // DAN ERP Style - Professional Wholesale Invoice HTML
-export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, cairoFontBase64: string, qrDataUrl?: string, _legacyPlatformLogo = false): string {
+export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, cairoFontBase64: string, qrDataUrl?: string, _legacyPlatformLogo = false, displayLocale: "ar" | "en" | "ckb" = "ar"): string {
   const invoiceNumber = escapeHtml(formatInvoiceNumber(entry.invoiceNumber));
   const items: SaleItem[] = entry.items || [
     {
@@ -183,10 +185,13 @@ export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, c
       ? `${escapeHtml(new Intl.NumberFormat('en-US').format(entry.discountValue || 0))} IQD` 
       : "";
   const totalQty = items.reduce((sum, item) => item.exchangedOut === true ? sum : sum + (item.quantity || 1), 0);
-  const showPartial = entry.saleType === "partial" && (entry.paidNowDinar || 0) > 0 && (entry.remainingDinar || 0) > 0;
-  const partialHTML = showPartial
-    ? `<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid ${borderColor};"><span style="font-size: 12px; font-weight: 700;">الدفعة المقدمة عند البيع</span><span style="font-size: 13px; font-weight: 700; direction: ltr;">${new Intl.NumberFormat('en-US').format(entry.paidNowDinar || 0)} IQD</span></div><div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid ${borderColor}; background: ${headerBg};"><span style="font-size: 12px; font-weight: 700;">صافي المسجل على حساب الدين</span><span style="font-size: 13px; font-weight: 800; direction: ltr;">${new Intl.NumberFormat('en-US').format(entry.remainingDinar || 0)} IQD</span></div>`
-    : '';
+  // The existing export is Arabic; use the same receipt semantics as the preview.
+  const payment = salePaymentDisplay1221(entry, "ar");
+  const paymentRow = (label: string, value: string) => `<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-top: 1px solid ${borderColor};"><span style="font-size: 12px; font-weight: 700;">${escapeHtml(label)}</span><span style="font-size: 13px; font-weight: 700; direction: ltr;">${escapeHtml(value)}</span></div>`;
+  const paymentHTML = `<div data-sale-payment-summary style="padding: 8px 14px;">${escapeHtml(payment.saleType)} · ${escapeHtml(payment.paymentLabel)}${payment.recordedMethod ? `<div style="font-size: 10px;">${escapeHtml(payment.recordedMethod)}</div>` : ''}</div>`
+    + paymentRow(payment.paidLabel, payment.paidText)
+    + (payment.debtText != null ? paymentRow(payment.debtLabel, entry.status === "voided" ? "—" : payment.debtText) : '')
+    + (payment.note ? `<p style="padding: 8px 14px; font-size: 10px;">${escapeHtml(payment.note)}</p>` : '');
 
   // Warranty HTML
   let warrantyHTML = '';
@@ -328,7 +333,7 @@ export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, c
           </tr>
           <tr>
             <td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600; border-bottom: 1px solid ${borderColor};">اسم العميل</td>
-            <td style="padding: 7px 12px; font-size: 13px; font-weight: 700; border-bottom: 1px solid ${borderColor};">${escapeHtml(entry.customerName)}</td>
+            <td style="padding: 7px 12px; font-size: 13px; font-weight: 700; border-bottom: 1px solid ${borderColor};">${escapeHtml(saleCustomerDisplayName(entry, displayLocale))}</td>
           </tr>
           ${entry.customerPhone ? `<tr><td style="padding: 7px 12px; font-size: 11px; color: ${textSecondary}; font-weight: 600;">هاتف العميل</td><td style="padding: 7px 12px; font-size: 12px; font-weight: 600; direction: ltr; text-align: right;">${escapeHtml(entry.customerPhone)}</td></tr>` : `<tr><td style="padding: 7px 12px;"></td><td style="padding: 7px 12px;"></td></tr>`}
         </table>
@@ -376,7 +381,7 @@ export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, c
           <span style="font-size: 14px; font-weight: 800; color: #ffffff;">${bothCurrencies ? 'الإجمالي النهائي (USD)' : 'الإجمالي النهائي'}</span>
           <span style="font-size: 18px; font-weight: 800; color: #ffffff; direction: ltr;">${fmtUsd(usdTotal)}</span>
         </div>` : ''}
-        ${partialHTML}
+        ${paymentHTML}
       </div>
     </div>
 
@@ -415,7 +420,7 @@ export function generatePDFHTML(entry: SalesEntry, settings: BusinessSettings, c
 
 export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnExchange, showReturnExchange = false }: InvoiceModalProps) {
   const uiCopy = useDisplayCopy();
-  const { text, isRtl } = useWorkspaceLanguage();
+  const { text, isRtl, locale, language } = useWorkspaceLanguage();
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [businessSettings, setBusinessSettings] = useState<BusinessSettings>(defaultSettings);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
@@ -454,6 +459,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
   if (!entry) return null;
 
   const invoiceNumber = formatInvoiceNumber(entry.invoiceNumber);
+  const customerDisplayName = saleCustomerDisplayName(entry, locale ?? language);
 
   const handleSavePhone = () => {
     if (onUpdatePhone && entry) {
@@ -487,7 +493,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
     }
 
     const qrDataUrl = await generateInvoiceQR(entry, pdfSettings.storeNameArabic || '');
-    const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl);
+    const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl, false, locale ?? language);
     
     const iframe = hardenExportFrame(document.createElement('iframe'));
     iframe.style.position = 'absolute';
@@ -575,7 +581,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
       const qrDataUrl = await generateInvoiceQR(entry, pdfSettings.storeNameArabic || '');
       
       // Generate self-contained HTML with all inline styles (hex colors only, no oklch)
-      const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl);
+      const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl, false, locale ?? language);
       
       // Create a hidden iframe to render the HTML in isolation
       const iframe = hardenExportFrame(document.createElement('iframe'));
@@ -639,8 +645,8 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
           try {
             await navigator.share({
               files: [file],
-              title: uiCopy`فاتورة ${entry.customerName}`,
-              text: `فاتورة رقم ${entry.invoiceNumber || ''} - ${entry.customerName}`,
+              title: uiCopy`فاتورة ${customerDisplayName}`,
+              text: `فاتورة رقم ${entry.invoiceNumber || ''} - ${customerDisplayName}`,
             });
             toast.success(uiCopy("تم المشاركة بنجاح"));
           } catch (shareErr: any) {
@@ -695,7 +701,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
       const qrDataUrl = await generateInvoiceQR(entry, pdfSettings.storeNameArabic || '');
       
       // Generate self-contained HTML with all inline styles
-      const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl);
+      const htmlContent = generatePDFHTML(entry, pdfSettings, await loadCairoFont(), qrDataUrl, false, locale ?? language);
       
       // Create iframe and use browser's native print-to-PDF
       // This is the ONLY reliable way to render Arabic fonts correctly
@@ -780,7 +786,7 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
 
         <div className="pearl-sales-invoice-body">
         <aside className="pearl-sales-invoice-context" aria-label={text("بيانات الفاتورة المسجلة", "Recorded invoice context")}>
-          <h3>{entry.customerName}</h3>
+          <h3>{customerDisplayName}</h3>
           <dl>
             <div><dt>{text("منظم الفاتورة", "Seller")}</dt><dd>{entry.sellerName}</dd></div>
             <div><dt>{text("التاريخ", "Date")}</dt><dd><bdi dir="ltr">{entry.saleDate}</bdi></dd></div>
@@ -789,6 +795,8 @@ export function InvoiceModal({ entry, isOpen, onClose, onUpdatePhone, onReturnEx
             {(entry.priceUSD || 0) > 0 && <div className="is-net"><dt>{text("صافي الفاتورة بالدولار", "Stored invoice net (USD)")}</dt><dd><bdi dir="ltr">{formatUSD(entry.priceUSD)}</bdi></dd></div>}
             {entry.discountAmount != null && entry.discountAmount > 0 && <div><dt>{text("الخصم المسجل", "Recorded discount")}</dt><dd><bdi dir="ltr">−{entry.discountAmount.toLocaleString("en-US")} IQD</bdi></dd></div>}
           </dl>
+          <SalePaymentTags1221 entry={entry} locale={locale ?? language} />
+          <SalePaymentTotals1221 entry={entry} locale={locale ?? language} />
           <p className="pearl-sales-review-note">{text("نسخة العميل تحتفظ بتنسيقها الأصلي. على الشاشة الصغيرة، مرّر المعاينة أفقياً لرؤية الورقة كاملة.", "The customer copy retains its original layout. On small screens, scroll horizontally to inspect the complete paper.")}</p>
 
         {/* Return/Exchange Actions */}

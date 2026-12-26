@@ -15,6 +15,7 @@ vi.mock("@/components/TrialBanner", () => ({ TrialBanner: () => null }));
 vi.mock("@/components/launcher/WorkspaceStatusStrip", () => ({ WorkspaceStatusStrip: () => null }));
 vi.mock("@/components/HRNotificationDetailDialog", () => ({ HRNotificationDetailDialog: ({ notification, onOpenChange }: any) => notification ? h("div", { role: "dialog", "aria-label": "Synthetic HR detail" }, h("button", { onClick: () => onOpenChange(false) }, "Close detail")) : null }));
 vi.mock("framer-motion", () => ({
+  useIsPresent: () => true, // Passthrough AnimatePresence has no retained exit frame.
   useReducedMotion: () => true,
   AnimatePresence: ({ children }: any) => children,
   motion: { div: React.forwardRef<HTMLDivElement, any>(({ initial, animate, exit, transition, ...props }, ref) => h("div", { ...props, ref })) },

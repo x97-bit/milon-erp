@@ -69,6 +69,7 @@ export type PosStockRow = {
   color?: string | null;
   imei?: string | null;
   barcode?: string | null;
+  sku?: string | null;
   storage?: string | null;
   productType?: string | null;
   quantity?: number | null;
@@ -117,13 +118,17 @@ export function productDetail(row: PosStockRow): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-const norm = (value: string | null | undefined) => (value || "").trim().toLowerCase();
+const norm = (value: string | null | undefined) => {
+  const text = (value || "").trim().toLowerCase();
+  return /[٠-٩۰-۹]/.test(text) ? text.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6f0)) : text;
+};
 
 /** Scanner / typed code that equals a row's IMEI or barcode exactly. */
 export function findByExactCode<T extends PosStockRow>(rows: readonly T[], code: string): T | undefined {
   const wanted = norm(code);
   if (!wanted) return undefined;
-  return rows.find((row) => norm(row.imei) === wanted || norm(row.barcode) === wanted);
+  return rows.find((row) => norm(row.imei) === wanted || norm(row.barcode) === wanted || norm(row.sku) === wanted);
 }
 
 /**
@@ -136,23 +141,56 @@ export function searchStock<T extends PosStockRow>(rows: readonly T[], query: st
 
 /** Presentation aliases only; rows, ranking, filters and scanner data stay unchanged. */
 export function searchStockWithTypeLabels<T extends PosStockRow>(rows: readonly T[], query: string, labels: Readonly<Record<string, string>>, limit = 8, type: string = "all"): T[] {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError("Invalid stock limit");
+  if (limit === 0) return [];
   const q = norm(query);
-  const pool = type === "all" ? rows : rows.filter((row) => (row.productType || "phone") === type);
-  if (!q) return pool.slice(0, limit);
-  const scored: { row: T; score: number; index: number }[] = [];
-  pool.forEach((row, index) => {
-    const name = norm(row.name);
-    const model = norm(row.model);
-    const codes = [norm(row.imei), norm(row.barcode)];
-    let score = -1;
-    if (codes.includes(q)) score = 0;
-    else if (name.startsWith(q) || model.startsWith(q)) score = 1;
-    else if ([name, model, norm(row.color), norm(row.storage), PRODUCT_TYPE_LABELS[row.productType || ""] || "", norm(labels[row.productType || "phone"])].some((v) => v.includes(q))) score = 2;
-    else if (codes.some((c) => c && c.includes(q))) score = 3;
-    if (score >= 0) scored.push({ row, score, index });
-  });
-  scored.sort((a, b) => a.score - b.score || a.index - b.index);
-  return scored.slice(0, limit).map((s) => s.row);
+  const buckets: T[][] = [[], [], [], []];
+  for (const row of rows) {
+    if (type !== "all" && (row.productType || "phone") !== type) continue;
+    const rank = stockMatchRank(row, q, labels);
+    if (rank >= 0 && buckets[rank].length < limit) buckets[rank].push(row);
+    if (buckets[0].length === limit) break;
+  }
+  return buckets.flat().slice(0, limit);
+}
+
+function stockMatchRank(row: PosStockRow, q: string, labels: Readonly<Record<string, string>>): number {
+  if (!q) return 0;
+  const name = norm(row.name), model = norm(row.model);
+  const codes = [norm(row.imei), norm(row.barcode), norm(row.sku)];
+  if (codes.includes(q)) return 0;
+  if (name.startsWith(q) || model.startsWith(q)) return 1;
+  if ([name, model, norm(row.color), norm(row.storage), norm(PRODUCT_TYPE_LABELS[row.productType || ""]), norm(labels[row.productType || "phone"])].some(value => value.includes(q))) return 2;
+  return codes.some(code => code && code.includes(q)) ? 3 : -1;
+}
+
+/** Legacy in-memory fallback: two scans, four counters, at most `limit` result
+ * references. A late exact code still outranks an early partial name. Server
+ * search is preferred; this never silently drops matches beyond page one.
+ */
+export function searchStockWindow<T extends PosStockRow>(rows: readonly T[], query: string, labels: Readonly<Record<string, string>>, offset = 0, limit = 50, type = "all"): { rows: T[]; total: number } {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 0) throw new RangeError("Invalid stock window");
+  const q = norm(query);
+  const counts = [0, 0, 0, 0];
+  for (const row of rows) {
+    if (type !== "all" && (row.productType || "phone") !== type) continue;
+    const rank = stockMatchRank(row, q, labels);
+    if (rank >= 0) counts[rank]++;
+  }
+  const starts = [0, counts[0], counts[0] + counts[1], counts[0] + counts[1] + counts[2]];
+  const matched = [0, 0, 0, 0];
+  const buckets: T[][] = [[], [], [], []];
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  let remaining = Math.max(0, Math.min(limit, total - offset));
+  for (const row of rows) {
+    if (remaining === 0) break;
+    if (type !== "all" && (row.productType || "phone") !== type) continue;
+    const rank = stockMatchRank(row, q, labels);
+    if (rank < 0) continue;
+    const index = starts[rank] + matched[rank]++;
+    if (index >= offset && index < offset + limit) { buckets[rank].push(row); remaining--; }
+  }
+  return { rows: buckets.flat(), total };
 }
 
 // ───────────────────────────────────────────────────────────── keypad

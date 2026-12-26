@@ -1,3 +1,4 @@
+import { bankDocumentSelection } from "../shared/v4bankSelection";
 import { z } from "zod";
 import { isCanonicalBusinessDate } from "../shared/businessDate";
 
@@ -63,6 +64,7 @@ export const saleItemSchema = z.object({
 export const saleItemUpdateSchema = z.object(updateShape(saleItemSchema.shape)).strict();
 
 export const createSaleSchema = z.object({
+  bank: bankDocumentSelection.optional(),
   guest: z.boolean().optional(),
   requestId: z.string().uuid().transform(value => value.toLowerCase()).optional(),
   customerBalanceVersion: z.string().min(1).max(256).optional(),

@@ -7,6 +7,7 @@ import { assessCustomerWorkflowBackupShape, CUSTOMER_WORKFLOW_BACKUP_TABLES, val
 import { assertPortableCustomerDirectoryPayload, validateCustomerDirectoryRestoreTarget, validateCustomerDirectorySnapshot } from "./backupCustomerDirectory";
 import { backupCatalogForInstalledSchema, runFullRestoreDrill, validateBackupForRestore } from "./scheduledBackup";
 import { encrypt } from "./utils/encryption";
+import { fullCatalogFixture } from "./backupFullCatalogFixture";
 const directory = [{ tableName: "store_customers", columnName: "id" }, ...["sales", "debts"].map(tableName => ({ tableName, columnName: "customer_profile_id" }))];
 const workflow = Object.entries(CUSTOMER_WORKFLOW_BACKUP_TABLES).flatMap(([tableName, table]) => Object.values(getTableColumns(table)).map(column => ({ tableName, columnName: column.name })));
 const columns = [...directory, ...workflow];
@@ -41,7 +42,7 @@ describe("optional customer workflow backup evidence", () => {
     expect(() => assessCustomerWorkflowBackupShape(tables, columns, false)).toThrow(/incomplete/);
   });
   it("accepts a complete same-store snapshot and decrypts it without exported artifacts", () => {
-    const data = snapshot(); expect(() => validateCustomerDirectorySnapshot(data, "2.1")).not.toThrow();
+    const data = fullCatalogFixture(snapshot()); expect(() => validateCustomerDirectorySnapshot(data, "2.1")).not.toThrow();
     const previous = process.env.JWT_SECRET; process.env.JWT_SECRET = "synthetic-workflow-secret";
     try {
       for (const table of Object.values(data) as any[]) table.count = table.rows.length;
@@ -87,7 +88,7 @@ describe("optional customer workflow backup evidence", () => {
     target.query.mockReset().mockImplementation(async (sql: string) => sql === "SELECT DATABASE() AS database_name" ? [[{ database_name: "isolated_fixture" }]] : sql.includes("information_schema.columns") ? [directory] : [[]]);
     target.beginTransaction.mockClear();
     try {
-      const data = snapshot(); for (const table of Object.values(data) as any[]) table.count = table.rows.length;
+      const data = fullCatalogFixture(snapshot()); for (const table of Object.values(data) as any[]) table.count = table.rows.length;
       const payload = encrypt(JSON.stringify({ metadata: { version: "2.1", encryption: "aes-256-gcm", tables: Object.keys(data).length, totalRows: Object.values(data).reduce((n: number, t: any) => n + t.count, 0) }, data }));
       await expect(runFullRestoreDrill(payload)).rejects.toThrow(/must match.*workflow/);
       expect(target.beginTransaction).not.toHaveBeenCalled();

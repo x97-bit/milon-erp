@@ -185,17 +185,18 @@ describe("auditmod7 reachable checkout dock", () => {
   });
 
   it("locks the sole checkout during server confirmation and never duplicates a rapid final submit", async () => {
-    let resolve!: (value: boolean) => void;
-    const submit = vi.fn(() => new Promise<boolean>(r => { resolve = r; }));
+    let reject!: (reason: unknown) => void;
+    const submit = vi.fn(() => new Promise<boolean>((_resolve, fail) => { reject = fail; }));
     await render(submit); await ready(); await click(pay());
     await act(async () => { confirm().click(); confirm().click(); });
     expect(submit).toHaveBeenCalledTimes(1); expect(pay().disabled).toBe(true);
     expect(q("#pos-checkout-reason").textContent).toContain("Wait for server confirmation");
     expect(q(".pos-main").hasAttribute("inert")).toBe(true);
     await key(document.body, "F9"); await click(pay()); expect(submit).toHaveBeenCalledTimes(1);
-    await act(async () => resolve(false));
+    await act(async () => reject(Object.assign(new Error("Synthetic stock refusal"), { data: { code: "CONFLICT" } })));
     expect(rows()).toHaveLength(1); expect(q<HTMLInputElement>("#pos-cust").value).toBe("Synthetic customer");
     expect(q("[data-testid=pos-success-dialog]")).toBeNull(); expect(review().textContent).toContain("cart is preserved");
+    expect(q("[data-testid=pos-pending-recovery]")).toBeNull();
   });
 
   it("centres an invalid field below the dock while preserving transfer-reference validation", async () => {

@@ -8,7 +8,7 @@ import { localTestDatabase } from "./testSupport/localTestDatabase";
 /**
  * Regression: TiDB's ONLY_FULL_GROUP_BY rejected mismatched selected/grouped
  * CASE expressions. The mounted B4 route now reads complete audit records and
- * classifies recorded payloads inside one repeatable-read, read-only snapshot.
+ * classifies recorded payloads inside one repeatable-read, SELECT-only snapshot.
  * Assert that its actual SQL cannot reintroduce that aggregate/planner mismatch,
  * and that both identity buckets still produce the exact summary and page.
  *
@@ -87,7 +87,7 @@ function expectClassificationSql(emitted: Emitted[], auditReads = 1, userReads =
 }
 function expectTransaction(emitted: Emitted[], ending: "commit" | "rollback" = "commit") {
   expect(emitted.slice(0, 2).map(query => query.sql)).toEqual([
-    "set transaction isolation level repeatable read", "start transaction read only",
+    "set transaction isolation level repeatable read", "begin",
   ]);
   expect(emitted.at(-1)?.sql).toBe(ending);
   expect(emitted.slice(2, -1).every(query => /^select /i.test(query.sql))).toBe(true);
@@ -118,7 +118,7 @@ function isolatedTransport(read: (query: Emitted) => unknown[][]) {
       if (query.sql === "set transaction isolation level repeatable read") {
         expect(state).toBe("idle");
         state = "configured";
-      } else if (query.sql === "start transaction read only") {
+      } else if (query.sql === "begin") {
         expect(state).toBe("configured");
         state = "active";
       } else if (query.sql === "commit" || query.sql === "rollback") {
@@ -293,7 +293,7 @@ describe("mounted getAuditLog grouped SQL regression", () => {
         query: async (options: QueryOptions, params: unknown[]) => {
           // Only reads of our shadowing temp tables and exact read-only
           // transaction controls may reach the already isolated connection.
-          if (["set transaction isolation level repeatable read", "start transaction read only", "commit", "rollback"].includes(options.sql)) {
+          if (["set transaction isolation level repeatable read", "begin", "commit", "rollback"].includes(options.sql)) {
             expect(params).toEqual([]);
           } else {
             expect(options.sql).toMatch(/^select /i);

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+import { Suspense, useCallback, useRef, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -12,33 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 
-const Statement = lazy(() =>
-  import("@/pages/AccountStatements").then((m) => ({
-    default: m.CustomerStatement,
-  })),
-);
-const Debt = lazy(() => import("@/pages/Debts"));
-const Contract = lazy(() => import("@/pages/Installments"));
-const Warranty = lazy(() => import("@/pages/Warranties"));
-const Service = lazy(() => import("@/pages/ExternalMaintenanceTab"));
-const Invoice = lazy(() => import("@/pages/Home"));
-const Points = lazy(() =>
-  import("@/pages/Loyalty").then((m) => ({ default: m.CustomerLoyaltyPoints })),
-);
-const view = {
-  statement: "accounting",
-  debt: "debts",
-  installment: "installments",
-  warranty: "maintenance",
-  repair: "maintenance",
-  invoice: "sales",
-  loyalty: "loyalty",
-} as const;
-export type RecordTarget = {
-  kind: keyof typeof view;
-  id: string;
-  payment?: boolean;
-};
+import { mayOpenCustomerRecord, useCustomerRecordViews, type RecordTarget } from "./CustomerRecordHost";
+export type { RecordTarget } from "./CustomerRecordHost";
 
 /** Mounted only for the selected, authorized tab. This is not the full maintenance record. */
 export function CustomerRepairs({ profileId, disabled, canDebt, debtId, onClearDebt, onOpenDebt }: {
@@ -89,28 +64,6 @@ export function CustomerRepairs({ profileId, disabled, canDebt, debtId, onClearD
   </section>;
 }
 
-function Membership({ id, onClose }: { id: string; onClose: () => void }) {
-  const { text } = useWorkspaceLanguage();
-  const detail = trpc.customerDirectory.detail.useQuery(
-    { id },
-    { retry: false, gcTime: 0 },
-  );
-  if (detail.isError || detail.data?.id !== id)
-    return (
-      <p role="status">
-        {detail.isLoading
-          ? text("جارٍ التحميل…", "Loading…")
-          : text("الملف غير متاح", "Profile unavailable")}
-      </p>
-    );
-  return (
-    <Points
-      customer={{ ...detail.data, customerProfileId: id }}
-      onClose={onClose}
-    />
-  );
-}
-
 /** Nested actions use their actual owners. Never unmount or serialize the in-progress sale. */
 export function CustomerRecord({
   kind,
@@ -127,14 +80,13 @@ export function CustomerRecord({
     closed.current = true;
     onClose();
   }, [onClose]);
-  const allowed =
-    !!id &&
-    !isLoading &&
-    !isError &&
-    canView(view[kind]) &&
-    (!payment ||
-      (kind === "debt" && permissions.debtsManage) ||
-      (kind === "installment" && permissions.installmentsManage));
+  const views = useCustomerRecordViews();
+  const Detail = views?.[kind];
+  const allowed = mayOpenCustomerRecord({ kind, id, payment }, {
+    loading: isLoading, error: isError, canView,
+    debtsManage: permissions.debtsManage,
+    installmentsManage: permissions.installmentsManage,
+  });
   const title = {
     statement: text("كشف حساب العميل", "Customer statement"),
     debt: text("الديون", "Debts"),
@@ -193,23 +145,8 @@ export function CustomerRecord({
             )
           ) : (
             <Suspense fallback={loading}>
-              {kind === "statement" && <Statement profileId={id} />}
-              {kind === "debt" && (
-                <Debt targetId={id} startPayment={payment} onSettled={close} />
-              )}
-              {kind === "installment" && (
-                <Contract
-                  targetId={id}
-                  startPayment={payment}
-                  onSettled={close}
-                />
-              )}
-              {kind === "warranty" && (
-                <Warranty targetId={id} onDismiss={close} />
-              )}
-              {kind === "repair" && <Service repairId={id} />}
-              {kind === "invoice" && <Invoice targetId={id} />}
-              {kind === "loyalty" && <Membership id={id} onClose={close} />}
+              {Detail ? <Detail id={id} payment={payment} onClose={close} /> :
+                <p role="alert">{text("السجل غير متاح", "Record unavailable")}</p>}
             </Suspense>
           )}
         </div>

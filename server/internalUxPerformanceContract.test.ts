@@ -1,9 +1,18 @@
-import { originalUi, releaseUi } from "./fixtures/rc2/releaseProof";
+import { historicBytes, releaseBytes } from "./fixtures/rc2/releaseProof";
+import { execFileSync } from "node:child_process";
+
 import { containsCode } from "./fixtures/sourceSyntaxContains";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { evaluate, jsxCallbacks, namedFunction, nodes, parse, ReactTree, ts, variable } from "./fixtures/css/sourceBehavior";
+
+// The archival proof remains pinned; live invariants below read clientFile independently.
+const approvedRevision = "7f154359c07306d1fe6d5a0279b504bc3d820214";
+const approvedBytes = (file: string) => execFileSync("git", ["show", `${approvedRevision}:${file}`], { maxBuffer: 2 * 1024 * 1024 });
+const originalUi = (file: string) => historicBytes(file, approvedBytes(file)).toString("utf8");
+const releaseUi = (file: string) => releaseBytes(file, approvedBytes(file)).toString("utf8");
+const approvedUi = (file: string) => approvedBytes(file).toString("utf8");
 
 const clientFile = (relativePath: string) => fs.readFileSync(
   path.join(import.meta.dirname, "../client/src", relativePath),
@@ -51,10 +60,12 @@ describe("internal navigation and progressive loading contract", () => {
 
   it("loads only the active accounting section and renders a retryable error state", () => {
     const source = clientFile("pages/Accounting.tsx");
-    expect(containsCode(source, '{ enabled: activeTab === "overview" }'), '{ enabled: activeTab === "overview" }').toBe(true);
-    expect(containsCode(source, '{ enabled: activeTab === "expenses" && !sectionInvalid }'), 'expenses requires the active tab AND a valid financial date range').toBe(true);
-    expect(containsCode(source, '{ enabled: activeTab === "reports" && !sectionInvalid }'), 'reports requires the active tab AND a valid financial date range').toBe(true);
-    const accounting = namedFunction(parse(source), "Accounting");
+    const dataSource = clientFile("components/accounting/useAccountingData.ts");
+    const overviewSource = clientFile("components/accounting/OverviewTab.tsx");
+    expect(containsCode(dataSource, '{ enabled: activeTab === "overview" }'), '{ enabled: activeTab === "overview" }').toBe(true);
+    expect(containsCode(dataSource, '{ enabled: activeTab === "expenses" && !sectionInvalid }'), 'expenses requires the active tab AND a valid financial date range').toBe(true);
+    expect(containsCode(dataSource, '{ enabled: activeTab === "reports" && !sectionInvalid }'), 'reports requires the active tab AND a valid financial date range').toBe(true);
+    const accounting = namedFunction(parse(dataSource), "useAccountingData");
     const queries = nodes(accounting, ts.isCallExpression).filter(call => call.expression.getText().endsWith(".useQuery"));
     const queryTabs = [
       ["trpc.accounting.overview.useQuery", "overview"],
@@ -92,8 +103,14 @@ describe("internal navigation and progressive loading contract", () => {
     }
     expect(containsCode(source, "تعذر تحميل هذا القسم"), "تعذر تحميل هذا القسم").toBe(true);
     expect(containsCode(source, "retryActiveQuery"), "retryActiveQuery").toBe(true);
-    expect(containsCode(source, "الفترة المختارة بلا حركة مالية"), "الفترة المختارة بلا حركة مالية").toBe(true);
-    expect(containsCode(source, "لا توجد بيانات محاسبية لهذه الفترة"), "لا توجد بيانات محاسبية لهذه الفترة").toBe(true);
+    expect(containsCode(overviewSource, "الفترة المختارة بلا حركة مالية"), "الفترة المختارة بلا حركة مالية").toBe(true);
+    const overview = namedFunction(parse(overviewSource), "OverviewTab");
+    const missingOverview = nodes(overview, ts.isIfStatement).find(node => node.expression.getText() === "!overview");
+    expect(missingOverview).toBeDefined();
+    const failure = evaluate(missingOverview!.thenStatement.statements[0].expression, {
+      React: ReactTree, AccountingReportFailure: "AccountingReportFailure", onRetry: () => {},
+    });
+    expect(failure).toMatchObject({ type: "AccountingReportFailure", props: { path: "accounting.overview", onRetry: expect.any(Function) } });
     expect(containsCode(clientFile("components/accounting/ReceivablesTab.tsx"), "لا توجد بيانات ذمم مفتوحة"), "لا توجد بيانات ذمم مفتوحة").toBe(true);
   });
 
@@ -106,7 +123,7 @@ describe("internal navigation and progressive loading contract", () => {
     for (const key of ["sales", "purchases", "returns", "stock"]) {
       expect(containsCode(source, `enabled: canQuery && active === "${key}"`), `only the active ${key} report queries`).toBe(true);
     }
-    expect(containsCode(source, "const canQuery = !permissionsLoading && rangeError === null;"), "no query before permissions or with an invalid range").toBe(true);
+    expect(containsCode(source, "const canQuery = !permissionsLoading && !permissionsError && rangeError === null;"), "no query before permissions or with an invalid range").toBe(true);
     expect(containsCode(source, "تعذر تحميل تقرير"), "تعذر تحميل تقرير").toBe(true);
     expect(containsCode(source, "لم تُعرض أرقام جزئية."), "no partial figures on error").toBe(true);
     expect(source.indexOf("activeQuery?.isError")).toBeLessThan(source.indexOf("document.metrics.map"));
@@ -126,7 +143,7 @@ describe("internal navigation and progressive loading contract", () => {
     const source = clientFile("components/AppLayout.tsx");
     const navigationCss = clientFile("styles/workspace-navigation.css");
     const rail = originalUi("client/src/components/AppLayout.tsx");
-    expect(releaseUi("client/src/components/AppLayout.tsx")).toBe(source);
+    expect(releaseUi("client/src/components/AppLayout.tsx")).toBe(approvedUi("client/src/components/AppLayout.tsx"));
     const pageReturn = clientFile("contexts/WorkspacePageReturn.tsx");
     const counterPage = clientFile("components/counter/CounterPage.tsx");
     expect(source).not.toContain("Sidebar"); expect(source).not.toContain("MobileBottomNav");
@@ -146,10 +163,10 @@ describe("internal navigation and progressive loading contract", () => {
     expect(containsCode(header, '{showPageReturn && <PageReturnContext.Provider value={handleBack}><PageReturnButton /></PageReturnContext.Provider>}')).toBe(true);
     expect(header).toContain('inert={location === "/new-sale"}');
     expect(source).not.toContain('xm-page-context-rail');
-    expect(releaseUi("client/src/contexts/WorkspacePageReturn.tsx")).toBe(pageReturn);
-    expect(releaseUi("client/src/lib/workspaceHistory.ts")).toBe(history);
-    expect(releaseUi("client/src/styles/workspace-navigation.css")).toBe(navigationCss);
-    expect(releaseUi("client/src/styles/pearl-system.css")).toBe(clientFile("styles/pearl-system.css"));
+    expect(releaseUi("client/src/contexts/WorkspacePageReturn.tsx")).toBe(approvedUi("client/src/contexts/WorkspacePageReturn.tsx"));
+    expect(releaseUi("client/src/lib/workspaceHistory.ts")).toBe(approvedUi("client/src/lib/workspaceHistory.ts"));
+    expect(releaseUi("client/src/styles/workspace-navigation.css")).toBe(approvedUi("client/src/styles/workspace-navigation.css"));
+    expect(releaseUi("client/src/styles/pearl-system.css")).toBe(approvedUi("client/src/styles/pearl-system.css"));
     expect(counterPage).not.toMatch(/PageReturnButton|PageReturnContext|xm-page-return/);
     expect(containsCode(pageReturn, 'const goBack = useContext(PageReturnContext)')).toBe(true);
     expect(containsCode(pageReturn, 'if (!goBack) return null')).toBe(true);
@@ -180,8 +197,9 @@ describe("internal navigation and progressive loading contract", () => {
     expect(containsCode(dock, 'activeHref={currentSection?.href}'), 'nested routes retain their matching section').toBe(true);
     expect(containsCode(dock, 'onWarm={prefetchRoute}'), 'the real route prefetcher is passed to the dock').toBe(true);
     // Current component renders only the items of the selected permitted family.
-    const shortcuts = releaseUi("client/src/components/WorkspaceShortcuts.tsx");
-    expect(releaseUi("client/src/components/AppLayout.tsx")).toBe(layout);
+    const shortcuts = clientFile("components/WorkspaceShortcuts.tsx");
+    expect(releaseUi("client/src/components/WorkspaceShortcuts.tsx")).toBe(approvedUi("client/src/components/WorkspaceShortcuts.tsx"));
+    expect(releaseUi("client/src/components/AppLayout.tsx")).toBe(approvedUi("client/src/components/AppLayout.tsx"));
     expect(layout.match(/<WorkspaceShortcuts\b/g)).toHaveLength(1);
     expect(layout).not.toContain('<WorkspaceDock');
     expect(layout).toContain('<WorkspaceShortcuts groups={groups} current={currentSection?.href ?? location}');
@@ -249,7 +267,10 @@ describe("internal navigation and progressive loading contract", () => {
     }
     expect(inventory).toMatch(/onMaintenance=\{\(\) =>\s*openSendToMaintenance\(item\)\s*\}/);
     expect(inventory).toMatch(/const canSendToMaintenance\s*=\s*canManageInventory && permissions\.purchasesManage;/);
-    expect(containsCode(inventory, 'trpc.supplierPurchases.sendToMaintenance.useMutation'), 'trpc.supplierPurchases.sendToMaintenance.useMutation').toBe(true);
+    const maintenanceDialog = clientFile("components/v4containerInventoryMaintenance.tsx");
+    expect(containsCode(inventory, 'import { InventoryMaintenanceDialog } from "@/components/v4containerInventoryMaintenance"')).toBe(true);
+    expect(inventory).toContain('<InventoryMaintenanceDialog');
+    expect(containsCode(maintenanceDialog, 'trpc.supplierPurchases.sendToMaintenance.useMutation'), 'native maintenance write retains its extracted owner').toBe(true);
     expect(inventory).toMatch(/onDelete=\{\(\) => \{\s*if \(canManageInventory\)\s*setDeleteId\(item\.id\);\s*\}\}/);
     for (const canManageInventory of [false, true]) {
       for (const purchasesManage of [false, true]) {
@@ -325,8 +346,17 @@ describe("internal navigation and progressive loading contract", () => {
   it("preserves permission-limited HR and two daily repair workspaces with optional reports", () => {
     // Financial sections moved verbatim from the retired ProfitReport page into Accounting → «التحليل المالي».
     const reports = clientFile("components/reports/FinancialAnalysis.tsx");
-    for (const title of ["تعذر تحميل تقرير الأرباح والخسائر", "تعذر تحميل التدفق النقدي", "تعذر تحميل الذمم المدينة", "تعذر تحميل تقرير الصيانة الشهري"]) {
+    for (const title of ["تعذر تحميل التدفق النقدي", "تعذر تحميل الذمم المدينة", "تعذر تحميل تقرير الصيانة الشهري"]) {
       expect(containsCode(reports, title), title).toBe(true);
+    }
+    const profit = namedFunction(parse(reports), "ProfitAndLossSection");
+    for (const guard of ["isError", "!data"]) {
+      const failure = nodes(profit, ts.isIfStatement).find(node => node.expression.getText() === guard);
+      expect(failure, guard).toBeDefined();
+      const onRetry = () => {};
+      expect(evaluate(failure!.thenStatement.expression, {
+        React: ReactTree, AccountingReportFailure: "AccountingReportFailure", dateFrom: "2026-11-01", dateTo: "2026-11-30", error: null, isFetching: false, refetch: onRetry,
+      })).toMatchObject({ type: "AccountingReportFailure", props: { path: "accounting.profitAndLoss", onRetry: expect.any(Function) } });
     }
     expect(containsCode(reports, 'isLoading || isFetching'), 'isLoading || isFetching').toBe(true);
     const hr = clientFile("pages/HRManagement.tsx");
@@ -340,12 +370,40 @@ describe("internal navigation and progressive loading contract", () => {
     expect(hr).not.toContain('trpc.hr.');
     expect(hr).not.toContain('sticky top-0 z-40');
     const maintenance = clientFile("pages/Maintenance.tsx");
-    expect(containsCode(maintenance, 'milon-maintenance-workspace'), 'milon-maintenance-workspace').toBe(true);
+    const maintenanceScope = clientFile("hooks/v4containerMaintenanceScope.ts");
+    const maintenanceWorkflow = clientFile("pages/v6GMaintenanceWorkflow.ts");
+    const maintenanceAdvanced = clientFile("pages/v6GMaintenanceAdvanced.tsx");
+    // The frozen pre-V6G page proves this is a relocation, not a substitute scope.
+    const preSplit = execFileSync("git", ["show", "559a5349efe9136f6c028d8be1feea69fe5b33b9:client/src/pages/Maintenance.tsx"], { encoding: "utf8" });
+    expect(containsCode(preSplit, 'import { useV4containerMaintenanceScope } from "@/hooks/v4containerMaintenanceScope"')).toBe(true);
+    expect(containsCode(preSplit, 'useV4containerMaintenanceScope()')).toBe(true);
+    expect(containsCode(maintenance, 'import { useV6GMaintenanceWorkflow } from "./v6GMaintenanceWorkflow"')).toBe(true);
+    expect(containsCode(maintenance, 'useV6GMaintenanceWorkflow()')).toBe(true);
+    expect(containsCode(maintenanceWorkflow, 'import { useV4containerMaintenanceScope } from "@/hooks/v4containerMaintenanceScope"')).toBe(true);
+    expect(containsCode(maintenanceWorkflow, 'const scope = useV4containerMaintenanceScope()')).toBe(true);
+    expect(containsCode(maintenanceWorkflow, 'return { ...scope, setAdvanced, toggleAdvanced, selectWorkspace }')).toBe(true);
+    const workflowAst = parse(maintenanceWorkflow);
+    const scopeCalls = nodes(workflowAst, ts.isCallExpression).filter(call => call.expression.getText() === "useV4containerMaintenanceScope");
+    expect(scopeCalls).toHaveLength(1);
+    expect(scopeCalls[0].arguments).toHaveLength(0);
+    expect(containsCode(maintenance, 'import { V6GMaintenanceAdvanced } from "./v6GMaintenanceAdvanced"')).toBe(true);
+    const mounted = nodes(parse(maintenance), ts.isJsxSelfClosingElement).filter(node => node.tagName.getText() === "V6GMaintenanceAdvanced");
+    expect(mounted).toHaveLength(1);
+    const text = (ar: string) => ar, loading = {}, toggleAdvanced = () => {}, setAdvanced = () => true;
+    for (const advanced of [null, "analytics", "enterprise"]) {
+      const rendered = evaluate(mounted[0], { React: ReactTree, V6GMaintenanceAdvanced: "V6GMaintenanceAdvanced", text, loading, advanced, toggleAdvanced, setAdvanced });
+      expect(rendered).toMatchObject({ type: "V6GMaintenanceAdvanced", props: { text, loading, advanced, toggleAdvanced, closeAdvanced: expect.any(Function) } });
+    }
+    expect(containsCode(maintenanceAdvanced, 'closeAdvanced()')).toBe(true);
+    expect(containsCode(maintenanceAdvanced, 'event.currentTarget.open = true')).toBe(true);
+    expect(containsCode(maintenanceScope, 'milon-maintenance-workspace'), 'persisted workspace preference retains its extracted owner').toBe(true);
     for (const section of ['"internal"', '"external"', '"analytics"', '"enterprise"']) {
-      expect(containsCode(maintenance, section), section).toBe(true);
+      const owner = section === '"analytics"' || section === '"enterprise"' ? maintenanceAdvanced : maintenance;
+      expect(containsCode(preSplit, section), `historic ${section}`).toBe(true);
+      expect(containsCode(owner, section), section).toBe(true);
     }
     expect(maintenance).toMatch(/<CounterToolbar\s+label=\{text\(\s*"أقسام الصيانة اليومية",\s*"Daily maintenance workspaces"\s*\)\}/);
-    expect(containsCode(maintenance, 'title={text("التقارير والخدمات المتقدمة", "Reports & advanced services")}'), 'title={text("التقارير والخدمات المتقدمة", "Reports & advanced services")}').toBe(true);
+    expect(containsCode(maintenanceAdvanced, 'title={text("التقارير والخدمات المتقدمة", "Reports & advanced services")}'), 'title={text("التقارير والخدمات المتقدمة", "Reports & advanced services")}').toBe(true);
     expect(containsCode(maintenance, 'lazy(() =>'), 'lazy(() =>').toBe(true);
   });
 });

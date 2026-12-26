@@ -42,7 +42,7 @@ describe("maintenance analytics", () => {
       ],
     });
 
-    expect(result.counts).toEqual({ received: 3, completed: 2, delivered: 1, active: 2 });
+    expect(result.counts).toEqual({ received: 3, completed: 2, historicalCompleted: 2, delivered: 1, active: 2 });
     expect(result.service.onTimeRate).toBe(50);
     expect(result.service.estimateAcceptanceRate).toBeCloseTo(66.7);
     expect(result.service.qaReworkRate).toBe(50);
@@ -59,5 +59,21 @@ describe("maintenance analytics", () => {
     expect(result.service).toEqual(expect.objectContaining({ onTimeRate: null, estimateAcceptanceRate: null, qaReworkRate: null, warrantyComebackRate: null }));
     expect(result.stageDurations.every((stage) => stage.averageHours === null && stage.sampleSize === 0)).toBe(true);
     expect(result.profitability.operatingProfit).toBe(0);
+  });
+
+  it("keeps cancelled and reworked completions in history without recognizing their revenue or technician completions", () => {
+    const result = buildMaintenanceAnalytics({
+      startDate: "2026-09-01", endDate: "2026-09-30", now: new Date("2026-09-10T00:00:00.000Z"),
+      repairs: [
+        { id: "valid", status: "completed", receivedDate: "2026-09-01", completedDate: "2026-09-03", createdAt: "2026-09-01T00:00:00Z", chargeAmount: 50_000, partsCost: 10_000, laborCost: 5_000, completedByEmployeeId: "tech-a" },
+        { id: "cancelled", status: "cancelled", receivedDate: "2026-09-01", completedDate: "2026-09-03", createdAt: "2026-09-01T00:00:00Z", chargeAmount: 90_000, partsCost: 20_000, laborCost: 5_000, completedByEmployeeId: "tech-a" },
+        { id: "rework", status: "in_progress", receivedDate: "2026-09-01", completedDate: "2026-09-03", createdAt: "2026-09-01T00:00:00Z", chargeAmount: 80_000, partsCost: 30_000, laborCost: 5_000, completedByEmployeeId: "tech-a" },
+      ],
+      events: [], estimates: [], qaInspections: [], partRequests: [], debts: [], warrantyClaims: [],
+    });
+    expect(result.counts).toEqual({ received: 3, completed: 1, historicalCompleted: 3, delivered: 0, active: 2 });
+    expect(result.profitability).toMatchObject({ earnedRevenue: 50_000, actualPartsCost: 10_000, actualLaborCost: 5_000, operatingProfit: 35_000, currentOutstandingCollections: 50_000 });
+    expect(result.technicians).toHaveLength(1);
+    expect(result.technicians[0]).toMatchObject({ employeeId: "tech-a", completed: 1 });
   });
 });

@@ -1,3 +1,4 @@
+import "./v4sessionTestAdapter";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";

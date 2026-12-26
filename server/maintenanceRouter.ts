@@ -1,6 +1,9 @@
+import { postInventoryReservation, postInventoryCapitalization } from "./rem24inventoryPosting";
+import { postStockWriterMovement, stockRepairTransfer } from "./v4stockWriter";
 import { assertProfileSnapshotUnchanged, assertCustomerProfileWritable } from "./customerSaleIdentity";
 import { lockRepairIdentity, resolveRepairProfileDebt, assertNewUnassignedRepairDebt } from "./maintenanceProfile";
 import { customerWorkflowEnabled } from "./customerWorkflow";
+import { storeCustomers } from "../drizzle/customerDirectorySchema";
 import { unlinkedLockIdentity } from "./unlinkedReceivableIdentity";
 import { z } from "zod";
 import { CUSTOMER_PURCHASE_SUPPLIER_ID } from "../shared/customerPurchase";
@@ -11,12 +14,12 @@ import { nanoid } from "nanoid";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure } from "./trpc";
 import { requirePermission, userHasPermission } from "./permissionMiddleware";
-import { addCashTransaction, addJournalEntry, requireCashTransaction } from "./cashRegisterRouter";
+import { addCashTransaction, addJournalEntry, requireCashTransaction } from "./financePostingService";
 import { assertAccountingPeriodOpen } from "./accountingPeriodGuard";
 import { lockStoreFinance } from "./storeFinanceLock";
 import { resolveOperationalAttribution } from "./operationalAttribution";
 import { calculateMaintenanceCostIQD, calculatePurchaseUnitCostIQD } from "./maintenanceCost";
-import { internalMaintenanceCompletionCosts } from "./internalMaintenanceCompletionCost";
+import { internalMaintenanceDisplayCosts, internalMaintenanceCompletionCosts } from "./internalMaintenanceCompletionCost";
 import { appendMaintenanceEvent, assertMaintenanceTransition } from "./maintenanceWorkflow";
 import { createHash } from "node:crypto";
 import { calculateTrackedLaborMinutes, MAINTENANCE_PRIORITIES } from "./maintenanceAssignment";
@@ -37,6 +40,15 @@ import {
 } from "./debtAccountLedger";
 import { normalizeDebtCustomerPhone } from "../shared/debtAccountIdentity";
 import { maintenanceCustomerAccountRouter } from "./maintenanceCustomerAccountRouter";
+import { operationRequestId, withOperation } from "./operationReceipt";
+import { bankDocumentSelection, type BankDocumentSelection } from "../shared/v4bankSelection";
+import { prepareV5BankDocument, postV5BankDocument, withV5BankOperation } from "./v5bankDocument";
+import { assertV6COriginalAccount } from "./v6CAccount";
+import { v2Enabled } from "./v2Gate";
+import { isCanonicalBusinessDate } from "../shared/businessDate";
+import { technicianProcedures, maintenanceServicePaymentProcedures, maintenancePaymentAllocations, maintenanceDeliveryPlan, persistedDeliveryResult, loadServicePaymentEvents, serviceDepositTotal, assertNoServiceDeposit, postMaintenancePayment, type MaintenancePaymentAllocation } from "./maintenanceFinancialEvents";
+import { loadWarrantyRecord } from "./warrantyCoverage";
+import { assertPartDepositsSettled, assertRepairHasNoSettlement, returnedMaintenanceParts, restoreConfirmedMaintenanceParts } from "./maintenanceUnrepairedReturn";
 
 // ============ MAINTENANCE ROUTER ============
 // Contains: internal maintenance + external maintenance
@@ -83,13 +95,21 @@ function requestHoldsReservation(request: { status?: string | null; inventoryId?
   return Boolean(request.inventoryId) && (request.status === "reserved" || request.status === "received");
 }
 /** Releases one request's reservation under a stock-row lock; the quantity never drops below zero. */
-async function releaseRequestReservation(tx: any, storeId: string, request: { inventoryId?: string | null; quantity?: number | null }) {
-  await tx.select({ id: schema.inventory.id }).from(schema.inventory).where(and(
+async function releaseRequestReservation(tx: any, storeId: string, request: { id: string; externalMaintenanceId: string; inventoryId?: string | null; quantity?: number | null }, actor: {userId: string | null}) {
+  const [inventory] = await tx.select().from(schema.inventory).where(and(
     eq(schema.inventory.id, request.inventoryId as string), eq(schema.inventory.storeId, storeId),
   )).limit(1).for("update");
-  await tx.update(schema.inventory).set({ reservedQuantity: sql`GREATEST(${schema.inventory.reservedQuantity} - ${Number(request.quantity || 0)}, 0)` }).where(and(
+  if (!inventory || !actor.userId) throw new TRPCError({code:"CONFLICT",message:"مصدر الحجز أو منفذه غير مثبت"});
+  const quantity = Number(request.quantity);
+  if (!Number.isSafeInteger(quantity) || quantity < 1) throw new TRPCError({ code: "CONFLICT", message: "كمية الحجز غير صالحة؛ راجع الطلب قبل تحريره" });
+  const result = await tx.update(schema.inventory).set({ reservedQuantity: sql`${schema.inventory.reservedQuantity} - ${quantity}` }).where(and(
     eq(schema.inventory.id, request.inventoryId as string), eq(schema.inventory.storeId, storeId),
+    gte(schema.inventory.reservedQuantity, quantity),
   ));
+  if (Number((result as any)?.[0]?.affectedRows ?? (result as any)?.affectedRows ?? 0) !== 1) {
+    throw new TRPCError({ code: "CONFLICT", message: "حجز القطعة غير متسق؛ لم يتم تحرير حجز صيانة أخرى" });
+  }
+  await postInventoryReservation(tx,{actor:{storeId,userId:actor.userId},item:inventory,postingId:nanoid(),sourceDocument:request.externalMaintenanceId,sourceEventKey:"reservation_release:"+request.id,date:businessDate(),reservedBefore:Number(inventory.reservedQuantity),reservedAfter:Number(inventory.reservedQuantity)-quantity});
 }
 export async function replaceEstimatePartRequests(tx: any, input: {
   storeId: string;
@@ -106,7 +126,7 @@ export async function replaceEstimatePartRequests(tx: any, input: {
     throw new TRPCError({ code: "CONFLICT", message: "يجب تسوية وديعة طلب القطعة السابق قبل اعتماد إصدار بديل" });
   }
   for (const request of previousRequests) {
-    if (requestHoldsReservation(request)) await releaseRequestReservation(tx, input.storeId, request);
+    if (requestHoldsReservation(request)) await releaseRequestReservation(tx, input.storeId, request, input.actor);
     await tx.update(schema.maintenancePartRequests).set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() }).where(and(
       eq(schema.maintenancePartRequests.id, request.id), eq(schema.maintenancePartRequests.storeId, input.storeId),
     ));
@@ -133,7 +153,8 @@ export async function replaceEstimatePartRequests(tx: any, input: {
     const [inventoryItem] = await tx.select().from(schema.inventory).where(and(
       eq(schema.inventory.id, item.inventoryId), eq(schema.inventory.storeId, input.storeId),
     )).for("update");
-    if (!inventoryItem || inventoryItem.productType !== "spare_part") {
+    if (!inventoryItem || inventoryItem.productType !== "spare_part" || inventoryItem.status !== "in_stock" ||
+        ["in_maintenance", "needs_maintenance"].includes(inventoryItem.itemStatus ?? "")) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "قطعة العرض لم تعد متاحة في مخزون المتجر" });
     }
     assertInventoryReservationAvailable({ quantity: Number(inventoryItem.quantity || 0), reservedQuantity: Number(inventoryItem.reservedQuantity || 0), requestedQuantity: item.quantity });
@@ -146,11 +167,13 @@ export async function replaceEstimatePartRequests(tx: any, input: {
       requestType: "inventory", status: "reserved", description: item.description, quantity: item.quantity,
       requestedByUserId: input.actor.userId, requestedByEmployeeId: input.actor.employeeId,
     });
+    if (!input.actor.userId) throw new TRPCError({code:"CONFLICT",message:"منفذ الحجز غير مثبت"});
+    await postInventoryReservation(tx,{actor:{storeId:input.storeId,userId:input.actor.userId},item:inventoryItem,postingId:nanoid(),sourceDocument:input.maintenanceId,sourceEventKey:"reservation:"+requestId,date:businessDate(),reservedBefore:Number(inventoryItem.reservedQuantity ?? 0),reservedAfter:Number(inventoryItem.reservedQuantity ?? 0)+item.quantity});
   }
   return { requestCount: estimateItems.length, hasSpecialOrder };
 }
 
-async function releaseOpenMaintenancePartRequests(tx: any, input: { storeId: string; maintenanceId: string }) {
+async function releaseOpenMaintenancePartRequests(tx: any, input: { storeId: string; maintenanceId: string; actor: {userId:string | null} }) {
   const requests = await tx.select().from(schema.maintenancePartRequests).where(and(
     eq(schema.maintenancePartRequests.storeId, input.storeId),
     eq(schema.maintenancePartRequests.externalMaintenanceId, input.maintenanceId),
@@ -160,9 +183,10 @@ async function releaseOpenMaintenancePartRequests(tx: any, input: { storeId: str
   if (requests.some((request: any) => calculateNetMaintenanceDeposit(Number(request.depositAmount || 0), Number(request.depositRefundAmount || 0)) > 0)) {
     throw new TRPCError({ code: "CONFLICT", message: "يجب رد أو تسوية وديعة القطعة قبل إلغاء الصيانة" });
   }
+  assertPartDepositsSettled(requests);
   const openRequests = requests.filter((request: any) => request.status !== "issued");
-  for (const request of openRequests) {
-    if (requestHoldsReservation(request)) await releaseRequestReservation(tx, input.storeId, request);
+  for (const request of [...openRequests].sort((a, b) => String(a.inventoryId || "").localeCompare(String(b.inventoryId || "")) || a.id.localeCompare(b.id))) {
+    if (requestHoldsReservation(request)) await releaseRequestReservation(tx, input.storeId, request, input.actor);
     await tx.update(schema.maintenancePartRequests).set({ status: "cancelled", cancelledAt: new Date(), updatedAt: new Date() }).where(and(
       eq(schema.maintenancePartRequests.id, request.id), eq(schema.maintenancePartRequests.storeId, input.storeId),
     ));
@@ -249,6 +273,9 @@ async function settleExternalMaintenanceDelivery(
   paymentMethod: ExternalMaintenancePaymentMethod | undefined,
   ctx: any,
   existingDebtId?: string | null,
+  allocations?: MaintenancePaymentAllocation[],
+  bank?: BankDocumentSelection,
+  operationId?: string,
 ) {
   assertCustomerProfileWritable(record);
   assertMaintenanceTransition("external", record.status, "delivered");
@@ -260,26 +287,33 @@ async function settleExternalMaintenanceDelivery(
   const [{ deposits }] = await tx.select({ deposits: sql<number>`COALESCE(SUM(${schema.maintenancePartRequests.depositAmount} - ${schema.maintenancePartRequests.depositRefundAmount}), 0)` })
     .from(schema.maintenancePartRequests)
     .where(and(eq(schema.maintenancePartRequests.storeId, ctx.user.storeId), eq(schema.maintenancePartRequests.externalMaintenanceId, record.id)));
-  const depositApplied = Number(deposits || 0);
+  const depositApplied = Number(deposits || 0) + serviceDepositTotal(await loadServicePaymentEvents(tx, ctx.user.storeId, record.id));
   const amount = calculateRemainingMaintenanceCollection(Number(record.chargeAmount || 0), depositApplied);
   const deliveryDate = businessDate();
   const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
   await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: deliveryDate, executor: tx });
-  const effectivePaymentMethod = paymentMethod || "cash";
+  const plan = maintenanceDeliveryPlan(Number(record.chargeAmount || 0), depositApplied, allocations, paymentMethod || "cash");
+  const effectivePaymentMethod = allocations ? (plan.creditAmount > 0 ? "credit" : allocations.some(a => a.paymentMethod === "cash") ? "cash" : allocations[0]?.paymentMethod || paymentMethod || "cash") : paymentMethod || "cash";
+  const electronic = plan.payments.find(p => p.paymentMethod === "card");
+  if (bank && !electronic) throw new TRPCError({code:"BAD_REQUEST",message:"لا توجد دفعة إلكترونية لربط الحساب"});
+  // Existing bank proof is a single source/journal. Mixed receipts with a till
+  // or debt leg need independent payment evidence, not a fabricated source.
+  if (v2Enabled(ctx.user.storeId,"bank") && electronic && (plan.payments.length !== 1 || plan.creditAmount > 0)) throw new TRPCError({code:"PRECONDITION_FAILED",message:"التسليم الإلكتروني المختلط يحتاج دليل دفع مستقل؛ استخدم العربون الإلكتروني ثم التسليم النقدي أو الآجل"});
+  if (electronic) await prepareV5BankDocument(tx,ctx.user,{paymentMethod:"card",currency:"IQD",bank,requestId:operationId});
   let linkedDebtId: string | null = null;
 
-  if (effectivePaymentMethod === "credit" && amount > 0) {
+  if (plan.creditAmount > 0) {
     linkedDebtId = await addExternalMaintenanceReceivable(tx, {
       storeId: ctx.user.storeId,
       userId: ctx.user.userId,
       record,
-      amount,
+      amount: plan.creditAmount,
       transactionDate: deliveryDate,
       existingDebtId,
     });
   }
 
-  const cashTransaction = effectivePaymentMethod === "cash" && amount > 0
+  const cashTransaction = !allocations && effectivePaymentMethod === "cash" && amount > 0
     ? await requireCashTransaction({
       closedMessage: "القاصة مغلقة: افتح جلسة القاصة لتحصيل مبلغ الصيانة نقداً، أو اختر طريقة دفع أخرى",
       storeId: ctx.user.storeId,
@@ -294,7 +328,7 @@ async function settleExternalMaintenanceDelivery(
     })
     : null;
 
-  const journalEntry = amount > 0
+  const journalEntry = !allocations && amount > 0
     ? await addJournalEntry({
       storeId: ctx.user.storeId,
       userId: ctx.user.userId,
@@ -311,13 +345,17 @@ async function settleExternalMaintenanceDelivery(
     })
     : null;
 
+  const paymentEffects = [];
+  if (allocations) for (const allocation of plan.payments) {
+    paymentEffects.push({ ...allocation, ...await postMaintenancePayment(tx, ctx, { id: record.id, ...allocation, direction: "in", kind: "maintenance_collection", journalKind: "maintenance", effectiveDate: deliveryDate, party: record.customerName, referenceType: "external_maintenance" }) });
+  }
   await tx.update(schema.externalMaintenance).set({
     status: "delivered",
     paymentMethod: effectivePaymentMethod,
     ...(record.customerProfileId ? { customerProfileId: record.customerProfileId } : {}),
     linkedDebtId,
-    cashTransactionId: cashTransaction?.id || null,
-    journalEntryId: journalEntry?.id || null,
+    cashTransactionId: cashTransaction?.id || paymentEffects.find(p => p.cashTransactionId)?.cashTransactionId || null,
+    journalEntryId: journalEntry?.id || paymentEffects[0]?.journalEntryId || null,
     deliveredAt: new Date(),
     deliveredBy: ctx.user.name || ctx.user.userId,
     deliveredByUserId: attribution.userId,
@@ -326,21 +364,24 @@ async function settleExternalMaintenanceDelivery(
   await appendMaintenanceEvent(tx, {
     storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: record.id,
     eventType: "delivered", fromStatus: record.status, toStatus: "delivered",
-    metadata: { customerProfileId: record.customerProfileId || null, paymentMethod: effectivePaymentMethod, amount, originalChargeAmount: Number(record.chargeAmount || 0), depositApplied, linkedDebtId, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry?.id || null },
+    metadata: { customerProfileId: record.customerProfileId || null, paymentMethod: effectivePaymentMethod, amount: allocations ? plan.amountCollected : amount, ...(allocations ? { amountCollected: plan.amountCollected, creditAmount: plan.creditAmount, allocations: paymentEffects } : {}), originalChargeAmount: Number(record.chargeAmount || 0), depositApplied, linkedDebtId, cashTransactionId: cashTransaction?.id || paymentEffects.find(p => p.cashTransactionId)?.cashTransactionId || null, journalEntryId: journalEntry?.id || paymentEffects[0]?.journalEntryId || null },
     performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId,
   });
 
-  const [linkedClaim] = await tx.select({ id: schema.warrantyClaims.id, status: schema.warrantyClaims.status }).from(schema.warrantyClaims).where(and(
+  const bankPosting = electronic ? await postV5BankDocument(tx,ctx.user,{paymentMethod:"card",currency:"IQD",bank,requestId:operationId,journalEntryId:journalEntry?.id || paymentEffects[0]?.journalEntryId,reason:"تحصيل تسليم صيانة موثق"}) : null;
+  const [linkedClaim] = await tx.select({ id: schema.warrantyClaims.id, status: schema.warrantyClaims.status, resolvedDate: schema.warrantyClaims.resolvedDate }).from(schema.warrantyClaims).where(and(
     eq(schema.warrantyClaims.storeId, ctx.user.storeId), eq(schema.warrantyClaims.maintenanceId, record.id), eq(schema.warrantyClaims.decision, "approved"),
-  )).limit(1);
-  if (linkedClaim && linkedClaim.status !== "closed") {
-    await tx.update(schema.warrantyClaims).set({ status: "closed", resolvedDate: deliveryDate, updatedAt: new Date() }).where(and(eq(schema.warrantyClaims.id, linkedClaim.id), eq(schema.warrantyClaims.storeId, ctx.user.storeId)));
+  )).limit(1).for("update");
+  if (linkedClaim && ["resolved", "in_progress"].includes(linkedClaim.status)) {
+    // Custody delivery must not move an already recognised warranty cost to today.
+    await tx.update(schema.warrantyClaims).set({ status: "closed", ...(linkedClaim.resolvedDate ? {} : { resolvedDate: deliveryDate }), updatedAt: new Date() }).where(and(eq(schema.warrantyClaims.id, linkedClaim.id), eq(schema.warrantyClaims.storeId, ctx.user.storeId)));
   }
 
-  return { amountCollected: amount, depositApplied, linkedDebtId, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry?.id || null };
+  return { ...(bankPosting != null ? { bankPosting } : {}), amountCollected: allocations ? plan.amountCollected : amount, depositApplied, ...(allocations ? { creditAmount: plan.creditAmount, allocations: paymentEffects } : {}), linkedDebtId, cashTransactionId: cashTransaction?.id || paymentEffects.find(p => p.cashTransactionId)?.cashTransactionId || null, journalEntryId: journalEntry?.id || paymentEffects[0]?.journalEntryId || null };
 }
 
 export const maintenanceListRouter = router({
+  ...technicianProcedures("internal"),
   // OPTIMIZED: Batch loading instead of N+1 queries
   list: protectedProcedure.use(requirePermission("maintenanceView")).query(async ({ ctx }) => {
     const maintenanceRecords = await db.select().from(schema.maintenance)
@@ -357,11 +398,12 @@ export const maintenanceListRouter = router({
     const purchaseIds = maintenanceRecords.map(m => m.purchaseId).filter(Boolean) as string[];
     const maintenanceIds = maintenanceRecords.map(m => m.id);
     
-    const [purchases, allParts] = await Promise.all([
+    const [purchases, allParts, devices] = await Promise.all([
       purchaseIds.length > 0 
-        ? db.select().from(schema.supplierPurchases).where(inArray(schema.supplierPurchases.id, purchaseIds))
+        ? db.select().from(schema.supplierPurchases).where(and(eq(schema.supplierPurchases.storeId, ctx.user.storeId), inArray(schema.supplierPurchases.id, purchaseIds)))
         : Promise.resolve([]),
       db.select().from(schema.maintenanceParts).where(inArray(schema.maintenanceParts.maintenanceId, maintenanceIds)),
+      purchaseIds.length ? db.select().from(schema.inventory).where(and(eq(schema.inventory.storeId, ctx.user.storeId), inArray(schema.inventory.purchaseId, purchaseIds))) : Promise.resolve([]),
     ]);
     
     // Build lookup maps for O(1) access
@@ -396,7 +438,7 @@ export const maintenanceListRouter = router({
         partsCostTotal,
         laborCostDinar: maintenanceCost.laborCostDinar,
         totalMaintenanceCostDinar: maintenanceCost.totalMaintenanceCostDinar,
-        totalDeviceCostDinar: purchaseCostDinar + maintenanceCost.totalMaintenanceCostDinar,
+        ...internalMaintenanceDisplayCosts(devices.find(device => device.id === m.inventoryId) || devices.find(device => device.purchaseId === m.purchaseId), m.status, purchaseCostDinar, maintenanceCost.totalMaintenanceCostDinar),
       };
     });
     
@@ -468,6 +510,7 @@ export const maintenanceListRouter = router({
     }).strict(),
   }).strict()).mutation(async ({ input, ctx }) => {
     return db.transaction(async (tx) => {
+      if (input.data.costDinar !== undefined) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
       const [record] = await tx.select().from(schema.maintenance).where(and(eq(schema.maintenance.id, input.id), eq(schema.maintenance.storeId, ctx.user.storeId))).for("update").limit(1);
       if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "سجل الصيانة غير موجود في متجرك" });
       if (["completed", "cancelled"].includes(record.status) && (input.data.costDinar !== undefined || input.data.status !== undefined)) {
@@ -490,11 +533,13 @@ export const maintenanceListRouter = router({
 
   // Add spare part to maintenance (consumes from inventory)
   addPart: protectedProcedure.use(requirePermission("maintenanceParts")).input(z.object({
+    requestId: operationRequestId.optional(),
     maintenanceId: z.string(),
     inventoryId: z.string(), // spare_part inventory item
     quantity: z.number().int().min(1).max(100_000).default(1),
   }).strict()).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withOperation(tx, ctx.user, "maintenance.addPart", input, async () => {
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       const [maintenanceRecord] = await tx.select().from(schema.maintenance).where(and(eq(schema.maintenance.id, input.maintenanceId), eq(schema.maintenance.storeId, ctx.user.storeId))).for("update").limit(1);
       if (!maintenanceRecord || !["pending", "in_progress"].includes(maintenanceRecord.status)) throw new TRPCError({ code: "BAD_REQUEST", message: "الصيانة غير موجودة أو منتهية ولا يمكن تعديل قطعها" });
@@ -515,17 +560,19 @@ export const maintenanceListRouter = router({
       const newQuantity = (sparePart.quantity || 0) - input.quantity;
       await tx.insert(schema.maintenanceParts).values({ id: partId, maintenanceId: input.maintenanceId, inventoryId: input.inventoryId, partName: sparePart.name, quantity: input.quantity, costDinar: sparePart.purchasePriceDinar || 0 });
       await tx.update(schema.inventory).set({ quantity: newQuantity }).where(and(eq(schema.inventory.id, input.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
-      await tx.insert(schema.inventoryMovements).values({ id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: sparePart.id, movementType: "out", quantity: input.quantity, productName: sparePart.name, productType: sparePart.productType, imei: sparePart.imei, source: "inventory", destination: "maintenance", referenceType: "maintenance", referenceId: input.maintenanceId, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: `استخدام في صيانة رقم ${input.maintenanceId}`, movementDate: businessDate() });
+      await postStockWriterMovement(tx, { actor: ctx.user, item: sparePart, quantityBefore: Number(sparePart.quantity), quantityAfter: newQuantity, movement: { id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: sparePart.id, movementType: "out", quantity: input.quantity, productName: sparePart.name, productType: sparePart.productType, imei: sparePart.imei, source: "inventory", destination: "maintenance", referenceType: "maintenance", referenceId: input.maintenanceId, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: `استخدام في صيانة رقم ${input.maintenanceId}`, movementDate: businessDate() } });
       await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "internal", maintenanceId: input.maintenanceId, eventType: "part_added", fromStatus: maintenanceRecord.status, toStatus: maintenanceRecord.status, metadata: { inventoryId: input.inventoryId, partName: sparePart.name, quantity: input.quantity, unitCostDinar: sparePart.purchasePriceDinar || 0 }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
       return { id: partId, remainingQuantity: newQuantity };
-    });
+    }));
   }),
 
   // Remove spare part from maintenance (restores inventory)
   removePart: protectedProcedure.use(requirePermission("maintenanceParts")).input(z.object({
+    requestId: operationRequestId.optional(),
     partId: z.string(),
   })).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withOperation(tx, ctx.user, "maintenance.removePart", input, async () => {
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       const [sourcePart] = await tx.select().from(schema.maintenanceParts).where(eq(schema.maintenanceParts.id, input.partId)).limit(1);
       if (!sourcePart) throw new TRPCError({ code: "NOT_FOUND", message: "سجل القطعة غير موجود" });
@@ -539,18 +586,19 @@ export const maintenanceListRouter = router({
       const newQuantity = (inventoryItem.quantity || 0) + part.quantity;
       await tx.update(schema.inventory).set({ quantity: newQuantity, status: "in_stock" }).where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
       await tx.delete(schema.maintenanceParts).where(eq(schema.maintenanceParts.id, input.partId));
-      await tx.insert(schema.inventoryMovements).values({ id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: inventoryItem.id, movementType: "in", quantity: part.quantity, productName: inventoryItem.name, productType: inventoryItem.productType, imei: inventoryItem.imei, source: "maintenance", destination: "inventory", referenceType: "maintenance", referenceId: maintenanceRecord.id, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: `استعادة من صيانة رقم ${maintenanceRecord.id}`, movementDate: businessDate() });
+      await postStockWriterMovement(tx, { actor: ctx.user, item: inventoryItem, quantityBefore: Number(inventoryItem.quantity), quantityAfter: newQuantity, unitCostDinar: part.costDinar, movement: { id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: inventoryItem.id, movementType: "in", quantity: part.quantity, productName: inventoryItem.name, productType: inventoryItem.productType, imei: inventoryItem.imei, source: "maintenance", destination: "inventory", referenceType: "maintenance", referenceId: maintenanceRecord.id, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: `استعادة من صيانة رقم ${maintenanceRecord.id}`, movementDate: businessDate() } });
       await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "internal", maintenanceId: maintenanceRecord.id, eventType: "part_removed", fromStatus: maintenanceRecord.status, toStatus: maintenanceRecord.status, metadata: { inventoryId: part.inventoryId, partName: part.partName, quantity: part.quantity }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
       return { success: true, newQuantity };
-    });
+    }));
   }),
 
   // Complete maintenance and move to inventory
   complete: protectedProcedure.use(requirePermission("maintenanceComplete")).input(z.object({
+    requestId: operationRequestId.optional(),
     maintenanceId: z.string().min(1).max(64),
     laborCostDinar: z.number().int().min(0).max(2_147_483_647),
   }).strict()).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withOperation(tx, ctx.user, "maintenance.complete", input, async () => {
       await lockStoreFinance(ctx.user.storeId, tx);
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       const [maintenanceRecord] = await tx.select().from(schema.maintenance).where(and(
@@ -605,32 +653,51 @@ export const maintenanceListRouter = router({
       } else {
         await tx.insert(schema.inventory).values({ id: inventoryId, userId: ctx.user.userId, storeId: ctx.user.storeId, purchaseId: purchase.id, productType: "phone", name: purchase.name || purchase.model || "", model: purchase.model || purchase.name, color: purchase.color, imei: purchase.imei, storage: purchase.storage, quantity: 1, supplierId: purchase.supplierId === CUSTOMER_PURCHASE_SUPPLIER_ID ? null : purchase.supplierId, purchaseCurrency: purchase.purchaseCurrency, purchasePricePerUnit: purchase.priceOriginal, purchasePriceOriginal: purchase.priceOriginal, purchasePriceUSD: String(Number(purchase.priceUSD || 0)), purchasePriceDinar, exchangeRateAtPurchase: purchase.exchangeRateAtPurchase, ...costs, status: "in_stock", itemStatus: "ready", purchaseDate: purchase.purchaseDate });
       }
-      await tx.insert(schema.inventoryMovements).values({ id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: inventoryId, movementType: "in", quantity: 1, productName: purchase.name || purchase.model || "", productType: "phone", imei: purchase.imei || null, source: "maintenance", destination: "inventory", referenceType: "maintenance", referenceId: input.maintenanceId, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: "دخول من الصيانة", movementDate: businessDate() });
+      const priorTransfers = existingDevice ? await tx.select().from(schema.inventoryMovements).where(and(eq(schema.inventoryMovements.storeId, ctx.user.storeId), eq(schema.inventoryMovements.inventoryItemId, inventoryId), eq(schema.inventoryMovements.referenceId, input.maintenanceId))) : [];
+      const hasOutboundTransfer = priorTransfers.some(m => m.movementType === "out" && m.source === "inventory" && m.destination === "maintenance");
+      if (!existingDevice || hasOutboundTransfer) {
+      await postStockWriterMovement(tx, { actor: ctx.user, item: existingDevice ?? {id:inventoryId,storeId:ctx.user.storeId,name:purchase.name || purchase.model || "",productType:"phone",quantity:1,status:"in_stock",imei:purchase.imei,purchaseId:purchase.id,purchasePriceDinar,totalCostDinar:purchasePriceDinar}, quantityBefore: 0, quantityAfter: 1, ...(existingDevice ? stockRepairTransfer(existingDevice) : {maintenanceDeltaDinar:0}), movement: { id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: inventoryId, movementType: "in", quantity: 1, productName: purchase.name || purchase.model || "", productType: "phone", imei: purchase.imei || null, source: "maintenance", destination: "inventory", referenceType: "maintenance", referenceId: input.maintenanceId, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: "دخول من الصيانة", movementDate: businessDate() } });
+      }
+
       const completedAt = new Date();
       const laborMinutes = calculateTrackedLaborMinutes({ startedAt: maintenanceRecord.startedAt, completedAt, pausedAt: maintenanceRecord.pausedAt, totalPausedMinutes: maintenanceRecord.totalPausedMinutes });
       await tx.update(schema.maintenance).set({ costDinar: maintenanceCost.laborCostDinar, status: "completed", activePurchaseId: null, inventoryId, completedAt, pausedAt: null, laborMinutes, completedByUserId: attribution.userId, completedByEmployeeId: attribution.employeeId }).where(and(eq(schema.maintenance.id, input.maintenanceId), eq(schema.maintenance.storeId, ctx.user.storeId)));
       await tx.update(schema.supplierPurchases).set({ status: "in_stock" }).where(and(eq(schema.supplierPurchases.id, purchase.id), eq(schema.supplierPurchases.storeId, ctx.user.storeId)));
-      await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "internal", maintenanceId: input.maintenanceId, eventType: "completed", fromStatus: maintenanceRecord.status, toStatus: "completed", metadata: { inventoryId, laborCostDinar: maintenanceCost.laborCostDinar, partsCostDinar: maintenanceCost.partsCostDinar, totalMaintenanceCostDinar: maintenanceCost.totalMaintenanceCostDinar, laborMinutes }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
+      const stockCompletionEventId = nanoid();
+      await appendMaintenanceEvent(tx, { id: stockCompletionEventId, storeId: ctx.user.storeId, maintenanceType: "internal", maintenanceId: input.maintenanceId, eventType: "completed", fromStatus: maintenanceRecord.status, toStatus: "completed", metadata: { inventoryId, laborCostDinar: maintenanceCost.laborCostDinar, partsCostDinar: maintenanceCost.partsCostDinar, totalMaintenanceCostDinar: maintenanceCost.totalMaintenanceCostDinar, laborMinutes }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
+      await postInventoryCapitalization(tx,{actor:ctx.user,item:{...(existingDevice ?? {id:inventoryId,name:purchase.name || purchase.model || "",productType:"phone",quantity:1,imei:purchase.imei,purchaseId:purchase.id,purchasePriceDinar}),...costs,status:"in_stock"},postingId:nanoid(),sourceDocument:input.maintenanceId,sourceEventKey:"maintenance_cost:"+stockCompletionEventId,date:businessDate(completedAt),amountDinar:maintenanceCost.totalMaintenanceCostDinar});
       return { inventoryId };
-    });
+    }));
   }),
 
   // MNT-05: the former returnToInventory endpoint overwrote saved valuations without a cycle lock or numeric bounds.
   // Valuation is written only by the locked internal completion service (internalMaintenanceCompletionCosts).
   delete: protectedProcedure.use(requirePermission("maintenanceCancel")).input(z.object({
+    requestId: operationRequestId.optional(),
     id: z.string(),
     reason: z.string().trim().min(5).max(500),
   }).strict()).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withOperation(tx, ctx.user, "maintenance.delete", input, async () => {
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       const [maint] = await tx.select().from(schema.maintenance).where(and(eq(schema.maintenance.id, input.id), eq(schema.maintenance.storeId, ctx.user.storeId))).for("update").limit(1);
       if (!maint) throw new TRPCError({ code: "NOT_FOUND", message: "سجل الصيانة غير موجود في متجرك" });
+      if (maint.status === "cancelled") return { success: true, alreadyCancelled: true };
       assertMaintenanceTransition("internal", maint.status, "cancelled");
       const trashId = nanoid();
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + 30);
 
       const parts = await tx.select().from(schema.maintenanceParts).where(eq(schema.maintenanceParts.maintenanceId, input.id));
+      // Validate every original stock link under lock before touching the archive.
+      const restores = [];
+      for (const part of [...parts].sort((a, b) => a.inventoryId.localeCompare(b.inventoryId))) {
+        const [invItem] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId))).for("update").limit(1);
+        if (!invItem || !Number.isSafeInteger(part.quantity) || part.quantity <= 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "تعذر مطابقة القطعة المستهلكة مع مخزون المتجر؛ لم تُلغَ الصيانة" });
+        }
+        restores.push({part, invItem});
+      }
       await tx.insert(schema.trash).values({
         id: trashId,
         userId: ctx.user.userId,
@@ -644,13 +711,11 @@ export const maintenanceListRouter = router({
         expiresAt,
       });
 
-      for (const part of parts) {
-        const [invItem] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId))).limit(1);
-        if (invItem) {
+      for (const { part, invItem } of restores) {
           await tx.update(schema.inventory)
             .set({ quantity: sql`${schema.inventory.quantity} + ${part.quantity}`, status: "in_stock" })
             .where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
-          await tx.insert(schema.inventoryMovements).values({
+          await postStockWriterMovement(tx, { actor: ctx.user, item: invItem, quantityBefore: Number(invItem.quantity), quantityAfter: Number(invItem.quantity) + part.quantity, unitCostDinar: part.costDinar, movement: {
             id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: invItem.id,
             movementType: "in", quantity: part.quantity, productName: invItem.name,
             productType: invItem.productType, imei: invItem.imei, source: "maintenance",
@@ -658,33 +723,41 @@ export const maintenanceListRouter = router({
             performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId,
             performedByEmployeeId: attribution.employeeId, notes: `استعادة قطعة بعد حذف صيانة داخلية ${maint.id}`,
             movementDate: businessDate(),
-          });
-        }
+          } });
       }
       await tx.delete(schema.maintenanceParts).where(eq(schema.maintenanceParts.maintenanceId, input.id));
       await tx.update(schema.inventoryMovements).set({ referenceType: "maintenance_archived" }).where(and(
         eq(schema.inventoryMovements.storeId, ctx.user.storeId),
         eq(schema.inventoryMovements.referenceId, maint.id),
         eq(schema.inventoryMovements.referenceType, "maintenance"),
+        sql`NOT EXISTS (SELECT 1 FROM xm_inventory_ledger AS posted WHERE posted.store_id = ${ctx.user.storeId} AND posted.posting_id = ${schema.inventoryMovements.id})`,
       ));
       await tx.update(schema.supplierPurchases)
-        .set({ status: "pending_maintenance" })
+        .set({ status: maint.inventoryId ? "in_stock" : "pending_maintenance" })
         .where(and(eq(schema.supplierPurchases.id, maint.purchaseId), eq(schema.supplierPurchases.storeId, ctx.user.storeId), ne(schema.supplierPurchases.status, "sold"), ne(schema.supplierPurchases.status, "used")));
       if (maint.inventoryId) {
+        const [device] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, maint.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId))).for("update").limit(1);
+        if (!device || device.status !== "in_maintenance" || device.quantity !== 1) throw new TRPCError({ code: "CONFLICT", message: "الجهاز المرتبط ليس في عهدة الصيانة" });
+        const movements = await tx.select().from(schema.inventoryMovements).where(and(eq(schema.inventoryMovements.storeId, ctx.user.storeId), eq(schema.inventoryMovements.inventoryItemId, device.id), eq(schema.inventoryMovements.referenceId, maint.id)));
+        if (movements.some(m => m.movementType === "out" && m.source === "inventory" && m.destination === "maintenance")) {
+          await postStockWriterMovement(tx, { actor: ctx.user, item: device, quantityBefore: 0, quantityAfter: 1, ...stockRepairTransfer(device), movement: { id: nanoid(), storeId: ctx.user.storeId, inventoryItemId: device.id, movementType: "in", quantity: 1, productName: device.name, productType: "phone", imei: device.imei, source: "maintenance", destination: "inventory", referenceType: "maintenance_cancellation", referenceId: maint.id, performedBy: ctx.user.name || ctx.user.userId, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId, notes: "عودة الجهاز بعد إلغاء الصيانة", movementDate: businessDate() } });
+        }
         await tx.update(schema.inventory).set({ itemStatus: "ready", status: sql`CASE WHEN ${schema.inventory.status} = 'in_maintenance' THEN 'in_stock' ELSE ${schema.inventory.status} END` }).where(and(
           eq(schema.inventory.id, maint.inventoryId),
           eq(schema.inventory.storeId, ctx.user.storeId),
         ));
       }
       await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "internal", maintenanceId: maint.id, eventType: "cancelled", fromStatus: maint.status, toStatus: "cancelled", reason: input.reason, metadata: { restoredParts: parts.length }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
-      await tx.delete(schema.maintenance).where(and(eq(schema.maintenance.id, input.id), eq(schema.maintenance.storeId, ctx.user.storeId)));
+      await tx.update(schema.maintenance).set({ status: "cancelled", activePurchaseId: null }).where(and(eq(schema.maintenance.id, input.id), eq(schema.maintenance.storeId, ctx.user.storeId)));
       return { success: true };
-    });
+    }));
   }),
 });
 
 export const externalMaintenanceRouter = router({
   ...simpleMaintenanceProcedures,
+  ...technicianProcedures("external"),
+  ...maintenanceServicePaymentProcedures,
   customerAccounts: maintenanceCustomerAccountRouter,
   getById: protectedProcedure.use(requirePermission("maintenanceView"))
     .input(z.object({ id: z.string().trim().min(1).max(64) }).strict())
@@ -721,7 +794,12 @@ export const externalMaintenanceRouter = router({
       conditions.push(sql`CASE WHEN JSON_VALID(${schema.externalMaintenance.workflowTemplateSnapshot}) = 1 THEN NOT (JSON_UNQUOTE(JSON_EXTRACT(${schema.externalMaintenance.workflowTemplateSnapshot}, '$.flow')) = ${SIMPLE_MAINTENANCE_FLOW} AND JSON_UNQUOTE(JSON_EXTRACT(${schema.externalMaintenance.workflowTemplateSnapshot}, '$.seriesId')) = ${SIMPLE_MAINTENANCE_SERIES_ID} AND JSON_EXTRACT(${schema.externalMaintenance.workflowTemplateSnapshot}, '$.version') = ${SIMPLE_MAINTENANCE_VERSION}) ELSE TRUE END`);
     }
     if (search) {
-      conditions.push(sql`(${schema.externalMaintenance.customerName} LIKE ${`%${search}%`} OR ${schema.externalMaintenance.deviceModel} LIKE ${`%${search}%`} OR ${schema.externalMaintenance.customerPhone} LIKE ${`%${search}%`} OR ${schema.externalMaintenance.deviceImei} LIKE ${`%${search}%`})`);
+      const historicalMatch = sql`(${schema.externalMaintenance.customerName} LIKE ${`%${search}%`} OR ${schema.externalMaintenance.deviceModel} LIKE ${`%${search}%`} OR ${schema.externalMaintenance.customerPhone} LIKE ${`%${search}%`} OR ${schema.externalMaintenance.deviceImei} LIKE ${`%${search}%`})`;
+      // Discovery only: never rewrite the intake snapshot or infer a link from text.
+      // Gate OFF must not reference the optional profile table/identity column.
+      conditions.push(customerWorkflowEnabled()
+        ? or(historicalMatch, sql`EXISTS (SELECT 1 FROM ${storeCustomers} WHERE ${storeCustomers.id} = ${schema.externalMaintenance.customerProfileId} AND ${storeCustomers.storeId} = ${storeId} AND ${storeCustomers.storeId} = ${schema.externalMaintenance.storeId} AND ${storeCustomers.name} LIKE ${`%${search}%`})`)
+        : historicalMatch);
     }
 
     const whereClause = and(...conditions);
@@ -996,7 +1074,8 @@ export const externalMaintenanceRouter = router({
 
   decideEstimate: protectedProcedure.use(requirePermission("maintenancePrice")).input(z.object({ id: z.string(), estimateId: z.string(), decision: z.enum(["approved", "rejected"]), customerName: z.string().trim().min(2).max(255), evidence: z.string().trim().min(5).max(2000), rejectionReason: z.string().trim().min(3).max(1000).optional() }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
     if (input.decision === "rejected" && !input.rejectionReason) throw new TRPCError({ code: "BAD_REQUEST", message: "سبب رفض عرض السعر مطلوب" });
-    const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1);
+    await lockStoreFinance(ctx.user.storeId, tx);
+    const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1).for("update");
     const [estimate] = await tx.select().from(schema.maintenanceEstimates).where(and(eq(schema.maintenanceEstimates.id, input.estimateId), eq(schema.maintenanceEstimates.storeId, ctx.user.storeId), eq(schema.maintenanceEstimates.externalMaintenanceId, input.id))).limit(1);
     if (!record || !estimate) throw new TRPCError({ code: "NOT_FOUND", message: "طلب الصيانة أو عرض السعر غير موجود" });
       assertLegacyWorkflow(record);
@@ -1005,6 +1084,8 @@ export const externalMaintenanceRouter = router({
     const actor = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
     let partRequestResult = { requestCount: 0, hasSpecialOrder: false };
     if (input.decision === "approved") {
+      const serviceDeposits = serviceDepositTotal(await loadServicePaymentEvents(tx, ctx.user.storeId, input.id));
+      if (serviceDeposits > Number(estimate.totalAmount || 0)) throw new TRPCError({ code: "CONFLICT", message: "العرض الجديد أقل من عربون الخدمة؛ رد الفرق أولاً" });
       partRequestResult = await replaceEstimatePartRequests(tx, { storeId: ctx.user.storeId, maintenanceId: input.id, estimateId: estimate.id, actor });
       await tx.update(schema.maintenanceEstimates).set({ status: "superseded" }).where(and(eq(schema.maintenanceEstimates.storeId, ctx.user.storeId), eq(schema.maintenanceEstimates.externalMaintenanceId, input.id), eq(schema.maintenanceEstimates.status, "approved"), ne(schema.maintenanceEstimates.id, estimate.id)));
     }
@@ -1068,14 +1149,16 @@ export const externalMaintenanceRouter = router({
       if (!supplier) throw new TRPCError({ code: "BAD_REQUEST", message: "المورد لا ينتمي إلى متجرك" });
     }
     // MNT-02: a cancelled request gives back whatever it was holding (a received special order is linked to stock).
-    if (input.status === "cancelled" && requestHoldsReservation(request)) await releaseRequestReservation(tx, ctx.user.storeId, request);
+    if (input.status === "cancelled" && requestHoldsReservation(request)) await releaseRequestReservation(tx, ctx.user.storeId, request, ctx.user);
     let receivedInventory: any = null;
     if (input.status === "received") {
       if (!input.inventoryId) throw new TRPCError({ code: "BAD_REQUEST", message: "يجب ربط القطعة المستلمة بصنف مخزون" });
       [receivedInventory] = await tx.select().from(schema.inventory).where(and(eq(schema.inventory.id, input.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId))).for("update");
-      if (!receivedInventory || receivedInventory.productType !== "spare_part") throw new TRPCError({ code: "BAD_REQUEST", message: "يجب أن تكون القطعة المستلمة من قسم قطع الغيار فقط" });
+      if (!receivedInventory || receivedInventory.productType !== "spare_part" || receivedInventory.status !== "in_stock" ||
+          ["in_maintenance", "needs_maintenance"].includes(receivedInventory.itemStatus ?? "")) throw new TRPCError({ code: "BAD_REQUEST", message: "يجب أن تكون القطعة المستلمة متاحة من قسم قطع الغيار فقط" });
       assertInventoryReservationAvailable({ quantity: Number(receivedInventory.quantity || 0), reservedQuantity: Number(receivedInventory.reservedQuantity || 0), requestedQuantity: request.quantity });
       await tx.update(schema.inventory).set({ reservedQuantity: sql`${schema.inventory.reservedQuantity} + ${request.quantity}` }).where(and(eq(schema.inventory.id, input.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
+      await postInventoryReservation(tx,{actor:ctx.user,item:receivedInventory,postingId:nanoid(),sourceDocument:input.id,sourceEventKey:"reservation:"+request.id,date:businessDate(),reservedBefore:Number(receivedInventory.reservedQuantity ?? 0),reservedAfter:Number(receivedInventory.reservedQuantity ?? 0)+request.quantity});
     }
     const actor = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
     const now = new Date();
@@ -1092,18 +1175,21 @@ export const externalMaintenanceRouter = router({
 
   recordPartDeposit: protectedProcedure.use(requirePermission("maintenanceFinancialDelivery")).input(z.object({
     id: z.string(), requestId: z.string(), amount: z.number().int().min(1).max(2_000_000_000), paymentMethod: z.enum(["cash", "electronic"]), reference: z.string().trim().max(120).optional(),
-  }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    operationId: operationRequestId.optional(), bank: bankDocumentSelection.optional(),
+  }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withV5BankOperation(tx,ctx.user,"externalMaintenance.recordPartDeposit",{...input,partRequestId:input.requestId,requestId:input.operationId},async () => {
     await lockStoreFinance(ctx.user.storeId, tx);
+    await prepareV5BankDocument(tx,ctx.user,{...input,currency:"IQD",requestId:input.operationId});
     if (input.paymentMethod === "electronic" && (!input.reference || input.reference.length < 3)) throw new TRPCError({ code: "BAD_REQUEST", message: "الرقم المرجعي مطلوب للوديعة الإلكترونية" });
-    const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1);
+    const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1).for("update");
     const [request] = await tx.select().from(schema.maintenancePartRequests).where(and(eq(schema.maintenancePartRequests.id, input.requestId), eq(schema.maintenancePartRequests.storeId, ctx.user.storeId), eq(schema.maintenancePartRequests.externalMaintenanceId, input.id))).for("update");
     if (!record || !request) throw new TRPCError({ code: "NOT_FOUND", message: "طلب الصيانة أو القطعة غير موجود" });
       assertLegacyWorkflow(record);
+    if (["cancelled", "delivered"].includes(record.status)) throw new TRPCError({ code: "CONFLICT", message: "لا يجوز قبض وديعة لخدمة ملغاة أو مسلمة" });
     if (request.requestType !== "special_order" || !["requested", "ordered", "received"].includes(request.status)) throw new TRPCError({ code: "CONFLICT", message: "لا يمكن تسجيل وديعة لهذا الطلب" });
-    const [approvedEstimate] = await tx.select({ totalAmount: schema.maintenanceEstimates.totalAmount }).from(schema.maintenanceEstimates).where(and(eq(schema.maintenanceEstimates.storeId, ctx.user.storeId), eq(schema.maintenanceEstimates.externalMaintenanceId, input.id), eq(schema.maintenanceEstimates.status, "approved"))).orderBy(desc(schema.maintenanceEstimates.version)).limit(1);
+    const [approvedEstimate] = await tx.select({ totalAmount: schema.maintenanceEstimates.totalAmount }).from(schema.maintenanceEstimates).where(and(eq(schema.maintenanceEstimates.storeId, ctx.user.storeId), eq(schema.maintenanceEstimates.externalMaintenanceId, input.id), eq(schema.maintenanceEstimates.status, "approved"))).orderBy(desc(schema.maintenanceEstimates.version)).limit(1).for("update");
     if (!approvedEstimate) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "يجب اعتماد عرض سعر قبل تسجيل الوديعة" });
     const [{ deposits }] = await tx.select({ deposits: sql<number>`COALESCE(SUM(${schema.maintenancePartRequests.depositAmount} - ${schema.maintenancePartRequests.depositRefundAmount}), 0)` }).from(schema.maintenancePartRequests).where(and(eq(schema.maintenancePartRequests.storeId, ctx.user.storeId), eq(schema.maintenancePartRequests.externalMaintenanceId, input.id)));
-    assertMaintenanceDeposit({ currentRequestDeposit: Number(request.depositAmount || 0), repairDeposits: Number(deposits || 0), newDeposit: input.amount, approvedTotal: Number(approvedEstimate.totalAmount || 0) });
+    assertMaintenanceDeposit({ currentRequestDeposit: Number(request.depositAmount || 0), repairDeposits: Number(deposits || 0) + serviceDepositTotal(await loadServicePaymentEvents(tx, ctx.user.storeId, input.id)), newDeposit: input.amount, approvedTotal: Number(approvedEstimate.totalAmount || 0) });
     const today = businessDate();
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: today, executor: tx });
     const cashTransaction = input.paymentMethod === "cash" ? await addCashTransaction({ storeId: ctx.user.storeId, userId: ctx.user.userId, transactionType: "maintenance_part_deposit", direction: "in", amountIQD: input.amount, referenceType: "maintenance_part_request", referenceId: request.id, description: `وديعة قطعة صيانة #${input.id} — ${record.customerName}`, executor: tx }) : null;
@@ -1112,24 +1198,29 @@ export const externalMaintenanceRouter = router({
     await tx.update(schema.maintenancePartRequests).set({ depositAmount: input.amount, depositPaymentMethod: input.paymentMethod, depositReference: input.reference ? sanitizeInput(input.reference) : null, depositCashTransactionId: cashTransaction?.id || null, depositJournalEntryId: journalEntry.id, depositReceivedAt: new Date(), updatedAt: new Date() }).where(and(eq(schema.maintenancePartRequests.id, request.id), eq(schema.maintenancePartRequests.storeId, ctx.user.storeId)));
     const actor = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
     await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: input.id, eventType: "part_deposit_received", metadata: { requestId: request.id, amount: input.amount, paymentMethod: input.paymentMethod, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id }, performedByUserId: actor.userId, performedByEmployeeId: actor.employeeId });
-    return { success: true, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
-  })),
+    const bankPosting = await postV5BankDocument(tx,ctx.user,{...input,currency:"IQD",requestId:input.operationId,journalEntryId:journalEntry.id,reason:"قبض وديعة قطعة صيانة موثقة"});
+    return { success: true, ...(bankPosting != null ? { bankPosting } : {}), cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
+  }))),
 
   refundPartDeposit: protectedProcedure.use(requirePermission("maintenanceFinancialDelivery")).input(z.object({
     id: z.string(), requestId: z.string(), paymentMethod: z.enum(["cash", "electronic"]), reference: z.string().trim().max(120).optional(),
-  }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => {
+    operationId: operationRequestId.optional(), bank: bankDocumentSelection.optional(),
+  }).strict()).mutation(async ({ input, ctx }) => db.transaction(async (tx) => withV5BankOperation(tx,ctx.user,"externalMaintenance.refundPartDeposit",{...input,partRequestId:input.requestId,requestId:input.operationId},async () => {
     await lockStoreFinance(ctx.user.storeId, tx);
-    const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1);
+    await prepareV5BankDocument(tx,ctx.user,{...input,currency:"IQD",requestId:input.operationId});
+    const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1).for("update");
     const [request] = await tx.select().from(schema.maintenancePartRequests).where(and(eq(schema.maintenancePartRequests.id, input.requestId), eq(schema.maintenancePartRequests.externalMaintenanceId, input.id), eq(schema.maintenancePartRequests.storeId, ctx.user.storeId))).for("update");
     if (!record || !request) throw new TRPCError({ code: "NOT_FOUND", message: "طلب الصيانة أو القطعة غير موجود" });
       assertLegacyWorkflow(record);
     // MNT-03: issued and returned requests may still hold a deposit; only delivery (which applies it to the charge) closes the refund.
     if (request.requestType !== "special_order" || !["requested", "ordered", "received", "issued", "returned", "cancelled"].includes(request.status)) throw new TRPCError({ code: "CONFLICT", message: "لا يمكن رد الوديعة في حالة طلب القطعة الحالية" });
     if (record.status === "delivered") throw new TRPCError({ code: "CONFLICT", message: "الوديعة طُبقت على فاتورة التسليم ولا يمكن ردها" });
+    if (input.paymentMethod !== request.depositPaymentMethod) throw new TRPCError({ code: "CONFLICT", message: "رد وديعة القطعة يجب أن يحافظ على قناة القبض الأصلية" });
     const depositAmount = Number(request.depositAmount || 0);
     if (depositAmount <= 0) throw new TRPCError({ code: "CONFLICT", message: "لا توجد وديعة مسجلة لهذا الطلب" });
     if (Number(request.depositRefundAmount || 0) > 0) throw new TRPCError({ code: "CONFLICT", message: "تم رد وديعة هذا الطلب مسبقاً" });
     if (input.paymentMethod === "electronic" && (!input.reference || input.reference.length < 3)) throw new TRPCError({ code: "BAD_REQUEST", message: "مرجع الاسترداد الإلكتروني مطلوب" });
+    if(input.bank) await assertV6COriginalAccount(tx,ctx.user,input.bank,request.depositJournalEntryId!,BigInt(depositAmount));
     const today = businessDate();
     await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: today, executor: tx });
     const cashTransaction = input.paymentMethod === "cash" ? await addCashTransaction({ storeId: ctx.user.storeId, userId: ctx.user.userId, transactionType: "maintenance_part_deposit_refund", direction: "out", amountIQD: depositAmount, referenceType: "maintenance_part_request", referenceId: request.id, description: `رد وديعة قطعة صيانة #${input.id} — ${record.customerName}`, executor: tx }) : null;
@@ -1138,8 +1229,9 @@ export const externalMaintenanceRouter = router({
     const actor = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
     await tx.update(schema.maintenancePartRequests).set({ depositRefundAmount: depositAmount, depositRefundPaymentMethod: input.paymentMethod, depositRefundReference: input.reference ? sanitizeInput(input.reference) : null, depositRefundCashTransactionId: cashTransaction?.id || null, depositRefundJournalEntryId: journalEntry.id, depositRefundedAt: new Date(), depositRefundedByUserId: actor.userId, depositRefundedByEmployeeId: actor.employeeId, updatedAt: new Date() }).where(and(eq(schema.maintenancePartRequests.id, request.id), eq(schema.maintenancePartRequests.storeId, ctx.user.storeId)));
     await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: input.id, eventType: "part_deposit_refunded", metadata: { requestId: request.id, amount: depositAmount, paymentMethod: input.paymentMethod, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id }, performedByUserId: actor.userId, performedByEmployeeId: actor.employeeId });
-    return { success: true, amount: depositAmount, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
-  })),
+    const bankPosting = await postV5BankDocument(tx,ctx.user,{...input,currency:"IQD",requestId:input.operationId,journalEntryId:journalEntry.id,reason:"رد وديعة قطعة إلى حساب القبض الأصلي"});
+    return { success: true, ...(bankPosting != null ? { bankPosting } : {}), amount: depositAmount, cashTransactionId: cashTransaction?.id || null, journalEntryId: journalEntry.id };
+  }))),
 
   qaList: protectedProcedure.use(requirePermission("maintenanceView")).input(z.object({ id: z.string() }).strict()).query(async ({ input, ctx }) => {
     const [record] = await db.select({ id: schema.externalMaintenance.id }).from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1);
@@ -1165,14 +1257,18 @@ export const externalMaintenanceRouter = router({
       eq(schema.maintenanceEstimateItems.storeId, ctx.user.storeId), inArray(schema.maintenanceEstimateItems.estimateId, estimateIds),
     )).orderBy(schema.maintenanceEstimateItems.createdAt) : [];
     const claim = claims[0] || null;
-    const warranty = claim ? (await db.select().from(schema.warranties).where(and(eq(schema.warranties.id, claim.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId))).limit(1))[0] || null : null;
+    const warranty = claim ? await loadWarrantyRecord(db, ctx.user.storeId, claim.warrantyId) : null;
     return { record, diagnoses, estimates: estimates.map((estimate) => ({ ...estimate, items: estimateItems.filter((item) => item.estimateId === estimate.id) })), usedParts, partRequests, qaInspections, claim, warranty };
   }),
 
-  submitQa: protectedProcedure.use(requirePermission("maintenanceQa")).input(z.object({ id: z.string(), checklist: maintenanceQaChecklistSchema, notes: z.string().trim().max(2000).optional(), failureReason: z.string().trim().max(1000).optional(), overrideReason: z.string().trim().max(1000).optional() }).strict()).mutation(async ({ input, ctx }) => {
-    const result = await db.transaction(async (tx) => {
-      const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1);
+  submitQa: protectedProcedure.use(requirePermission("maintenanceQa")).input(z.object({
+    requestId: operationRequestId.optional(), id: z.string(), checklist: maintenanceQaChecklistSchema, notes: z.string().trim().max(2000).optional(), failureReason: z.string().trim().max(1000).optional(), overrideReason: z.string().trim().max(1000).optional() }).strict()).mutation(async ({ input, ctx }) => {
+    const result = await db.transaction(async (tx) => withOperation(tx, ctx.user, "externalMaintenance.submitQa", input, async () => {
+      await lockStoreFinance(ctx.user.storeId, tx);
+      const [record] = await tx.select().from(schema.externalMaintenance).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId))).limit(1).for("update");
       if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "سجل الصيانة غير موجود" });
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
+      if (record.completedDate) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: record.completedDate, executor: tx });
       assertLegacyWorkflow(record);
       if (record.status !== "qa_pending") throw new TRPCError({ code: "CONFLICT", message: "فحص QA متاح فقط بعد إنهاء عمل الفني" });
       const actor = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
@@ -1184,17 +1280,19 @@ export const externalMaintenanceRouter = router({
       const effectiveResult = input.overrideReason && (checklistResult === "failed" || separationWasOverridden) ? "overridden" : checklistResult;
       const nextStatus = effectiveResult === "failed" ? "in_progress" : "completed";
       assertMaintenanceTransition("external", record.status, nextStatus);
+      const [claim] = effectiveResult !== "failed" ? await tx.select().from(schema.warrantyClaims).where(and(eq(schema.warrantyClaims.storeId, ctx.user.storeId), eq(schema.warrantyClaims.maintenanceId, input.id), eq(schema.warrantyClaims.decision, "approved"))).limit(1).for("update") : [];
+      // Rework must not rewrite a warranty cost recognised in a closed period.
+      if (claim?.resolvedDate) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: claim.resolvedDate, executor: tx });
       const inspectionId = `mqa-${nanoid(20)}`;
       await tx.insert(schema.maintenanceQaInspections).values({ id: inspectionId, storeId: ctx.user.storeId, externalMaintenanceId: input.id, result: effectiveResult, checklist: JSON.stringify(input.checklist), notes: input.notes ? sanitizeInput(input.notes) : null, failureReason: input.failureReason ? sanitizeInput(input.failureReason) : null, inspectedByUserId: actor.userId, inspectedByEmployeeId: actor.employeeId, overrideReason: input.overrideReason ? sanitizeInput(input.overrideReason) : null, overriddenByUserId: effectiveResult === "overridden" ? actor.userId : null });
       await tx.update(schema.externalMaintenance).set({ status: nextStatus, qaStatus: effectiveResult, qaInspectionId: inspectionId, qaPassedAt: effectiveResult === "failed" ? null : new Date(), qaPassedByUserId: effectiveResult === "failed" ? null : actor.userId, qaPassedByEmployeeId: effectiveResult === "failed" ? null : actor.employeeId }).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId)));
-      const [claim] = effectiveResult !== "failed" ? await tx.select().from(schema.warrantyClaims).where(and(eq(schema.warrantyClaims.storeId, ctx.user.storeId), eq(schema.warrantyClaims.maintenanceId, input.id), eq(schema.warrantyClaims.decision, "approved"))).limit(1) : [];
       if (claim) {
         await tx.update(schema.warrantyClaims).set({ status: "resolved", resolution: "repaired", resolvedDate: record.completedDate || businessDate(), costDinar: Number(record.partsCost || 0) + Number(record.laborCost || 0), updatedAt: new Date() }).where(and(eq(schema.warrantyClaims.id, claim.id), eq(schema.warrantyClaims.storeId, ctx.user.storeId)));
         await tx.update(schema.warranties).set({ status: "claimed", updatedAt: new Date() }).where(and(eq(schema.warranties.id, claim.warrantyId), eq(schema.warranties.storeId, ctx.user.storeId)));
       }
       await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: input.id, eventType: effectiveResult === "failed" ? "qa_failed" : effectiveResult === "overridden" ? "qa_overridden" : "qa_passed", fromStatus: record.status, toStatus: nextStatus, reason: input.failureReason || input.overrideReason || null, metadata: { inspectionId, checklistResult, effectiveResult }, performedByUserId: actor.userId, performedByEmployeeId: actor.employeeId });
-      return { status: nextStatus, qaStatus: effectiveResult, record };
-    });
+      return { status: nextStatus, qaStatus: effectiveResult, record: { deviceModel: record.deviceModel, customerName: record.customerName } };
+    }));
     if (result.status === "completed") {
       try {
         const { createStoreNotification } = await import("./notificationRouter");
@@ -1436,22 +1534,26 @@ export const externalMaintenanceRouter = router({
   // Complete with parts from inventory. The repair, consumed stock and movement log
   // succeed or fail as one source event; notifications remain non-critical afterwards.
   complete: protectedProcedure.use(requirePermission("maintenancePrice", "maintenanceParts", "maintenanceComplete")).input(z.object({
+    requestId: operationRequestId.optional(),
     id: z.string(),
     laborCost: z.number().int().min(0).max(MAINTENANCE_INT_MAX).default(0),
     chargeAmount: z.number().int().min(0).max(MAINTENANCE_INT_MAX).default(0),
-    completedDate: z.string(),
+    completedDate: z.string().refine(isCanonicalBusinessDate, "تاريخ إكمال غير صالح"),
     parts: z.array(z.object({
       inventoryId: z.string(),
       quantity: z.number().int().min(1).max(100_000).default(1),
     })).optional(),
   }).strict()).mutation(async ({ input, ctx }) => {
-    const completed = await db.transaction(async (tx) => {
+    const completed = await db.transaction(async (tx) => withOperation(tx, ctx.user, "externalMaintenance.complete", input, async () => {
+      await lockStoreFinance(ctx.user.storeId, tx);
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       const [record] = await tx.select().from(schema.externalMaintenance).where(and(
         eq(schema.externalMaintenance.id, input.id),
         eq(schema.externalMaintenance.storeId, ctx.user.storeId),
       )).for("update");
       if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "سجل الصيانة غير موجود" });
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: input.completedDate, executor: tx });
+      if (record.completedDate && record.completedDate !== input.completedDate) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: record.completedDate, executor: tx });
       assertLegacyWorkflow(record);
       if (record.status !== "in_progress") throw new TRPCError({ code: "CONFLICT", message: "يمكن إنهاء عمل الفني من حالة قيد العمل فقط" });
       assertMaintenanceTransition("external", record.status, "qa_pending");
@@ -1511,10 +1613,16 @@ export const externalMaintenanceRouter = router({
 
         const matchingRequests = partRequests.filter((request) => request.inventoryId === inventoryId && ["reserved", "received"].includes(request.status));
         const reservedForRepair = matchingRequests.reduce((total, request) => total + Number(request.quantity || 0), 0);
+        const totalReserved = Number(invItem.reservedQuantity || 0);
+        if (!Number.isSafeInteger(totalReserved) || totalReserved < 0 || totalReserved > Number(invItem.quantity) ||
+            !Number.isSafeInteger(reservedForRepair) || reservedForRepair < 0 || reservedForRepair > totalReserved ||
+            matchingRequests.some(request => !Number.isSafeInteger(request.quantity) || request.quantity < 1)) {
+          throw new TRPCError({ code: "CONFLICT", message: "حجز قطعة الصيانة غير متسق مع رصيد المخزون؛ راجع الطلبات قبل الصرف" });
+        }
         // MNT-07: stock reserved for other repairs is not available here; only this repair's own reservation may be consumed.
         assertInventoryReservationAvailable({
           quantity: Number(invItem.quantity || 0),
-          reservedQuantity: Math.max(0, Number(invItem.reservedQuantity || 0) - reservedForRepair),
+          reservedQuantity: totalReserved - reservedForRepair,
           requestedQuantity: quantity,
         });
         if (matchingRequests.length > 0 && reservedForRepair !== quantity) throw new TRPCError({ code: "CONFLICT", message: "كمية القطعة لا تطابق الحجز المعتمد للصيانة" });
@@ -1534,10 +1642,15 @@ export const externalMaintenanceRouter = router({
         });
         await tx.update(schema.inventory).set({
           quantity: newQuantity,
-          ...(matchingRequests.length > 0 ? { reservedQuantity: sql`GREATEST(${schema.inventory.reservedQuantity} - ${reservedForRepair}, 0)` } : {}),
+          ...(matchingRequests.length > 0 ? { reservedQuantity: totalReserved - reservedForRepair } : {}),
           status: newQuantity <= 0 ? "sold" : "in_stock",
         }).where(and(eq(schema.inventory.id, inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
         if (matchingRequests.length > 0) {
+          let reservedBefore = totalReserved;
+          for (const request of matchingRequests) {
+            await postInventoryReservation(tx,{actor:ctx.user,item:invItem,postingId:nanoid(),sourceDocument:input.id,sourceEventKey:"reservation_release:"+request.id,date:businessDate(),reservedBefore,reservedAfter:reservedBefore-request.quantity});
+            reservedBefore -= request.quantity;
+          }
           await tx.update(schema.maintenancePartRequests).set({ status: "issued", issuedAt: new Date(), updatedAt: new Date() }).where(and(
             eq(schema.maintenancePartRequests.storeId, ctx.user.storeId),
             eq(schema.maintenancePartRequests.externalMaintenanceId, input.id),
@@ -1545,7 +1658,7 @@ export const externalMaintenanceRouter = router({
             inArray(schema.maintenancePartRequests.status, ["reserved", "received"]),
           ));
         }
-        await tx.insert(schema.inventoryMovements).values({
+        await postStockWriterMovement(tx, { actor: ctx.user, item: invItem, quantityBefore: Number(invItem.quantity), quantityAfter: newQuantity, movement: {
           id: nanoid(),
           storeId: ctx.user.storeId,
           inventoryItemId: inventoryId,
@@ -1563,7 +1676,7 @@ export const externalMaintenanceRouter = router({
           performedByEmployeeId: attribution.employeeId,
           notes: `قطعة مستخدمة في صيانة خارجية: ${record.deviceModel}`,
           movementDate: input.completedDate,
-        });
+        } });
       }
 
       const partsCost = inventoryPartsCost;
@@ -1586,14 +1699,17 @@ export const externalMaintenanceRouter = router({
         completedByEmployeeId: attribution.employeeId,
       }).where(and(eq(schema.externalMaintenance.id, input.id), eq(schema.externalMaintenance.storeId, ctx.user.storeId)));
       await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: input.id, eventType: "submitted_for_qa", fromStatus: record.status, toStatus: "qa_pending", metadata: { partsCost, laborCost: input.laborCost, chargeAmount: input.chargeAmount, completedDate: input.completedDate, partCount: completionPartTotals.size, laborMinutes }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
-      return { record, partsCost };
-    });
+      return { partsCost };
+    }));
 
     return { success: true, status: "qa_pending" as const, partsCost: completed.partsCost };
   }),
 
   deliver: protectedProcedure.use(requirePermission("maintenanceFinancialDelivery")).input(z.object({
+    requestId: operationRequestId.optional(),
     id: z.string(),
+    bank: bankDocumentSelection.optional(),
+    allocations: maintenancePaymentAllocations.optional(),
     paymentMethod: z.enum(["cash", "card", "credit"]).optional(),
     existingDebtId: z.string().min(1).optional(),
     customerProfileId: z.string().trim().min(1).max(64).optional(),
@@ -1605,7 +1721,7 @@ export const externalMaintenanceRouter = router({
       issue.addIssue({ code: z.ZodIssueCode.custom, path: ["existingDebtId"], message: "اختيار حساب دين موجود متاح للتسليم الآجل فقط" });
     }
   })).mutation(async ({ input, ctx }) => {
-    const effects = await db.transaction(async (tx) => {
+    const effects = await db.transaction(async (tx) => withV5BankOperation(tx, ctx.user, "externalMaintenance.deliver", input, async () => {
       await lockStoreFinance(ctx.user.storeId, tx);
       const [record] = await tx.select().from(schema.externalMaintenance).where(and(
         eq(schema.externalMaintenance.id, input.id),
@@ -1629,24 +1745,33 @@ export const externalMaintenanceRouter = router({
         if (input.existingDebtId && input.existingDebtId !== record.linkedDebtId) throw new TRPCError({ code: "CONFLICT", message: "الحساب لا يطابق التسليم المسجل" });
         const persistedMethod = record.paymentMethod || "cash";
         const requestedMethod = input.paymentMethod || "cash";
-        if (persistedMethod !== requestedMethod) throw new TRPCError({ code: "CONFLICT", message: "طريقة الدفع لا تطابق التسليم المسجل" });
-        return { amountCollected: Number(record.chargeAmount || 0), depositApplied: 0, linkedDebtId: record.linkedDebtId || null, cashTransactionId: record.cashTransactionId || null, journalEntryId: record.journalEntryId || null, alreadyDelivered: true as const };
+        if (!input.allocations && persistedMethod !== requestedMethod) throw new TRPCError({ code: "CONFLICT", message: "طريقة الدفع لا تطابق التسليم المسجل" });
+        const [event] = await tx.select().from(schema.maintenanceEvents).where(and(eq(schema.maintenanceEvents.storeId, ctx.user.storeId), eq(schema.maintenanceEvents.maintenanceType, "external"), eq(schema.maintenanceEvents.maintenanceId, record.id), eq(schema.maintenanceEvents.eventType, "delivered"))).orderBy(desc(schema.maintenanceEvents.createdAt)).limit(1);
+        const result = persistedDeliveryResult(record, event);
+        if (input.allocations && JSON.stringify(input.allocations) !== JSON.stringify((result as any).allocations?.map(({ paymentMethod, amountIqd, paymentReference }: any) => ({ paymentMethod, amountIqd, ...(paymentReference ? { paymentReference } : {}) })))) throw new TRPCError({ code: "CONFLICT", message: "توزيع الدفع لا يطابق الإيصال السابق" });
+        if(v2Enabled(ctx.user.storeId,"bank") && persistedMethod === "card" && result.amountCollected > 0) {
+          await prepareV5BankDocument(tx,ctx.user,{paymentMethod:"card",currency:"IQD",bank:input.bank,requestId:input.requestId});
+          await assertV6COriginalAccount(tx,ctx.user,input.bank!,result.journalEntryId,BigInt(result.amountCollected));
+        } else if(input.bank) throw new TRPCError({code:"CONFLICT",message:"التسليم السابق لا يملك إيصال حساب إلكتروني مطابق"});
+        return result;
       }
       if (record.status !== "completed") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تسليم الصيانة إلا بعد إكمالها" });
       }
-      return settleExternalMaintenanceDelivery(tx, record, input.paymentMethod, ctx, input.existingDebtId);
-    });
+      return settleExternalMaintenanceDelivery(tx, record, input.paymentMethod, ctx, input.existingDebtId, input.allocations, input.bank, input.requestId);
+    }));
 
     return { success: true, ...effects };
   }),
 
   deliverAll: protectedProcedure.use(requirePermission("maintenanceFinancialDelivery")).input(z.object({
+    requestId: operationRequestId.optional(),
     ids: z.array(z.string()).min(1),
     paymentMethod: z.enum(["cash", "card", "credit"]).optional(),
+    bank: bankDocumentSelection.optional(),
   })).mutation(async ({ input, ctx }) => {
     const ids = Array.from(new Set(input.ids));
-    const results = await db.transaction(async (tx) => {
+    const results = await db.transaction(async (tx) => withV5BankOperation(tx, ctx.user, "externalMaintenance.deliverAll", input, async () => {
       await lockStoreFinance(ctx.user.storeId, tx);
       const records = await tx.select().from(schema.externalMaintenance).where(and(
         inArray(schema.externalMaintenance.id, ids),
@@ -1658,19 +1783,23 @@ export const externalMaintenanceRouter = router({
       }
       const effects = [];
       for (const record of records) {
-        effects.push(await settleExternalMaintenanceDelivery(tx, record, input.paymentMethod, ctx));
+        const bank = input.bank ? {...input.bank,reference:input.bank.reference.slice(0,60)+":"+record.id.slice(0,35)} : undefined;
+        effects.push(await settleExternalMaintenanceDelivery(tx, record, input.paymentMethod, ctx, undefined, undefined, bank, input.requestId));
       }
       return effects;
-    });
+    }));
 
     return { success: true, count: results.length, results };
   }),
 
   delete: protectedProcedure.use(requirePermission("maintenanceCancel")).input(z.object({
+    requestId: operationRequestId.optional(),
     id: z.string(),
     reason: z.string().trim().min(5).max(500),
+    returnedParts: returnedMaintenanceParts,
   }).strict()).mutation(async ({ input, ctx }) => {
-    return db.transaction(async (tx) => {
+    return db.transaction(async (tx) => withOperation(tx, ctx.user, "externalMaintenance.delete", input, async () => {
+      await lockStoreFinance(ctx.user.storeId, tx);
       const attribution = await resolveOperationalAttribution({ storeId: ctx.user.storeId, userId: ctx.user.userId, executor: tx });
       // MNT-01: the repair row is locked first, so two concurrent cancels serialize and the second one sees "cancelled".
       const [record] = await tx.select().from(schema.externalMaintenance).where(and(
@@ -1678,44 +1807,22 @@ export const externalMaintenanceRouter = router({
         eq(schema.externalMaintenance.storeId, ctx.user.storeId),
       )).limit(1).for("update");
       if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "السجل غير موجود" });
+      await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: businessDate(), executor: tx });
+      if (record.completedDate) await assertAccountingPeriodOpen({ storeId: ctx.user.storeId, effectiveDate: record.completedDate, executor: tx });
+      await assertNoServiceDeposit(tx, ctx.user.storeId, input.id);
       assertLegacyWorkflow(record);
       if (record.status === "cancelled") return { success: true, status: "cancelled" as const, alreadyCancelled: true as const };
       assertMaintenanceTransition("external", record.status, "cancelled");
+      await assertRepairHasNoSettlement(tx, ctx.user.storeId, record);
+      const requests = await tx.select().from(schema.maintenancePartRequests).where(and(eq(schema.maintenancePartRequests.storeId, ctx.user.storeId), eq(schema.maintenancePartRequests.externalMaintenanceId, record.id)));
+      assertPartDepositsSettled(requests);
 
-      const releasedReservations = await releaseOpenMaintenancePartRequests(tx, { storeId: ctx.user.storeId, maintenanceId: input.id });
+      const releasedReservations = await releaseOpenMaintenancePartRequests(tx, { storeId: ctx.user.storeId, maintenanceId: input.id, actor: ctx.user });
 
       const parts = await tx.select().from(schema.externalMaintenanceParts)
-        .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, input.id));
-      for (const part of parts) {
-        const [invItem] = await tx.select().from(schema.inventory).where(and(
-          eq(schema.inventory.id, part.inventoryId),
-          eq(schema.inventory.storeId, ctx.user.storeId),
-        )).limit(1).for("update");
-        if (!invItem) continue;
-        await tx.update(schema.inventory).set({
-          quantity: (invItem.quantity || 0) + part.quantity,
-          status: "in_stock",
-        }).where(and(eq(schema.inventory.id, part.inventoryId), eq(schema.inventory.storeId, ctx.user.storeId)));
-        await tx.insert(schema.inventoryMovements).values({
-          id: nanoid(),
-          storeId: ctx.user.storeId,
-          inventoryItemId: part.inventoryId,
-          movementType: "in",
-          quantity: part.quantity,
-          productName: part.partName,
-          productType: invItem.productType,
-          imei: invItem.imei || null,
-          source: "external_maintenance",
-          destination: "inventory",
-          referenceType: "external_maintenance_cancellation",
-          referenceId: input.id,
-          performedBy: ctx.user.name || ctx.user.userId,
-          performedByUserId: attribution.userId,
-          performedByEmployeeId: attribution.employeeId,
-          notes: `استعادة قطعة بعد إلغاء صيانة خارجية: ${record.deviceModel}`,
-          movementDate: businessDate(),
-        });
-      }
+        .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, input.id)).for("update");
+      if (parts.length && !(await userHasPermission(ctx.user, "maintenanceParts"))) throw new TRPCError({ code: "FORBIDDEN", message: "استرجاع القطع يحتاج صلاحية قطع الصيانة" });
+      const returnedParts = await restoreConfirmedMaintenanceParts(tx, ctx, record, attribution, parts, input.returnedParts);
       await tx.update(schema.maintenancePartRequests).set({ status: "returned", updatedAt: new Date() }).where(and(
         eq(schema.maintenancePartRequests.storeId, ctx.user.storeId),
         eq(schema.maintenancePartRequests.externalMaintenanceId, input.id),
@@ -1731,9 +1838,9 @@ export const externalMaintenanceRouter = router({
         eq(schema.externalMaintenance.id, input.id),
         eq(schema.externalMaintenance.storeId, ctx.user.storeId),
       ));
-      await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: input.id, eventType: "cancelled", fromStatus: record.status, toStatus: "cancelled", reason: input.reason, metadata: { restoredParts: parts.length, releasedReservations }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
+      await appendMaintenanceEvent(tx, { storeId: ctx.user.storeId, maintenanceType: "external", maintenanceId: input.id, eventType: "cancelled", fromStatus: record.status, toStatus: "cancelled", reason: input.reason, metadata: { restoredParts: parts.length, returnedParts, releasedReservations, repairRevenueIqd: 0, diagnosticFeeIqd: 0 }, performedByUserId: attribution.userId, performedByEmployeeId: attribution.employeeId });
       return { success: true, status: "cancelled" as const };
-    });
+    }));
   }),
 
   profitStats: protectedProcedure.use(requirePermission("maintenanceView")).input(z.object({ month: z.string().optional() }).optional()).query(async ({ ctx, input }) => {

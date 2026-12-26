@@ -48,6 +48,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { MaintenanceFinancialPanel } from "@/components/maintenance/MaintenanceFinancialPanel";
+import { MaintenanceCancellationParts, useCancellationPartConfirmation } from "@/components/maintenance/MaintenanceCancellationParts";
 import { SimpleMaintenanceForm } from "@/components/maintenance/SimpleMaintenanceForm";
 import {
   MaintenanceCustomerIdentity,
@@ -98,6 +100,9 @@ import {
 import { toast } from "sonner";
 import { useWorkspaceLanguage } from "@/contexts/WorkspaceLocale";
 import "@/styles/pearl-06-maintenance.css";
+import { useV5BankEnabled } from "@/hooks/useV5BankEnabled";
+import { BankDocumentControl } from "@/components/v2/bankDocument";
+import { bankSelectionProblem, type BankDocumentSelection } from "@shared/v4bankSelection";
 
 const LegacyExternalMaintenanceTab = lazy(
   () => import("./LegacyExternalMaintenanceTab"),
@@ -220,6 +225,13 @@ export default function ExternalMaintenanceTab({
   const [paymentMethod, setPaymentMethod] = useState<
     "cash" | "card" | "credit"
   >("cash");
+  const [partialDelivery, setPartialDelivery] = useState(false);
+  const [deliveryCash, setDeliveryCash] = useState("");
+  const [deliveryCard, setDeliveryCard] = useState("");
+  const [deliveryCardReference, setDeliveryCardReference] = useState("");
+  const [deliveryAllocationRequestId, setDeliveryAllocationRequestId] = useState(() => crypto.randomUUID());
+  const bankEnabled = useV5BankEnabled();
+  const [deliveryBank,setDeliveryBank] = useState<BankDocumentSelection>();
   const [deliveryProfile, setDeliveryProfile] =
     useState<PosCustomerProfile | null>(null);
   const [deliveryPanelOpen, setDeliveryPanelOpen] = useState(false);
@@ -267,6 +279,8 @@ export default function ExternalMaintenanceTab({
   const [existingDebtSelectionValid, setExistingDebtSelectionValid] =
     useState(true);
   const [reason, setReason] = useState("");
+  const cancellationParts = useCancellationPartConfirmation(target?.kind === "cancel" ? target.record.id : null);
+  const cancellationKey = useRef({ fingerprint: "", requestId: "" });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadingDeviceId, setLoadingDeviceId] = useState<string | null>(null);
   const actionLock = useRef(false);
@@ -716,6 +730,11 @@ export default function ExternalMaintenanceTab({
       );
       return;
     }
+    if (target.kind === "deliver" && bankEnabled) {
+      if (partialDelivery && Number(deliveryCard)>0) { toast.error(text("اقبض العربون الإلكتروني أولاً ثم سلّم نقدياً أو آجلاً؛ دليل التسليم المختلط غير متاح بعد.","Receive the electronic deposit first, then deliver using cash or credit; mixed delivery evidence is not yet available.")); return; }
+      const problem=bankSelectionProblem(paymentMethod,"IQD",paymentMethod === "card" ? deliveryBank : undefined,paymentMethod === "card");
+      if(problem) { toast.error(problem); return; }
+    }
     actionLock.current = true;
     setBusyId(target.record.id);
     try {
@@ -725,6 +744,11 @@ export default function ExternalMaintenanceTab({
         await deliver.mutateAsync({
           id: target.record.id,
           paymentMethod,
+          ...(bankEnabled ? {requestId:deliveryAllocationRequestId,...(paymentMethod === "card" && deliveryBank ? {bank:deliveryBank} : {})} : {}),
+          ...(partialDelivery ? { requestId: deliveryAllocationRequestId, allocations: [
+            ...(Number(deliveryCash) > 0 ? [{ paymentMethod: "cash" as const, amountIqd: Number(deliveryCash) }] : []),
+            ...(Number(deliveryCard) > 0 ? [{ paymentMethod: "card" as const, amountIqd: Number(deliveryCard), paymentReference: deliveryCardReference }] : []),
+          ] } : {}),
           ...(!target.record.customerProfileId &&
           paymentMethod === "credit" &&
           !deliveryProfile &&
@@ -735,11 +759,17 @@ export default function ExternalMaintenanceTab({
             ? { customerProfileId: deliveryProfile.id }
             : {}),
         });
-      else
+      else {
+        if (!cancellationParts.ready) throw new Error(text("تحقق من استرجاع القطع قبل الإلغاء.", "Confirm physical part returns before cancellation."));
+        const payload = { id: target.record.id, reason: reason.trim(), returnedParts: cancellationParts.returnedParts };
+        const fingerprint = JSON.stringify(payload);
+        if (cancellationKey.current.fingerprint !== fingerprint) cancellationKey.current = { fingerprint, requestId: crypto.randomUUID() };
         await cancel.mutateAsync({
-          id: target.record.id,
-          reason: reason.trim(),
+          ...payload,
+          requestId: cancellationKey.current.requestId,
         });
+        cancellationKey.current = { fingerprint: "", requestId: "" };
+      }
       setDetails((previous) =>
         previous?.id === target.record.id ? null : previous,
       );
@@ -770,6 +800,7 @@ export default function ExternalMaintenanceTab({
       setExistingDebtId("");
       setExistingDebtSelectionValid(true);
       await refresh(target.kind === "deliver" && paymentMethod === "credit");
+      if(bankEnabled) { setDeliveryBank(undefined); setDeliveryAllocationRequestId(crypto.randomUUID()); await utils.v2bank.invalidate(); }
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -1466,10 +1497,11 @@ export default function ExternalMaintenanceTab({
                 className="mt-2 text-sm text-muted-foreground"
               >
                 {text(
-                  "الطلب يبقى مؤرشفاً كملغي؛ قطعة المخزون المصروفة تُستعاد مرة واحدة. الجهاز المسلّم لا يمكن إلغاؤه هنا.",
-                  "The request remains archived as cancelled; an issued inventory part is returned once. Delivered devices cannot be cancelled here.",
+                  "الطلب يبقى مؤرشفاً كملغي؛ لا تستعاد قطعة إلا بعد إثبات إرجاعها فعلياً. رد الجهاز إجراء عهدة مستقل. الجهاز المسلّم لا يمكن إلغاؤه هنا.",
+                  "The request remains archived as cancelled; a part is restored only after its physical return is confirmed. Device release is a separate custody operation. Delivered devices cannot be cancelled here.",
                 )}
               </p>
+              <MaintenanceCancellationParts review={cancellationParts} />
             </div>
           ) : (
             <>
@@ -1494,7 +1526,7 @@ export default function ExternalMaintenanceTab({
                   </Label>
                   <Select
                     value={paymentMethod}
-                    disabled={Boolean(busyId)}
+                    disabled={Boolean(busyId) || partialDelivery}
                     onValueChange={(value) => {
                       if (actionLock.current) return;
                       clearDeliveryIdentity();
@@ -1517,6 +1549,14 @@ export default function ExternalMaintenanceTab({
                       ))}
                     </SelectContent>
                   </Select>
+                  {bankEnabled && paymentMethod === "card" && !partialDelivery && <BankDocumentControl enabled={permissions.accountingManage} disabled={Boolean(busyId)} currency="IQD" paymentMethod="card" value={deliveryBank} onChange={value=>{setDeliveryBank(value);setDeliveryAllocationRequestId(crypto.randomUUID());}} required />}
+                  <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={partialDelivery} disabled={Boolean(busyId)} onChange={e => { setPartialDelivery(e.target.checked); setDeliveryAllocationRequestId(crypto.randomUUID()); if (e.target.checked) setPaymentMethod("credit"); }} />{text("قبض جزئي / مختلط وترحيل الباقي إلى ذمة", "Partial / mixed collection; remaining amount becomes credit")}</label>
+                  {partialDelivery && <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div><Label htmlFor="repair-delivery-cash">{text("القبض النقدي الآن IQD", "Cash collected now IQD")}</Label><Input id="repair-delivery-cash" type="number" min="0" step="1" value={deliveryCash} onChange={e => { setDeliveryCash(e.target.value); setDeliveryAllocationRequestId(crypto.randomUUID()); }} /></div>
+                    <div><Label htmlFor="repair-delivery-card">{text("القبض الإلكتروني الآن IQD", "Electronic collected now IQD")}</Label><Input id="repair-delivery-card" type="number" min="0" step="1" value={deliveryCard} onChange={e => { setDeliveryCard(e.target.value); setDeliveryAllocationRequestId(crypto.randomUUID()); }} /></div>
+                    {Number(deliveryCard) > 0 && <div><Label htmlFor="repair-delivery-card-ref">{text("مرجع الدفع الإلكتروني", "Electronic payment reference")}</Label><Input id="repair-delivery-card-ref" value={deliveryCardReference} onChange={e => { setDeliveryCardReference(e.target.value); setDeliveryAllocationRequestId(crypto.randomUUID()); }} /></div>}
+                    <p className="text-sm text-muted-foreground">{text("تُخصم الودائع الموثقة أولاً؛ يُرحّل المتبقي فقط إلى الذمة. اترك القناتين صفراً للتسليم الآجل الكامل.", "Documented deposits apply first; only the remainder becomes debt. Leave both channels at zero for full credit delivery.")}</p>
+                  </div>}
                   <p className="mt-3 text-sm leading-7 text-muted-foreground">
                     {paymentMethod === "credit"
                       ? text(
@@ -1635,7 +1675,7 @@ export default function ExternalMaintenanceTab({
                   deliveryProfile &&
                   (!canLinkDelivery || !customerDirectoryReady),
                 ) ||
-                (target?.kind === "cancel" && reason.trim().length < 5) ||
+                (target?.kind === "cancel" && (reason.trim().length < 5 || !cancellationParts.ready)) ||
                 (target?.kind === "deliver" &&
                   paymentMethod === "credit" &&
                   !target.record.customerProfileId &&
@@ -1736,6 +1776,7 @@ export default function ExternalMaintenanceTab({
                 </p>
               ) : null}
               <RepairStockSummary record={details} />
+              <MaintenanceFinancialPanel id={details.id} status={details.status} record={details} onChanged={() => { void refresh(); }} />
               <p className="rounded-xl bg-muted p-4 text-xl font-extrabold">
                 {text("الإجمالي: ", "Total: ")}
                 <bdi
@@ -1854,6 +1895,7 @@ export default function ExternalMaintenanceTab({
               setPaymentMethod("cash");
               setExistingDebtId("");
               setExistingDebtSelectionValid(true);
+              setPartialDelivery(false); setDeliveryCash(""); setDeliveryCard(""); setDeliveryCardReference(""); setDeliveryAllocationRequestId(crypto.randomUUID());
               setTarget({ kind: "deliver", record });
             }}
             className="min-h-11 rounded-xl"

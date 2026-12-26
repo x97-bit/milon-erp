@@ -77,7 +77,7 @@ vi.mock("./middleware/auditTrail", () => ({
   auditSaleItemDelete: (opts: any) => opts.next(),
 }));
 vi.mock("./auth", () => ({ logAuditEvent: vi.fn() }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: vi.fn(), addJournalEntry: vi.fn(), requireCashTransaction: vi.fn(),
   assertSalesTillOpen: vi.fn(), describeSalesTill: vi.fn(), getLiveTillBalance: vi.fn(),
 }));
@@ -100,8 +100,8 @@ const consistent = () => ({
   supplierPayments: [{ id: "pay-1", supplierId: "sup-1" }],
   inventory: [{ id: "inv-1", purchaseId: "pur-1", supplierId: "sup-1" }],
   sales: [{ id: "sale-1" }],
-  saleItems: [{ id: "item-1", saleId: "sale-1", inventoryId: "inv-1" }],
-  returns: [{ id: "ret-1", saleId: "sale-1", saleItemId: "item-1" }],
+  saleItems: [{ id: "item-1", saleId: "sale-1", inventoryId: "inv-1", quantity: 2, returnedQuantity: 1, priceDinar: 1000, priceUSD: 0 }],
+  returns: [{ id: "ret-1", saleId: "sale-1", saleItemId: "item-1", quantity: 1, refundAmountDinar: 1000, refundAmountUSD: 0, status: "completed" }],
   exchanges: [{ id: "ex-1", saleId: "sale-1", originalItemId: "item-1", newItemId: null }],
 });
 
@@ -109,6 +109,16 @@ describe("TEN-02: backup import validates relationships before writing", () => {
   it("imports a consistent file", async () => {
     await expect(importer().import({ data: consistent(), clearExisting: false } as any)).resolves.toMatchObject({ success: true });
     expect(h.inserted.length).toBe(8);
+    expect(h.inserted.find(row => row.table === "saleItems")?.values).toMatchObject({ storeId: "store-a", quantity: 2, returnedQuantity: 1, priceDinar: 1000 });
+    expect(h.inserted.find(row => row.table === "returns")?.values).toMatchObject({ storeId: "store-a", quantity: 1, refundAmountDinar: 1000, status: "completed" });
+  });
+
+  it("rejects a return whose imported line omits its returned counter, without any writes", async () => {
+    const data: any = consistent();
+    delete data.saleItems[0].returnedQuantity;
+    await expect(importer().import({ data, clearExisting: false } as any)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("saleItems.returnedQuantity/evidence") });
+    expect(h.inserted).toHaveLength(0);
+    expect(h.deleted).toHaveLength(0);
   });
 
   it("rejects a sale item that points at a sale which is not in the file or the caller's store, and writes nothing", async () => {
@@ -178,14 +188,16 @@ describe("TEN-02: product turnover report joins sales inside the same store", ()
     const queries = h.execute.mock.calls.map(([query]) => new MySqlDialect().sqlToQuery(query as any));
     for (const { sql, params } of queries) {
       const text = sql.replace(/\s+/g, " ");
-      expect(text).toContain("JOIN sales s ON s.id = si.sale_id AND s.store_id = si.store_id");
+      expect(text).toContain("si.sale_id = s.id AND si.store_id = s.store_id");
+      expect(text).toContain("a.allocatedRevenueDinar AS revenueDinar");
+      expect(text).toContain(") a WHERE a.productType = ?");
       expect(text).toContain("WHERE s.store_id = ? AND s.status = 'posted'");
       expect(text).toContain("UNION ALL");
       expect(text).toContain("JOIN sale_items si ON si.id = r.saleItemId AND si.sale_id = r.saleId AND si.store_id = r.store_id");
       expect(text).toContain("JOIN sales s ON s.id = r.saleId AND s.store_id = r.store_id");
       expect(text).toContain("WHERE r.store_id = ? AND r.status = 'completed' AND s.status = 'posted'");
       expect(params).toEqual([
-        "store-a", "phone", "2026-09-01", "2026-09-30",
+        "store-a", "store-a", "2026-09-01", "2026-09-30", "phone",
         "store-a", "phone", "2026-09-01", "2026-09-30",
         ...(text.includes(" LIMIT ?") ? [5] : []),
       ]);

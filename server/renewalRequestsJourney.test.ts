@@ -1,3 +1,4 @@
+import "./v4sessionTestAdapter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { journeySeedRows, JOURNEY_NOW, journeyKeys as keys, journeyFilter as filter, journeyUserContext, journeyAgentToken, journeyAgentContext } from "./fixtures/renewalRequestJourneySeeds";

@@ -37,6 +37,7 @@ export function assertMaintenanceTransition(type: MaintenanceType, fromStatus: s
 }
 
 type MaintenanceEventInput = {
+  id?: string;
   storeId: string;
   maintenanceType: MaintenanceType;
   maintenanceId: string;
@@ -51,7 +52,7 @@ type MaintenanceEventInput = {
 
 export async function appendMaintenanceEvent(executor: any, input: MaintenanceEventInput) {
   await executor.insert(schema.maintenanceEvents).values({
-    id: nanoid(),
+    id: input.id ?? nanoid(),
     storeId: input.storeId,
     maintenanceType: input.maintenanceType,
     maintenanceId: input.maintenanceId,

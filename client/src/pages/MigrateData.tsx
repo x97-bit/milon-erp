@@ -102,6 +102,7 @@ export default function MigrateData() {
     migrationStarted.current = true;
     setMigrating(true);
     let hadErrors = false;
+    const migratedInventory = new Map<string, string>();
 
     // Migrate suppliers first
     if (localData.suppliers.length > 0) {
@@ -131,7 +132,7 @@ export default function MigrateData() {
       setMigrationStatus(prev => ({ ...prev, inventory: "migrating" }));
       try {
         for (const item of localData.inventory) {
-          await createInventoryMutation.mutateAsync({
+          const created = await createInventoryMutation.mutateAsync({
             name: item.model || "Phone",
             productType: "phone",
             model: item.model,
@@ -142,6 +143,7 @@ export default function MigrateData() {
             purchasePriceUSD: item.purchasePriceUSD || 0,
             notes: item.notes,
           });
+          if (created?.id && item.imei) migratedInventory.set(item.imei, created.id);
         }
         setMigrationStatus(prev => ({ ...prev, inventory: "done" }));
       } catch (error) {
@@ -157,27 +159,45 @@ export default function MigrateData() {
     if (localData.sales.length > 0) {
       setMigrationStatus(prev => ({ ...prev, sales: "migrating" }));
       try {
+        // Persist the operation identity BEFORE sending, not after a response.
+        // Do not overwrite a source snapshot changed by another tab meanwhile.
+        const current = JSON.parse(localStorage.getItem("milon-sales") || "[]");
+        if (JSON.stringify(current) !== JSON.stringify(localData.sales)) throw new Error("Sales source changed; rescan before transferring");
+        for (const sale of localData.sales) sale.requestId ||= crypto.randomUUID();
+        localStorage.setItem("milon-sales", JSON.stringify(localData.sales));
         for (const sale of localData.sales) {
+          const scope = `${sessionStorage.getItem("currentStoreId") || ""}:${userId}`;
+          if (sale.xmMigration) {
+            if (sale.xmMigration.scope !== scope) throw new Error("Saved sale belongs to another signed-in scope; manual review required");
+            const receipt = await utils.client.sales.receiptStatus.query(sale.xmMigration.payload);
+            if (receipt.state === "committed") continue;
+            // A known saved payload keeps its exact identity, even if stock changed.
+            await createSaleMutation.mutateAsync(sale.xmMigration.payload);
+            continue;
+          }
           // Handle both single-item and multi-item sales
-          const items = sale.items && sale.items.length > 0
-            ? sale.items.map((item: any) => ({
+          const sourceItems = sale.items && sale.items.length > 0 ? sale.items : [{ model: sale.item || "", color: sale.color || "", imei: sale.imei || "", storage: "", priceDinar: sale.priceDinar || 0, priceUSD: sale.priceUSD || 0 }];
+          const items = await Promise.all(sourceItems.map(async (item: any) => {
+            const inventoryId = item.inventoryId || migratedInventory.get(item.imei) || (item.imei ? (await utils.client.inventory.findAvailableExact.query({ code: item.imei }))?.id : undefined);
+            if (!inventoryId) throw new Error("Sale item has no matching available inventory; manual review required");
+            return {
+                inventoryId,
+                productType: item.productType || "phone",
+                name: item.name || item.model || "Phone",
+                quantity: item.quantity || 1,
                 model: item.model,
                 color: item.color,
                 imei: item.imei,
                 storage: item.storage,
                 priceDinar: item.priceDinar || 0,
                 priceUSD: item.priceUSD || 0,
-              }))
-            : [{
-                model: sale.item || "",
-                color: sale.color || "",
-                imei: sale.imei || "",
-                storage: "",
-                priceDinar: sale.priceDinar || 0,
-                priceUSD: sale.priceUSD || 0,
-              }];
+              };
+          }));
 
-          await createSaleMutation.mutateAsync({
+          const payload = {
+            requestId: sale.requestId,
+            ...(sale.customerProfileId ? { customerProfileId: sale.customerProfileId } : {}),
+            ...(sale.guest !== undefined ? { guest: sale.guest } : {}),
             sellerName: sale.sellerName,
             customerName: sale.customerName,
             customerPhone: sale.customerPhone,
@@ -185,7 +205,10 @@ export default function MigrateData() {
             warrantyPeriod: sale.warrantyPeriod || "20days",
             warrantyNotes: sale.warrantyNotes,
             items,
-          });
+          };
+          sale.xmMigration = { scope, payload };
+          localStorage.setItem("milon-sales", JSON.stringify(localData.sales));
+          await createSaleMutation.mutateAsync(payload);
         }
         setMigrationStatus(prev => ({ ...prev, sales: "done" }));
       } catch (error) {

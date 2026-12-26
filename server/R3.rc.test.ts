@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 
 const state = vi.hoisted(() => ({
@@ -9,28 +9,17 @@ const state = vi.hoisted(() => ({
   notificationRows: null as null | Record<string, Record<string, unknown>[]>,
   predicates: [] as { table: string; condition: any }[],
   tx: {} as any,
+  schema: {} as Record<string, any>,
+  stockRows: {} as Record<string, any[]>,
 }));
 
-vi.mock("./db", () => {
-  const table = (name: string, columns: string[]) => Object.fromEntries([
-    ["tableName", name], ...columns.map(column => [column, `${name}.${column}`]),
-  ]);
+vi.mock("./db", async () => {
+  state.schema = { ...await import("../drizzle/schema"), ...await import("../drizzle/rem24inventory") };
   return {
     db: { select: state.select, insert: state.insert, update: state.update, transaction: state.transaction },
     queryCache: { get: vi.fn(async () => undefined), set: vi.fn() },
     CACHE_TTL: { SUBSCRIPTION: 60_000 },
-    schema: {
-      sales: table("sales", ["id", "storeId", "status", "invoiceNumber"]),
-      saleItems: table("saleItems", ["id", "storeId", "saleId"]),
-      inventory: table("inventory", ["id", "storeId", "status", "quantity"]),
-      inventoryMovements: table("inventoryMovements", ["id"]),
-      installments: table("installments", ["id", "storeId", "status", "nextPaymentDate", "remainingAmount", "createdAt"]),
-      installmentPayments: table("installmentPayments", ["id"]),
-      loyaltySettings: table("loyaltySettings", ["storeId", "isActive"]),
-      subscriptions: table("subscriptions", ["storeId"]),
-      stores: table("stores", ["id", "name", "isActive"]),
-      storeNotifications: table("storeNotifications", ["id", "storeId", "type", "relatedEntityId", "createdAt"]),
-    },
+    schema: state.schema,
   };
 });
 vi.mock("drizzle-orm", async importOriginal => {
@@ -46,7 +35,7 @@ vi.mock("./customerProfileGate", async importOriginal => ({
   customerDirectoryEnabled: state.workflow,
   customerDirectoryWritesEnabled: state.workflow,
 }));
-vi.mock("./cashRegisterRouter", () => ({
+vi.mock("./financePostingService", () => ({
   addCashTransaction: state.cash, addJournalEntry: state.journal,
   assertSalesTillOpen: vi.fn(), requireCashTransaction: state.cash,
 }));
@@ -86,7 +75,9 @@ function matches(condition: any, row: Record<string, unknown>): boolean {
   if (!condition) return true;
   if (condition.op === "and") return condition.args.every((part: any) => matches(part, row));
   const [column, value] = condition.args;
-  const current = row[String(column).split(".").at(-1)!] as any;
+  const key = Object.entries(column.table).find(([, field]) => field === column)?.[0];
+  if (!key) throw new Error("Predicate requires real Drizzle column metadata");
+  const current = row[key] as any;
   if (condition.op === "eq") return current === value;
   if (current == null) return false;
   if (condition.op === "gt") return Number(current) > Number(value);
@@ -100,11 +91,16 @@ function selectChain(): any {
   let table = "";
   let condition: any;
   const chain: any = {};
-  chain.from = (source: any) => { table = source.tableName; return chain; };
+  chain.from = (source: any) => {
+    const key = Object.entries(state.schema).find(([, candidate]) => candidate === source)?.[0];
+    if (!key) throw new Error("Unknown Drizzle table in fixture");
+    table = key; return chain;
+  };
   chain.where = (predicate: any) => { condition = predicate; state.predicates.push({ table, condition }); return chain; };
   for (const method of ["limit", "for", "orderBy", "offset"]) chain[method] = () => chain;
   chain.then = (resolve: any, reject: any) => Promise.resolve(state.notificationRows
     ? (state.notificationRows[table] || []).filter(row => matches(condition, row))
+    : table in state.stockRows ? state.stockRows[table].filter(row => matches(condition, row))
     : state.queue.shift() || []).then(resolve, reject);
   return chain;
 }
@@ -114,14 +110,20 @@ beforeEach(() => {
   state.queue.length = 0;
   state.predicates.length = 0;
   state.notificationRows = null;
+  state.stockRows = { inventoryMovements: [], rem24InventoryLedger: [] };
   state.workflow.mockReturnValue(false);
   state.enabled.mockImplementation(async (_store, type) => type === "installment_overdue");
   state.tx = { select: state.select, insert: state.insert, update: state.update };
   state.transaction.mockImplementation(async callback => callback(state.tx));
   state.select.mockImplementation(selectChain);
-  state.values.mockResolvedValue({ affectedRows: 1 });
-  state.insert.mockReturnValue({ values: state.values });
-  state.set.mockReturnValue({ where: vi.fn(async () => ({ affectedRows: 1 })) });
+  state.values.mockImplementation(async (value: any) => [{ affectedRows: Array.isArray(value) ? value.length : 1 }, []]);
+  state.insert.mockImplementation((table: any) => ({ values: async (value: any) => {
+    const key = Object.entries(state.schema).find(([, candidate]) => candidate === table)?.[0];
+    const result = await state.values(value);
+    if (key && key in state.stockRows) state.stockRows[key].push(...structuredClone(Array.isArray(value) ? value : [value]));
+    return result;
+  } }));
+  state.set.mockReturnValue({ where: vi.fn(async () => [{ affectedRows: 1 }, []]) });
   state.update.mockReturnValue({ set: state.set });
   state.cash.mockResolvedValue({ id: "cash-a" });
   state.journal.mockResolvedValue({ id: "journal-a" });
@@ -175,7 +177,10 @@ describe("R3 full installment down payments", () => {
   });
 
   it("keeps a full cash sale valid without creating an installment plan", async () => {
-    state.queue.push([inventory], []);
+    // The complete schema enables the real operational-attribution lookup.
+    // This owner is present but is not linked to an HR employee.
+    // Inventory validation and issueSaleStock's locking refresh see the same row.
+    state.queue.push([{ employeeId: null }], [inventory], [inventory], []);
     await expect(salesRouter.createCaller(context).create({ ...sale, saleType: "cash", installmentMonths: undefined, installmentDownPayment: undefined }))
       .resolves.toMatchObject({ totalPriceDinar: 100_000 });
     expect(state.values.mock.calls.some(([row]) => row.numberOfMonths !== undefined)).toBe(false);
@@ -183,7 +188,8 @@ describe("R3 full installment down payments", () => {
   });
 
   it.each([0, 99_999])("keeps valid POS financing of down=%s store-scoped and transactional", async downPayment => {
-    state.queue.push([inventory], []);
+    // Inventory validation and issueSaleStock's locking refresh see the same row.
+    state.queue.push([{ employeeId: null }], [inventory], [inventory], []);
     await expect(salesRouter.createCaller(context).create({ ...sale, installmentDownPayment: downPayment }))
       .resolves.toMatchObject({ totalPriceDinar: 100_000 });
     expect(state.transaction).toHaveBeenCalledTimes(1);
@@ -226,6 +232,12 @@ function notificationData(rows: Record<string, unknown>[]) {
 const due = { id: "due-a", storeId: "store-a", status: "active", nextPaymentDate: "2020-01-01", remainingAmount: "1", customerName: "عميل", currency: "IQD" };
 
 describe("R3 overdue notifications", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-23T22:00:00Z")); // December 24 in Baghdad, December 23 UTC.
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("ignores settled legacy active plans, preserves tenant/date/status filters, and notifies genuine balances in either currency", async () => {
     notificationData([
       { ...due, id: "zero", remainingAmount: "0" }, { ...due, id: "zero-usd", remainingAmount: "0.00", currency: "USD" },
@@ -237,15 +249,33 @@ describe("R3 overdue notifications", () => {
     ]);
     const res = await runNotificationCheck();
     expect(state.notify.mock.calls.map(([notification]) => notification.relatedEntityId)).toEqual(["due-a", "due-usd"]);
-    expect(state.notify).toHaveBeenCalledWith(expect.objectContaining({ storeId: "store-a", relatedEntityId: "due-usd", message: expect.stringContaining("0.01 USD") }));
+    expect(state.notify).toHaveBeenCalledWith(expect.objectContaining({ storeId: "store-a", relatedEntityId: "due-usd", message: expect.stringContaining("0.01 USD") }), state.tx);
+    expect(state.transaction).toHaveBeenCalledTimes(1);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, notificationsGenerated: 2 }));
   });
 
   it("does not duplicate an already-notified genuine overdue balance", async () => {
     notificationData([due]);
-    state.notificationRows!.storeNotifications = [{ id: "notification-a", storeId: "store-a", type: "installment_overdue", relatedEntityId: due.id, createdAt: new Date("9999-01-01") }];
-    await runNotificationCheck();
+    state.notificationRows!.storeNotifications = [{ id: "notification-a", storeId: "store-a", type: "installment_overdue", relatedEntityId: due.id, createdAt: new Date("2026-12-23T21:00:00Z") }];
+    const res = await runNotificationCheck();
     expect(state.notify).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, notificationsGenerated: 0 }));
+  });
+
+  it.each([
+    ["previous business day", { createdAt: new Date("2026-12-23T20:59:59.999Z") }],
+    ["next business day", { createdAt: new Date("2026-12-24T21:00:00Z") }],
+    ["far future", { createdAt: new Date("9999-01-01T00:00:00Z") }],
+    ["other store", { storeId: "store-b" }],
+    ["other installment", { relatedEntityId: "other-plan" }],
+    ["other notification type", { type: "debt_overdue" }],
+  ])("does not let a %s notification suppress a valid current-day installment alert", async (_label, overrides) => {
+    notificationData([due]);
+    state.notificationRows!.storeNotifications = [{ id: "unrelated-notification", storeId: "store-a", type: "installment_overdue", relatedEntityId: due.id, createdAt: new Date(), ...overrides }];
+    const res = await runNotificationCheck();
+    expect(state.notify).toHaveBeenCalledTimes(1);
+    expect(state.notify).toHaveBeenCalledWith(expect.objectContaining({ storeId: "store-a", relatedEntityId: due.id, message: expect.stringContaining("1 IQD") }), state.tx);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, notificationsGenerated: 1 }));
   });
 
   it("respects disabled installment notifications", async () => {

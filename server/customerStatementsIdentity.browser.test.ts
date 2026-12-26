@@ -3,6 +3,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { v4statementFixture } from "./v4statementFixtures";
 
 const state = vi.hoisted(() => ({
   language: "en", rows: [] as any[], ledger: {} as any,
@@ -40,7 +41,7 @@ function row(key: string, overrides: any = {}) {
   };
 }
 function ledger(key: string, description: string) {
-  return query({ statementKey: key, entries: [{ id: "entry", type: "purchase", description, currency: "IQD", date: "2026-12-01", debit: 50, credit: 0, runningBalance: 50 }] });
+  return query(v4statementFixture({ statementKey: key, entries: [{ id: "entry", type: "purchase", description, currency: "IQD", date: "2026-12-01", debit: 50, credit: 0, runningBalance: 50 }] }));
 }
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -78,10 +79,10 @@ describe("customer statement page identity", () => {
     expect(container.textContent).toContain("FULL-CODE-A"); expect(container.textContent).toContain("FULL-CODE-B");
     expect(container.textContent).toContain("Grouped by historical name — not an identified person");
     await select("FULL-CODE-A");
-    expect(state.inputs.at(-1)?.input).toEqual({ customerProfileId: "A", dateFrom: undefined, dateTo: undefined });
+    expect(state.inputs.at(-1)?.input).toEqual({ customerProfileId: "A", dateFrom: undefined, dateTo: undefined, page: 0 });
     expect(container.textContent).toContain("A-ONLY-EVIDENCE");
     await select("FULL-CODE-B");
-    expect(state.inputs.at(-1)?.input).toEqual({ customerProfileId: "B", dateFrom: undefined, dateTo: undefined });
+    expect(state.inputs.at(-1)?.input).toEqual({ customerProfileId: "B", dateFrom: undefined, dateTo: undefined, page: 0 });
     expect(rows.map(b => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
     // Even if a consumer supplies stale success data, another identity cannot render/export it.
     expect(container.textContent).not.toContain("A-ONLY-EVIDENCE");
@@ -96,10 +97,10 @@ describe("customer statement page identity", () => {
     await render(); await select("FULL-CODE-A");
     await type(container.querySelector<HTMLInputElement>('input[aria-label="From date"]')!, "2026-12-01");
     await type(container.querySelector<HTMLInputElement>('input[aria-label="To date"]')!, "2026-12-02");
-    expect(state.inputs.at(-1)?.input).toEqual({ customerProfileId: "A", dateFrom: "2026-12-01", dateTo: "2026-12-02" });
+    expect(state.inputs.at(-1)?.input).toEqual({ customerProfileId: "A", dateFrom: "2026-12-01", dateTo: "2026-12-02", page: 0 });
     state.ledger = ledger(`legacy:${name}`, "LEGACY-EVIDENCE");
     await select("Grouped by historical name");
-    expect(state.inputs.at(-1)?.input).toEqual({ customerName: name, dateFrom: "2026-12-01", dateTo: "2026-12-02" });
+    expect(state.inputs.at(-1)?.input).toEqual({ customerName: name, dateFrom: "2026-12-01", dateTo: "2026-12-02", page: 0 });
     expect(container.textContent).toContain("LEGACY-EVIDENCE");
     expect(container.textContent).not.toContain("A-ONLY-EVIDENCE");
   });
@@ -122,9 +123,9 @@ describe("customer statement page identity", () => {
 
   it("still supports an OFF legacy directory without metadata", async () => {
     state.rows = [{ name, invoices: 1, units: 1, salesTotal: { IQD: 10, USD: 0 }, openDebt: { IQD: 0, USD: 0 }, openInstallments: { IQD: 0, USD: 0 } }];
-    state.ledger = query({ entries: [] });
+    state.ledger = query(v4statementFixture({ entries: [] }));
     await render(); await select(name);
-    expect(state.inputs.at(-1)?.input).toEqual({ customerName: name, dateFrom: undefined, dateTo: undefined });
+    expect(state.inputs.at(-1)?.input).toEqual({ customerName: name, dateFrom: undefined, dateTo: undefined, page: 0 });
     expect([...container.querySelectorAll<HTMLButtonElement>("button")].filter(b => /PDF|CSV/.test(b.textContent || "")).every(b => !b.disabled)).toBe(true);
   });
 });

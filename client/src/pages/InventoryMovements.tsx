@@ -1,8 +1,11 @@
+import { toast } from "sonner";
+import { usePermissions } from "@/hooks/usePermissions";
+import { businessDate } from "@shared/businessDate";
 /**
  * Inventory Movements Log - Track all inventory in/out movements
  */
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { OperationalQueryState } from "@/components/OperationalQueryState";
 import {
   CounterPage,
@@ -55,6 +58,8 @@ const MOVEMENT_TYPE_LABELS: Record<
       "milon-v8-status--neutral border-[var(--milon-line)] bg-[var(--milon-hover)] text-[var(--milon-ink)]",
     icon: RefreshCw,
   },
+  stock_count: {label:"جرد",color:"milon-v8-status--neutral",icon:RefreshCw},
+  status_event: {label:"حدث موقع — أثر ملكية صفر",color:"milon-v8-status--neutral",icon:RefreshCw},
   maintenance_in: {
     label: "دخول صيانة",
     color:
@@ -71,6 +76,16 @@ const MOVEMENT_TYPE_LABELS: Record<
 
 export default function InventoryMovements() {
   const { text } = useWorkspaceLanguage();
+  const {permissions, isAdmin} = usePermissions();
+  const [writeOffId,setWriteOffId] = useState("");
+  const [writeOffReason,setWriteOffReason] = useState("");
+  const [writeOffKind,setWriteOffKind] = useState<"loss"|"permanent_damage">("loss");
+  const [writeOffConfirmed,setWriteOffConfirmed] = useState(false);
+  const writeOffKey = useRef<string>("");
+  const writeOff = trpc.inventory.writeOff.useMutation({onSuccess:()=>{toast.success(text("تم الشطب المخزني؛ المعالجة المحاسبية بانتظار مراجعة مستقلة", "Stock written off; accounting treatment awaits separate review"));setWriteOffId("");setWriteOffReason("");setWriteOffConfirmed(false);void retryMovements();},onError:e=>toast.error(e.message)});
+
+  const [ledgerIdentity,setLedgerIdentity] = useState("");
+  const ledgerQuery = trpc.inventoryMovements.ledger.useQuery({inventoryIdentity:ledgerIdentity,limit:100},{enabled:ledgerIdentity.trim().length>0});
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -136,6 +151,49 @@ export default function InventoryMovements() {
             </Button>
           }
         />
+
+        <CounterPanel title={text("حدود سجل الحركات", "Movement history limits")}>
+          <p>{text("هذا سجل نشاط، وليس افتتاحاً معتمداً لإعادة بناء التاريخ. الخروج يحفظ كمية موجبة ويستنتج الأثر السالب من النوع؛ أحداث الحالة كمية صفر. دفتر القيمة الجديد يبدأ من الحركات الموثقة فقط ولا يختلق افتتاحاً للبيانات القديمة.", "This is an activity log, not an approved historical opening. Outgoing rows use a positive quantity with a negative type effect; status events have zero quantity. The new valuation ledger contains documented postings only and does not invent legacy openings.")}</p>
+        </CounterPanel>
+        <CounterPanel title={text("دفتر الكمية والقيمة الموثق — IQD", "Documented quantity and valuation ledger — IQD")}>
+          <Input aria-label={text("هوية دفتر المخزون", "Inventory ledger identity")} placeholder="inventory:ID / legacy_accessory:ID" value={ledgerIdentity} onChange={e=>setLedgerIdentity(e.target.value.trim())}/>
+          {ledgerIdentity && <p>{text("افتتاح التاريخ القديم غير معتمد؛ لا تجمع هذا السجل كتاريخ كامل قبل المصالحة.", "Legacy opening is not approved; do not treat these entries as complete historical balances before reconciliation.")}</p>}
+          {ledgerIdentity && ledgerQuery.isError ? <Button variant="outline" onClick={()=>void ledgerQuery.refetch()}>{text("تعذر تحميل الدفتر؛ إعادة المحاولة", "Ledger unavailable; retry")}</Button> : ledgerIdentity && ledgerQuery.isFetching ? <p>{text("جار تحميل الدفتر", "Loading ledger")}</p> : ledgerIdentity && <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>{text("تاريخ", "Date")}</th><th>{text("ترحيل / مصدر", "Posting / source")}</th><th>{text("أثر الكمية", "Quantity delta")}</th><th>{text("قبل ← بعد", "Before → after")}</th><th>{text("لقطة الكلفة IQD", "Unit cost IQD")}</th><th>{text("أثر القيمة IQD", "Value delta IQD")}</th></tr></thead><tbody>{ledgerQuery.data?.entries.map(entry=><tr key={entry.id}><td>{entry.businessDate}</td><td>{entry.postingId}<br/>{entry.sourceType}: {entry.sourceDocument}</td><td>{entry.signedDelta}</td><td>{entry.quantityBefore} → {entry.quantityAfter}</td><td>{entry.unitCostDinar}</td><td>{entry.valuationDeltaDinar}</td></tr>)}</tbody></table>{ledgerQuery.data?.entries.length===0&&<p>{text("لا توجد ترحيلات موثقة لهذه الهوية؛ ليس إثباتاً لرصيد صفري", "No documented postings for this identity; this does not prove zero stock")}</p>}</div>}
+        </CounterPanel>
+        {isAdmin && permissions.inventoryManage && <CounterPanel title={text("شطب نهائي لجهاز — اعتماد المالك", "Permanent device write-off — owner approval")}>
+          <p>{text("للفقد أو التلف النهائي فقط، لا للتلف القابل للصيانة. أدخل معرف صف الجهاز نفسه؛ يحفظ الشراء والهوية والحركة والكلفة، دون إنشاء قيد أو قاصة تلقائياً.", "Only for loss or permanent damage, not repairable damage. Enter the exact inventory row ID. Purchase, identity, movement and cost remain preserved; no automatic journal or cash entry is created.")}</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Input aria-label={text("معرف صف الجهاز", "Device inventory row ID")} value={writeOffId} onChange={e=>{setWriteOffId(e.target.value);writeOffKey.current=crypto.randomUUID();}}/>
+            <Input aria-label={text("سبب الشطب", "Write-off reason")} value={writeOffReason} onChange={e=>{setWriteOffReason(e.target.value);writeOffKey.current=crypto.randomUUID();}}/>
+            <Select value={writeOffKind} onValueChange={value=>{setWriteOffKind(value as "loss"|"permanent_damage");writeOffKey.current=crypto.randomUUID();}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="loss">{text("فقد", "Loss")}</SelectItem><SelectItem value="permanent_damage">{text("تلف نهائي", "Permanent damage")}</SelectItem></SelectContent></Select>
+            <label><input type="checkbox" checked={writeOffConfirmed} onChange={e=>setWriteOffConfirmed(e.target.checked)}/>{text("أؤكد أن التصرف نهائي والمعالجة المحاسبية تحتاج مراجعة", "I confirm this is permanent and accounting treatment needs review")}</label>
+          </div>
+          <Button className="mt-3" disabled={writeOff.isPending||!writeOffConfirmed||!writeOffId.trim()||writeOffReason.trim().length<5} onClick={()=>{if(!writeOffKey.current)writeOffKey.current=crypto.randomUUID();writeOff.mutate({id:writeOffId.trim(),reason:writeOffReason,kind:writeOffKind,businessDate:businessDate(),confirmPermanent:true,financialTreatment:"stock_only_pending_accounting_review",requestId:writeOffKey.current});}}>{text("اعتماد شطب مخزني واحد", "Approve one stock write-off")}</Button>
+          {writeOff.isSuccess && writeOff.data?.success && writeOff.variables &&
+            writeOff.data.itemId === writeOff.variables.id && writeOff.data.movementId &&
+            writeOff.data.financialTreatment === 'stock_only_pending_accounting_review' &&
+            <div className="mt-3" role="status">
+              <p>{text("مرجع آخر حركة شطب مؤكدة", "Last confirmed write-off movement")}: <bdi>{writeOff.data.movementId}</bdi></p>
+              <Button type="button" variant="outline" onClick={()=>{
+                const record=writeOff.data, input=writeOff.variables;
+                if (!record || !input || record.itemId!==input.id || !record.movementId) return;
+                const frame=document.createElement('iframe');
+                frame.title='محضر الشطب المخزني';frame.style.cssText='position:fixed;width:1px;height:1px;left:-10px;bottom:0;border:0';
+                document.body.appendChild(frame);
+                try {
+                  const w=frame.contentWindow, d=frame.contentDocument;
+                  if(!w || !d) throw new Error('print');
+                  d.documentElement.dir='rtl';d.documentElement.lang='ar';d.title=frame.title;
+                  d.body.style.cssText='font:16px/2 sans-serif;margin:20mm;color:#111;overflow-wrap:anywhere';
+                  const heading=d.createElement('h1');heading.textContent='X-MILON · محضر شطب مخزني';d.body.append(heading);
+                  const lines=[['الحركة',record.movementId],['معرّف الجهاز',record.itemId],['التاريخ',input.businessDate],['النوع',input.kind==='loss'?'فقد':'تلف نهائي'],['السبب',input.reason],['الكمية','جهاز واحد'],['الحالة','بانتظار مراجعة محاسبية مستقلة. ليس سند صرف أو قيداً مالياً.']];
+                  for(const [label,value] of lines){ const row=d.createElement('p'),bdi=d.createElement('bdi');bdi.textContent=String(value);row.append(label+' : ',bdi);d.body.append(row); }
+                  w.addEventListener('afterprint',()=>frame.remove(),{once:true});
+                  w.focus();w.print();window.setTimeout(()=>frame.remove(),120000);
+                } catch {frame.remove();toast.error(text('تعذّر فتح الطباعة. لم تتغير الحركة.','Print unavailable. The movement is unchanged.'));}
+              }}>{text('طباعة محضر الشطب','Print write-off record')}</Button>
+            </div>}
+        </CounterPanel>}
 
         {statsError ? (
           <div className="[&_[data-operational-query-state]]:rounded-[12px] [&_[data-operational-query-state]]:border-[var(--counter-line)] [&_[data-operational-query-state]]:bg-[var(--counter-panel)]">

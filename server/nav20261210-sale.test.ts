@@ -134,7 +134,12 @@ describe("SALE-10: pending return is not dismissible or repeatable", () => {
     await type("#sale-refund-iqd", "1000"); await click(button("Confirm return")); expect(state.returnMutation).not.toHaveBeenCalled();
     await type("#sale-refund-iqd", "0"); await click(button("Confirm return"));
     expect(state.returnMutation).toHaveBeenCalledTimes(1);
-    expect(state.returnMutation).toHaveBeenCalledWith({ saleId: sale.id, saleItemId: item.id, returnDate: businessDate(), reason: "Synthetic reason", refundAmountDinar: 0, refundAmountUSD: 0, quantity: 1, notes: "", status: "completed" });
+    expect(state.returnMutation).toHaveBeenCalledWith({ saleId: sale.id, saleItemId: item.id, returnDate: businessDate(), reason: "Synthetic reason", refundAmountDinar: 0, refundAmountUSD: 0, quantity: 1, notes: "", status: "completed", requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i) });
+    const firstRequest = state.returnMutation.mock.calls[0][0];
+    await act(async () => state.returnOptions.onError({ message: "Synthetic confirmed refusal" }));
+    await click(button("Confirm return"));
+    expect(state.returnMutation).toHaveBeenCalledTimes(2);
+    expect(state.returnMutation.mock.calls[1][0]).toEqual(firstRequest);
   });
   it("double submit records once; Escape/X/outside do not dismiss pending, and rejection preserves reason", async () => {
     const close = vi.fn(); const props = { isOpen: true, sale, item, itemIndex: 0, onClose: close }; await render(ReturnExchangeModal, props); await type("#sale-return-reason", "Synthetic reason");

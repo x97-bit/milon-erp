@@ -1,6 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { db, schema } from "./db";
+import { assertNoActiveFreight } from "./v2freightGuard";
+import { lockStoreFinance } from "./storeFinanceLock";
+import { v2Enabled } from "./v2Gate";
 import { PURCHASE_INT_MAX, assertPurchaseMoney } from "./purchaseMoney";
 /** Cost fields whose edit would change the cost sales consume (the currency decides what the per-unit price means). */
 export const INVENTORY_COST_FIELDS = ["purchasePriceDinar", "purchasePriceUSD", "purchasePricePerUnit", "purchaseCurrency"] as const;
@@ -38,8 +41,10 @@ export async function writeInventoryEdit(params: { storeId: string; id: string; 
     return;
   }
   const run = async (tx: Executor) => {
+    if (v2Enabled(storeId, "freight")) await lockStoreFinance(storeId, tx as any);
     const [item] = await tx.select().from(schema.inventory).where(where).limit(1).for("update");
     if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "العنصر غير موجود" });
+    await assertNoActiveFreight(tx as any, storeId, { inventoryId: id, purchaseId: item.purchaseId });
     if (item.purchaseId) {
       throw new TRPCError({
         code: "BAD_REQUEST",

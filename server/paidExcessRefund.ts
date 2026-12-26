@@ -1,8 +1,11 @@
+import { TRPCError } from '@trpc/server';
+import { refundAllocations, type RefundAllocations } from '../shared/refundAllocation';
+import type { BankDocumentSelection } from '../shared/v4bankSelection';
 import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { schema } from "./db";
 import { decimalStringToMinor, minorToDecimal, minorToNumber } from "./debtAccountLedger";
-import { addJournalEntry } from "./cashRegisterRouter";
+import { addJournalEntry } from "./financePostingService";
 
 type Executor = any;
 
@@ -10,7 +13,7 @@ type Executor = any;
  * One slice of a refund, attributed to the payment channel the money originally
  * arrived through. `receiptId` is the append-only negative receipt that records it.
  */
-export type RefundPart = { method: string; minor: bigint; receiptId: string };
+export type RefundPart = { method: string; minor: bigint; receiptId: string; bank?: BankDocumentSelection };
 export type PaidExcessRelease = {
   totalMinor: bigint; totalNumber: number; parts: RefundPart[];
   /** Part refunded through the till (cash). */
@@ -42,6 +45,7 @@ export function releasedPaidMinor(oldPaid: unknown, newPaid: number): bigint {
  */
 export async function releasePaidExcess(executor: Executor, params: {
   kind: "debt" | "installment";
+  allocations?: RefundAllocations; strictFunding?: boolean;
   accountId: string;
   oldPaid: unknown;
   newPaid: number;
@@ -50,6 +54,8 @@ export async function releasePaidExcess(executor: Executor, params: {
   description: string;
 }): Promise<PaidExcessRelease> {
   const releasedMinor = releasedPaidMinor(params.oldPaid, params.newPaid);
+  const invalid = (): never => { throw new TRPCError({code:'CONFLICT', message:'حدّد توزيع فائض التحصيل الفعلي بدقة ضمن رصيد كل قناة وحساب'}); };
+  if (params.allocations && (!params.strictFunding || releasedMinor <= 0n)) invalid();
   if (releasedMinor <= 0n) return { totalMinor: 0n, totalNumber: 0, parts: [], cashNumber: 0, nonCash: [] };
   const rows: Array<{ id: string; amount: string; method: string | null; createdAt: Date }> = params.kind === "debt"
     ? await executor.select({ id: schema.debtPayments.id, amount: schema.debtPayments.amount, method: schema.debtPayments.paymentMethod, createdAt: schema.debtPayments.createdAt })
@@ -61,32 +67,56 @@ export async function releasePaidExcess(executor: Executor, params: {
     const method = row.method || "cash";
     netByMethod.set(method, (netByMethod.get(method) ?? 0n) + decimalStringToMinor(row.amount));
   }
-  const positives = rows
-    .filter((row) => decimalStringToMinor(row.amount) > 0n)
-    .sort((a, b) => (b.createdAt?.getTime?.() ?? 0) - (a.createdAt?.getTime?.() ?? 0) || b.id.localeCompare(a.id));
-  const byMethod = new Map<string, bigint>();
-  let remaining = releasedMinor;
-  for (const row of positives) {
-    if (remaining <= 0n) break;
-    const method = row.method || "cash";
-    const available = netByMethod.get(method) ?? 0n;
-    const take = [remaining, available, decimalStringToMinor(row.amount)].reduce((a, b) => (b < a ? b : a));
-    if (take <= 0n) continue;
-    netByMethod.set(method, available - take);
-    byMethod.set(method, (byMethod.get(method) ?? 0n) + take);
-    remaining -= take;
+  const slices: Omit<RefundPart, 'receiptId'>[] = [];
+  if (params.strictFunding) {
+    const balances = [...netByMethod.values()];
+    const received = balances.reduce((a,b)=>a+b,0n);
+    if (balances.some(n=>n<0n || n%100n!==0n) || received!==decimalStringToMinor(params.oldPaid as any) || releasedMinor>received || releasedMinor%100n!==0n) invalid();
+    if (params.allocations) {
+      let total=0n;
+      for (const row of refundAllocations.parse(params.allocations)) {
+        const minor = BigInt(row.amountIQD)*100n;
+        const balance = netByMethod.get(row.method) ?? 0n;
+        if (minor>balance) invalid();
+        netByMethod.set(row.method,balance-minor);
+        slices.push({method:row.method,minor,bank:row.bank});
+        total+=minor;
+      }
+      if (total!==releasedMinor) invalid();
+    } else {
+      // Multiple positive channels permit exactly one distribution only for a full release.
+      if (balances.filter(n=>n>0n).length>1 && releasedMinor!==received) invalid();
+      for (const [method,balance] of netByMethod) if (balance>0n) slices.push({method,minor:balance<releasedMinor?balance:releasedMinor});
+    }
+  } else {
+    const positives = rows
+      .filter((row) => decimalStringToMinor(row.amount) > 0n)
+      .sort((a, b) => (b.createdAt?.getTime?.() ?? 0) - (a.createdAt?.getTime?.() ?? 0) || b.id.localeCompare(a.id));
+    const byMethod = new Map<string, bigint>();
+    let remaining = releasedMinor;
+    for (const row of positives) {
+      if (remaining <= 0n) break;
+      const method = row.method || "cash";
+      const available = netByMethod.get(method) ?? 0n;
+      const take = [remaining, available, decimalStringToMinor(row.amount)].reduce((a, b) => (b < a ? b : a));
+      if (take <= 0n) continue;
+      netByMethod.set(method, available - take);
+      byMethod.set(method, (byMethod.get(method) ?? 0n) + take);
+      remaining -= take;
+    }
+    if (remaining > 0n) byMethod.set("cash", (byMethod.get("cash") ?? 0n) + remaining);
+    for (const [method,minor] of byMethod) slices.push({method,minor});
   }
-  if (remaining > 0n) byMethod.set("cash", (byMethod.get("cash") ?? 0n) + remaining);
   const parts: RefundPart[] = [];
-  for (const [method, minor] of byMethod) {
+  for (const {method,minor,bank} of slices) {
     const receiptId = `${params.kind === "debt" ? "dpay" : "ipay"}-refund-${nanoid(10)}`;
-    const notes = `رد فائض مسدد: ${params.description} — ${params.eventId}`;
+    const notes = `رد فائض مسدد: ${params.description} — ${params.eventId.startsWith("void-") ? "مرجع الإلغاء: " : ""}${params.eventId}`;
     if (params.kind === "debt") {
       await executor.insert(schema.debtPayments).values({ id: receiptId, debtId: params.accountId, amount: minorToDecimal(-minor), paymentDate: params.eventDate, paymentMethod: method, notes });
     } else {
       await executor.insert(schema.installmentPayments).values({ id: receiptId, installmentId: params.accountId, amount: minorToDecimal(-minor), paymentDate: params.eventDate, monthNumber: null, paymentMethod: method, notes });
     }
-    parts.push({ method, minor, receiptId });
+    parts.push({ method, minor, receiptId, ...(bank ? {bank} : {}) });
   }
   const cashMinor = parts.filter((part) => isCashMethod(part.method)).reduce((sum, part) => sum + part.minor, 0n);
   return { totalMinor: releasedMinor, totalNumber: minorToNumber(releasedMinor), parts, cashNumber: minorToNumber(cashMinor), nonCash: parts.filter((part) => !isCashMethod(part.method)) };

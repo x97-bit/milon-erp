@@ -7,6 +7,8 @@ import { encrypt } from "./utils/encryption";
 import { assessCustomerDirectoryBackupShape, assertPortableCustomerDirectoryPayload, CUSTOMER_DIRECTORY_BACKUP_TABLE,
   PORTABLE_CUSTOMER_COLUMNS, readCustomerDirectoryBackupShape, validateCustomerDirectoryRestoreTarget, validateCustomerDirectorySnapshot } from "./backupCustomerDirectory";
 
+import { fullCatalogFixture } from "./backupFullCatalogFixture";
+
 const columns = [
   { tableName: "store_customers", columnName: "id" },
   { tableName: "sales", columnName: "customer_profile_id" },
@@ -100,8 +102,8 @@ describe("customer directory full-backup integrity", () => {
     const original = process.env.JWT_SECRET;
     process.env.JWT_SECRET = "synthetic-directory-backup-key";
     try {
-      const snapshot = data();
-      const envelope = (version: string) => encrypt(JSON.stringify({ metadata: { version, encryption: "aes-256-gcm", tables: 4, totalRows: 5 }, data: snapshot }));
+      const snapshot = fullCatalogFixture(data());
+      const envelope = (version: string) => encrypt(JSON.stringify({ metadata: { version, encryption: "aes-256-gcm", tables: Object.keys(snapshot).length, totalRows: Object.values(snapshot).reduce((n: number, t: any) => n + t.rows.length, 0) }, data: snapshot }));
       expect(validateBackupForRestore(envelope("2.1")).data.store_customers.rows).toEqual(snapshot.store_customers.rows);
       expect(() => validateBackupForRestore(envelope("3.0"))).toThrow(/version/);
       snapshot.debts.rows[0].storeId = "store-b";
