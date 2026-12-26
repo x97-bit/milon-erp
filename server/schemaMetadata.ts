@@ -1,4 +1,10 @@
 /** Read-only metadata dialect identification. Never infer an engine from a failed query. */
+/** information_schema SELECTs without ORDER BY have no row-order contract.
+ * Retain every raw value, duplicate and nested array order; sort only whole rows. */
+export function schemaMetadataRowsSignature(rows: readonly unknown[]): string {
+  return JSON.stringify(rows.map(row => JSON.stringify(row)).sort());
+}
+
 export type SchemaMetadataEngine = {
   kind: "mysql" | "mariadb" | "tidb";
   version: string;

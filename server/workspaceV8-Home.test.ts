@@ -505,6 +505,9 @@ describe("Home v8 scoped UI contracts — DOM unit tests, not browser acceptance
       "quantity:returnQuantity",
       "notes",
       'status:"completed"',
+      // Split refunds preserve their exact capability and non-empty allocation
+      // gates; no unrestricted additional mutation fields are accepted.
+      "...(splitEnabled&&parts.length?{refundAllocations:allocationPayload(parts)}:{})",
       // The optional bank selection is part of the live return contract;
       // retain its capability gate rather than ignoring additional fields.
       "...(bankEnabled&&refundBank?{bank:refundBank}:{})",

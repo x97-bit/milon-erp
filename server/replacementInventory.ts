@@ -14,7 +14,7 @@ export function replacementInventoryConditions(storeId: string) {
       SELECT 1 FROM ${schema.maintenance}
       WHERE ${schema.maintenance.storeId} = ${storeId}
         AND ${schema.maintenance.purchaseId} = ${schema.inventory.purchaseId}
-        AND ${schema.maintenance.status} != 'completed'
+        AND ${schema.maintenance.status} NOT IN ('completed', 'cancelled')
     )`,
   );
 }

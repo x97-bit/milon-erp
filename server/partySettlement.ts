@@ -140,7 +140,10 @@ async function advanceRow(tx: any, storeId: string, partyId: string, advanceId: 
   const [voucher] = await tx.select().from(partyVouchers)
     .where(and(eq(partyVouchers.storeId, storeId),
       eq(partyVouchers.id, row.voucherId))).limit(1).for("update");
-  if (!voucher || voucher.kind !== "advance" || voucher.partyKey !== `party:${partyId}` || voucher.currency !== row.currency ||
+  // Main vouchers retain the original receipt/payment CHECK. The unique advance
+  // link establishes purpose; also read earlier expanded-schema advance records.
+  const cashKind = row.direction === "in" ? "receipt" : "payment";
+  if (!voucher || ![cashKind, "advance"].includes(voucher.kind) || voucher.reversalOf || voucher.partyKey !== `party:${partyId}` || voucher.currency !== row.currency ||
       voucher.direction !== row.direction || ledgerMinor(voucher.amount, row.currency) !== ledgerMinor(row.amount, row.currency))
     return deny("أدلة سند المقدم لا تطابق الرصيد");
   return row;

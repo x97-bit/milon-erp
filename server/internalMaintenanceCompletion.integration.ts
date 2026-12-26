@@ -279,8 +279,46 @@ describe.skipIf(!lab.enabled)("internal-maintenance completion — native isolat
     const after = await own(schema.inventory, p.inventoryId);
     expect(after).toMatchObject({ status: "in_stock", itemStatus: "ready", quantity: before.quantity,
       purchasePriceDinar: before.purchasePriceDinar, totalCostDinar: before.totalCostDinar, maintenanceCostDinar: before.maintenanceCostDinar });
-    expect(await own(schema.maintenance, p.maintenanceId)).toBeUndefined();
+    expect(await own(schema.maintenance, p.maintenanceId)).toMatchObject({
+      status: "cancelled", activePurchaseId: null, inventoryId: p.inventoryId, purchaseId: p.id,
+    });
+    const history = await caller().maintenance.history({ id: p.maintenanceId });
+    expect(history.filter((event: any) => event.eventType === "cancelled")).toEqual([
+      expect.objectContaining({ fromStatus: "in_progress", toStatus: "cancelled",
+        reason: "Synthetic acceptance cancellation", performedByUserId: owner }),
+    ]);
+    expect(history.some((event: any) => event.eventType === "status_changed")).toBe(true);
+    const archive = await db.select().from(schema.trash).where(and(
+      eq(schema.trash.storeId, stores[0]), eq(schema.trash.originalId, p.maintenanceId),
+    ));
+    expect(archive).toHaveLength(1);
+    expect(JSON.parse(archive[0].itemData)).toMatchObject({ id: p.maintenanceId, status: "in_progress", purchaseId: p.id });
+    const cancelledSnapshot = await snapshot();
+    await expect(caller().maintenance.delete({ id: p.maintenanceId, reason: "Synthetic acceptance cancellation" }))
+      .resolves.toMatchObject({ success: true, alreadyCancelled: true });
+    expect(await snapshot()).toEqual(cancelledSnapshot);
+    await rejectedUnchanged(() => complete(p.maintenanceId), "CONFLICT");
     expect((await caller().inventory.listAvailable()).map((row: any) => row.id)).toContain(p.inventoryId);
+    expect((await caller().inventory.list({ search: after.name })).items.map((row: any) => row.id)).toEqual([p.inventoryId]);
+    expect(await caller().inventory.summary({ search: after.name })).toMatchObject({ totalItems: 1, phones: 1 });
+    expect((await caller().inventory.availableByIds({ ids: [p.inventoryId] })).map((row: any) => row.id)).toEqual([p.inventoryId]);
+    const { replacementInventoryConditions } = await import('./replacementInventory');
+    const { getPurchaseInventoryAvailabilityEnrichment } = await import('./purchaseInventoryAvailability');
+    const replacement = () => db.select({id:schema.inventory.id}).from(schema.inventory).where(and(
+      eq(schema.inventory.id, p.inventoryId), replacementInventoryConditions(stores[0]),
+    ));
+    const available = async () => (await getPurchaseInventoryAvailabilityEnrichment(stores[0], [p.id])).get(p.id)?.inventoryAvailability.availableQuantity;
+    expect(await available()).toBe(1);
+    expect(await replacement()).toEqual([{id:p.inventoryId}]);
+    const next = await send(p.id);
+    expect(await available()).toBe(0);
+    expect(await replacement()).toEqual([]);
+    expect(next.maintenanceId).not.toBe(p.maintenanceId);
+    expect(await own(schema.maintenance, p.maintenanceId)).toMatchObject({ status: "cancelled", activePurchaseId: null });
+    expect((await caller().inventory.listAvailable()).map((row: any) => row.id)).not.toContain(p.inventoryId);
+    expect((await caller().inventory.list({ search: after.name })).items).toHaveLength(0);
+    expect(await caller().inventory.summary({ search: after.name })).toMatchObject({ totalItems: 0, phones: 0 });
+    expect(await caller().inventory.availableByIds({ ids: [p.inventoryId] })).toEqual([]);
   });
 
   it("native cancellation never resurrects a previously sold linked device or its purchase", async () => {

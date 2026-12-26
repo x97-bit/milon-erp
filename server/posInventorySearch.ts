@@ -31,7 +31,7 @@ function storeScope(storeId: string) {
     AND (CASE WHEN i.product_type = 'phone' OR COALESCE(i.imei,'') <> '' THEN i.quantity = 1 AND i.reserved_quantity = 0 ELSE TRUE END)
     AND COALESCE(i.item_status,'') NOT IN ('in_maintenance','needs_maintenance')
     AND NOT EXISTS (SELECT 1 FROM maintenance m WHERE m.store_id = i.store_id
-      AND (m.purchase_id = i.purchase_id OR m.inventory_id = i.id) AND m.status != 'completed')`;
+      AND (m.purchase_id = i.purchase_id OR m.inventory_id = i.id) AND m.status NOT IN ('completed', 'cancelled'))`;
 }
 export function normalizePosSearch(value: string): string {
   return value.trim().toLowerCase().replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))

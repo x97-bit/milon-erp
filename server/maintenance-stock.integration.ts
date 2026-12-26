@@ -135,7 +135,7 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
         and(
           eq(schema.inventoryMovements.storeId, storeId),
           eq(schema.inventoryMovements.referenceId, id),
-          eq(schema.inventoryMovements.referenceType, "external_maintenance")
+          inArray(schema.inventoryMovements.referenceType, ["external_maintenance", "maintenance_part_return"])
         )
       );
   const ledgerCounts = async () => ({
@@ -462,9 +462,22 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
     });
     expect(await financialEffects(id)).toEqual({ cash: [], journal: [] });
 
+    const consumedParts = await db.select().from(schema.externalMaintenanceParts)
+      .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, id));
+    expect(consumedParts).toHaveLength(1);
+    const returnedParts = consumedParts.map(part => ({ partId: part.id, quantity: part.quantity,
+      confirmationReference: `LAB-physical-return-${part.id}` }));
+    const beforeCancellation = { stock: await stock(rollbackInventoryId), movements: await movements(id), records: await records() };
+    for (const confirmations of [undefined, [{ ...returnedParts[0], quantity: 2 }],
+      [{ ...returnedParts[0], partId: "LAB-unknown-consumed-part" }], [returnedParts[0], returnedParts[0]]]) {
+      await expect(caller().simpleCancel({ id, reason: "إلغاء صناعي لاختبار استعادة قطعة", returnedParts: confirmations }))
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      expect({ stock: await stock(rollbackInventoryId), movements: await movements(id), records: await records() }).toEqual(beforeCancellation);
+      expect(await financialEffects(id)).toEqual({ cash: [], journal: [] });
+    }
     const cancellations = await Promise.all([
-      caller().simpleCancel({ id, reason: "إلغاء صناعي لاختبار استعادة قطعة" }),
-      caller().simpleCancel({ id, reason: "إلغاء صناعي لاختبار استعادة قطعة" }),
+      caller().simpleCancel({ id, reason: "إلغاء صناعي لاختبار استعادة قطعة", returnedParts }),
+      caller().simpleCancel({ id, reason: "إلغاء صناعي لاختبار استعادة قطعة", returnedParts }),
     ]);
     expect(
       cancellations.filter(result => result.alreadyCancelled === false)
@@ -502,10 +515,11 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
         quantity: 1,
         source: "external_maintenance",
         destination: "inventory",
-        referenceType: "external_maintenance",
+        referenceType: "maintenance_part_return",
         referenceId: id,
         performedByUserId: userId,
         performedByEmployeeId: employeeId,
+        notes: `استرجاع فعلي للقطعة ${consumedParts[0].id} — ${returnedParts[0].confirmationReference}`,
       }),
     ]);
     expect(
@@ -513,7 +527,16 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
         .select()
         .from(schema.externalMaintenanceParts)
         .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, id))
-    ).toHaveLength(0);
+    ).toEqual(consumedParts);
+    expect((await records()).find(record => record.id === id)).toMatchObject({ status: "cancelled", partsCost: 9_000 });
+    const cancellationEvents = await db.select().from(schema.maintenanceEvents).where(and(
+      eq(schema.maintenanceEvents.storeId, storeId), eq(schema.maintenanceEvents.maintenanceId, id),
+      eq(schema.maintenanceEvents.eventType, "simple_cancelled"),
+    ));
+    expect(cancellationEvents).toHaveLength(1);
+    expect(JSON.parse(cancellationEvents[0].metadata!)).toMatchObject({ returnedParts: [
+      { ...returnedParts[0], inventoryId: rollbackInventoryId, unitCostIqd: 9_000 },
+    ], repairRevenueIqd: 0, diagnosticFeeIqd: 0 });
     expect(await financialEffects(id)).toEqual({ cash: [], journal: [] });
   }, 30_000);
 
@@ -752,6 +775,7 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
       caller().simpleCancel({
         id: historicalRepairId,
         reason: "إلغاء صيانة تاريخية لاستعادة الملحق",
+        returnedParts: [{ partId: historicalPartId, quantity: 1, confirmationReference: "LAB-signed-historical-accessory-return" }],
       })
     ).resolves.toMatchObject({ alreadyCancelled: false });
     expect(await stock(accessoryInventoryId)).toMatchObject({
@@ -771,6 +795,8 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
           movementType: "in",
           productType: "accessory",
           quantity: 1,
+          referenceType: "maintenance_part_return",
+          notes: `استرجاع فعلي للقطعة ${historicalPartId} — LAB-signed-historical-accessory-return`,
           performedByUserId: userId,
           performedByEmployeeId: employeeId,
         }),
@@ -780,6 +806,9 @@ integration("simple-maintenance inventory stock on isolated MySQL", () => {
       cash: [],
       journal: [],
     });
+    const historicalParts = await db.select().from(schema.externalMaintenanceParts)
+      .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, historicalRepairId));
+    expect(historicalParts).toEqual([expect.objectContaining({ id: historicalPartId, inventoryId: accessoryInventoryId, quantity: 1, costDinar: 9_000 })]);
     expect(await ledgerCounts()).toEqual(ledgerBefore);
   }, 30_000);
 });

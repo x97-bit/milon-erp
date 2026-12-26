@@ -165,6 +165,20 @@ describe("V4 R0 pure preflight retains fail-closed definitions and scope", () =>
     expect(plan.compatibilityBefore.compatible).toBe(false);
     expect(plan.compatibilityBefore.unknownMetadata).toEqual([]);
   });
+  it("upgrade26 resumes a committed profile column without replaying it or mutating metadata", () => {
+    const found = r0Fixture();
+    found.columns = found.columns.filter(column => column.column !== "customer_profile_id" || column.table === "sales");
+    const additiveIndexes = new Set(["sales_store_profile_date_idx", "ext_maint_store_profile_created_idx", "debts_store_profile_account_idx", "loyalty_store_profile_unique", "points_store_profile_idx"]);
+    found.indexes = found.indexes.filter(index => !additiveIndexes.has(index.index));
+    const before = JSON.stringify(found);
+    const plan = prepareR0SchemaUpgrade(found, {});
+    expect(plan.before.missingColumns).toHaveLength(4);
+    expect(plan.before.missingColumns).not.toContain("sales.customer_profile_id");
+    expect(plan.before.missingIndexes).toHaveLength(5);
+    expect(plan.compatibilityBefore.columnMismatches).toEqual([]);
+    expect(plan.compatibilityBefore.unknownMetadata).toEqual([]);
+    expect(JSON.stringify(found)).toBe(before);
+  });
   it("retained workflow selects its parent without changing runtime settings", () => {
     const found = r0Fixture();
     const guest = fixture([catalog.find(table => table.name === "customer_guest_sales")!]);

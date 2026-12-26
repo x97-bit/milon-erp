@@ -15,7 +15,7 @@ import {
  * Run from source with a clean environment (never source an existing .env):
  * env -i PATH="$PATH" HOME=/home/ubuntu LANG=C.UTF-8 TZ=Asia/Baghdad CI=1 \
  *   NODE_ENV=test PROFILED_SALE_RUN=1 \
- *   PROFILED_SALE_TEST_DATABASE_URL='mysql://xm_profile_lab:synthetic-local-only@127.0.0.1:3349/xm_profile_20261211_test' \
+ *   PROFILED_SALE_TEST_DATABASE_URL='mysql://xm_profile_lab:<LAB_REMOVED>@127.0.0.1:3349/xm_profile_20261211_test' \
  *   node node_modules/vitest/vitest.mjs run server/customerJourney.integration.ts \
  *   --config vitest.integration.config.ts --maxWorkers=1 --no-file-parallelism
  *
@@ -58,7 +58,7 @@ function assertSyntheticTarget(environment: NodeJS.ProcessEnv): string {
     target.port !== "3349" ||
     target.pathname !== "/xm_profile_20261211_test" ||
     target.username !== "xm_profile_lab" ||
-    target.password !== "synthetic-local-only" ||
+    target.password !== "<LAB_REMOVED>" ||
     target.search ||
     target.hash
   ) {
@@ -295,10 +295,15 @@ beforeEach(async () => {
     phone,
     requestId: id("request-a"),
   });
+  // These are intentionally distinct customers with matching lookup keys.
+  // A real operator must review the candidates before creating the second card.
+  const sharedPhoneReview = await directory().identityReview({ name, phone });
+  expect(sharedPhoneReview.items.map((row) => row.id)).toEqual([profileA.id]);
   profileB = await directory().create({
     name,
     phone,
     requestId: id("request-b"),
+    identityReviewVersion: sharedPhoneReview.version,
   });
   foreign = await directory(B).create({
     name,
@@ -309,9 +314,14 @@ beforeEach(async () => {
     name: id("no-phone-name"),
     requestId: id("request-no-phone-a"),
   });
+  const noPhoneReview = await directory().identityReview({
+    name: id("no-phone-name"),
+  });
+  expect(noPhoneReview.items.map((row) => row.id)).toEqual([noPhoneA.id]);
   noPhoneB = await directory().create({
     name: id("no-phone-name"),
     requestId: id("request-no-phone-b"),
+    identityReviewVersion: noPhoneReview.version,
   });
   await q(
     "INSERT INTO loyalty_settings (id,store_id,user_id,is_active) VALUES (2000000153,?,?,1),(2000000154,?,?,1)",
@@ -337,6 +347,48 @@ async function api(store = A, role: "user" | "store_admin" = "store_admin") {
   );
 }
 describe("Customer journey • isolated MySQL with real business procedures", () => {
+  it("requires a current same-store identity review and audits a distinct customer exactly once", async () => {
+    const duplicate = { name, phone, requestId: id("review-distinct") };
+    const rejection = {
+      code: "PRECONDITION_FAILED",
+      message: "IDENTITY_REVIEW_REQUIRED",
+    };
+    await expect(directory().create(duplicate)).rejects.toMatchObject(rejection);
+    const review = await directory().identityReview({ name, phone });
+    expect(new Set(review.items.map((row) => row.id))).toEqual(
+      new Set([profileA.id, profileB.id]),
+    );
+    const foreignReview = await directory(B).identityReview({ name, phone });
+    await expect(
+      directory().create({
+        ...duplicate,
+        identityReviewVersion: foreignReview.version,
+      }),
+    ).rejects.toMatchObject(rejection);
+    expect(
+      await q("SELECT id FROM store_customers WHERE store_id=? AND name=?", [A, name]),
+    ).toHaveLength(2);
+    const approved = { ...duplicate, identityReviewVersion: review.version };
+    const created = await directory().create(approved);
+    expect((await directory().create(approved)).id).toBe(created.id);
+    const audits = await q(
+      "SELECT details FROM audit_log WHERE store_id=? AND resource_id=? AND action='customer_profile.distinct_confirmed'",
+      [A, created.id],
+    );
+    expect(audits).toHaveLength(1);
+    const details = JSON.parse(audits[0].details);
+    expect(details.identityReviewVersion).toBe(review.version);
+    expect(new Set(details.candidateIds)).toEqual(
+      new Set([profileA.id, profileB.id]),
+    );
+    await expect(
+      directory().create({ ...approved, requestId: id("review-stale") }),
+    ).rejects.toMatchObject(rejection);
+    expect(
+      await q("SELECT id FROM store_customers WHERE store_id=? AND name=?", [A, name]),
+    ).toHaveLength(3);
+    expect(new Set([noPhoneA.id, noPhoneB.id]).size).toBe(2);
+  });
   it("shared phone, cross-store denial, idempotent create", async () => {
     const c = await api();
     const r = await directory().exactPhone({ phone: "+964 770 000 0000" });

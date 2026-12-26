@@ -1,3 +1,4 @@
+import { sqlTotals } from './rcDayTotals.mts';
 import assert from 'node:assert/strict';
 export default async function run({s,ctx,storeA,storeB,conn,pool,add,rows,date,key}:any){
     let stage='day';
@@ -18,7 +19,7 @@ export default async function run({s,ctx,storeA,storeB,conn,pool,add,rows,date,k
     const {inventoryRouter}=await import('../../../server/inventoryRouter.ts');
     const {maintenanceAnalyticsRouter}=await import('../../../server/maintenanceAnalyticsRouter.ts');
     const c=ctx(),sup=suppliersListRouter.createCaller(c),pur=supplierPurchasesRouter.createCaller(c),pay=supplierPaymentsRouter.createCaller(c),sale=salesRouter.createCaller(c),ret=returnsRouter.createCaller(c),debt=debtRouter.createCaller(c),acc=accountingRouter.createCaller(c),cash=cashRegisterRouter.createCaller(c),del=deliveryRouter.createCaller(c),maint=externalMaintenanceRouter.createCaller(c),reports=reportsRouter.createCaller(c),directory=customerDirectoryRouter.createCaller(c),view=customerViewRouter.createCaller(c),analytics=maintenanceAnalyticsRouter.createCaller(c);
-    const evidence:any={head:'378deefec4bdb2ab742f39faf9a4c55e37e213cf',at:new Date().toISOString(),engine:'MySQL 8 isolated synthetic',date,method:'actual tRPC createCaller; no HTTP; remediation worktree',expected,steps:[],calls:[],reports:{},variants:[],limitations:[]};
+    const evidence:any={head:process.env.XM_ACCEPTANCE_REVISION??null,at:new Date().toISOString(),engine:'MySQL 8 isolated synthetic',date,method:'actual tRPC createCaller; no HTTP; remediation worktree',expected,steps:[],calls:[],reports:{},variants:[],limitations:[]};
     const save=()=>{};
     const call=async(name:string,fn:()=>Promise<any>)=>{stage=name;try{const value=await fn();evidence.calls.push({name,status:'fulfilled',value});save();return value}catch(e:any){evidence.calls.push({name,status:'rejected',code:e.code,message:e.message});save();throw e}};
     const optional=async(name:string,fn:()=>Promise<any>)=>{try{return await call(name,fn)}catch{return null}};
@@ -33,7 +34,9 @@ export default async function run({s,ctx,storeA,storeB,conn,pool,add,rows,date,k
       const metrics:any={phones:sum(inv,x=>n(x.quantity)),phone_inventory:sum(inv,x=>n(x.quantity)*n(x.total_cost_dinar)),sales:sum(posted,x=>n(x.totalPriceDinar))-refunds,cogs:sum(raw.items.filter((x:any)=>postedIds.has(x.sale_id)),x=>(n(x.quantity)-n(x.returned_quantity))*n(x.purchase_cost_dinar)),maintenance:sum(completed,x=>n(x.charge_amount)),parts:sum(completed,x=>n(x.parts_cost)),technician:sum(completed,x=>n(x.labor_cost)),expense:sum(raw.expenses.filter((x:any)=>x.category!=='transport'),x=>n(x.amount_dinar)),fee:sum(raw.expenses.filter((x:any)=>x.category==='transport'),x=>n(x.amount_dinar)),cash:sum(raw.cash,x=>(x.direction==='in'?1:-1)*n(x.amount_iqd)),receivable:sum(raw.debts,x=>n(x.remaining_amount)),payable:sum(raw.suppliers,x=>n(x.balance_iqd)),carrier:sum(raw.delivery,x=>n(x.pending_balance_dinar))};
       metrics.net=metrics.sales-metrics.cogs+metrics.maintenance-metrics.parts-metrics.technician-metrics.expense-metrics.fee;
       const exp=expected.day.find((x:any)=>x.step===label),diff=exp?Object.fromEntries(Object.entries(metrics).filter(([k,v])=>exp[k]!==v).map(([k,v])=>[k,{expected:exp[k],actual:v}])):{};
-      const entry={label,metrics,expected:exp||null,diff,raw};evidence.steps.push(entry);save();console.log('SNAP',label,JSON.stringify(metrics),'diff',JSON.stringify(diff));return entry;
+      const independent=await sqlTotals(rows,storeA);
+      assert.deepEqual(independent,metrics,'Independent SQL totals: '+label);
+      const entry={label,metrics,independent,expected:exp||null,diff,raw};evidence.steps.push(entry);save();console.log('SNAP',label,JSON.stringify(metrics),'diff',JSON.stringify(diff));return entry;
     };
     await call('cash.openSession zero',()=>cash.openSession({requestId:key(),openingBalanceIQD:0}));
     const supplier=await call('suppliers.create',()=>sup.create({name:'مورد اصطناعي يومي',preferredCurrency:'IQD'}));
@@ -183,5 +186,5 @@ export default async function run({s,ctx,storeA,storeB,conn,pool,add,rows,date,k
     evidence.identity.verified=true;save();
     evidence.finished=true;save(); console.log('PASS exact day 11 checkpoints x 14 measures. No gross alternative.');
     for(const step of evidence.steps){assert.equal(Object.keys(step.metrics).length,14);assert.deepEqual({step:step.label,...step.metrics},step.expected)}
-    return {steps:evidence.steps.map(({label,metrics,expected,diff}:any)=>({label,metrics,expected,diff})),replays:evidence.replays,calls:evidence.calls.map(({name,status}:any)=>({name,status})),race:evidence.race,identity:evidence.identity,injected:evidence.injected,closing:evidence.closing,cashInput,receiptId:cashSale.id,reportCount:Object.keys(evidence.reports.exact_net_settlement).length};
+    return {head:evidence.head,storeId:storeA,steps:evidence.steps.map(({label,metrics,independent,expected,diff}:any)=>({label,metrics,independent,expected,diff})),replays:evidence.replays,calls:evidence.calls.map(({name,status}:any)=>({name,status})),race:evidence.race,identity:evidence.identity,injected:evidence.injected,closing:evidence.closing,cashInput,receiptId:cashSale.id,reportCount:Object.keys(evidence.reports.exact_net_settlement).length};
 }

@@ -69,7 +69,7 @@ async function source(tx: any, storeId: string, purchaseId: string, selectedPoli
   const priorSupplier = previous.reduce((n: bigint, r: any) => n + BigInt(r.supplierUnits), 0n);
   const priorCost = previous.reduce((n: bigint, r: any) => n + BigInt(r.inventoryCostIqd), 0n);
   const priorRefund = previous.reduce((n: bigint, r: any) => n + BigInt(r.refundUnits), 0n);
-  const [maintenance] = await tx.select({ id: schema.maintenance.id }).from(schema.maintenance).where(and(eq(schema.maintenance.storeId, storeId), sql`${schema.maintenance.status} <> 'completed'`, sql`(${schema.maintenance.inventoryId} = ${item.id} OR ${schema.maintenance.purchaseId} = ${purchaseId})`)).limit(1).for('update');
+  const [maintenance] = await tx.select({ id: schema.maintenance.id }).from(schema.maintenance).where(and(eq(schema.maintenance.storeId, storeId), sql`${schema.maintenance.status} NOT IN ('completed', 'cancelled')`, sql`(${schema.maintenance.inventoryId} = ${item.id} OR ${schema.maintenance.purchaseId} = ${purchaseId})`)).limit(1).for('update');
   const remaining = purchase.quantity - priorQuantity;
   const reserved = Number(item.reservedQuantity || 0);
   if (!Number.isSafeInteger(remaining) || remaining < 0 || !Number.isSafeInteger(reserved) || reserved < 0 || reserved > item.quantity) return fail('رصيد الكمية أو الحجز غير متصالح');
@@ -360,7 +360,7 @@ export const v2preturnRouter = router({
         const [item]=await tx.select().from(schema.inventory).where(scope(schema.inventory,ctx.user.storeId,line.inventoryId)).limit(1).for('update');
         if(!item || item.purchaseId!==doc.purchaseId || item.imei!==original.imei || item.supplierId!==doc.supplierId || item.productType!==original.productType)return fail('هوية المخزون تغيرت؛ لا يمكن العكس');
         if(item.reservedQuantity!==0 || !['in_stock','returned'].includes(item.status) || item.itemStatus!==original.itemStatus)return fail('المخزون محجوز أو مستهلك أو تحت الصيانة');
-        const [maintenance]=await tx.select({id:schema.maintenance.id}).from(schema.maintenance).where(and(eq(schema.maintenance.storeId,ctx.user.storeId),sql`${schema.maintenance.status} <> 'completed'`,sql`(${schema.maintenance.inventoryId} = ${item.id} OR ${schema.maintenance.purchaseId} = ${doc.purchaseId})`)).limit(1).for('update');
+        const [maintenance]=await tx.select({id:schema.maintenance.id}).from(schema.maintenance).where(and(eq(schema.maintenance.storeId,ctx.user.storeId),sql`${schema.maintenance.status} NOT IN ('completed', 'cancelled')`,sql`(${schema.maintenance.inventoryId} = ${item.id} OR ${schema.maintenance.purchaseId} = ${doc.purchaseId})`)).limit(1).for('update');
         if(maintenance)return fail('المصدر تحت الصيانة');
         let nonRecoverable = 0n;
         if (proportional) {

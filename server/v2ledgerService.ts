@@ -207,7 +207,10 @@ export async function periodFor(tx:any,storeId:string,date:string){
  const periods=await tx.select().from(s.accountingPeriods).where(and(eq(s.accountingPeriods.storeId,storeId),lte(s.accountingPeriods.periodStart,date),gte(s.accountingPeriods.periodEnd,date)));
  if(periods.length!==1||periods[0].status!=='open')fail('تحتاج فترة واحدة مفتوحة غير متداخلة');return periods[0];
 }
-export async function mappedLines(tx:any,storeId:string,source:FinancialSource,entryId:string){
+/** Posting always uses the current approved mapping. Comparison alone can use
+ * a verified, stored bank side when a later mapping points to another account.
+ * The counterpart, source amounts and both approved chart rows are rechecked. */
+export async function mappedLines(tx:any,storeId:string,source:FinancialSource,entryId:string,verifiedHistory?:readonly {mappingSnapshot:string;sourceRowRef:string}[]){
  const result:any[]=[];
  if(source.reversal){
   const original={id:source.reversal.entryId,storeId,kind:'recognition',effectiveDate:source.date,sourceSnapshot:JSON.stringify(source.evidence.originalSnapshot??{}),sourceType:source.evidence.originalSourceType,sourceId:source.evidence.originalSourceId};
@@ -221,7 +224,18 @@ export async function mappedLines(tx:any,storeId:string,source:FinancialSource,e
   m={eventKey:leg.eventKey,currency:leg.currency,debitAccountId:selected[0].id,creditAccountId:selected[1].id,approvalRef:selected.map(a=>a.approvalRef).join(' / '),debitCode:leg.debitCode,creditCode:leg.creditCode};
  }else{[m]=await tx.select().from(mappings).where(and(eq(mappings.storeId,storeId),eq(mappings.eventKey,leg.eventKey),eq(mappings.currency,leg.currency)));}
  if(!m)fail('اعتمد ربط الحسابات للمصدر '+leg.eventKey+' '+leg.currency);
+ if(entryId==='compare' && verifiedHistory && leg.eventKey!=='bank_transfer.internal' &&
+    (leg.debitCode?.startsWith('financial_account:') || leg.creditCode?.startsWith('financial_account:'))){
+   const pair=verifiedHistory.filter(l=>l.sourceRowRef===leg.sourceRowRef).map(l=>JSON.parse(l.mappingSnapshot))
+     .filter(s=>s.eventKey===leg.eventKey&&s.currency===leg.currency);
+   const old=pair[0];
+   if(pair.length!==2||!old.approvalRef||!m.approvalRef||!old.debitCode||!old.creditCode||
+      (!leg.debitCode&&m.debitAccountId!==old.debitAccountId)||(!leg.creditCode&&m.creditAccountId!==old.creditAccountId))
+     fail('ربط الحساب المقابل أو اعتماد القيد التاريخي غير متطابق');
+   m=old;
+ }
  const selected=[];for(const accountId of [m.debitAccountId,m.creditAccountId]){const [a]=await tx.select().from(accounts).where(scoped(accounts,storeId,accountId)).limit(1);if(!a||a.currency!==leg.currency||!a.approvalRef||!m.approvalRef)fail('ربط المصدر يحتاج حساباً معتمداً في المتجر والعملة نفسيهما');selected.push(a);}
+  if(verifiedHistory&&entryId==='compare'&&((m.debitCode&&m.debitCode!==selected[0].code)||(m.creditCode&&m.creditCode!==selected[1].code)))fail('رمز الحساب المحفوظ لا يطابق دليل الحسابات');
   if(leg.debitCode&&selected[0].code!==leg.debitCode||leg.creditCode&&selected[1].code!==leg.creditCode)fail('حساب الأستاذ لا يطابق هوية البنك أو المحفظة الأصلية؛ لا تنقل مصدر الدفع إلى حساب آخر');
   if(m.debitAccountId===m.creditAccountId)fail('حسابا القيد يجب أن يكونا مختلفين');assertMappingPolicy(leg.eventKey,selected[0],selected[1]);
   for(const [accountId,debitMinor,creditMinor] of [[m.debitAccountId,leg.amountMinor,'0'],[m.creditAccountId,'0',leg.amountMinor]])result.push({id:uid(storeId),storeId,entryId,accountId,currency:leg.currency,debitMinor,creditMinor,sourceRowRef:leg.sourceRowRef,mappingSnapshot:JSON.stringify({...m,debitCode:selected[0].code,creditCode:selected[1].code})});

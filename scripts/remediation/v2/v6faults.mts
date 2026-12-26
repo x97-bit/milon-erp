@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync,realpathSync,readlinkSync,statSync} from 'node:fs';
+import {networkInterfaces} from 'node:os';
 import {v2stockRouter} from '../../../server/v2stockRouter.ts';
 import {accessoriesRouter} from '../../../server/accessoriesRouter.ts';
 import {inventoryRouter} from '../../../server/inventoryRouter.ts';
@@ -9,7 +11,22 @@ import {returnsRouter} from '../../../server/returnsRouter.ts';
 
 // Inject only in a dedicated one-process lab. The independent observer is never wrapped.
 export async function exercise({pool,rows,storeA}:any,writer:string,action:()=>Promise<any>,inventory:RegExp,financial:boolean){
-  assert.equal(process.env.NODE_ENV,'test');assert.match(process.env.XM_DISPOSABLE_LAB!,/\/v6\/compat-[a-z0-9_-]{8}$/);
+  assert.equal(process.env.NODE_ENV,'test');
+  const folder=process.env.XM_DISPOSABLE_LAB!;
+  if (/^\/home\/ubuntu\/xm-repair24\/rc25\/db-[a-z0-9_-]{8}$/.test(folder)) {
+    assert.equal(realpathSync(folder),folder);
+    assert.equal(statSync(folder).mode&0o077,0);
+    assert.equal(statSync(folder).uid,process.getuid!());
+    assert.deepEqual(Object.keys(networkInterfaces()),['lo']);
+    const scope=JSON.parse(readFileSync(folder+'/scope','utf8'));
+    assert.match(scope.hostNet,/^net:\[\d+\]$/);
+    assert.equal(readlinkSync('/proc/self/ns/net'),scope.labNet);
+    assert.notEqual(scope.hostNet,scope.labNet);
+    assert.equal(scope.pid,Number(readFileSync(folder+'/lab.pid','utf8')));
+    assert.match(scope.source,/^milon_ac[a-f0-9]{12}_test$/);
+    const [server]=await rows('SELECT @@datadir AS dir,@@server_uuid AS uuid,DATABASE() AS db,@@log_bin AS binlog');
+    assert.deepEqual([server.dir,server.uuid,server.db,server.binlog],[folder+'/data/',scope.uuid,scope.source,0]);
+  } else assert.match(folder,/\/v6\/compat-[a-z0-9_-]{8}$/);
   const tables=['accessories_inventory','inventory','inventory_movements','xm_inventory_ledger','xm_v2_stock_events','xm_v2_stock_links','xm_accessory_reconciliations','suppliers','sales','sale_items','returns','cash_register_transactions','journal_entries','journal_sequences','xm_operation_receipts','xm_v2_preturn_documents','xm_v2_preturn_lines','xm_v2_preturn_entries','xm_v2_preturn_credits','xm_v2_bank_movements','xm_v2_bank_operations'];
   async function capture(){const digest=createHash('sha256');for(const name of tables){const records=await rows(`SELECT * FROM \`${name}\` WHERE store_id=?`,[storeA]);digest.update(JSON.stringify([name,records.map((r:any)=>JSON.stringify(r)).sort()]));}return digest.digest('hex');}
   const initial=await capture(),passed=[];

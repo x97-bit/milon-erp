@@ -44,7 +44,7 @@ describe("XM-15-01 bounded POS search", () => {
     expect(query.sql).toContain("LIMIT 51"); expect(query.sql).toContain("page.id > ?");
     expect(query.sql).toContain("i.store_id = ?"); expect(query.params).toContain("store-a");
     expect(query.sql).toContain("m.store_id = i.store_id"); expect(query.sql).toContain("m.inventory_id = i.id");
-    expect(query.sql).toContain("m.purchase_id = i.purchase_id"); expect(query.sql).toContain("m.status != 'completed'");
+    expect(query.sql).toContain("m.purchase_id = i.purchase_id"); expect(query.sql).toContain("m.status NOT IN ('completed', 'cancelled')");
     expect(query.sql).toContain("reserved_quantity"); expect(query.sql).toContain("i.product_type = 'phone' OR");
     expect(query.sql).toContain("LOCATE("); expect(query.sql).not.toContain("هاتف");
     expect(normalizePosSearch(" ۳۵١٢ ")).toBe("3512");

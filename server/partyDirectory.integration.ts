@@ -69,6 +69,10 @@ const caller = () => appRouter.createCaller(context()).accounting.statements;
 
 beforeAll(async () => {
   vi.stubEnv("MILON_CUSTOMER_DIRECTORY_ENABLED", "1");
+  // Repair references and party writes share the explicit workflow contract.
+  // Enable it only in this authorized synthetic lab, never in the application.
+  vi.stubEnv("MILON_CUSTOMER_WORKFLOW_ENABLED", "1");
+  vi.stubEnv("MILON_CUSTOMER_DIRECTORY_DEGRADED", "0");
   ({ db, schema, pool } = await import("./db"));
   ({ storeCustomers: profiles } =
     await import("../drizzle/customerDirectorySchema"));
@@ -1206,6 +1210,48 @@ it("fails closed in production mode without operator marker", async () => {
     expect(() => assertPartyActivated()).toThrow(/read-only/);
   } finally {
     vi.stubEnv("NODE_ENV", prev);
+  }
+});
+it("requires explicit workflow activation for repair references and party writes", async () => {
+  const api = appRouter.createCaller(context());
+  vi.stubEnv("MILON_CUSTOMER_WORKFLOW_ENABLED", "0");
+  try {
+    const result = await api.statementActivity.documents({
+      customerProfileId: id("profile-a"),
+    });
+    expect(result.sections.maintenance).toBe(false);
+    expect(result.incomplete).toBe(true);
+    expect(result.documents.some((row) => row.kind === "maintenance")).toBe(false);
+    await expect(api.partyDirectory.create({
+      name: "Disabled workflow " + run,
+      kind: "person",
+      category: "Fixture",
+      requestId: (await import("node:crypto")).randomUUID(),
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  } finally {
+    vi.stubEnv("MILON_CUSTOMER_WORKFLOW_ENABLED", "1");
+  }
+});
+it("retains repair references but rejects party writes in directory degraded mode", async () => {
+  const api = appRouter.createCaller(context());
+  vi.stubEnv("MILON_CUSTOMER_DIRECTORY_DEGRADED", "1");
+  try {
+    const result = await api.statementActivity.documents({
+      customerProfileId: id("profile-a"),
+    });
+    expect(result.sections.maintenance).toBe(true);
+    expect(result.documents.find((row) => row.id === id("rep"))).toMatchObject({
+      kind: "maintenance",
+      iqd: 16,
+    });
+    await expect(api.partyDirectory.create({
+      name: "Degraded directory " + run,
+      kind: "person",
+      category: "Fixture",
+      requestId: (await import("node:crypto")).randomUUID(),
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  } finally {
+    vi.stubEnv("MILON_CUSTOMER_DIRECTORY_DEGRADED", "0");
   }
 });
 it("includes standalone review debts and each linked customer once with debt-only receivables, payables and paid records", async () => {

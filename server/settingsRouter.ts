@@ -260,7 +260,7 @@ export const inventoryMovementsRouter = router({
       if (input.referenceType === "purchase" || input.source === "purchase") throw new TRPCError({code:"BAD_REQUEST", message:"سجّل إيصال المورد من المشتريات فقط"});
       const [item] = await tx.select().from(schema.inventory).where(and(
         eq(schema.inventory.storeId, ctx.user.storeId), eq(schema.inventory.id, input.inventoryItemId),
-        sql`NOT EXISTS (SELECT 1 FROM maintenance AS manual_maintenance WHERE manual_maintenance.store_id = ${ctx.user.storeId} AND manual_maintenance.status != 'completed' AND (manual_maintenance.inventory_id = ${schema.inventory.id} OR manual_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
+        sql`NOT EXISTS (SELECT 1 FROM maintenance AS manual_maintenance WHERE manual_maintenance.store_id = ${ctx.user.storeId} AND manual_maintenance.status NOT IN ('completed', 'cancelled') AND (manual_maintenance.inventory_id = ${schema.inventory.id} OR manual_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
       )).limit(1).for("update");
       if (!item) throw new TRPCError({code:"NOT_FOUND", message:"الصنف غير موجود أو تحت الصيانة"});
       if (item.productType === "phone" || item.imei) throw new TRPCError({code:"BAD_REQUEST", message:"استخدم دورة الأجهزة أو الشطب المعتمد للأجهزة المسلسلة"});

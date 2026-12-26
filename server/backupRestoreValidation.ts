@@ -1,4 +1,6 @@
+import { provedExchangeUnits } from './restoreExchangeStock';
 import { provedVoidUnits } from './v6VoidRestore';
+import { openingStockReferences } from './restoreOpeningStock';
 import { matchesSellerSource, consistentSellerParty, exclusiveSellerSource, sellerDebtHistory, sellerMinor } from './v6SellerSource';
 import { warrantyStoreDigest } from "./warrantySequence";
 import { restoreShipmentTransfer } from "./restoreShipmentTransfer";
@@ -107,8 +109,10 @@ export function validateCoreRestoreSnapshot(data: Data, catalog: Record<string, 
       }
     }
   }
+  const provedOpening = openingStockReferences(rows);
   for (const relation of BACKUP_RELATIONS) for (const row of rows(tableName(relation.child))) {
     if (relation.customerSentinel && row[relation.column] === "__customer__") continue;
+    if (relation.parent === 'suppliers' && relation.column === 'supplierId' && provedOpening(relation.child, row)) continue;
     parent(row, relation.column, tableName(relation.parent), relation.optional);
   }
   for (const sale of rows("sales")) {
@@ -192,7 +196,7 @@ export function validateCoreRestoreSnapshot(data: Data, catalog: Record<string, 
   }
   const portable = Object.fromEntries(["inventory", "sales", "saleItems", "returns", "exchanges"].map(key => [key, rows(tableName(key))]));
   assertPortableRowValues(portable);
-  assertPortableComposites(portable, {}, provedVoidUnits(rows));
+  assertPortableComposites(portable, {}, provedExchangeUnits(rows, provedVoidUnits(rows)));
   for (const [name, totalField, payments, ownerField] of [["debts", "totalAmount", "debt_payments", "debtId"], ["installments", "totalPrice", "installment_payments", "installmentId"]]) for (const account of rows(name)) {
     const total = backupMinor(account[totalField], `${name}.${totalField}`), paid = backupMinor(account.paidAmount, `${name}.paidAmount`), remaining = backupMinor(account.remainingAmount, `${name}.remainingAmount`);
     const down = name === "installments" ? backupMinor(account.downPayment, "installments.downPayment") : 0n;

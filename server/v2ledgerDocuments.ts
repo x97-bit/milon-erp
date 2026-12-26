@@ -18,8 +18,10 @@ export function inventoryDocument(r:any){
  if(!isCanonicalBusinessDate(r.businessDate))conflict('تاريخ تسوية المخزون غير صالح');
  const delta=ledgerMinorFromDecimal(String(r.valuationDeltaDinar).replace(/\.0+$/,''),'IQD');
  if(delta===0n)conflict('الحركة بلا أثر مالي؛ لا تسجل الحجز أو النقل كمصروف');
- if(!Number.isSafeInteger(r.ownershipDelta)||BigInt(r.ownershipDelta)*ledgerMinorFromDecimal(String(r.unitCostDinar),'IQD')!==delta)conflict('قيمة تسوية المخزون لا تطابق التكلفة التاريخية والملكية');
+ const unitCost=ledgerMinorFromDecimal(String(r.unitCostDinar),'IQD');
+ if(unitCost<0n||!Number.isSafeInteger(r.ownershipDelta)||BigInt(r.ownershipDelta)*unitCost!==delta)conflict('قيمة تسوية المخزون لا تطابق التكلفة التاريخية والملكية');
  let snapshot:any;try{snapshot=JSON.parse(r.snapshot);}catch{conflict('لقطة تكلفة تسوية المخزون غير صالحة');}
+ if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot))conflict('لقطة تكلفة تسوية المخزون غير صالحة');
  return {date:r.businessDate,legs:[{eventKey:'inventory_adjustment.'+(delta>0n?'increase':'decrease'),currency:'IQD' as const,amountMinor:String(delta>0n?delta:-delta),sourceRowRef:r.id}],evidence:{id:r.id,postingId:r.postingId,inventoryIdentity:r.inventoryIdentity,eventType:r.eventType,sourceType:r.sourceType,sourceDocument:r.sourceDocument,ownershipDelta:r.ownershipDelta,unitCostDinar:r.unitCostDinar,valuationDeltaDinar:String(r.valuationDeltaDinar),snapshot}};
 }
 export function purchaseCorrectionDocument(r:any){

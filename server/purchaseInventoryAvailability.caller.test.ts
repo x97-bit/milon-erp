@@ -188,7 +188,7 @@ describe("purchase inventory availability database helper", () => {
     expect(mocks.inventoryBatchCalls[0].selection).toEqual(expect.objectContaining({
       blockedByInternalMaintenance: expect.objectContaining({
         type: "sql",
-        text: expect.stringContaining("!= 'completed'"),
+        text: expect.stringContaining("availability_maintenance.status NOT IN ('completed', 'cancelled')"),
         params: expect.arrayContaining(["store-a"]),
       }),
     }));

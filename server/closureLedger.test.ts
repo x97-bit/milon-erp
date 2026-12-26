@@ -7,7 +7,7 @@ vi.mock('./businessFreshness',()=>({notifyCommittedBusinessMutation:(_store:any,
 vi.mock('./operationReceipt',async original=>({...await original<any>(),withOperation:async(_tx:any,_user:any,_kind:any,_input:any,fn:any)=>fn()}));
 vi.mock('./v2ledgerService',async original=>({...await original<any>(),config:async()=>({mode:'SHADOW',cutoverDate:'2026-12-01'}),financialSource:async()=>state.source,saveEntry:state.saved}));
 import { operationFingerprint } from './operationReceipt';
-import { reconcileLedgerSavedSource, verifySavedLedgerOriginal, compareLedgerSource, reconcileLedgerMovements } from './v2ledgerReconciliation';
+import { reconcileLedgerSavedSource, verifySavedLedgerOriginal, verifySavedLedgerReversal, compareLedgerSource, reconcileLedgerMovements } from './v2ledgerReconciliation';
 import { exactReversal, v5FinancialSource, partySettlementDocument } from './v5ledgerSources';
 import { auditShadowEntries, compareShadowReversal, reconciliationCoverage } from './v5ledgerReconciliation';
 import { mappedLines, sourceTypes } from './v2ledgerService';
@@ -31,6 +31,12 @@ describe('XM-03-12 original source authority, not balance alone',()=>{
  it('rejects balanced tampering and repeated line identity',()=>{const x=fixture(),changed=x.lines.map(l=>l.currency==='IQD'?{...l,debitMinor:l.debitMinor==='0'?'0':'9007199254740994',creditMinor:l.creditMinor==='0'?'0':'9007199254740994'}:l);expect(auditShadowEntries([x.entry],changed)[0].status).toBe('BALANCED');expect(verifySavedLedgerOriginal(x.entry,changed)).toBe('SOURCE_GROSS_LINE_DIFFERENCE');expect(verifySavedLedgerOriginal(x.entry,x.lines.map(l=>({...l,id:'duplicate'})))).not.toBe('MATCH');});
  it('verifies explicit opening document lines, without inventing balances or mappings',()=>{const x=fixture(),saved={basisRef:'approved-basis',lines:x.lines.map(({accountId,currency,debitMinor,creditMinor,sourceRowRef})=>({accountId,currency,debitMinor,creditMinor,sourceRowRef}))};const e={...x.entry,sourceType:'opening',kind:'opening_balance',sourceId:'approved-opening',sourceSnapshot:JSON.stringify(saved),sourceFingerprint:operationFingerprint(saved)};const ls=x.lines.map(l=>({...l,mappingSnapshot:JSON.stringify({basisRef:saved.basisRef,approvalRef:e.approvalRef})}));expect(verifySavedLedgerOriginal(e,ls)).toBe('MATCH');expect(verifySavedLedgerOriginal(e,ls.map(l=>({...l,mappingSnapshot:'null'})))).toBe('ORIGINAL_MAPPING_INVALID');});
  it('does not match a different source identity with identical amounts/fingerprint',()=>{const x=fixture();expect(compareLedgerSource(source,x.lines,{...x.entry,sourceId:'other'},x.lines,false)).toBe('SOURCE_IDENTITY_OR_DATE_DIFFERENCE');});
+});
+describe('ledger26 immutable reversal document authority',()=>{
+ const document=()=>{const x=fixture(),source={originalId:x.entry.id,sourceSnapshot:JSON.parse(x.entry.sourceSnapshot),reason:'approved correction'},r={...x.entry,id:'reverse',kind:'reversal',sourceType:'reversal',sourceId:x.entry.id,reversalOf:x.entry.id,effectiveDate:next,sourceSnapshot:JSON.stringify(source),sourceFingerprint:operationFingerprint(source)};return {...x,source,r};};
+ it('accepts the exact independently saved original document',()=>{const x=document();expect(verifySavedLedgerReversal(x.r,x.entry)).toBe('MATCH');});
+ it.each([{sourceSnapshot:'null'},{sourceSnapshot:'{'},{sourceFingerprint:'changed'},{sourceId:'other'},{kind:'payment'},{reversalOf:'other'},{storeId:'foreign'}])('rejects saved reversal corruption %j without netting amounts',change=>{const x=document();expect(verifySavedLedgerReversal({...x.r,...change},x.entry)).not.toBe('MATCH');});
+ it('rejects a re-fingerprinted but substituted original snapshot',()=>{const x=document(),source={...x.source,sourceSnapshot:{...x.source.sourceSnapshot,id:'substituted'}};expect(verifySavedLedgerReversal({...x.r,sourceSnapshot:JSON.stringify(source),sourceFingerprint:operationFingerprint(source)},x.entry)).toBe('REVERSAL_SOURCE_DIFFERENCE');});
 });
 describe('independent compound-operation reconciliation',()=>{
  it('finds exchanged event labels that leave account/currency/gross/source-row totals identical',()=>{

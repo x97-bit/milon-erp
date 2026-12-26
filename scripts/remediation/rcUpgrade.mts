@@ -11,15 +11,15 @@ import path from 'node:path';
 import os from 'node:os';
 import mysql, { type Connection } from 'mysql2/promise';
 import { compareSchema, compareSchemaCompatibility, expectedSchema, readPhysicalSchema, type PhysicalSchema } from '../../server/schemaCompleteness';
-import { readSchemaMetadataEngine } from '../../server/schemaMetadata';
+import { readSchemaMetadataEngine, schemaMetadataRowsSignature } from '../../server/schemaMetadata';
 import { prepareR0SchemaUpgrade, upgradeR0Schema } from '../upgrade-r0-schema.mts';
 import { SCHEMA_FEATURES } from '../schema-features.mjs';
 import { COMPLETION_OBJECTS } from '../bootstrap-empty-database.mjs';
 
-const evidence: any = { id: 'upgrade', issue: 'XM-13-04', status: 'running', checks: [], caveat: 'Representative pre-R0 completion schema, not an exported customer database. Rollback is additive-schema/legacy-SQL compatibility; no destructive down migration is certified. TiDB and old packaged binary are not qualified.' };
+const evidence: any = { id: 'upgrade26', issue: 'XM-13-04', status: 'running', checks: [], caveat: 'Representative pre-R0 completion schema, not an exported customer database. Rollback is additive-schema/legacy-SQL compatibility; no destructive down migration is certified. TiDB and old packaged binary are not qualified.' };
 let conn: Connection | undefined;
 let stage = 'guards';
-const check = (name: string, data: unknown = true) => { evidence.checks.push({ name, data }); console.log(`upgrade: ${name}`); };
+const check = (name: string, data: unknown = true) => { evidence.checks.push({ name, data }); console.log(`upgrade26: ${name}`); };
 const quote = (name: string) => { assert.match(name, /^[a-zA-Z0-9_]+$/); return '`' + name + '`'; };
 async function main() {
   assert.equal(process.env.NODE_ENV, 'test');
@@ -97,6 +97,17 @@ async function main() {
   stage = 'mandatory-additive-upgrade';
   const plan = prepareR0SchemaUpgrade(await physical(), env);
   assert.equal(plan.before.missingColumns.length, 5); assert.equal(plan.before.missingIndexes.length, 5);
+  // MySQL DDL autocommits: model interruption after the first real additive
+  // statement, before its index. Recovery must retain that committed column.
+  stage = 'interrupted-additive-ddl';
+  await rows('ALTER TABLE sales ADD COLUMN customer_profile_id varchar(64) NULL');
+  assert.deepEqual(await snapshot(), historical);
+  const interrupted = prepareR0SchemaUpgrade(await physical(), env);
+  assert.equal(interrupted.before.missingColumns.length, 4);
+  assert.equal(interrupted.before.missingIndexes.length, 5);
+  assert.equal(interrupted.before.missingColumns.includes('sales.customer_profile_id'), false);
+  check('interrupted autocommit DDL retains history and plans only remaining additions', { missingColumns: interrupted.before.missingColumns, missingIndexes: interrupted.before.missingIndexes });
+  stage = 'resume-mandatory-additive-upgrade';
   await upgradeR0Schema(env);
   await verify('mandatory upgrade metadata', plan.expected);
   assert.deepEqual(await snapshot(), historical); check('mandatory upgrade preserved all historical values and journal');
@@ -116,7 +127,7 @@ async function main() {
   assert.deepEqual(await snapshot(), historical);
   assert.deepEqual(Object.fromEntries(SCHEMA_FEATURES.map(feature => [feature.flag, process.env[feature.flag] ?? null])), runtimeBefore);
   check('all-feature upgrade preserves history without mutating runtime feature flags');
-  const semanticSignature = (p: PhysicalSchema) => JSON.stringify({columns:p.columns,indexes:p.indexes,tables:p.tables,foreignKeys:p.foreignKeys,checks:p.checks});
+  const semanticSignature = (p: PhysicalSchema) => JSON.stringify({ columns: schemaMetadataRowsSignature(p.columns), indexes: schemaMetadataRowsSignature(p.indexes), tables: schemaMetadataRowsSignature(p.tables!), foreignKeys: schemaMetadataRowsSignature(p.foreignKeys!), checks: schemaMetadataRowsSignature(p.checks!) });
   await upgradeR0Schema(allEnv);
   assert.equal(semanticSignature(await physical()), semanticSignature(upgraded));
   assert.deepEqual(await snapshot(), historical); check('upgrade repeat idempotent: identical metadata and rows');

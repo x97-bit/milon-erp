@@ -34,7 +34,7 @@ describe.skipIf(!target)("fresh bootstrap schema completeness on an isolated loc
   });
   it("verifies full completion definitions, primary keys, foreign keys, checks and engines", async () => {
     const compatibility = compareSchemaCompatibility(expectedSchema(), await readPhysicalSchema(conn));
-    expect(compatibility).toMatchObject({ coverageComplete: true, compatible: true, columnMismatches: [], primaryKeyMismatches: [], foreignKeyMismatches: [], checkMismatches: [], engineMismatches: [], unknownMetadata: [], supportedLegacyExceptions: [] });
+    expect(compatibility).toEqual({ coverageComplete: true, compatible: true, columnMismatches: [], indexMismatches: [], primaryKeyMismatches: [], foreignKeyMismatches: [], checkMismatches: [], engineMismatches: [], unknownMetadata: [], supportedLegacyExceptions: [] });
   });
   it("verifies all eight historical index pairs without applying a rename or duplicate index", async () => {
     const parts = await readHistoricalIndexParts(conn, metadataEngine);

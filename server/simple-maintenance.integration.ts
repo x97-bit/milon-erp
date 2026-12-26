@@ -381,10 +381,30 @@ vi.mock("./_core/notification", () => ({
       await caller().simpleStart({ id });
       await caller().simpleComplete({ id });
       expect(await stock()).toBe(5);
-      await caller().simpleCancel({ id, reason: "إلغاء صناعي للاختبار" });
-      await caller().simpleCancel({ id, reason: "إلغاء صناعي للاختبار" });
+      const consumedParts = await db.select().from(schema.externalMaintenanceParts)
+        .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, id));
+      expect(consumedParts).toHaveLength(1);
+      const returnedParts = consumedParts.map(part => ({ partId: part.id, quantity: part.quantity,
+        confirmationReference: `LAB-confirmed-return-${part.id}` }));
+      await expect(caller().simpleCancel({ id, reason: "إلغاء صناعي للاختبار" }))
+        .rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await stock()).toBe(5);
+      expect((await getRecord(id)).status).toBe("completed");
+      const first = await caller().simpleCancel({ id, reason: "إلغاء صناعي للاختبار", returnedParts });
+      const again = await caller().simpleCancel({ id, reason: "إلغاء صناعي للاختبار", returnedParts });
+      expect(first.alreadyCancelled).toBe(false);
+      expect(again.alreadyCancelled).toBe(true);
       expect(await stock()).toBe(6);
-      expect((await getRecord(id)).status).toBe("cancelled");
+      expect(await getRecord(id)).toMatchObject({ status: "cancelled", partsCost: 9000,
+        cancellationReason: "إلغاء صناعي للاختبار", cancelledAt: expect.any(Date) });
+      expect(await db.select().from(schema.externalMaintenanceParts)
+        .where(eq(schema.externalMaintenanceParts.externalMaintenanceId, id))).toEqual(consumedParts);
+      const returnMovements = await db.select().from(schema.inventoryMovements).where(and(
+        eq(schema.inventoryMovements.storeId, storeA), eq(schema.inventoryMovements.referenceId, id),
+        eq(schema.inventoryMovements.referenceType, "maintenance_part_return"),
+      ));
+      expect(returnMovements).toEqual([expect.objectContaining({ inventoryItemId: partId,
+        movementType: "in", quantity: 1, source: "external_maintenance", destination: "inventory" })]);
       expect(await effects(id)).toEqual({ cash: [], journal: [] });
       const events = await db
         .select()
@@ -398,6 +418,10 @@ vi.mock("./_core/notification", () => ({
       expect(
         events.filter(row => row.eventType === "simple_cancelled")
       ).toHaveLength(1);
+      expect(events.filter(row => row.eventType === "simple_completed")).toHaveLength(1);
+      expect(JSON.parse(events.find(row => row.eventType === "simple_cancelled")!.metadata!))
+        .toMatchObject({ returnedParts: [{ ...returnedParts[0], inventoryId: partId, unitCostIqd: 9000 }],
+          repairRevenueIqd: 0, diagnosticFeeIqd: 0 });
     });
 
     it("delivers unknown-cost manual work as credit without fictitious profit, cash or duplicate debt", async () => {
@@ -477,7 +501,7 @@ vi.mock("./_core/notification", () => ({
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 
-    it("cleans live internal maintenance and events on deleting a device without a purchase link, preserving the trash snapshot", async () => {
+    it("rejects deleting a device whose internal maintenance has a purchase link, preserving both histories and creating no trash", async () => {
       const deviceId = `sm-device-${nanoid(9)}`,
         internalId = `sm-internal-${nanoid(9)}`,
         eventId = `sm-event-${nanoid(9)}`;
@@ -520,25 +544,35 @@ vi.mock("./_core/notification", () => ({
           eventType: "received",
         },
       ]);
-      await inventoryRouter.createCaller(context()).delete(deviceId);
+      const deviceBefore = await db.select().from(schema.inventory).where(eq(schema.inventory.id, deviceId));
+      const maintenanceBefore = await db.select().from(schema.maintenance).where(eq(schema.maintenance.id, internalId));
+      const eventsBefore = await db.select().from(schema.maintenanceEvents).where(inArray(schema.maintenanceEvents.id, [eventId, `${eventId}-e`]));
+      const ledgerBefore = await effects(internalId);
+      await expect(inventoryRouter.createCaller(context()).deletionInfo(deviceId))
+        .resolves.toMatchObject({ allowed: false, reason: "maintenance", purchaseId: null });
+      await expect(inventoryRouter.createCaller(context()).delete({ id: deviceId, expectedQuantity: 1 }))
+        .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      expect(await db.select().from(schema.inventory).where(eq(schema.inventory.id, deviceId))).toEqual(deviceBefore);
       expect(
         await db
           .select()
           .from(schema.maintenance)
           .where(eq(schema.maintenance.id, internalId))
-      ).toHaveLength(0);
+      ).toEqual(maintenanceBefore);
       expect(
         await db
           .select()
           .from(schema.maintenanceEvents)
           .where(eq(schema.maintenanceEvents.id, eventId))
-      ).toHaveLength(0);
+      ).toHaveLength(1);
       expect(
         await db
           .select()
           .from(schema.maintenanceEvents)
           .where(eq(schema.maintenanceEvents.id, `${eventId}-e`))
       ).toHaveLength(1);
+      expect(await db.select().from(schema.maintenanceEvents).where(inArray(schema.maintenanceEvents.id, [eventId, `${eventId}-e`]))).toEqual(eventsBefore);
+      expect(await effects(internalId)).toEqual(ledgerBefore);
       const archived = await db
         .select()
         .from(schema.trash)
@@ -548,8 +582,7 @@ vi.mock("./_core/notification", () => ({
             eq(schema.trash.originalId, deviceId)
           )
         );
-      expect(archived).toHaveLength(1);
-      expect(JSON.stringify(archived[0].relatedData)).toContain(eventId);
+      expect(archived).toHaveLength(0);
     });
   }
 );

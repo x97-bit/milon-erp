@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { compareSchemaCompatibility, expectedSchema, normalizeSchemaDefault, readPhysicalSchema, type ExpectedTable, type PhysicalSchema } from "./schemaCompleteness";
 import { historicalIndexQuery, historicalKeys, legacyIndexPlan, readHistoricalIndexParts } from "./legacyIndexPlan";
-import { identifySchemaMetadataEngine, readSchemaMetadataEngine, schemaMetadataDefault, type SchemaMetadataEngine } from "./schemaMetadata";
+import { identifySchemaMetadataEngine, readSchemaMetadataEngine, schemaMetadataDefault, schemaMetadataRowsSignature, type SchemaMetadataEngine } from "./schemaMetadata";
 import { readFileSync } from "node:fs";
 
 const mysql: SchemaMetadataEngine = { kind: "mysql", version: "8.0.36", sqlMode: "STRICT_TRANS_TABLES" };
@@ -26,6 +26,19 @@ const indexRows = () => historicalKeys.map(([tableName, columnName]) => ({
 const mariaRows = () => indexRows().map(({ visible: _visible, expression: _expression, ...row }) => ({ ...row, ignored: "NO", generated: "NEVER", expression: "" }));
 
 describe("final schema metadata engine identity", () => {
+  it("upgrade26 row signatures ignore only uncontracted SELECT row ordering", () => {
+    const rows = [{ table: "a", columns: ["store_id", "id"], prefix: null, visible: "YES" }, { table: "b", columns: ["id"], prefix: 32, visible: "NO" }];
+    const snapshot = JSON.stringify(rows);
+    expect(schemaMetadataRowsSignature(rows)).toBe(schemaMetadataRowsSignature([...rows].reverse()));
+    expect(JSON.stringify(rows)).toBe(snapshot);
+  });
+  it("upgrade26 row signatures retain duplicates, raw defaults and composite-key order", () => {
+    const row = { table: "a", columns: ["store_id", "id"], defaultValue: null, prefix: null, visible: "YES" };
+    const signature = schemaMetadataRowsSignature([row]);
+    for (const rows of [[row, row], [{ ...row, columns: ["id", "store_id"] }], [{ ...row, defaultValue: "NULL" }], [{ ...row, prefix: 32 }], [{ ...row, visible: "NO" }]]) {
+      expect(schemaMetadataRowsSignature(rows)).not.toBe(signature);
+    }
+  });
   it.each([
     ["8.0.36", "MySQL Community Server - GPL", "mysql"],
     ["8.0.46-0ubuntu0.24.04.5", "(Ubuntu)", "mysql"],

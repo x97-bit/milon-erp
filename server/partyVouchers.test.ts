@@ -27,7 +27,7 @@ vi.mock("./db", async () => ({
   schema: await import("../drizzle/schema"),
   db: { select: () => select(), transaction: async (fn: any) => {
     h.transactions++; const start = h.writes.length;
-    try { return await fn({ select: () => select(), insert: (t: any) => ({ values: async (row: any) => {
+    try { return await fn({ select: () => select(), execute: async () => [[], []], insert: (t: any) => ({ values: async (row: any) => {
       const table = getTableName(t); h.events.push(`insert:${table}`); if (table === h.failTable) throw new Error("Synthetic DB failure"); h.writes.push({ table, row });
     } }) }); } catch (e) { h.writes.splice(start); throw e; }
   } },

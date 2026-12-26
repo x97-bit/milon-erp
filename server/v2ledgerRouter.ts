@@ -18,7 +18,7 @@ import { ledgerCoverage } from './v4ledgerCoverage';
 import { coverageForSources } from './v5ledgerCoverage';
 import { isLedgerPolicyHold } from './v5ledgerPolicy';
 import { auditShadowEntries, compareShadowReversal, reconciliationCoverage } from './v5ledgerReconciliation';
-import { reconcileLedgerSavedSource as reconcileSavedSource, verifySavedLedgerOriginal } from './v2ledgerReconciliation';
+import { reconcileLedgerSavedSource as reconcileSavedSource, verifySavedLedgerOriginal, verifySavedLedgerReversal } from './v2ledgerReconciliation';
 
 const date=z.string().transform(parseCanonicalBusinessDate), ref=z.string().trim().min(3).max(255), id=z.string().min(1).max(128), currency=z.enum(['IQD','USD']);
 const opt={optIn:z.literal(true)}, command={...opt,requestId:operationRequestId};
@@ -43,7 +43,7 @@ async function post(tx:any,user:any,input:any){
    if(!source.reversal||old.reversalOf!==source.reversal.entryId||old.effectiveDate!==source.date)fail('هوية قيد العكس المحفوظ لا تطابق مصدره');
    const [original]=await tx.select().from(entries).where(scoped(entries,user.storeId,old.reversalOf));
    const originalLines=await tx.select().from(lines).where(and(eq(lines.storeId,user.storeId),eq(lines.entryId,old.reversalOf)));
-   if(verifySavedLedgerOriginal(original,originalLines)!=='MATCH'||compareShadowReversal(old,original,originalLines,saved)!=='MATCH')fail('قيد العكس المحفوظ لا يطابق أصل العكس وسطوره؛ لا نجاح شكلي');
+   if(verifySavedLedgerOriginal(original,originalLines)!=='MATCH'||verifySavedLedgerReversal(old,original)!=='MATCH'||compareShadowReversal(old,original,originalLines,saved)!=='MATCH')fail('قيد العكس المحفوظ لا يطابق أصل العكس وسطوره؛ لا نجاح شكلي');
   }else if(verifySavedLedgerOriginal(old,saved)!=='MATCH')fail('القيد المحفوظ لا يطابق مصدره؛ لا نجاح شكلي');
   return {id:old.id,mode:'SHADOW' as const,effectiveDate:old.effectiveDate,lineCount:saved.length};
  }
@@ -148,7 +148,11 @@ export const v2ledgerRouter=router({
       if(matching.length>1){checks.push({type,id:candidate.id,status:'DUPLICATE_SOURCE_ENTRY'});independentSourceChecks.push({type,id:candidate.id,status:'DUPLICATE_SOURCE_ENTRY'});continue;}
       const entry=matching[0];const posted=entry?allLines.filter((l:any)=>l.entryId===entry.id):[];
       if(!source.reversal){const check=reconcileSavedSource(source,entry,posted);independentSourceChecks.push({type,id:candidate.id,entryId:entry?.id??null,status:check.status});independentExpected.push(...check.expected);}
-      try{const projected=await mappedLines(tx,ctx.user.storeId,source,'compare');if(source.reversal)expectedReversals.add(source.reversal.entryId);expected.push(...projected);
+      try{
+       const boundBank=source.legs.some(l=>l.debitCode?.startsWith('financial_account:')||l.creditCode?.startsWith('financial_account:'));
+       const historic=entry&&!source.reversal&&boundBank;
+       if(historic&&(entry.storeId!==ctx.user.storeId||entry.sourceFingerprint!==operationFingerprint(source)||verifySavedLedgerOriginal(entry,posted)!=='MATCH'))fail('دليل القيد البنكي المحفوظ لا يطابق مصدره');
+       const projected=await mappedLines(tx,ctx.user.storeId,source,'compare',historic?posted:undefined);if(source.reversal)expectedReversals.add(source.reversal.entryId);expected.push(...projected);
       const reversedOutsideRange=entry&&allEntries.some((e:any)=>e.reversalOf===entry.id&&(e.effectiveDate<input.from||e.effectiveDate>input.through));
       const status=entry&&entry.effectiveDate!==source.date?'DATE_DIFFERENCE':compareLedgerSource(source,projected,entry,posted,!!reversedOutsideRange);
       checks.push({type,id:candidate.id,entryId:entry?.id??null,status});
@@ -159,7 +163,8 @@ export const v2ledgerRouter=router({
    for(const e of selectedEntries.filter((e:any)=>e.kind==='reversal')){
     const original=allEntries.find((o:any)=>o.id===e.reversalOf),oldLines=allLines.filter((l:any)=>l.entryId===original?.id),reversedLines=allLines.filter((l:any)=>l.entryId===e.id);
     const integrity=verifySavedLedgerOriginal(original,oldLines);
-    const status=integrity==='MATCH'?compareShadowReversal(e,original,oldLines,reversedLines):'REVERSAL_ORIGINAL_'+integrity;
+    const document=verifySavedLedgerReversal(e,original);
+    const status=integrity!=='MATCH'?'REVERSAL_ORIGINAL_'+integrity:document!=='MATCH'?document:compareShadowReversal(e,original,oldLines,reversedLines);
     if(e.reversalOf&&!expectedReversals.has(e.reversalOf)&&original)expected.push(...oldLines.map((l:any)=>({...l,debitMinor:l.creditMinor,creditMinor:l.debitMinor})));
     checks.push({type:'reversal',id:e.sourceId,entryId:e.id,status:'REVERSAL_MOVEMENT_REVIEW',verificationStatus:allEntries.filter((o:any)=>o.reversalOf===e.reversalOf).length===1?status:'DUPLICATE_REVERSAL',effectiveDate:e.effectiveDate});
     const independentStatus=allEntries.filter((o:any)=>o.reversalOf===e.reversalOf).length===1?status:'DUPLICATE_REVERSAL';

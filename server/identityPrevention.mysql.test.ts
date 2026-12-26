@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { localTestDatabase } from './testSupport/localTestDatabase';
+import { pair26DisposableMysql } from './testSupport/pair26DisposableMysql';
 import { createNewStoreOwner } from './newStoreOwner';
 import { guardedPlatformAccountChange } from './platformAccountGuard';
 import bcrypt from 'bcryptjs';
@@ -28,8 +29,9 @@ const platform={userId:'p-platform'};
 describe.skipIf(!target)('Prevention - real isolated writes',()=>{
  beforeAll(async()=>{
    vi.stubEnv('MILON_CUSTOMER_DIRECTORY_ENABLED','1');vi.stubEnv('MILON_CUSTOMER_WORKFLOW_ENABLED','1');
+   const verifyScope=pair26DisposableMysql(target!);
    const mysql=await import('mysql2/promise');box.pool=mysql.createPool({uri:target!.url,connectionLimit:12});
-   const [scope]=await q('SELECT DATABASE() db,@@port port,@@datadir path');expect(scope).toMatchObject({db:target!.name,port:3356,path:'/home/ubuntu/xm-controls-1216/qa/db/'});
+   const [scope]=await q('SELECT DATABASE() db,@@port port,@@datadir path,@@server_uuid uuid,@@innodb_flush_log_at_trx_commit durable');verifyScope(scope);
    for(const t of [...tables,'debts','journal_entries','store_notifications'])expect(await q(`SELECT 1 FROM ${t} LIMIT 1`)).toEqual([]);
    owned=true;const {drizzle}=await import('drizzle-orm/mysql2');box.db=drizzle(box.pool,{schema:await import('../drizzle/schema'),mode:'default'});
    customers=(await import('./customerDirectoryRouter')).customerDirectoryRouter;

@@ -35,13 +35,22 @@ export default async function run(input:any){
   const {externalMaintenanceRouter}=await import('../../../server/maintenanceRouter.ts');
   const {customerDirectoryRouter}=await import('../../../server/customerDirectoryRouter.ts');
   const owner=await customerDirectoryRouter.createCaller(ctx(storeB)).create({name:'مالك المرفق الثاني',scope:'maintenance',requestId:key()});
-  const intake=await externalMaintenanceRouter.createCaller(ctx(storeB)).simpleReceive({clientRequestId:key(),customerProfileId:owner.id,customerName:owner.name,deviceModel:'Recovery fixture',issueDescription:'تجربة استعادة صورة',privacyAcknowledged:true,pricing:{partSource:'none',quantity:1,partCharge:0,laborCharge:0,actualLaborCost:0}});
+  const repairs=externalMaintenanceRouter.createCaller(ctx(storeB));
+  const intake=await repairs.simpleReceive({clientRequestId:key(),customerProfileId:owner.id,customerName:owner.name,deviceModel:'Recovery fixture',issueDescription:'تجربة استعادة صورة',privacyAcknowledged:true,pricing:{partSource:'none',quantity:1,partCharge:0,laborCharge:20000,actualLaborCost:0}});
   const repairB=intake.record.id;
+  // The negative ownership test must not depend on unrelated scenarios having run first.
+  await repairs.simpleStart({id:repairB});
+  await repairs.simpleComplete({id:repairB,requestId:key()});
+  const delivered=await repairs.deliver({id:repairB,requestId:key(),paymentMethod:'credit'});
+  assert.ok(delivered.linkedDebtId);
+  const [debt]=await input.rows('SELECT customer_profile_id,remaining_amount FROM debts WHERE store_id=? AND id=?',[storeB,delivered.linkedDebtId]);
+  assert.equal(debt.customer_profile_id,owner.id);
+  assert.equal(Number(debt.remaining_amount),20000);
   // Do not introduce attachment dependencies until every existing link is valid.
   const consistent=await collectConsistentBackupSnapshot();
   validateBackupForRestore(sealVerifiedSnapshot(consistent));
   const malformed=structuredClone(consistent);
-  const linked=malformed.external_maintenance.rows.find((r:any)=>r.linkedDebtId && r.customerProfileId) as any;
+  const linked=malformed.external_maintenance.rows.find((r:any)=>r.storeId===storeB && r.id===repairB && r.linkedDebtId===delivered.linkedDebtId && r.customerProfileId===owner.id) as any;
   assert.ok(linked);linked.customerProfileId=null;
   const {validateCustomerDirectorySnapshot,CUSTOMER_DIRECTORY_BACKUP_VERSION}=await import('../../../server/backupCustomerDirectory.ts');
   assert.throws(()=>validateCustomerDirectorySnapshot(malformed,CUSTOMER_DIRECTORY_BACKUP_VERSION),/mismatched external maintenance linked debt ownership/);

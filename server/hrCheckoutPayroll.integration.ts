@@ -68,6 +68,7 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
   let businessDate: BusinessDateModule["businessDate"];
   let addBusinessDays: BusinessDateModule["addBusinessDays"];
   let safeSqlDiagnostic: SafeSqlDiagnostic;
+  let hrFinancialSchema: typeof import("../drizzle/rem24hr");
 
   const suffix = nanoid(10);
   const storeA = `${FIXTURE_PREFIX}-store-a-${suffix}`;
@@ -202,6 +203,7 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
   beforeAll(async () => {
     // Dynamic module loading begins only after the top-level isolated-DB gate.
     ({ db, schema } = await import("./db"));
+    hrFinancialSchema = await import("../drizzle/rem24hr");
     ({ attendanceRouter } = await import("./attendanceRouter"));
     ({ hrRouter } = await import("./hrRouter"));
     ({ businessDate, addBusinessDays } = await import("../shared/businessDate"));
@@ -396,6 +398,11 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
         eq(schema.attendancePunches.storeId, storeA),
         inArray(schema.attendancePunches.employeeId, employeeIds),
       ));
+      await db.delete(hrFinancialSchema.hrPayrollRecoveries).where(eq(hrFinancialSchema.hrPayrollRecoveries.storeId, storeA));
+      await db.delete(hrFinancialSchema.hrAdvanceFunding).where(and(
+        eq(hrFinancialSchema.hrAdvanceFunding.storeId, storeA),
+        eq(hrFinancialSchema.hrAdvanceFunding.advanceId, advanceId),
+      ));
       await db.delete(schema.hrAdvances).where(and(
         eq(schema.hrAdvances.storeId, storeA),
         eq(schema.hrAdvances.id, advanceId),
@@ -532,6 +539,33 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
     expect(rejectedRace.reason.code).toBe("CONFLICT");
     expect(await correctionRows(storeA, employees.race.id)).toHaveLength(1);
 
+    // Approval alone is not delivery. The real generator must leave this
+    // unfunded synthetic advance outstanding and create no recovery allocation.
+    await hrAdmin().payroll.generate({ month: payrollMonth, year: payrollYear });
+    const unfundedPayroll = await payrollFor(employees.payroll.id);
+    expect(unfundedPayroll.advancesDeducted).toBe(0);
+    const recoveryRows = () => db.select().from(hrFinancialSchema.hrPayrollRecoveries).where(and(
+      eq(hrFinancialSchema.hrPayrollRecoveries.storeId, storeA),
+      eq(hrFinancialSchema.hrPayrollRecoveries.advanceId, advanceId),
+    ));
+    expect(await recoveryRows()).toHaveLength(0);
+    expect((await db.select().from(schema.hrAdvances).where(eq(schema.hrAdvances.id, advanceId)))[0])
+      .toMatchObject({ status: "approved", totalPaid: 0, remainingAmount: 10_001, deductedFromPayrollId: null });
+    // Document only this fixture's synthetic prior delivery through the existing
+    // reviewed API; no historical production balance, cash, or journal is changed.
+    const openingInput = { id: advanceId, effectiveDate: payrollDate, reference: "HR Fixture synthetic original advance delivery" };
+    const opening = await hrAdmin().advances.documentOpening(openingInput);
+    expect(opening).toMatchObject({ success: true, cashTransactionId: null, journalEntryId: null });
+    await expectTrpcRejection(() => hrAdmin().advances.documentOpening(openingInput), "CONFLICT");
+    const fundingRows = await db.select().from(hrFinancialSchema.hrAdvanceFunding).where(and(
+      eq(hrFinancialSchema.hrAdvanceFunding.storeId, storeA),
+      eq(hrFinancialSchema.hrAdvanceFunding.advanceId, advanceId),
+    ));
+    expect(fundingRows).toHaveLength(1);
+    expect(fundingRows[0]).toMatchObject({ id: opening.fundingId, kind: "opening", amount: 10_001, currency: "IQD", effectiveDate: payrollDate, reversedAt: null, cashTransactionId: null, journalEntryId: null });
+    expect(await db.select().from(schema.cashRegisterTransactions).where(eq(schema.cashRegisterTransactions.storeId, storeA))).toHaveLength(0);
+    expect(await db.select().from(schema.journalEntries).where(eq(schema.journalEntries.storeId, storeA))).toHaveLength(0);
+
     // Establish the automatic baseline first. The missing checkout must initially affect the
     // draft, and the generated row must safely claim the single IQD advance once.
     const firstGeneration = await hrAdmin().payroll.generate({ month: payrollMonth, year: payrollYear });
@@ -543,7 +577,9 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
     expect(Number.isSafeInteger(payrollBeforeCorrection.netSalary)).toBe(true);
     const payrollId = payrollBeforeCorrection.id;
     const advanceDeduction = payrollBeforeCorrection.advancesDeducted;
+    expect(payrollId).toBe(unfundedPayroll.id);
     expect(advanceDeduction).toBe(10_001);
+    expect(payrollBeforeCorrection.netSalary).toBe(unfundedPayroll.netSalary - 10_001);
     expect((await attendanceRows(employees.payroll.id, payrollDate))[0]).toMatchObject({ status: "present", checkOutTime: null, workingHours: null, lateMinutes: 0, source: "punch", notes: "انصراف غير مسجل — يحتاج معالجة؛ لا يفرض نصف يوم تلقائياً" });
     const { readPayrollAttendanceEvidenceSnapshot } = await import("./payrollAttendanceDeductions");
     const storedEvidence = readPayrollAttendanceEvidenceSnapshot((payrollBeforeCorrection.calculationSnapshot as any)?.attendanceDeductionEvidence);
@@ -621,7 +657,7 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
       eq(schema.hrAdvances.storeId, storeA),
       eq(schema.hrAdvances.id, advanceId),
     ));
-    expect(claimedAdvance).toMatchObject({ status: "deducted", deductedFromPayrollId: payrollId });
+    expect(claimedAdvance).toMatchObject({ status: "deducted", deductedFromPayrollId: payrollId, totalPaid: 10_001, remainingAmount: 0 });
 
     // A second refresh keeps the same automatic draft ID and captured advance rather than
     // duplicating salary or deduction. Confirmed and paid rows remain byte-for-byte equivalent
@@ -633,6 +669,10 @@ const atBaghdad = (date: string, time: string) => Date.parse(`${date}T${time}:00
     expect(payrollAfterRepeat.advancesDeducted).toBe(advanceDeduction);
     expect(payrollSnapshot(await payrollFor(employees.confirmed.id))).toEqual(confirmedBefore);
     expect(payrollSnapshot(await payrollFor(employees.paid.id))).toEqual(paidBefore);
+    expect(await recoveryRows()).toMatchObject([
+      { payrollId, advanceId, amount: 10_001, released: 0, installmentId: null },
+    ]);
+    expect(await recoveryRows()).toHaveLength(1);
 
     // Simulate a historical/manual draft ONLY in this suite's synthetic row.
     // Default refresh must preserve it, while an explicit reviewed request audits before/after.

@@ -189,7 +189,7 @@ export async function postInventoryCapitalization(tx: any, args: {
 export async function issueInventoryReward(tx: any, args: { actor: StockActor; inventoryId: string; sourceType: "raffle_reward" | "wheel_reward" | "public_game_reward"; sourceDocument: string }): Promise<string> {
   const [item] = await tx.select().from(schema.inventory).where(and(
     eq(schema.inventory.id, args.inventoryId), eq(schema.inventory.storeId, args.actor.storeId),
-    sql`NOT EXISTS (SELECT 1 FROM maintenance AS reward_maintenance WHERE reward_maintenance.store_id = ${args.actor.storeId} AND reward_maintenance.status != 'completed' AND (reward_maintenance.inventory_id = ${schema.inventory.id} OR reward_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
+    sql`NOT EXISTS (SELECT 1 FROM maintenance AS reward_maintenance WHERE reward_maintenance.store_id = ${args.actor.storeId} AND reward_maintenance.status NOT IN ('completed', 'cancelled') AND (reward_maintenance.inventory_id = ${schema.inventory.id} OR reward_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
   )).limit(1).for("update");
   if (!canIssueReward(item)) throw new TRPCError({ code: "CONFLICT", message: "الجائزة غير متاحة أو محجوزة أو تحت الصيانة" });
   const next = item.quantity - 1;

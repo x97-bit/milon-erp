@@ -44,6 +44,20 @@ export function verifySavedLedgerOriginal(entry:any,lines:any[]):string{
  if([...totals.values()].some(t=>t.debit!==t.credit))return 'ORIGINAL_UNBALANCED';
  return JSON.stringify(normalize(source.lines))===JSON.stringify(normalize(lines))?'MATCH':'ORIGINAL_LINE_DIFFERENCE';
 }
+/** Exact inverse lines alone do not authenticate a persisted reversal document. */
+export function verifySavedLedgerReversal(reversal:any,original:any):string{
+ if(!reversal||reversal.kind!=='reversal'||!original||reversal.reversalOf!==original.id||reversal.storeId!==original.storeId)return 'REVERSAL_IDENTITY_INVALID';
+ try{
+  const source=JSON.parse(reversal.sourceSnapshot),basis=JSON.parse(original.sourceSnapshot);
+  if(!source||typeof source!=='object'||Array.isArray(source)||reversal.sourceFingerprint!==operationFingerprint(source))return 'REVERSAL_SNAPSHOT_INVALID';
+  if(reversal.sourceType==='reversal'){
+   if(reversal.sourceId!==original.id||source.originalId!==original.id||!source.reason?.trim()||operationFingerprint(source.sourceSnapshot)!==operationFingerprint(basis))return 'REVERSAL_SOURCE_DIFFERENCE';
+  }else{
+   if(source.type!==reversal.sourceType||source.id!==reversal.sourceId||source.date!==reversal.effectiveDate||source.reversal?.entryId!==original.id||!Array.isArray(source.reversal.lines)||source.evidence?.originalEntryId!==original.id||source.evidence.originalSourceType!==original.sourceType||source.evidence.originalSourceId!==original.sourceId||!source.evidence.reason?.trim()||operationFingerprint(source.evidence.originalSnapshot)!==operationFingerprint(basis))return 'REVERSAL_SOURCE_DIFFERENCE';
+  }
+  return 'MATCH';
+ }catch{return 'REVERSAL_SNAPSHOT_INVALID';}
+}
 /** Gross debit and credit differences must not disappear through netting. */
 export function reconcileLedgerMovements(expected:any[],actual:any[]){
  const totals=new Map<string,{accountId:string;currency:string;sourceDebit:bigint;sourceCredit:bigint;ledgerDebit:bigint;ledgerCredit:bigint}>();

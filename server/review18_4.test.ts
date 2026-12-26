@@ -140,10 +140,13 @@ describe("review18 #4 calendar-month installment due dates", () => {
     ["2026-03-31", "2026-04-30"],
     ["2026-12-31", "2027-01-31"],
   ])("creates an installment sale on %s with first due date %s", async (saleDate, nextPaymentDate) => {
-    mocks.rows.push([{
+    const inventory = {
       id: "inventory-test", storeId: "review4-store", productType: "phone", name: "هاتف",
       status: "in_stock", quantity: 1, reservedQuantity: 0, totalCostDinar: 70000, purchaseId: null,
-    }], []);
+    };
+    // Validation, the unique invoice probe, then issueSaleStock's locking
+    // refresh: the current row must still match the validated inventory snapshot.
+    mocks.rows.push([inventory], [], [{ ...inventory }]);
     await expect(salesRouter.createCaller(context).create({
       sellerName: "موظف", customerName: "عميل", saleDate, paymentMethod: "cash",
       saleType: "installment", installmentMonths: 3, installmentDownPayment: 0, warrantyDays: 0,
@@ -156,5 +159,8 @@ describe("review18 #4 calendar-month installment due dates", () => {
       currency: "IQD", totalPrice: "100000", remainingAmount: "100000", numberOfMonths: 3,
     });
     expect(mocks.period).toHaveBeenCalledWith(expect.objectContaining({ effectiveDate: saleDate, executor: expect.anything() }));
+    expect(mocks.rows).toHaveLength(0);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.update.mock.calls.filter(([table]) => table === schema.inventory)).toHaveLength(1);
   });
 });

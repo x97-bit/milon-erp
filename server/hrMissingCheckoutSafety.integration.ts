@@ -66,6 +66,7 @@ const atBaghdad = (date: string, time: string) =>
     let businessDate: BusinessDateModule["businessDate"];
     let addBusinessDays: BusinessDateModule["addBusinessDays"];
     let safeSqlDiagnostic: SafeSqlDiagnostic;
+    let hrFinancialSchema: typeof import("../drizzle/rem24hr");
 
     const suffix = nanoid(10);
     const storeA = `${FIXTURE_PREFIX}-store-a-${suffix}`;
@@ -258,6 +259,7 @@ const atBaghdad = (date: string, time: string) =>
     beforeAll(async () => {
       // Dynamic loading starts only after the isolated-database gate above.
       ({ db, schema } = await import("./db"));
+      hrFinancialSchema = await import("../drizzle/rem24hr");
       ({ attendanceRouter } = await import("./attendanceRouter"));
       ({ hrRouter } = await import("./hrRouter"));
       ({ businessDate, addBusinessDays } =
@@ -441,6 +443,14 @@ const atBaghdad = (date: string, time: string) =>
         await db
           .delete(schema.auditLog)
           .where(inArray(schema.auditLog.storeId, storeIds));
+        await db.delete(hrFinancialSchema.hrPayrollCostEvents)
+          .where(eq(hrFinancialSchema.hrPayrollCostEvents.storeId, storeA));
+        await db.delete(hrFinancialSchema.hrPayrollRecoveries)
+          .where(eq(hrFinancialSchema.hrPayrollRecoveries.storeId, storeA));
+        await db.delete(hrFinancialSchema.hrAdvanceFunding).where(and(
+          eq(hrFinancialSchema.hrAdvanceFunding.storeId, storeA),
+          eq(hrFinancialSchema.hrAdvanceFunding.advanceId, advanceId),
+        ));
         await db
           .delete(schema.cashRegisterTransactions)
           .where(eq(schema.cashRegisterTransactions.storeId, storeA));
@@ -523,6 +533,32 @@ const atBaghdad = (date: string, time: string) =>
     });
 
     it("keeps missing checkout payroll facts accurate, blocks unresolved timelines before money moves, and allows closure or an explicit legacy correction marker", async () => {
+      // Approval does not prove delivery: no setoff or allocation is allowed yet.
+      await hrAdmin().payroll.generate({ month: payrollMonth, year: payrollYear });
+      const unfundedPayroll = await payrollFor(employees.late31.id);
+      expect(unfundedPayroll).toMatchObject({ advancesDeducted: 0, deductions: 1_764, netSalary: 598_236 });
+      const recoveryRows = () => db.select().from(hrFinancialSchema.hrPayrollRecoveries).where(and(
+        eq(hrFinancialSchema.hrPayrollRecoveries.storeId, storeA),
+        eq(hrFinancialSchema.hrPayrollRecoveries.advanceId, advanceId),
+      ));
+      expect(await recoveryRows()).toHaveLength(0);
+      expect((await db.select().from(schema.hrAdvances).where(eq(schema.hrAdvances.id, advanceId)))[0])
+        .toMatchObject({ status: "approved", totalPaid: 0, remainingAmount: 10_001, deductedFromPayrollId: null });
+      // This existing API documents a synthetic prior delivery at its true fixture
+      // date without inventing cash, journals, or historical customer balances.
+      const openingInput = { id: advanceId, effectiveDate: lateDate, reference: "HRMC synthetic original advance delivery" };
+      const opening = await hrAdmin().advances.documentOpening(openingInput);
+      expect(opening).toMatchObject({ success: true, cashTransactionId: null, journalEntryId: null });
+      await expectTrpcRejection(() => hrAdmin().advances.documentOpening(openingInput), "CONFLICT");
+      const fundingRows = await db.select().from(hrFinancialSchema.hrAdvanceFunding).where(and(
+        eq(hrFinancialSchema.hrAdvanceFunding.storeId, storeA),
+        eq(hrFinancialSchema.hrAdvanceFunding.advanceId, advanceId),
+      ));
+      expect(fundingRows).toHaveLength(1);
+      expect(fundingRows[0]).toMatchObject({ id: opening.fundingId, kind: "opening", amount: 10_001, currency: "IQD", effectiveDate: lateDate, reversedAt: null, cashTransactionId: null, journalEntryId: null });
+      expect(await cashRowsFor()).toHaveLength(0);
+      expect(await journalRowsFor()).toHaveLength(0);
+
       const firstGeneration = await hrAdmin().payroll.generate({
         month: payrollMonth,
         year: payrollYear,
@@ -572,6 +608,7 @@ const atBaghdad = (date: string, time: string) =>
 
       // 31 raw minutes with the actual 10-minute grace means known 21 minutes × 84 = 1,764.
       expect(lateBefore).toMatchObject({
+        id: unfundedPayroll.id,
         status: "draft",
         deductions: 1_764,
         advancesDeducted: 10_001,
@@ -803,8 +840,8 @@ const atBaghdad = (date: string, time: string) =>
       expect(advanceAfterRefresh).toMatchObject({
         status: "deducted",
         deductedFromPayrollId: lateBefore.id,
-        totalPaid: 0,
-        remainingAmount: 10_001,
+        totalPaid: 10_001,
+        remainingAmount: 0,
       });
       const refreshAgain = await hrAdmin().payroll.generate({
         month: payrollMonth,
@@ -817,6 +854,10 @@ const atBaghdad = (date: string, time: string) =>
         deductions: 1_764,
         netSalary: 588_235,
       });
+      expect(await recoveryRows()).toHaveLength(1);
+      expect(await recoveryRows()).toMatchObject([
+        { payrollId: lateBefore.id, advanceId, amount: 10_001, released: 0, installmentId: null },
+      ]);
 
       // After all active open timelines are closed by their real overlays, only draft rows
       // move to confirmed. The pre-existing confirmed payment and legacy rows stay untouched.

@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { localTestDatabase } from "./testSupport/localTestDatabase";
 import { businessDate } from "../shared/businessDate";
+import { pair26DisposableMysql } from "./testSupport/pair26DisposableMysql";
 
 const url = localTestDatabase(process.env.REPORTS_TEST_DATABASE_URL);
 const target =
@@ -137,14 +138,11 @@ describe.skipIf(!target)("Repair continuity / isolated MySQL", () => {
   beforeAll(async () => {
     vi.stubEnv("MILON_CUSTOMER_DIRECTORY_ENABLED", "1");
     vi.stubEnv("MILON_CUSTOMER_WORKFLOW_ENABLED", "1");
+    const verifyScope = pair26DisposableMysql(target!);
     const mysql = await import("mysql2/promise");
     box.pool = mysql.createPool({ uri: target!.url, connectionLimit: 12 });
-    const [scope] = await q("SELECT DATABASE() db,@@port port,@@datadir path");
-    expect(scope).toMatchObject({
-      db: target!.name,
-      port: 3356,
-      path: "/home/ubuntu/xm-controls-1216/qa/db/",
-    });
+    const [scope] = await q("SELECT DATABASE() db,@@port port,@@datadir path,@@server_uuid uuid,@@innodb_flush_log_at_trx_commit durable");
+    verifyScope(scope);
     for (const t of [...tables, "store_notifications"])
       expect(await q(`SELECT 1 FROM ${t} LIMIT 1`)).toEqual([]);
     owned = true;

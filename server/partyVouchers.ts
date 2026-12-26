@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, eq, desc, asc, gte, lte, inArray } from "drizzle-orm";
+import { and, eq, desc, asc, gte, lte, inArray, sql } from "drizzle-orm";
 import { db, schema } from "./db";
 import { partyVouchers, type PartyVoucher } from "../drizzle/partyVouchers";
 import { router, protectedProcedure, type TRPCContext } from "./trpc";
@@ -117,7 +117,11 @@ export async function postPartyVoucher(tx: any, ctx: TRPCContext, input: {
   const attribution = await resolveOperationalAttribution({ storeId, userId: ctx.user!.userId, executor: tx });
   const sequenceNumber = await reserveJournalSequence(storeId, tx);
   const id = nanoid(); const cashTransactionId = nanoid(); const journalEntryId = nanoid();
-  const kind = input.reversalOf ? "reversal" : input.purpose || (input.direction === "in" ? "receipt" : "payment");
+  // The immutable main-table CHECK describes cash direction, not business purpose.
+  // Advance ownership/purpose is recorded atomically in the linked finance tables.
+  // The separate v2 voucher generation keeps its existing purpose contract.
+  const cashKind = input.direction === "in" ? "receipt" : "payment";
+  const kind = input.reversalOf ? "reversal" : voucherTable === partyVouchers ? cashKind : input.purpose || cashKind;
   const referenceType = input.reversalOf ? "party_voucher_reversal" : "party_voucher";
   const transactionType = input.reversalOf ? "party_voucher_reversal" : input.direction === "in" ? "party_receipt" : "party_payment";
   const iqd = input.currency === "IQD" ? Number(parsed.minor) : 0; // bounded INT, exact
@@ -219,7 +223,13 @@ export const partyVouchersRouter = router({
     const [source] = await tx.select().from(partyVouchers).where(and(eq(partyVouchers.storeId, storeId), eq(partyVouchers.partyKey, input.partyKey), eq(partyVouchers.id, input.voucherId))).limit(1).for("update");
     if (!source) throw new TRPCError({ code: "NOT_FOUND", message: "Voucher not found" });
     if (["advance", "advance_refund"].includes(source.kind)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "سند مقدم أو رد مقدم؛ استخدم دورة المقدم الموثقة ولا تعكس النقد مستقلاً" });
-    if (partyFinanceEnabled()) {
+    // A disabled feature does not erase retained advance ownership. Discover the
+    // additive tables read-only so the original voucher-only schema still works.
+    const [financeTables] = await tx.execute(sql`SELECT table_name FROM information_schema.tables
+      WHERE table_schema=DATABASE() AND table_name IN ('xm_party_advances','xm_party_settlements')`);
+    if (!Array.isArray(financeTables) || financeTables.length === 1 || (partyFinanceEnabled() && financeTables.length !== 2))
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "مخطط دورة المقدم غير مكتمل؛ لا يمكن عكس النقد مستقلاً" });
+    if (financeTables.length === 2) {
       const [advance] = await tx.select().from(partyAdvances).where(and(eq(partyAdvances.storeId, storeId), eq(partyAdvances.voucherId, source.id))).limit(1).for("update");
       const [refund] = await tx.select().from(partySettlements).where(and(eq(partySettlements.storeId, storeId), eq(partySettlements.voucherId, source.id))).limit(1).for("update");
       if (advance || refund) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "السند مرتبط بمقدم؛ استخدم رد المقدم أو عكس تخصيصه لمنع ازدواج النقد" });

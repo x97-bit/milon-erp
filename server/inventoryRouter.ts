@@ -102,7 +102,7 @@ function inventoryListConditions(storeId: string, input?: z.infer<typeof invento
       SELECT 1 FROM ${schema.maintenance}
       WHERE ${schema.maintenance.storeId} = ${storeId}
         AND ${schema.maintenance.purchaseId} = ${schema.inventory.purchaseId}
-        AND ${schema.maintenance.status} != 'completed'
+        AND ${schema.maintenance.status} NOT IN ('completed', 'cancelled')
     )`,
   ];
   if (input?.hideZero) conditions.push(sql`${schema.inventory.quantity} > 0`);
@@ -240,7 +240,7 @@ export const inventoryRouter = router({
       db.select({ purchaseId: schema.maintenance.purchaseId }).from(schema.maintenance)
         .where(and(
           eq(schema.maintenance.storeId, storeId),
-          sql`${schema.maintenance.status} != 'completed'`
+          sql`${schema.maintenance.status} NOT IN ('completed', 'cancelled')`
         )),
     ]);
     const maintenancePurchaseIds = new Set(maintenanceRecords.map(m => m.purchaseId));
@@ -536,7 +536,7 @@ export const inventoryRouter = router({
         eq(schema.inventory.id, input.id),
         eq(schema.inventory.storeId, ctx.user.storeId),
         eq(schema.inventory.status, "in_stock"),
-        sql`NOT EXISTS (SELECT 1 FROM maintenance AS count_maintenance WHERE count_maintenance.store_id = ${ctx.user.storeId} AND count_maintenance.status != 'completed' AND (count_maintenance.inventory_id = ${schema.inventory.id} OR count_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
+        sql`NOT EXISTS (SELECT 1 FROM maintenance AS count_maintenance WHERE count_maintenance.store_id = ${ctx.user.storeId} AND count_maintenance.status NOT IN ('completed', 'cancelled') AND (count_maintenance.inventory_id = ${schema.inventory.id} OR count_maintenance.purchase_id = ${schema.inventory.purchaseId}))`,
       )).limit(1).for("update");
       if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "الصنف غير موجود أو ليس متاحاً للجرد في متجرك" });
       const { recordedQuantity, difference } = validateInventoryCount(item, input.physicalQuantity, input.operation, input.notes, input.expectedQuantity);

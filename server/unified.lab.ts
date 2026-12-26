@@ -5,6 +5,8 @@ import { assertDatabaseIntegrationEnvironment } from "../vitest.integration.conf
 import { businessDate, addBusinessDays } from "../shared/businessDate";
 import type { TRPCContext } from "./trpc";
 import { createUnifiedDry } from "./unifiedDry";
+import { readFileSync } from "node:fs";
+import { pair26DisposableMysql } from "./testSupport/pair26DisposableMysql";
 const u = new URL(assertDatabaseIntegrationEnvironment());
 if (
   u.host !== "127.0.0.1:3306" ||
@@ -106,6 +108,17 @@ const stats = async () =>
     ])
   );
 beforeAll(async () => {
+  const verifyScope = pair26DisposableMysql({ url: u.href, name: u.pathname.slice(1) });
+  verifyScope(await one("SELECT DATABASE() db,@@port port,@@datadir path,@@server_uuid uuid,@@innodb_flush_log_at_trx_commit durable"));
+  // The base bootstrap retains V1 columns. This opt-in V2 lab applies the
+  // actual nullable migration, only after proving disposable scope.
+  const columns = await sql("SELECT column_name name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='xm_parties' AND column_name IN ('secondary_phone','email') ORDER BY column_name");
+  if (columns.length === 0) {
+    const migration = readFileSync(new URL("../drizzle/unifiedIdentity.sql", import.meta.url), "utf8").replace(/^\s*--.*$/gm, "").trim();
+    expect(migration).toBe("ALTER TABLE xm_parties ADD COLUMN secondary_phone VARCHAR(32) NULL, ADD COLUMN email VARCHAR(254) NULL;");
+    await sql(migration);
+  }
+  expect(await sql("SELECT column_name name,is_nullable nullable FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='xm_parties' AND column_name IN ('secondary_phone','email') ORDER BY column_name")).toEqual([{ name: "email", nullable: "YES" }, { name: "secondary_phone", nullable: "YES" }]);
   for (const s of [a, b])
     await sql(
       "INSERT INTO stores(id,name,slug,owner_open_id) VALUES(?,?,?,?)",

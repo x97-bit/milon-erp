@@ -947,6 +947,7 @@ export const salesRouter = router({
       }
 
       // 5. Auto-create DEBT record (inside transaction)
+      let linkedDebtId: string | null = null;
       if (input.saleType === "credit" || isPartialSale) {
         const debtDescription = isPartialSale
           ? `بيع جزئي (المتبقي) - فاتورة ${invoiceNumber}: ${input.items.map(i => i.name).join(", ")}`
@@ -966,6 +967,7 @@ export const salesRouter = router({
             notes: `فاتورة ${invoiceNumber}`,
             source: { saleId },
           });
+          linkedDebtId = existingDebt.id;
           await tx.update(schema.sales).set({ linkedDebtId: existingDebt.id }).where(eq(schema.sales.id, saleId));
         } else {
           const created = await createReceivableDebtAccountWithIncrease(tx, {
@@ -981,6 +983,7 @@ export const salesRouter = router({
             transactionDescription: debtDescription,
             source: { saleId },
           });
+          linkedDebtId = created.debtId;
           await tx.update(schema.sales).set({ linkedDebtId: created.debtId }).where(eq(schema.sales.id, saleId));
         }
       }
@@ -1093,7 +1096,7 @@ export const salesRouter = router({
           throw new TRPCError({ code: "CONFLICT", message: "تعذر تسجيل ضمان الأجهزة، لم تُحفظ فاتورة البيع", cause });
         }
       }
-      return { invoiceNumber, soldItems, loyalty };
+      return { invoiceNumber, soldItems, loyalty, linkedDebtId };
     });
     // ========== END ATOMIC TRANSACTION ==========
 
@@ -1141,6 +1144,7 @@ export const salesRouter = router({
       discountAmount,
       totalPriceDinar: totalDinar,
       totalPriceUSD: totalUSD,
+      linkedDebtId: txResult.linkedDebtId,
       duplicatePrevention: input.requestId ? "request_identity" as const : "not_guaranteed" as const,
       guest: isGuest,
       ...(isPartialSale ? { paidNowDinar: partialPaidNow, remainingDinar: partialRemaining } : {}),

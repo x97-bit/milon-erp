@@ -51,7 +51,7 @@ async function main(){
   const { customerGuestSales } = await import('../../drizzle/customerGuests.ts');
   const moduleName=process.env.V2_MODULE!,seed=process.env.V2_SEED!;
   assert.match(seed,/^[a-f0-9]{8}$/);
-  assert.ok(['rcRefund','rcLedger','rcStock','day','recover','v6party','v5stock','v5bank','v6faults','v6mixed','v6sale','finalFunding','finalPurchase','finalRetail','finalParty','ledger','bank','advances','freight','stock','preturn','v4calendar','rcRestore','rcBusiness'].includes(moduleName));
+  assert.ok(['rcRefund','rcLedger','rcStock','rcRoots','day','recover','v6party','v5stock','v5bank','v6faults','v6mixed','v6sale','finalFunding','finalPurchase','finalRetail','finalParty','ledger','bank','advances','freight','stock','preturn','v4calendar','rcRestore','rcBusiness'].includes(moduleName));
   const conn=await mysql.createConnection({uri:url,timezone:'Z',multipleStatements:false});let pool:any;
   try {
     const rows=async(q:string,params:any[]=[])=>{reserve();return (await conn.query(q,params))[0] as any[];};

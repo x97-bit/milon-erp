@@ -20,7 +20,7 @@ export interface PurchaseInventoryAvailabilityEnrichment {
 /**
  * Fetches one store-scoped batch of explicitly linked inventory rows. The
  * maintenance EXISTS predicate deliberately mirrors inventoryRouter's list
- * predicate: a non-completed internal-maintenance record blocks the whole
+ * predicate: an active internal-maintenance record blocks the whole
  * linked purchase from sellable availability.
  */
 export async function getPurchaseInventoryAvailabilityEnrichment(
@@ -46,7 +46,7 @@ export async function getPurchaseInventoryAvailabilityEnrichment(
       SELECT 1 FROM ${schema.maintenance} AS availability_maintenance
       WHERE availability_maintenance.store_id = ${storeId}
         AND availability_maintenance.purchase_id = \`inventory\`.\`purchase_id\`
-        AND availability_maintenance.status != 'completed'
+        AND availability_maintenance.status NOT IN ('completed', 'cancelled')
     )`,
   }).from(schema.inventory).where(and(
     eq(schema.inventory.storeId, storeId),

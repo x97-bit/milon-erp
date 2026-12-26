@@ -78,7 +78,7 @@ describe("cash-backed party advance", () => {
   it("posts cash and journal once plus a separate payable advance", async () => {
     const result = await partyVouchersRouter.createCaller(ctx).createAdvance(input());
     expect(result.remaining).toBe("100"); expect(h.writes.map(w => w.table)).toEqual(["cash_register_transactions", "journal_entries", "xm_party_vouchers", "xm_party_advances"]);
-    expect(h.writes[2].row.kind).toBe("advance"); expect(h.writes[3].row).toMatchObject({ direction: "in", currency: "IQD", amount: "100", remaining: "100", partyId: "party-a" });
+    expect(h.writes[2].row.kind).toBe("receipt"); expect(h.writes[3].row).toMatchObject({ direction: "in", currency: "IQD", amount: "100", remaining: "100", partyId: "party-a", voucherId: result.voucher.id });
   });
   it("permits outgoing supplier advance before any supplier claim exists", async () => {
     await partyVouchersRouter.createCaller(ctx).createAdvance({ ...input(), direction: "out", currency: "USD", amount: "0.30" });
@@ -87,6 +87,12 @@ describe("cash-backed party advance", () => {
   it("rolls back cash/journal/voucher if the advance cannot be persisted", async () => { h.failTable = "xm_party_advances"; await expect(partyVouchersRouter.createCaller(ctx).createAdvance(input())).rejects.toThrow("synthetic"); expect(h.writes).toHaveLength(0); });
   it("refuses raw customer IDs and unknown approval", async () => { await expect(partyVouchersRouter.createCaller(ctx).createAdvance({ ...input(), partyKey: "customer:customer-a" })).rejects.toMatchObject({ code: "BAD_REQUEST" }); await expect(partyVouchersRouter.createCaller(ctx).createAdvance({ ...input(), approved: false } as any)).rejects.toMatchObject({ code: "BAD_REQUEST" }); expect(h.writes).toHaveLength(0); });
   it("does not reverse an advance voucher through the independent cash route, even with feature off", async () => { vi.stubEnv("MILON_PARTY_FINANCE", "0"); queue("xm_party_vouchers", [], [{ id: "v", kind: "advance" }]); await expect(partyVouchersRouter.createCaller(ctx).reverse({ partyKey: "party:party-a", voucherId: "v", idempotencyKey: "reverse-request-001", effectiveDate: businessDate(), reason: "No independent reversal" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" }); expect(h.writes).toHaveLength(0); });
+  it("protects a retained cash-kind advance even while finance is disabled", async () => {
+    vi.stubEnv("MILON_PARTY_FINANCE", "0"); h.sql.push([{ table_name: "xm_party_advances" }, { table_name: "xm_party_settlements" }]);
+    queue("xm_party_vouchers", [], [{ id: "v", kind: "receipt" }]); queue("xm_party_advances", [{ id: "advance-a" }]);
+    await expect(partyVouchersRouter.createCaller(ctx).reverse({ partyKey: "party:party-a", voucherId: "v", idempotencyKey: "reverse-request-001", effectiveDate: businessDate(), reason: "No independent reversal" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.writes).toHaveLength(0);
+  });
 });
 describe("allocation operation caller", () => {
   it("allocates to several debts atomically without cash or journal and with source evidence", async () => {
@@ -142,7 +148,8 @@ describe("explicit noncash offset and reversal", () => {
   });
   it("refunds only the unallocated amount with one opposite cash movement", async () => {
     queue("xm_party_advances", [advance("IQD", "in", "60")]); const r = await caller.createCaller(ctx).refundAdvance({ ...base(), advanceId: "advance-a", amount: "25" });
-    expect(r.remaining).toBe("35"); expect(h.writes.filter(w => w.table === "cash_register_transactions")).toHaveLength(1); expect(h.writes[0].row).toMatchObject({ direction: "out", amountIQD: 25 }); expect(h.writes.find(w => w.table === "xm_party_vouchers")?.row.kind).toBe("advance_refund");
+    expect(r.remaining).toBe("35"); expect(h.writes.filter(w => w.table === "cash_register_transactions")).toHaveLength(1); expect(h.writes[0].row).toMatchObject({ direction: "out", amountIQD: 25 }); expect(h.writes.find(w => w.table === "xm_party_vouchers")?.row.kind).toBe("payment");
+    expect(h.writes.find(w => w.table === "xm_party_settlements")?.row).toMatchObject({ kind: "advance_refund", voucherId: r.voucherId, advanceId: "advance-a" });
   });
   it("refuses over-refund without cash", async () => { queue("xm_party_advances", [advance("IQD", "in", "10")]); await expect(caller.createCaller(ctx).refundAdvance({ ...base(), advanceId: "advance-a", amount: "11" })).rejects.toMatchObject({ code: "CONFLICT" }); expect(h.writes).toHaveLength(0); });
 });
